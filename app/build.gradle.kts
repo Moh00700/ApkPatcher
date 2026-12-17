@@ -1,7 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose) // Use the alias defined in libs.versions.toml
+    kotlin("compose") // Use the compose plugin from the Kotlin plugin
 }
 
 android {
@@ -31,9 +31,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.11" // Matches Compose BOM 2024.02.00 / Kotlin 1.9.22
-    }
 }
 
 dependencies {
