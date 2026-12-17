@@ -1,9 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    id("org.jetbrains.kotlin.plugin.compose") version "1.9.22" apply true // Explicit ID + Version
-    // OR if you want catalog style (requires gradle 8.5+ for plugin alias in module):
-    // alias(libs.plugins.kotlin-compose) -- but catalog plugin def was removed above.
+    alias(libs.plugins.kotlin.compose) // Use the alias defined in libs.versions.toml
 }
 
 android {
