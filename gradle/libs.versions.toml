@@ -18,4 +18,4 @@ dexlib2 = { group = "org.smali", name = "dexlib2", version.ref = "dexlib2" }
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
-# Compose plugin REMOVED from here (apply in module)
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" } // Define the Compose plugin here
