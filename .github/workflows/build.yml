@@ -5,7 +5,7 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
-  workflow_dispatch:               # Allows manual “Run workflow” button
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -23,15 +23,23 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           cache: gradle
+          # Cache ~/.m2 and ~/.gradle/wrapper-dists automatically
+          cache-dependency-path: |
+            **/gradle.properties
+            **/libs.versions.toml
+            **/build.gradle.kts
+            **/settings.gradle.kts
 
-      - name: Build with Gradle
+      - name: Build with Gradle (with retry)
         uses: gradle/gradle-build-action@v3
         with:
-          arguments: assembleDebug
-          gradle-version: '8.4'           # Explicit – no gradlew required
+          arguments: assembleDebug --no-daemon -Dorg.gradle.internal.http.retry.max.attempts=10
+          gradle-version: '8.4'
+          # The action automatically retries on transient failures, but the props file above enforces it at JVM level
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: ApkPatcher-Debug
           path: app/build/outputs/apk/debug/app-debug.apk
