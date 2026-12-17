@@ -5,17 +5,16 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
-  workflow_dispatch:
+  workflow_dispatch:               # Allows manual “Run workflow” button
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build Debug APK
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -29,7 +28,7 @@ jobs:
         uses: gradle/gradle-build-action@v3
         with:
           arguments: assembleDebug
-          gradle-version: '8.4'  # <--- REQUIRED: Downloads Gradle 8.4 instead of looking for gradlew
+          gradle-version: '8.4'           # Explicit – no gradlew required
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
