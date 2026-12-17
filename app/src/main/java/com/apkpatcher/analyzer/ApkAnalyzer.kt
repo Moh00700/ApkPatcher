@@ -4,18 +4,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.iface.ClassDef
-import org.jf.dexlib2.iface.Instruction
 import org.jf.dexlib2.iface.Method
-import org.jf.dexlib2.util.MethodUtil
+import org.jf.dexlib2.iface.instruction.Instruction
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 data class AnalysisResult(
     val type: Type,
     val location: String,
     val method: String,
     val line: Int? = null,
-    val confidence: Int, // 0-100
+    val confidence: Int,
     val description: String,
     val patchHint: String
 ) {
@@ -35,9 +33,8 @@ object ApkAnalyzer {
     )
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
-        val dexFiles = DexFileFactory.loadDexFilesFromApk(apkFile, null, null)
-        val processed = AtomicBoolean(false)
-
+        val dexFiles = DexFileFactory.loadDexFile(apkFile, null, false)
+        
         for (dexFile in dexFiles) {
             for (cls: ClassDef in dexFile.classes) {
                 val className = cls.type.replace('/', '.')
@@ -46,21 +43,19 @@ object ApkAnalyzer {
                     val methodName = method.name
                     val methodSignature = "$className.$methodName"
                     val isBooleanReturn = method.returnType == "Z"
-                    val isVoidReturn = method.returnType == "V"
 
-                    // 1. Direct signature match
                     val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
-                    val matchesPackage = className.any { TRIGGER_STRINGS.contains(it.lowercase()) }
+                    val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
 
                     if (matchesSig || matchesPackage) {
-                        analyzeMethod(method, methodSignature, onResult, cls)
+                        analyzeMethod(method, methodSignature, onResult)
                     }
                 }
             }
         }
     }
 
-    private fun analyzeMethod(method: Method, methodSignature: String, onResult: (AnalysisResult) -> Unit, cls: ClassDef) {
+    private fun analyzeMethod(method: Method, methodSignature: String, onResult: (AnalysisResult) -> Unit) {
         val instructions = method.instructions ?: return
         var hasConstTrue = false
         var hasConstFalse = false
@@ -72,19 +67,21 @@ object ApkAnalyzer {
 
         instructions.forEachIndexed { index, instr ->
             val code = instr.opcode.name.lowercase()
-            val line = try { method.sourceFile?.let { instr.lineNumber } } catch (e: Exception) { index }
+            val line = index
 
             if (code.contains("const") && code.contains("/z")) {
                 val value = instr.tryGetConstant()?.toString()?.lowercase()
-                if (value == "true") { hasConstTrue = true; constLine = line ?: index }
-                if (value == "false") { hasConstFalse = true; constLine = line ?: index }
+                if (value == "true") { hasConstTrue = true; constLine = line }
+                if (value == "false") { hasConstFalse = true; constLine = line }
             }
-            if (code.contains("return")) { hasReturn = true; returnLine = line ?: index }
-            if (code.contains("invoke") && instr.tryGetReference()?.toString()?.lowercase().contains("http") == true) {
-                hasNetworkCall = true
+            if (code.contains("return")) { hasReturn = true; returnLine = line }
+            if (code.contains("invoke")) {
+                val ref = instr.tryGetReference()?.toString()?.lowercase() ?: ""
+                if (ref.contains("http") || ref.contains("socket") || ref.contains("okhttp") || ref.contains("retrofit")) {
+                    hasNetworkCall = true
+                }
             }
             if (code.contains("move-exception") || code.contains("goto") || code.contains("if-")) {
-                // Complex control flow detected
                 if (!hasNetworkCall) hasObfuscation = true
             }
         }
@@ -122,7 +119,7 @@ object ApkAnalyzer {
         if (hasTrue || hasFalse) score += 20
         if (hasNetwork) score += 15
         if (hasObfuscated) score += 10
-        if (instrCount < 10) score -= 10 // Too simple, likely stub
+        if (instrCount < 10) score -= 10
         return score.coerceIn(0, 100)
     }
 }
