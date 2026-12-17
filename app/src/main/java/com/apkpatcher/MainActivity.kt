@@ -1,44 +1,46 @@
 package com.apkpatcher
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import com.apkpatcher.ui.ApkPatcherTheme
-import com.apkpatcher.ui.ScannerScreen
+import androidx.compose.material3.Text
 import com.apkpatcher.analyzer.ApkAnalyzer
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.data.repository.AnalysisRepository
+import com.apkpatcher.ui.ApkPatcherTheme
+import com.apkpatcher.ui.ScannerScreen
+import com.apkpatcher.util.FileUtil
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val scope = MainScope()
     private val results = CopyOnWriteArrayList<AnalysisResult>()
-    private val job = Job()
     private var currentJob: Job? = null
 
     private val pickApk = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        uri ?: return@registerForActivityResult
-        val file = File(cacheDir, "target.apk")
-        contentResolver.openInputStream(uri)?.use { input ->
-            file.outputStream().use { output -> input.copyTo(output) }
-        }
+        uri?.let { processUri(it) }
+    }
+
+    private fun processUri(uri: Uri) {
+        results.clear()
+        currentJob?.cancel()
+        val file = FileUtil.copyUriToCache(uri, this) ?: return
         scanFile(file)
     }
 
     private fun scanFile(file: File) {
-        results.clear()
-        currentJob?.cancel()
-        currentJob = scope.launch(Dispatchers.IO + job) {
+        currentJob = scope.launch(Dispatchers.IO) {
             Log.d("ApkPatcher", "Starting deep analysis on ${file.name}")
             ApkAnalyzer.scan(file) { result ->
                 results.add(result)
-            }
-            withContext(Dispatchers.Main) {
-                // UI handles state via callback
             }
         }
     }
