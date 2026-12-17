@@ -2,9 +2,10 @@ name: Android CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ] # Adjust to your branches
   pull_request:
-    branches: [ main ]
+    branches: [ main, master ]
+  workflow_dispatch: # <--- THIS CREATES THE MANUAL "RUN WORKFLOW" BUTTON
 
 permissions:
   contents: read
@@ -24,13 +25,10 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      # THIS ACTION REPLACES 'chmod +x gradlew && ./gradlew ...'
-      # It generates the wrapper if missing, caches it, and runs the build.
       - name: Build with Gradle
         uses: gradle/gradle-build-action@v3
         with:
           arguments: assembleDebug
-          gradle-version: wrapper # Uses wrapper properties if present, else downloads latest
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
