@@ -2,7 +2,7 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
-        gradlePluginPortal() // <--- CRITICAL: Must be present
+        gradlePluginPortal() // Ensure this is included
     }
 }
 dependencyResolutionManagement {
