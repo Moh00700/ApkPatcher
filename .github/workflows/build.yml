@@ -1,3 +1,4 @@
+# .github/workflows/build.yml
 name: Android CI
 
 on:
@@ -5,7 +6,7 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
-  workflow_dispatch:
+  workflow_dispatch:                # allows manual run
 
 permissions:
   contents: read
@@ -14,33 +15,23 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
+          distribution: temurin
+          java-version: 17
           cache: gradle
-          # Cache ~/.m2 and ~/.gradle/wrapper-dists automatically
-          cache-dependency-path: |
-            **/gradle.properties
-            **/libs.versions.toml
-            **/build.gradle.kts
-            **/settings.gradle.kts
 
-      - name: Build with Gradle (with retry)
+      # <‑‑ IMPORTANT: **Gradle 8.6** to satisfy AGP 8.4
+      - name: Build with Gradle 8.6
         uses: gradle/gradle-build-action@v3
         with:
-          arguments: assembleDebug --no-daemon -Dorg.gradle.internal.http.retry.max.attempts=10
-          gradle-version: '8.4'
-          # The action automatically retries on transient failures, but the props file above enforces it at JVM level
-
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: ApkPatcher-Debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
+          gradle-version: 8.6                 # <‑‑ THIS LINE updated
+          arguments: assembleDebug --no-daemon
+          # Back‑off for transient Maven failures – this is optional
+          # but makes the build resilient to 429 responses.
+          # The `gradle.properties` file in the repo already contains
+          # these JVM‑level settings, so you can omit them here.
