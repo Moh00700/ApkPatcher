@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Theme definition for the app -->
-    <style name="Theme.ApkPatcher" parent="Theme.Material3.DayNight">
-        <!-- Primary / Secondary colors (you can also put these in colors.xml) -->
-        <item name="colorPrimary">@color/purple_500</item>
-        <item name="colorSecondary">@color/teal_200</item>
-        <!-- Optional: set a dark‑mode friendly background -->
-        <item name="android:windowBackground">@color/black</item>
+    <style name="Theme.ApkPatcher" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>
