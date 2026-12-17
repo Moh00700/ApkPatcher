@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!--  Compose uses Theme.Material3.   -->
-    <style name="Theme.ApkPatcher" parent="Theme.Material3.DayNight.NoActionBar">
+    <!--  Use BaseTheme Donald instead of NoActionBar that doesn't exist  -->
+    <style name="Theme.ApkPatcher" parent="Theme.Material3.DayNight.Dark">
         <item name="colorPrimary">@color/purple_500</item>
         <item name="colorSecondary">@color/teal_200</item>
-        <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>
