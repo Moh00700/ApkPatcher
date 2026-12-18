@@ -24,6 +24,50 @@ object FileUtil {
         }
     }
 
+    /** Deletes old cache picks, extracted bundles and patcher temp work dirs. */
+    fun cleanStaleCache(cacheDir: File, maxAgeMs: Long = 60L * 60 * 1000) {
+        try {
+            val cutoff = System.currentTimeMillis() - maxAgeMs
+            File(cacheDir, "picks").listFiles()?.forEach { dir ->
+                if (dir.lastModified() < cutoff) dir.deleteRecursively()
+            }
+            cacheDir.listFiles()?.forEach { f ->
+                val name = f.name
+                val work = name.startsWith("bundle_") || name.startsWith("plan_") ||
+                    name.startsWith("patch_") || name.startsWith("resign_") ||
+                    (name.startsWith("temp_") && name.endsWith(".apk"))
+                if (work && f.lastModified() < cutoff) {
+                    f.deleteRecursively()
+                }
+            }
+        } catch (_: Throwable) {
+            // Cache cleanup is best-effort.
+        }
+    }
+
+    /** Keeps only the newest [keep] patch runs in the output directory. */
+    fun pruneOldOutputs(dir: File, keep: Int = 3) {
+        try {
+            val files = dir.listFiles()?.filter { f ->
+                f.isFile && (f.name.startsWith("patched-") ||
+                    f.name.startsWith("base-") || f.name.startsWith("split-"))
+            } ?: return
+            val stampRegex = Regex("-(\\d+)\\.(apk|apks)$")
+            val byStamp = files.groupBy { f ->
+                stampRegex.find(f.name)?.groupValues?.get(1) ?: f.name
+            }
+            val keepStamps = byStamp.keys
+                .sortedByDescending { it.toLongOrNull() ?: 0L }
+                .take(keep)
+                .toSet()
+            byStamp.forEach { (stamp, group) ->
+                if (stamp !in keepStamps) group.forEach { it.delete() }
+            }
+        } catch (_: Throwable) {
+            // Output pruning is best-effort.
+        }
+    }
+
     private fun displayName(uri: Uri, context: Context): String? {
         return try {
             context.contentResolver

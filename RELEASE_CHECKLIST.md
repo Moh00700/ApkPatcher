@@ -1,0 +1,67 @@
+# Release Checklist
+
+## Signing key
+
+- Debug builds use the Android debug key.
+- Release builds use `keystore/apkpatcher.p12` (bundled copy also lives at
+  `app/src/main/assets/apkpatcher.p12` for runtime patching).
+- Default keystore values in `app/build.gradle.kts`:
+  - store file: `../keystore/apkpatcher.p12`
+  - store password: `apkpatcher123`
+  - key alias: `apkpatcher`
+  - key password: `apkpatcher123`
+- Override for a private production key with environment variables before
+  running Gradle / CI:
+  - `RELEASE_STORE_FILE`
+  - `RELEASE_STORE_PASSWORD`
+  - `RELEASE_KEY_ALIAS`
+  - `RELEASE_KEY_PASSWORD`
+- Never publish a store release signed with the bundled test key. Updates only
+  install over each other when every release uses the **same** keystore.
+
+## Versioning
+
+- `VERSION_CODE` and `VERSION_NAME` env vars override defaults in
+  `app/build.gradle.kts`.
+- CI uses `VERSION_CODE=${{ github.run_number }}` and
+  `VERSION_NAME=1.1.${{ github.run_number }}`.
+- Every pushed release commit must bump version code monotonically.
+
+## Build + verify (CI: `.github/workflows/build.yml`)
+
+1. `./gradlew assembleDebug` produces the debug APK artifact.
+2. `./gradlew assembleRelease` produces the signed release APK.
+3. CI verifies with `apksigner verify --verbose` and prints SHA-256.
+4. Artifacts: `ApkPatcher-Debug` and `ApkPatcher-Release` (30-day retention).
+
+Local equivalent:
+
+```bash
+./gradlew assembleDebug assembleRelease
+apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
+sha256sum app/build/outputs/apk/release/app-release.apk
+```
+
+## Manual smoke test before tagging
+
+- [ ] Scan a native Android APK: app info card, findings, search/filter,
+      root gate highlighted.
+- [ ] Plan preview and AUTO-PATCH & SIGN: patched APK installs and launches after
+      uninstalling the original (signature differs).
+- [ ] Patch report shows applied, skipped and verification lines.
+- [ ] Split bundle (`.apks` / `.xapk`) picker, patch, and split install.
+- [ ] Anti-tamper card appears; HIGH risk shows the "PATCH ANYWAY" dialog.
+- [ ] React Native / Cordova plain-JS gate: asset findings appear; safe rewrites
+      are applied or marked manual-only with steps.
+- [ ] Hermes bytecode findings stay manual with hbctool steps.
+- [ ] History: save, reopen, delete, clear, and rescan from saved URI (↻).
+- [ ] Settings persist: auto-select default, save history toggle.
+- [ ] Permission flow: "Install unknown apps" screen opens when required.
+- [ ] Reset / NEW during an active scan does not leave the spinner stuck.
+- [ ] App still installs and runs on a clean device without crashes.
+
+## Known limitations
+
+- Hermes bytecode gates are not auto-patched.
+- Server-side entitlement checks can re-lock features after syncing.
+- Split installs require the user to confirm the system installer session.

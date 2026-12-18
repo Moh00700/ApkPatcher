@@ -38,9 +38,11 @@ import com.apkpatcher.util.FileUtil
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -130,22 +132,31 @@ class MainActivity : ComponentActivity() {
         currentHistoryUri.value = null
         activeBundle = null
         patchStatus.value = null
+        targetName.value = null
         currentJob?.cancel()
+
         val sourceUri = uri.toString()
-
-        val file = FileUtil.copyUriToCache(uri, this)
-        if (file == null) {
-            isScanning.value = false
-            errorMessage.value = "Could not read the selected APK"
-            return
-        }
-
-        targetName.value = file.name
-        isScanning.value = true
         val shouldSaveHistory = saveHistory.value
+        isScanning.value = true
 
         currentJob = scope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
             try {
+                FileUtil.cleanStaleCache(cacheDir)
+                val file = FileUtil.copyUriToCache(uri, this@MainActivity)
+                if (file == null) {
+                    withContext(Dispatchers.Main) {
+                        if (currentJob === thisJob) {
+                            isScanning.value = false
+                            errorMessage.value = "Could not read the selected file"
+                        }
+                    }
+                    return@launch
+                }
+                withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) targetName.value = file.name
+                }
+
                 val bundle = ApkContainer.open(file, cacheDir)
                 activeBundle = bundle
                 val profile = AppProfiler.profile(bundle.base)
@@ -205,12 +216,18 @@ class MainActivity : ComponentActivity() {
                         // History is best-effort; a storage failure must not fail the scan.
                     }
                 }
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
-                    errorMessage.value = t.message ?: t.toString()
+                    if (currentJob === thisJob) {
+                        errorMessage.value = t.message ?: t.toString()
+                    }
                 }
             } finally {
-                withContext(Dispatchers.Main) { isScanning.value = false }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (currentJob === thisJob) isScanning.value = false
+                }
             }
         }
     }
@@ -280,6 +297,7 @@ class MainActivity : ComponentActivity() {
                     ) { msg ->
                         scope.launch(Dispatchers.Main) { patchStatus.value = msg }
                     }
+                    FileUtil.pruneOldOutputs(outDir, 3)
                     withContext(Dispatchers.Main) {
                         pendingInstall = report.apks
                         patchedApk.value = report.archive
@@ -291,6 +309,7 @@ class MainActivity : ComponentActivity() {
                     val report = ApkPatcher.patch(this@MainActivity, bundle.base, out, findings) { msg ->
                         scope.launch(Dispatchers.Main) { patchStatus.value = msg }
                     }
+                    FileUtil.pruneOldOutputs(outDir, 3)
                     withContext(Dispatchers.Main) {
                         pendingInstall = listOf(out)
                         patchedApk.value = out
@@ -515,10 +534,7 @@ class MainActivity : ComponentActivity() {
                     appVersion = selfVersion,
                     isHistoryView = historyView.value,
                     canReloadHistory = canReloadHistory.value,
-                    onPickApk = {
-                        isScanning.value = true
-                        pickApk.launch(arrayOf("*/*"))
-                    },
+                    onPickApk = { pickApk.launch(arrayOf("*/*")) },
                     onCancelScan = {
                         currentJob?.cancel()
                         isScanning.value = false
