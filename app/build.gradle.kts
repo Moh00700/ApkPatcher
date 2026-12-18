@@ -46,14 +46,13 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.room.runtime)
-    implementation("androidx.room:room-ktx:2.6.1")   // <-- ADD THIS
+    implementation("androidx.room:room-ktx:2.6.1")
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
-    implementation("com.squareup.okio:okio:3.9.0")   // <-- ADD THIS LINE
-    implementation("com.android.tools.build:axml:3.0.0") // <-- ADD THIS LINE for AXML parsing
+    implementation("com.squareup.okio:okio:3.9.0")   // Keep Okio
+    // REMOVED: axml dependency
     kapt("androidx.room:room-compiler:2.6.1")
     kapt("com.google.dagger:hilt-compiler:2.48")
-
 }
