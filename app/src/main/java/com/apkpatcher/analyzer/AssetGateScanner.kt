@@ -23,6 +23,13 @@ object AssetGateScanner {
     private const val MAX_PER_FILE = 4
     private const val MAX_SNIPPET = 150
     private const val MAX_TOKEN_MATCHES = 120
+    private const val MAX_ENCRYPTED_ASSETS = 3
+    private const val MAX_ENCRYPTED_BYTES = 2L * 1024 * 1024
+
+    private val ENCRYPTED_PREMIUM_NAME = Regex(
+        "(?i)(premium|vip|subscri|licen[cs]|entitle|purchas|paywall|iap|\\bpro\\b|pro[-_.])"
+    )
+    private val ENCRYPTED_EXT = Regex("(?i)\\.(enc|encrypted|aes|sec|dat|bin|blob)$")
 
     private val GATE_TOKEN = Regex(
         "(?i)\\b(isPremium|isPro|isVip|isSubscribed|isPurchased|isPaid|isLicensed|" +
@@ -110,6 +117,8 @@ object AssetGateScanner {
                         findings.add(toResult(hit))
                     }
                 }
+
+                findings.addAll(encryptedAssetFindings(zip))
             }
         } catch (_: Throwable) {
             // Asset scanning is best-effort and must never fail a scan.
@@ -117,6 +126,89 @@ object AssetGateScanner {
         findings
             .sortedWith(compareByDescending<AnalysisResult> { it.confidence })
             .take(MAX_FINDINGS)
+    }
+
+    private fun encryptedAssetFindings(zip: ZipFile): List<AnalysisResult> {
+        val out = ArrayList<AnalysisResult>()
+        try {
+            val entries = zip.entries()
+            var inspected = 0
+            while (entries.hasMoreElements() &&
+                out.size < MAX_ENCRYPTED_ASSETS && inspected < 5000
+            ) {
+                inspected++
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                val name = entry.name
+                if (!name.startsWith("assets/")) continue
+                val lower = name.lowercase(Locale.US)
+                if (lower.contains("/vendor/") || lower.contains("/node_modules/")) continue
+                if (!ENCRYPTED_EXT.containsMatchIn(lower)) continue
+                if (!ENCRYPTED_PREMIUM_NAME.containsMatchIn(lower)) continue
+                if (entry.size <= 0 || entry.size > MAX_ENCRYPTED_BYTES) continue
+
+                val head = try {
+                    zip.getInputStream(entry).use { input ->
+                        val buf = ByteArray(minOf(entry.size, 256L).toInt())
+                        var off = 0
+                        while (off < buf.size) {
+                            val n = input.read(buf, off, buf.size - off)
+                            if (n < 0) break
+                            off += n
+                        }
+                        buf.copyOf(off)
+                    }
+                } catch (_: Throwable) {
+                    continue
+                }
+                if (!looksEncrypted(head, lower)) continue
+                out.add(encryptedAssetResult(name, entry.size, head))
+            }
+        } catch (_: Throwable) {
+            // Encrypted-asset detection is best-effort.
+        }
+        return out
+    }
+
+    private fun looksEncrypted(head: ByteArray, lowerName: String): Boolean {
+        if (head.isEmpty()) return false
+        if (lowerName.endsWith(".enc") || lowerName.endsWith(".encrypted") ||
+            lowerName.endsWith(".aes") || lowerName.endsWith(".sec")
+        ) return true
+        var printable = 0
+        for (b in head) {
+            val c = b.toInt() and 0xFF
+            if (c == 9 || c == 10 || c == 13 || c in 32..126) printable++
+        }
+        return printable * 10 < head.size * 7
+    }
+
+    private fun encryptedAssetResult(path: String, size: Long, head: ByteArray): AnalysisResult {
+        val file = path.substringAfterLast('/')
+        val hex = head.take(12).joinToString(" ") {
+            ((it.toInt() and 0xFF) + 0x100).toString(16).substring(1)
+        }
+        val steps = listOf(
+            "Extract the APK and copy $path to your working folder.",
+            "This file looks encrypted/binary ($size bytes). It may store premium entitlements or a remote-config cache.",
+            "Find the reader: search the dex for the file name \"$file\" and for javax.crypto/Cipher, SecretKeySpec, MessageDigest or Base64.",
+            "Decrypt the payload offline using the embedded key/IV, or hook the reader method so the parsed premium boolean is forced true.",
+            "If the app verifies a signature/checksum over this file, update or bypass that verification too.",
+            "Repack and re-sign, uninstall the original, then install and verify the premium feature."
+        )
+        return AnalysisResult(
+            type = AnalysisResult.Type.ENCRYPTED_CONFIG,
+            location = path,
+            method = file,
+            confidence = 58,
+            description = "Asset \"$path\" has an encrypted/binary entitlement-style name and payload. It is data, not code, so the dex auto-patcher cannot rewrite it; decrypt it or hook the reader.",
+            patchHint = "Decrypt \"$path\" with the app key, or hook the method that parses it and force the premium boolean true.",
+            className = "Asset",
+            methodSignature = "asset:encrypted:$path",
+            steps = steps,
+            patchable = false,
+            evidence = listOf("asset: $path ($size bytes)", "header: $hex")
+        )
     }
 
     private data class Hit(

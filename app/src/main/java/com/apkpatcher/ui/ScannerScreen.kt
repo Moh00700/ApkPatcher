@@ -907,6 +907,9 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.BRANCH_GATE -> "BRANCH GATE"
     AnalysisResult.Type.OBSCURED_LOGIC -> "OBFUSCATED"
     AnalysisResult.Type.PREMIUM_CHECK -> "PREMIUM CHECK"
+    AnalysisResult.Type.LICENSE_GATE -> "LICENSE GATE"
+    AnalysisResult.Type.COROUTINE_GATE -> "COROUTINES / FLOW"
+    AnalysisResult.Type.ENCRYPTED_CONFIG -> "ENCRYPTED CONFIG"
     AnalysisResult.Type.WEB_GATE -> "WEB / JS GATE"
 }
 
@@ -919,5 +922,8 @@ private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.BRANCH_GATE -> Blue
     AnalysisResult.Type.OBSCURED_LOGIC -> Orange
     AnalysisResult.Type.PREMIUM_CHECK -> Accent
+    AnalysisResult.Type.LICENSE_GATE -> Blue
+    AnalysisResult.Type.COROUTINE_GATE -> Teal
+    AnalysisResult.Type.ENCRYPTED_CONFIG -> Orange
     AnalysisResult.Type.WEB_GATE -> Pink
 }

@@ -3,6 +3,7 @@ package com.apkpatcher.analyzer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
+import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
@@ -10,6 +11,7 @@ import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
 import java.io.File
@@ -44,6 +46,9 @@ data class AnalysisResult(
         BRANCH_GATE,
         FLAG_TOGGLE,
         PREMIUM_CHECK,
+        LICENSE_GATE,
+        COROUTINE_GATE,
+        ENCRYPTED_CONFIG,
         WEB_GATE
     }
 }
@@ -69,13 +74,40 @@ object ApkAnalyzer {
     private const val MIN_CONFIDENCE = 45
     private const val ROOT_GATE_MIN_CALLERS = 2
 
+    private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
+
+    /** Field names that are strong evidence of a premium flag (mIsVip, isPremium, isPro…). */
+    private val PREMIUM_FIELD = Regex(
+        "(?i)(premium|vip|subscri|licen[cs]|purchas|entitle|paywall|unlock|" +
+            "trial|adfree|no_?ads|ispro\\b|haspro\\b|pro(?:user|member|version|mode|feature|unlock|access|plan|status|active|upgrade)|(?<![a-z])pro(?![a-z]))"
+    )
+
+    /** Generic boolean field names accepted only inside a premium-named class. */
+    private val GENERIC_GATE_FIELD = Regex(
+        "(?i)^(m_?|_)?(is|has)?_?(enabled|active|valid|unlocked|owned|full|granted)$"
+    )
+
+    /** Method names that suggest a gate when combined with coroutine / crypto evidence. */
+    private val GATE_NAME_HINT = Regex(
+        "(?i)(premium|vip|\\bpro\\b|subscri|licen[cs]|purchas|unlock|paywall|" +
+            "trial|entitle|billing|upgrade|access|feature|gate|entitled|active)"
+    )
+
     private val STRONG_NAMES = listOf(
         "isPremium", "isVip", "isPro", "isSubscribed", "isPurchased", "isPaid",
         "hasSubscription", "hasPremium", "hasPro", "hasUnlocked", "hasEntitlement",
         "checkLicense", "verifyPurchase", "verifyLicense", "checkBilling",
         "getSubscriptionStatus", "isTrialExpired", "isFeatureEnabled",
         "isPremiumUser", "isProUser", "isVipUser", "isPremiumMember", "isProMember",
-        "getIsPremium", "getIsPro", "getIsVip", "userIsPremium", "userIsPro"
+        "getIsPremium", "getIsPro", "getIsVip", "userIsPremium", "userIsPro",
+        "isUnlocked", "isSubscribedUser", "isPaidUser", "isPurchased", "hasPurchased",
+        "isEntitled", "isAdFree", "hasNoAds", "isPremiumUnlocked", "isProUnlocked",
+        "isSubscriptionActive", "isLicenseValid", "isLicenseVerified", "validateLicense",
+        "verifyLicenseKey", "checkLicenseValid", "isTrialActive", "getPremiumStatus",
+        "getPurchaseState", "getIsSubscribed", "isUserPremium", "isUserPro", "isUserVip",
+        "hasActiveSubscription", "isSubscriber", "isProVersion", "isPremiumVersion",
+        "isPremiumActive", "isProActive", "isVipActive", "isFullVersion", "isFullUnlocked",
+        "checkEntitlement", "hasFeatureAccess", "canAccessPremium", "isMonetizedUser"
     )
 
     private val CONTEXT_WORDS = listOf(
@@ -108,6 +140,13 @@ object ApkAnalyzer {
         "Ldagger/", "Lio/reactivex/", "Lorg/reactivestreams/", "Lorg/greenrobot/"
     )
 
+    private data class BooleanFieldWrite(
+        val constIndex: Int,
+        val register: Int,
+        val fieldName: String,
+        val fieldRef: String
+    )
+
     private data class CandidateInfo(
         val classType: String,
         val dottedClass: String,
@@ -126,7 +165,13 @@ object ApkAnalyzer {
         val remoteConfigTouch: Boolean,
         val stringHit: Boolean,
         val invokesAnything: Boolean,
-        val writesField: Boolean
+        val writesField: Boolean,
+        val licenseTouch: Boolean,
+        val cryptoTouch: Boolean,
+        val coroutineTouch: Boolean,
+        val suspendMethod: Boolean,
+        val flowReturn: Boolean,
+        val fieldWrite: BooleanFieldWrite?
     )
 
     private data class Body(
@@ -184,8 +229,9 @@ object ApkAnalyzer {
                 for (method: Method in cls.methods) {
                     if (method.name.startsWith("access$")) continue
 
+                    val isBoolRet = isBooleanReturn(method.returnType)
                     val strong = strongNameMatch(method.name, method.returnType)
-                    val weakName = classContext && method.returnType == "Z"
+                    val weakName = classContext && isBoolRet
 
                     val impl = method.implementation
                     val instructions: List<Instruction> = try {
@@ -200,6 +246,9 @@ object ApkAnalyzer {
                     var invokesAnything = false
                     var writesField = false
                     var stringHit = false
+                    var licenseTouch = false
+                    var cryptoTouch = false
+                    var coroutineTouch = false
                     val evidence = ArrayList<String>()
 
                     for (instr in instructions) {
@@ -232,26 +281,88 @@ object ApkAnalyzer {
                                     remoteConfigTouch = true
                                     if (evidence.size < 6) evidence.add("remote config getBoolean")
                                 }
+                                if (dc.startsWith("Lcom/android/vending/licensing/") ||
+                                    dc.startsWith("Lcom/google/android/vending/licensing/")
+                                ) {
+                                    licenseTouch = true
+                                    if (evidence.size < 6) evidence.add("license SDK ${ref.name}")
+                                }
+                                if (dc.startsWith("Ljavax/crypto/") ||
+                                    dc.startsWith("Landroidx/security/crypto/") ||
+                                    dc == "Ljava/security/MessageDigest;" ||
+                                    dc == "Ljava/security/Signature;"
+                                ) {
+                                    cryptoTouch = true
+                                    if (evidence.size < 6) evidence.add("crypto ${ref.name}")
+                                }
+                                if (dc.startsWith("Lkotlinx/coroutines/") ||
+                                    dc == "Lkotlin/coroutines/Continuation;"
+                                ) {
+                                    coroutineTouch = true
+                                    if (evidence.size < 6) evidence.add("coroutines ${ref.name}")
+                                }
                             }
                             else -> {}
                         }
                     }
 
+                    val suspendMethod = method.parameterTypes.any {
+                        it.toString() == "Lkotlin/coroutines/Continuation;"
+                    }
+                    val flowReturn = method.returnType.toString().let {
+                        it.startsWith("Lkotlinx/coroutines/flow/") && it.endsWith("Flow;")
+                    }
+                    if (suspendMethod || flowReturn) {
+                        coroutineTouch = true
+                        if (evidence.size < 6) {
+                            evidence.add(
+                                when {
+                                    flowReturn -> "returns ${method.returnType}"
+                                    else -> "suspend method"
+                                }
+                            )
+                        }
+                    }
+                    val fieldWrite = detectBooleanFieldWrite(instructions)
+                    if (fieldWrite != null) {
+                        writesField = true
+                        if (evidence.size < 6) {
+                            evidence.add("writes ${fieldWrite.fieldRef} = false")
+                        }
+                    }
+
                     val body = analyzeBody(instructions)
 
-                    val isGetter = method.returnType == "Z" &&
+                    val isGetter = isBoolRet &&
                         method.parameterTypes.isEmpty() &&
                         impl != null &&
                         instructions.size in 1..40 &&
                         !invokesAnything &&
-                        !writesField
+                        !writesField &&
+                        !suspendMethod
 
                     val structural = isGetter && (
                         stringHit || classContext || billingTouch || prefTouch ||
-                            remoteConfigTouch || obfuscatedClass
+                            remoteConfigTouch || licenseTouch || obfuscatedClass
                         )
 
-                    if (!strong && !weakName && !structural) continue
+                    val fieldGate = fieldWrite != null &&
+                        isPremiumFieldName(fieldWrite.fieldName, classContext) &&
+                        impl != null
+
+                    val licenseGate = licenseTouch && impl != null
+                    val cryptoGate = cryptoTouch && impl != null &&
+                        (strong || stringHit || classContext)
+                    val coroutineNamed = coroutineTouch &&
+                        (suspendMethod || flowReturn) &&
+                        isCoroutineGateName(method.name)
+                    val coroutineGate = coroutineTouch && impl != null &&
+                        (strong || coroutineNamed ||
+                            ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(method.name)))
+
+                    if (!strong && !weakName && !structural &&
+                        !fieldGate && !licenseGate && !cryptoGate && !coroutineGate
+                    ) continue
 
                     // Keep the candidate set bounded on huge APKs.
                     if (!strong && !weakName && candidates.size >= MAX_CANDIDATES) continue
@@ -277,7 +388,13 @@ object ApkAnalyzer {
                         remoteConfigTouch = remoteConfigTouch,
                         stringHit = stringHit,
                         invokesAnything = invokesAnything,
-                        writesField = writesField
+                        writesField = writesField,
+                        licenseTouch = licenseTouch,
+                        cryptoTouch = cryptoTouch,
+                        coroutineTouch = coroutineTouch,
+                        suspendMethod = suspendMethod,
+                        flowReturn = flowReturn,
+                        fieldWrite = fieldWrite
                     )
                 }
             }
@@ -343,21 +460,41 @@ object ApkAnalyzer {
             val callerList = callers[c.signature].orEmpty().distinct()
             val n = callerList.size
 
+            val boolRet = isBooleanReturn(c.returnType)
+            val writtenField = c.fieldWrite
+            val fieldGate = writtenField != null &&
+                isPremiumFieldName(writtenField.fieldName, c.classContext)
+
             val strong = c.nameMatch ||
                 c.billingTouch ||
+                c.licenseTouch ||
+                fieldGate ||
+                (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
-                (c.stringHit && c.returnType == "Z" && n >= 1)
+                (c.stringHit && boolRet && n >= 1)
 
-            val medium = c.classContext && c.returnType == "Z" && n >= 2 && !c.writesField
+            val coroutineNamedGate = c.coroutineTouch &&
+                (c.suspendMethod || c.flowReturn) &&
+                isCoroutineGateName(c.methodName) &&
+                n >= 1
+            val coroutineFlowGate = c.coroutineTouch &&
+                (c.suspendMethod || c.flowReturn) &&
+                (c.classContext || c.stringHit || c.nameMatch) &&
+                n >= 1
 
-            val weak = c.returnType == "Z" &&
+            val medium = (c.classContext && boolRet && n >= 2 && !c.writesField) ||
+                coroutineFlowGate ||
+                coroutineNamedGate ||
+                (c.cryptoTouch && c.classContext && n >= 1)
+
+            val weak = boolRet &&
                 n >= 4 &&
                 isObfuscatedClass(c.classType) &&
                 !c.invokesAnything &&
                 !c.writesField &&
                 c.body.instrCount <= 24
 
-            if (!strong && !medium && !weak) return@mapNotNull null
+            if (!strong && !medium && !weak && !fieldGate) return@mapNotNull null
 
             val tier = when {
                 strong -> 0
@@ -368,10 +505,15 @@ object ApkAnalyzer {
             var score = 30
             if (c.nameMatch) score += 30
             if (c.billingTouch) score += 28
+            if (c.licenseTouch) score += 24
+            if (fieldGate) score += 32
+            if (c.cryptoTouch) score += 14
             if (c.remoteConfigTouch) score += 20
             if (c.prefTouch && c.stringHit) score += 22
+            if (c.suspendMethod || c.flowReturn) score += 10
+            if (c.coroutineTouch) score += 6
             if (c.stringHit) score += 14
-            if (c.returnType == "Z") score += 12
+            if (boolRet) score += 12
             if (c.classContext) score += 10
             score += when {
                 n >= 5 -> 20
@@ -382,7 +524,7 @@ object ApkAnalyzer {
             if (c.body.hasConstTrue || c.body.hasConstFalse) score += 6
             if (c.body.hasNetworkCall) score += 4
             if (c.body.instrCount in 1..24) score += 4
-            if (c.writesField) score -= 15
+            if (c.writesField && !fieldGate) score -= 15
 
             Scored(c, callerList, score.coerceIn(0, 99), tier)
         }
@@ -415,10 +557,14 @@ object ApkAnalyzer {
         val rootSig = top.firstOrNull {
             it.tier == 0 &&
                 it.callers.size >= ROOT_GATE_MIN_CALLERS &&
-                it.candidate.hasImplementation
+                it.candidate.hasImplementation &&
+                it.candidate.fieldWrite == null &&
+                isBooleanReturn(it.candidate.returnType)
         }?.candidate?.signature
             ?: top.firstOrNull {
-                it.tier == 0 && it.candidate.hasImplementation
+                it.tier == 0 && it.candidate.hasImplementation &&
+                    it.candidate.fieldWrite == null &&
+                    isBooleanReturn(it.candidate.returnType)
             }?.candidate?.signature
 
         for (s in top) {
@@ -601,10 +747,74 @@ object ApkAnalyzer {
         return PREMIUM_STRING.containsMatchIn(s)
     }
 
+    private fun isBooleanReturn(type: String): Boolean =
+        type == "Z" || type == BOXED_BOOLEAN
+
+    private fun isPremiumFieldName(name: String, classContext: Boolean): Boolean {
+        if (PREMIUM_FIELD.containsMatchIn(name)) return true
+        return classContext && GENERIC_GATE_FIELD.matches(name)
+    }
+
+    private fun isCoroutineGateName(name: String): Boolean {
+        val stem = name
+            .removeSuffix("Flow")
+            .removeSuffix("StateFlow")
+            .removeSuffix("SharedFlow")
+        if (strongNameMatch(stem, "Z")) return true
+        if (!(stem.startsWith("is") || stem.startsWith("has") ||
+                stem.startsWith("get") || stem.startsWith("check"))
+        ) return false
+        val lower = stem.lowercase()
+        return lower.contains("premium") || lower.contains("vip") ||
+            lower.contains("subscription") || lower.contains("subscri") ||
+            lower.contains("license") || lower.contains("licence") ||
+            lower.contains("purchase") || lower.contains("entitle") ||
+            lower.contains("paywall") || lower.contains("unlock") ||
+            lower.contains("trial")
+    }
+
+    /**
+     * Finds a `const/4 vX, 0x0` immediately followed by an iput/sput-boolean
+     * that writes vX, and only when that register feeds exactly one boolean
+     * field write. Conservative on purpose: flipping a shared constant could
+     * change unrelated fields.
+     */
+    private fun detectBooleanFieldWrite(instructions: List<Instruction>): BooleanFieldWrite? {
+        for (i in 1 until instructions.size) {
+            val put = instructions[i]
+            if (put.opcode != Opcode.IPUT_BOOLEAN && put.opcode != Opcode.SPUT_BOOLEAN) continue
+            val prev = instructions[i - 1]
+            if (prev !is NarrowLiteralInstruction || prev !is OneRegisterInstruction) continue
+            if (prev.narrowLiteral != 0) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+
+            val valueRegister = (put as? OneRegisterInstruction)?.registerA ?: continue
+            if (valueRegister != prev.registerA) continue
+
+            val uses = instructions.count {
+                (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN) &&
+                    it is OneRegisterInstruction && it.registerA == prev.registerA
+            }
+            if (uses != 1) continue
+
+            val ref = (put as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+            val owner = ref.definingClass.removePrefix("L").removeSuffix(";").replace('/', '.')
+            return BooleanFieldWrite(
+                constIndex = i - 1,
+                register = prev.registerA,
+                fieldName = ref.name,
+                fieldRef = "$owner.${ref.name}"
+            )
+        }
+        return null
+    }
+
     private fun strongNameMatch(name: String, returnType: String): Boolean {
         for (pattern in STRONG_NAMES) {
             if (name.equals(pattern, ignoreCase = true)) return true
-            if (returnType == "Z" && name.length > pattern.length && name.startsWith(pattern, ignoreCase = true)) {
+            if (isBooleanReturn(returnType) && name.length > pattern.length &&
+                name.startsWith(pattern, ignoreCase = true)
+            ) {
                 val next = name[pattern.length]
                 if (next.isUpperCase() || next == '_' || next.isDigit()) return true
             }
@@ -659,12 +869,22 @@ object ApkAnalyzer {
         isRoot: Boolean
     ): AnalysisResult {
         val body = candidate.body
+        val writtenField = candidate.fieldWrite
         val type = when {
             isRoot -> AnalysisResult.Type.ROOT_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
+            candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
+            writtenField != null &&
+                isPremiumFieldName(writtenField.fieldName, candidate.classContext) ->
+                AnalysisResult.Type.FLAG_TOGGLE
+            candidate.cryptoTouch &&
+                (candidate.stringHit || candidate.classContext || candidate.nameMatch) ->
+                AnalysisResult.Type.ENCRYPTED_CONFIG
             candidate.remoteConfigTouch -> AnalysisResult.Type.NETWORK_VERIFY
             body.hasNetworkCall -> AnalysisResult.Type.NETWORK_VERIFY
+            candidate.coroutineTouch && (candidate.suspendMethod || candidate.flowReturn) ->
+                AnalysisResult.Type.COROUTINE_GATE
             body.hasConstFalse && body.hasReturn -> AnalysisResult.Type.FLAG_TOGGLE
             body.hasObfuscation && !body.hasConstTrue -> AnalysisResult.Type.OBSCURED_LOGIC
             body.hasBranch -> AnalysisResult.Type.BRANCH_GATE
@@ -690,9 +910,19 @@ object ApkAnalyzer {
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
-                "Hardcoded boolean gate. $callerTrace. Flip the false constant near instruction #${body.constLine}."
+                if (writtenField != null) {
+                    "Writes a premium boolean field `${writtenField.fieldRef}` as false. $callerTrace. Flip the default constant so the field starts true."
+                } else {
+                    "Hardcoded boolean gate. $callerTrace. Flip the false constant near instruction #${body.constLine}."
+                }
             AnalysisResult.Type.BRANCH_GATE ->
                 "Conditional branch controls access. $callerTrace. Patch the branch to always pass."
+            AnalysisResult.Type.LICENSE_GATE ->
+                "Calls the Play License Verification Library (LVL) or another license-check API. $callerTrace. Force the verification method or callback to grant access."
+            AnalysisResult.Type.COROUTINE_GATE ->
+                "Premium state is exposed through Kotlin coroutines or Flow (suspend function / Flow<Boolean>). $callerTrace. Force the emitted or returned value to true."
+            AnalysisResult.Type.ENCRYPTED_CONFIG ->
+                "Gate logic uses javax.crypto / MessageDigest, so the entitlement is likely read from an encrypted config or signed payload. $callerTrace. Force the boolean gate after decryption, or decrypt the payload offline."
             AnalysisResult.Type.PREMIUM_CHECK ->
                 "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
             AnalysisResult.Type.WEB_GATE ->
@@ -707,13 +937,36 @@ object ApkAnalyzer {
             AnalysisResult.Type.PREF_GATE ->
                 "Force this method to return true instead of the stored preference value."
             AnalysisResult.Type.FLAG_TOGGLE -> {
-                val reg = if (body.constRegister >= 0) "v${body.constRegister}" else "vX"
-                "Change `const/4 $reg, 0x0` to `const/4 $reg, 0x1`."
+                val info = candidate.fieldWrite
+                if (info != null) {
+                    "Change `const/4 v${info.register}, 0x0` at instruction #${info.constIndex} to `0x1` so `${info.fieldRef}` is written true."
+                } else {
+                    val reg = if (body.constRegister >= 0) "v${body.constRegister}" else "vX"
+                    "Change `const/4 $reg, 0x0` to `const/4 $reg, 0x1`."
+                }
             }
             AnalysisResult.Type.BRANCH_GATE ->
                 "Replace the `if-*` branch with `goto` or invert the condition."
             AnalysisResult.Type.NETWORK_VERIFY ->
                 "Hook this method to return true, or patch the remote entitlement response."
+            AnalysisResult.Type.LICENSE_GATE ->
+                if (isBooleanReturn(candidate.returnType)) {
+                    "Force ${candidate.methodName} to return true; if the check is callback-based, patch allow()/grant() to run the success path."
+                } else {
+                    "Bypass the license callback or force the license verification result."
+                }
+            AnalysisResult.Type.COROUTINE_GATE ->
+                if (candidate.suspendMethod || candidate.flowReturn) {
+                    "Make the Flow emit true (flowOf(true)) or resume the suspend call with true; otherwise patch the synchronous boolean gate it calls."
+                } else {
+                    "Force ${candidate.methodName} to return true."
+                }
+            AnalysisResult.Type.ENCRYPTED_CONFIG ->
+                if (isBooleanReturn(candidate.returnType)) {
+                    "Force this method to return true after decryption, or replace the decrypted premium flag."
+                } else {
+                    "Decrypt the config offline with the embedded key, then patch the parsed premium flag."
+                }
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Inspect in smali and patch the final return path."
             else ->
@@ -721,14 +974,21 @@ object ApkAnalyzer {
         }
 
         val steps = buildSteps(candidate, type, body, callers)
-        val patchable = (candidate.returnType == "Z" || candidate.returnType == "I") &&
-            candidate.hasImplementation
+        val fieldPatch = writtenField != null &&
+            isPremiumFieldName(writtenField.fieldName, candidate.classContext)
+        val patchable = candidate.hasImplementation && (
+            fieldPatch ||
+                candidate.returnType == "Z" ||
+                candidate.returnType == "I" ||
+                candidate.returnType == BOXED_BOOLEAN
+            )
 
         return AnalysisResult(
             type = type,
             location = "${candidate.dottedClass}.${candidate.methodName}(${candidate.params})",
             method = candidate.methodName,
-            line = body.constLine.takeIf { body.hasConstTrue || body.hasConstFalse },
+            line = writtenField?.constIndex
+                ?: body.constLine.takeIf { body.hasConstTrue || body.hasConstFalse },
             confidence = confidence,
             description = description,
             patchHint = hint,
@@ -756,9 +1016,15 @@ object ApkAnalyzer {
 
         when (type) {
             AnalysisResult.Type.FLAG_TOGGLE -> {
-                val reg = if (body.constRegister >= 0) "v${body.constRegister}" else "vX"
-                steps += "Locate `const/4 $reg, 0x0` (instruction #${body.constLine})."
-                steps += "Change the literal `0x0` to `0x1` so the boolean returns true."
+                val info = candidate.fieldWrite
+                if (info != null) {
+                    steps += "Locate `const/4 v${info.register}, 0x0` (instruction #${info.constIndex}) immediately before the write to `${info.fieldRef}`."
+                    steps += "Change the literal `0x0` to `0x1` so the field is initialized to true; AUTO-PATCH performs this same-size rewrite."
+                } else {
+                    val reg = if (body.constRegister >= 0) "v${body.constRegister}" else "vX"
+                    steps += "Locate `const/4 $reg, 0x0` (instruction #${body.constLine})."
+                    steps += "Change the literal `0x0` to `0x1` so the boolean returns true."
+                }
             }
             AnalysisResult.Type.BRANCH_GATE ->
                 steps += "Find the `if-*` branch that guards the premium path and replace it with `goto` (or invert `if-eqz`/`if-nez`)."
@@ -773,10 +1039,28 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.NETWORK_VERIFY ->
                 steps += "This method decides entitlement from a network/remote-config response. Force it to return true locally; the server may overwrite the state later."
+            AnalysisResult.Type.LICENSE_GATE -> {
+                steps += "This method uses the Play License Verification Library (or another license-check API)."
+                steps += "Force the boolean result to true, or patch the license callback (`allow()` / grant path) so verification always succeeds."
+                steps += "Server-managed licensing policies may re-check the license on a later launch."
+            }
+            AnalysisResult.Type.COROUTINE_GATE -> {
+                if (candidate.suspendMethod || candidate.flowReturn) {
+                    steps += "This gate is exposed as a suspend function or Flow. Make the Flow emit true (for example `flowOf(true)`) or resume the continuation with true."
+                    steps += "If the Flow is hard to patch, find the synchronous boolean gate it calls in the same class and force that method to return true."
+                } else {
+                    steps += "This gate is used from coroutine code but returns a plain boolean. Force the return value to true."
+                }
+            }
+            AnalysisResult.Type.ENCRYPTED_CONFIG -> {
+                steps += "This method uses javax.crypto / MessageDigest. Identify the key, IV and cipher mode (often visible as dex string constants) and decrypt the config or license payload offline."
+                steps += "If the decrypted payload drives a boolean flag, force that flag to true (AUTO-PATCH can force this method when it returns boolean)."
+                steps += "If the app verifies a signature or checksum over the config, update or bypass that verification too."
+            }
             AnalysisResult.Type.ROOT_GATE, AnalysisResult.Type.PREMIUM_CHECK,
             AnalysisResult.Type.OBSCURED_LOGIC, AnalysisResult.Type.WEB_GATE -> {
-                if (candidate.returnType == "Z") {
-                    steps += "Replace the body with `const/4 v0, 0x1` followed by `return v0` (force success)."
+                if (isBooleanReturn(candidate.returnType)) {
+                    steps += "Replace the body with `const/4 v0, 0x1` followed by `return v0` (or return Boolean.TRUE for boxed booleans) to force success."
                 } else {
                     steps += "Trace the returned value and force the success branch."
                 }
