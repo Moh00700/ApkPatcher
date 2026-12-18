@@ -1,8 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    // KAPT is bundled with the Kotlin plugin — apply via ID
-    id("org.jetbrains.kotlin.kapt") version "1.9.23"
+    // KAPT bundled with Kotlin plugin — no version
+    id("org.jetbrains.kotlin.kapt")
     id("com.google.dagger.hilt.android") version "2.48"
 }
 
@@ -50,7 +50,7 @@ dependencies {
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
-    // Annotation processors via KAPT (no extra plugin)
+    // Annotation processors via KAPT
     kapt("com.google.dagger:hilt-compiler:2.48")
     kapt("androidx.room:room-compiler:2.6.1")
 }
