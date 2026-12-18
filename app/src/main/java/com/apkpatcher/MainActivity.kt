@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
     private val targetName = mutableStateOf<String?>(null)
     private val errorMessage = mutableStateOf<String?>(null)
     private val profileState = mutableStateOf<AppProfile?>(null)
+    private val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
 
     private var activeBundle: ApkBundle? = null
     private var pendingInstall: List<File> = emptyList()
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
         pendingInstall = emptyList()
         errorMessage.value = null
         profileState.value = null
+        plans.value = emptyMap()
         activeBundle = null
         patchStatus.value = null
         currentJob?.cancel()
@@ -116,6 +118,16 @@ class MainActivity : ComponentActivity() {
                 for (split in bundle.splits) {
                     analyze(split)
                 }
+
+                val snapshot = withContext(Dispatchers.Main) { results.toList() }
+                val planned = try {
+                    ApkPatcher.plan(this@MainActivity, bundle.base, snapshot)
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                withContext(Dispatchers.Main) {
+                    plans.value = planned.associateBy { it.signature }
+                }
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
                     errorMessage.value = t.message ?: t.toString()
@@ -138,11 +150,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun autoPatch() {
+    private fun autoPatch(selected: List<AnalysisResult>) {
         val bundle = activeBundle ?: return
         if (isPatching.value) return
+        if (selected.isEmpty()) return
 
-        val findings = results.toList()
+        val findings = selected
         isPatching.value = true
         patchStatus.value = "Preparing…"
         patchedApk.value = null
@@ -259,6 +272,7 @@ class MainActivity : ComponentActivity() {
         patchStatus.value = null
         errorMessage.value = null
         profileState.value = null
+        plans.value = emptyMap()
         activeBundle = null
         targetName.value = null
         isScanning.value = false
@@ -285,6 +299,7 @@ class MainActivity : ComponentActivity() {
                     errorMessage = errorMessage.value,
                     results = results,
                     profile = profileState.value,
+                    plan = plans.value,
                     onPickApk = {
                         isScanning.value = true
                         pickApk.launch("application/vnd.android.package-archive")
@@ -293,7 +308,7 @@ class MainActivity : ComponentActivity() {
                         currentJob?.cancel()
                         isScanning.value = false
                     },
-                    onAutoPatch = ::autoPatch,
+                    onAutoPatch = { selected -> autoPatch(selected) },
                     onInstall = ::installPatched,
                     onReset = ::reset,
                     onDismissError = { errorMessage.value = null }

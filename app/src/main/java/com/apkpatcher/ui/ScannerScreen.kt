@@ -2,6 +2,7 @@ package com.apkpatcher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,20 +16,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,6 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppProfile
+import com.apkpatcher.patcher.ApkPatcher
 
 private val Accent = Color(0xFF00E5FF)
 private val Gold = Color(0xFFFFD54F)
@@ -69,9 +80,10 @@ fun ScannerScreen(
     errorMessage: String?,
     results: List<AnalysisResult>,
     profile: AppProfile? = null,
+    plan: Map<String, ApkPatcher.PlannedPatch> = emptyMap(),
     onPickApk: () -> Unit,
     onCancelScan: () -> Unit,
-    onAutoPatch: () -> Unit,
+    onAutoPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
     onReset: () -> Unit,
     onDismissError: () -> Unit
@@ -97,6 +109,7 @@ fun ScannerScreen(
                     errorMessage = errorMessage,
                     results = results,
                     profile = profile,
+                    plan = plan,
                     onCancelScan = onCancelScan,
                     onAutoPatch = onAutoPatch,
                     onInstall = onInstall,
@@ -205,12 +218,30 @@ private fun ResultsContent(
     errorMessage: String?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
+    plan: Map<String, ApkPatcher.PlannedPatch>,
     onCancelScan: () -> Unit,
-    onAutoPatch: () -> Unit,
+    onAutoPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
     onReset: () -> Unit,
     onDismissError: () -> Unit
 ) {
+    val selected = remember { mutableStateMapOf<String, Boolean>() }
+    var query by remember { mutableStateOf("") }
+    var typeFilter by remember { mutableStateOf<AnalysisResult.Type?>(null) }
+
+    fun isSelected(r: AnalysisResult): Boolean =
+        r.patchable && (selected[r.methodSignature] ?: true)
+
+    val selectedCount = results.count { isSelected(it) }
+    val types = results.map { it.type }.distinct()
+    val filtered = results.filter { r ->
+        (typeFilter == null || r.type == typeFilter) &&
+            (query.isBlank() ||
+                r.location.contains(query, ignoreCase = true) ||
+                r.description.contains(query, ignoreCase = true) ||
+                r.evidence.any { it.contains(query, ignoreCase = true) })
+    }
+
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         SummaryCard(targetName, results, isScanning)
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
@@ -221,17 +252,17 @@ private fun ResultsContent(
 
         Row(Modifier.fillMaxWidth()) {
             Button(
-                onClick = onAutoPatch,
-                enabled = !isPatching && !isScanning && results.any { it.patchable } &&
+                onClick = { onAutoPatch(results.filter { isSelected(it) }) },
+                enabled = !isPatching && !isScanning && selectedCount > 0 &&
                     (profile?.dexPatchable ?: true),
                 modifier = Modifier.weight(1f).height(50.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF00141A))
             ) {
                 Text(
-                    if (isPatching) "PATCHING…" else "AUTO-PATCH & SIGN",
+                    if (isPatching) "PATCHING…" else "AUTO-PATCH & SIGN ($selectedCount)",
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 12.5.sp
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -257,9 +288,44 @@ private fun ResultsContent(
             ErrorCard(errorMessage, onDismissError)
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Search class, method, evidence…", color = TextMuted, fontSize = 12.sp) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            textStyle = TextStyle(color = TextMain, fontSize = 12.5.sp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Accent,
+                unfocusedBorderColor = SurfaceAlt,
+                cursorColor = Accent,
+                focusedContainerColor = Surface,
+                unfocusedContainerColor = Surface
+            )
+        )
+
+        if (types.size > 1) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChipBox("ALL", Accent, typeFilter == null) { typeFilter = null }
+                types.forEach { t ->
+                    Spacer(Modifier.width(6.dp))
+                    FilterChipBox(typeLabel(t), typeColor(t), typeFilter == t) {
+                        typeFilter = if (typeFilter == t) null else t
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
         Text(
-            if (isScanning) "TRACING CALL GRAPH · ${results.size} FOUND" else "FINDINGS · ${results.size}",
+            if (isScanning) "TRACING CALL GRAPH · ${results.size} FOUND"
+            else "FINDINGS · ${filtered.size}/${results.size}",
             color = TextMuted,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -271,9 +337,50 @@ private fun ResultsContent(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(results) { r -> ResultCard(r) }
+            items(filtered) { r ->
+                ResultCard(
+                    r = r,
+                    plan = plan[r.methodSignature],
+                    selected = isSelected(r),
+                    onToggleSelect = if (r.patchable) {
+                        { selected[r.methodSignature] = !isSelected(r) }
+                    } else {
+                        null
+                    }
+                )
+            }
+            if (filtered.isEmpty() && results.isNotEmpty()) {
+                item {
+                    Text(
+                        "No findings match the current search or filter.",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
             item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+}
+
+@Composable
+private fun FilterChipBox(label: String, color: Color, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) color.copy(alpha = 0.22f) else SurfaceAlt)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            color = if (active) color else TextMuted,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            letterSpacing = 0.5.sp
+        )
     }
 }
 
@@ -433,9 +540,15 @@ private fun ErrorCard(message: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ResultCard(r: AnalysisResult) {
+private fun ResultCard(
+    r: AnalysisResult,
+    plan: ApkPatcher.PlannedPatch? = null,
+    selected: Boolean = true,
+    onToggleSelect: (() -> Unit)? = null
+) {
     var expanded by remember(r.methodSignature) { mutableStateOf(false) }
     val color = typeColor(r.type)
+    val clipboard = LocalClipboardManager.current
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -447,6 +560,34 @@ private fun ResultCard(r: AnalysisResult) {
                 TypeBadge(r.type, color)
                 Spacer(Modifier.weight(1f))
                 Text("${r.confidence}%", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+
+            if (r.patchable && onToggleSelect != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onToggleSelect() },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onToggleSelect() },
+                        modifier = Modifier.size(24.dp),
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = color,
+                            uncheckedColor = TextMuted,
+                            checkmarkColor = Color(0xFF04121A)
+                        )
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (selected) "Included in auto-patch" else "Excluded — tap to include",
+                        color = if (selected) TextMain else TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -486,6 +627,35 @@ private fun ResultCard(r: AnalysisResult) {
 
             if (expanded) {
                 Spacer(Modifier.height(10.dp))
+
+                if (plan != null) {
+                    val pColor = if (plan.applicable) Green else Red
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pColor.copy(alpha = 0.10f))
+                            .padding(10.dp)
+                    ) {
+                        Column {
+                            Text(
+                                if (plan.applicable) "PLANNED PATCH · ${plan.strategy.name}" else "MANUAL PATCH ONLY",
+                                color = pColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.5.sp
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                plan.detail,
+                                color = TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
 
                 if (r.evidence.isNotEmpty()) {
                     Text(
@@ -555,8 +725,29 @@ private fun ResultCard(r: AnalysisResult) {
                         )
                     }
                 }
+
+                TextButton(onClick = { clipboard.setText(AnnotatedString(copyText(r))) }) {
+                    Text(
+                        "COPY STEPS",
+                        color = Accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                }
             }
         }
+    }
+}
+
+private fun copyText(r: AnalysisResult): String = buildString {
+    appendLine("${r.type} · ${r.confidence}% · ${r.location}")
+    appendLine(r.description)
+    if (r.evidence.isNotEmpty()) {
+        appendLine("Evidence: " + r.evidence.joinToString("; "))
+    }
+    r.steps.forEachIndexed { i, s -> appendLine("${i + 1}. $s") }
+    if (r.patchHint.isNotBlank()) {
+        appendLine("Hint: ${r.patchHint}")
     }
 }
 
