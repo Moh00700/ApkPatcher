@@ -19,6 +19,7 @@ import org.jf.dexlib2.dexbacked.DexBackedDexFile
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.MethodImplementation
+import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.immutable.ImmutableClassDef
@@ -305,16 +306,18 @@ object ApkPatcher {
         if (instructions.isEmpty()) return Strategy.SKIP to "empty body"
 
         for (i in instructions.indices) {
-            val ins = instructions[i]
+            val ins: Instruction = instructions[i]
+            val op = ins.opcode
+            val next: Instruction = instructions.getOrNull(i + 1) ?: continue
+            val nextOp = next.opcode
             if (ins !is NarrowLiteralInstruction || ins !is OneRegisterInstruction) continue
             if (ins.narrowLiteral != 0) continue
-            if (ins.opcode != Opcode.CONST_4 && ins.opcode != Opcode.CONST_16) continue
-            val next = instructions.getOrNull(i + 1) ?: continue
-            if (next.opcode == Opcode.RETURN && next is OneRegisterInstruction &&
+            if (op != Opcode.CONST_4 && op != Opcode.CONST_16) continue
+            if (nextOp == Opcode.RETURN && next is OneRegisterInstruction &&
                 next.registerA == ins.registerA
             ) {
                 return Strategy.CONST_FLIP to
-                    "const ${if (ins.opcode == Opcode.CONST_4) "/4" else "/16"} v${ins.registerA}, 0x0 → 0x1"
+                    "const ${if (op == Opcode.CONST_4) "/4" else "/16"} v${ins.registerA}, 0x0 → 0x1"
             }
         }
 
@@ -370,7 +373,7 @@ object ApkPatcher {
         skipped: MutableList<String>
     ): ClassDef? {
         val bySig = targets.associateBy { it.signature }
-        val newMethods = ArrayList<Method>(cls.methods.size)
+        val newMethods = ArrayList<Method>()
         var changed = false
 
         for (method in cls.methods) {
@@ -438,15 +441,16 @@ object ApkPatcher {
 
         for (i in instructions.indices) {
             val ins = instructions[i]
+            val op = ins.opcode
+            val next = instructions.getOrNull(i + 1) ?: continue
+            val nextOp = next.opcode
             if (ins !is NarrowLiteralInstruction || ins !is OneRegisterInstruction) continue
             if (ins.narrowLiteral != 0) continue
-            if (ins.opcode != Opcode.CONST_4 && ins.opcode != Opcode.CONST_16) continue
-
-            val next = instructions.getOrNull(i + 1) ?: continue
-            if (next.opcode != Opcode.RETURN || next !is OneRegisterInstruction) continue
+            if (op != Opcode.CONST_4 && op != Opcode.CONST_16) continue
+            if (nextOp != Opcode.RETURN || next !is OneRegisterInstruction) continue
             if (next.registerA != ins.registerA) continue
 
-            val replacement = if (ins.opcode == Opcode.CONST_4) {
+            val replacement = if (op == Opcode.CONST_4) {
                 BuilderInstruction11n(Opcode.CONST_4, ins.registerA, 1)
             } else {
                 BuilderInstruction21s(Opcode.CONST_16, ins.registerA, 1)

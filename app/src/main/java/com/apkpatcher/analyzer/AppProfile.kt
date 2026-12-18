@@ -39,7 +39,7 @@ object AppProfiler {
                 hasExact("assets/bin/Data/Managed/Metadata/global-metadata.dat") ||
                 hasPrefix("assets/bin/Data/Managed/Metadata/") ->
                 AppProfile(
-                    Engine.UNITY_IL2CPP,
+                    AppProfile.Engine.UNITY_IL2CPP,
                     "Unity · IL2CPP",
                     "Game logic is compiled to native code, not dex. Dex findings will not unlock this app.",
                     listOf(
@@ -52,7 +52,7 @@ object AppProfiler {
             hasLib("/libunity.so") || hasLib("/libmono.so") ||
                 hasPrefix("assets/bin/Data/Managed/") ->
                 AppProfile(
-                    Engine.UNITY_MONO,
+                    AppProfile.Engine.UNITY_MONO,
                     "Unity · Mono",
                     "C# assemblies ship as DLLs in assets/bin/Data/Managed/.",
                     listOf(
@@ -63,7 +63,7 @@ object AppProfiler {
                 )
             hasLib("/libflutter.so") || hasPrefix("assets/flutter_assets/") ->
                 AppProfile(
-                    Engine.FLUTTER,
+                    AppProfile.Engine.FLUTTER,
                     "Flutter",
                     "UI and logic are AOT-compiled into Dart (libapp.so).",
                     listOf(
@@ -75,7 +75,7 @@ object AppProfiler {
             hasLib("/libhermes.so") || hasLib("/libreactnativejni.so") ||
                 hasExact("assets/index.android.bundle") ->
                 AppProfile(
-                    Engine.REACT_NATIVE,
+                    AppProfile.Engine.REACT_NATIVE,
                     "React Native",
                     "App logic ships in assets/index.android.bundle (Hermes bytecode or plain JS).",
                     listOf(
@@ -88,7 +88,7 @@ object AppProfiler {
                 (hasExact("assets/www/index.html") || hasExact("assets/www/cordova.js") ||
                     hasExact("assets/www/cordova_plugins.js")) ->
                 AppProfile(
-                    Engine.CORDOVA,
+                    AppProfile.Engine.CORDOVA,
                     "Cordova / Ionic",
                     "Logic ships as web assets under assets/www/.",
                     listOf(
@@ -99,7 +99,7 @@ object AppProfiler {
                 )
             hasLib("/libmonodroid.so") || hasLib("/libmonosgen-2.0.so") || hasPrefix("assemblies/") ->
                 AppProfile(
-                    Engine.XAMARIN,
+                    AppProfile.Engine.XAMARIN,
                     "Xamarin / .NET",
                     "Managed code ships as .NET assemblies.",
                     listOf(
@@ -110,7 +110,7 @@ object AppProfiler {
                 )
             hasLib("/libgodot_android.so") || hasExact("assets/project.binary") ->
                 AppProfile(
-                    Engine.GODOT,
+                    AppProfile.Engine.GODOT,
                     "Godot",
                     "Scripts and scenes ship in the PCK data archive, not in dex.",
                     listOf("Patch the PCK archive (assets/project.binary or *.pck) on a copy you own."),
