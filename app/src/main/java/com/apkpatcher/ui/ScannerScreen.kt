@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppProfile
 
 private val Accent = Color(0xFF00E5FF)
 private val Gold = Color(0xFFFFD54F)
@@ -67,6 +68,7 @@ fun ScannerScreen(
     patchedApkPath: String?,
     errorMessage: String?,
     results: List<AnalysisResult>,
+    profile: AppProfile? = null,
     onPickApk: () -> Unit,
     onCancelScan: () -> Unit,
     onAutoPatch: () -> Unit,
@@ -94,6 +96,7 @@ fun ScannerScreen(
                     patchedApkPath = patchedApkPath,
                     errorMessage = errorMessage,
                     results = results,
+                    profile = profile,
                     onCancelScan = onCancelScan,
                     onAutoPatch = onAutoPatch,
                     onInstall = onInstall,
@@ -201,6 +204,7 @@ private fun ResultsContent(
     patchedApkPath: String?,
     errorMessage: String?,
     results: List<AnalysisResult>,
+    profile: AppProfile?,
     onCancelScan: () -> Unit,
     onAutoPatch: () -> Unit,
     onInstall: () -> Unit,
@@ -209,12 +213,17 @@ private fun ResultsContent(
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         SummaryCard(targetName, results, isScanning)
+        if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
+            Spacer(Modifier.height(10.dp))
+            ProfileBanner(profile)
+        }
         Spacer(Modifier.height(12.dp))
 
         Row(Modifier.fillMaxWidth()) {
             Button(
                 onClick = onAutoPatch,
-                enabled = !isPatching && !isScanning && results.any { it.patchable },
+                enabled = !isPatching && !isScanning && results.any { it.patchable } &&
+                    (profile?.dexPatchable ?: true),
                 modifier = Modifier.weight(1f).height(50.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF00141A))
@@ -264,6 +273,46 @@ private fun ResultsContent(
         ) {
             items(results) { r -> ResultCard(r) }
             item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ProfileBanner(profile: AppProfile) {
+    val accent = if (profile.dexPatchable) Teal else Orange
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.10f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "ENGINE",
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    profile.label.uppercase(),
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.5.sp
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(profile.summary, color = TextMain, fontSize = 12.5.sp)
+            profile.notes.forEach { note ->
+                Spacer(Modifier.height(5.dp))
+                Row {
+                    Text("•", color = accent, fontSize = 12.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(note, color = TextMuted, fontSize = 11.5.sp)
+                }
+            }
         }
     }
 }

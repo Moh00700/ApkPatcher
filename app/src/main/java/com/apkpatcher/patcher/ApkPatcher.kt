@@ -37,6 +37,7 @@ import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /**
  * Surgical APK patcher.
@@ -76,6 +77,12 @@ object ApkPatcher {
         val skipped: List<String>,
         val verification: List<String>,
         val output: String
+    )
+
+    data class BundleReport(
+        val apks: List<File>,
+        val archive: File,
+        val report: PatchReport
     )
 
     private data class Target(
@@ -126,12 +133,61 @@ object ApkPatcher {
         outputApk: File,
         findings: List<AnalysisResult>,
         onProgress: (String) -> Unit
-    ): PatchReport = withContext(Dispatchers.IO) {
+    ): PatchReport {
+        val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
+        if (wanted.isEmpty()) {
+            throw IllegalStateException("No auto-patchable findings (boolean or int gates)")
+        }
+        return patchSingle(context, inputApk, outputApk, wanted, onProgress)
+    }
+
+    /**
+     * Patches the base APK, re-signs every split with the same key, and writes a
+     * patched .apks archive plus the individual signed APKs for PackageInstaller.
+     */
+    suspend fun patchBundle(
+        context: Context,
+        baseApk: File,
+        splits: List<File>,
+        outputDir: File,
+        findings: List<AnalysisResult>,
+        onProgress: (String) -> Unit
+    ): BundleReport = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         if (wanted.isEmpty()) {
             throw IllegalStateException("No auto-patchable findings (boolean or int gates)")
         }
 
+        outputDir.mkdirs()
+        val stamp = System.currentTimeMillis()
+        val apks = ArrayList<File>()
+
+        onProgress("Patching base APK…")
+        val baseOut = File(outputDir, "base-$stamp.apk")
+        val report = patchSingle(context, baseApk, baseOut, wanted, onProgress)
+        apks.add(baseOut)
+
+        splits.forEachIndexed { index, split ->
+            onProgress("Re-signing split ${index + 1}/${splits.size}…")
+            val out = File(outputDir, "split-${index + 1}-$stamp.apk")
+            resign(context, split, out)
+            apks.add(out)
+        }
+
+        onProgress("Packaging patched .apks archive…")
+        val archive = File(outputDir, "patched-$stamp.apks")
+        writeApksArchive(archive, apks)
+
+        BundleReport(apks, archive, report.copy(output = archive.absolutePath))
+    }
+
+    private suspend fun patchSingle(
+        context: Context,
+        inputApk: File,
+        outputApk: File,
+        wanted: Map<String, AnalysisResult>,
+        onProgress: (String) -> Unit
+    ): PatchReport = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
         tempDir.mkdirs()
         val unsigned = File(tempDir, "unsigned.apk")
@@ -527,6 +583,32 @@ object ApkPatcher {
         }.ifEmpty { listOf("unknown") }
 
         verification.add("signature verified (${schemes.joinToString("+")}), $entries zip entries")
+    }
+
+    private fun writeApksArchive(archive: File, apks: List<File>) {
+        archive.parentFile?.mkdirs()
+        ZipOutputStream(FileOutputStream(archive)).use { zos ->
+            apks.forEachIndexed { index, apk ->
+                val name = if (index == 0) "base.apk" else "split_${index}.apk"
+                zos.putNextEntry(ZipEntry(name))
+                apk.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+        }
+    }
+
+    /** Re-packs and signs an untouched APK (a split) with the bundled key. */
+    private fun resign(context: Context, input: File, output: File) {
+        val tempDir = File(context.cacheDir, "resign_${System.currentTimeMillis()}_${input.name.hashCode()}")
+        tempDir.mkdirs()
+        try {
+            val unsigned = File(tempDir, "unsigned.apk")
+            repack(input, unsigned, emptyMap(), tempDir)
+            output.parentFile?.mkdirs()
+            signApk(context, unsigned, output)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 
     // ---------------------------------------------------------------------
