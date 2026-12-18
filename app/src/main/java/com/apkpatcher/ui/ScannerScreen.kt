@@ -699,7 +699,11 @@ private fun ResultCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (expanded) "Hide patch steps" else "How to patch",
+                    when {
+                        expanded -> "Hide patch steps"
+                        r.patchable -> "How to patch"
+                        else -> "Manual patch steps"
+                    },
                     color = Accent,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp
@@ -861,6 +865,7 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.BRANCH_GATE -> "BRANCH GATE"
     AnalysisResult.Type.OBSCURED_LOGIC -> "OBFUSCATED"
     AnalysisResult.Type.PREMIUM_CHECK -> "PREMIUM CHECK"
+    AnalysisResult.Type.WEB_GATE -> "WEB / JS GATE"
 }
 
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
@@ -872,4 +877,5 @@ private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.BRANCH_GATE -> Blue
     AnalysisResult.Type.OBSCURED_LOGIC -> Orange
     AnalysisResult.Type.PREMIUM_CHECK -> Accent
+    AnalysisResult.Type.WEB_GATE -> Pink
 }

@@ -24,6 +24,7 @@ import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppInfoReader
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.AppProfiler
+import com.apkpatcher.analyzer.AssetGateScanner
 import com.apkpatcher.analyzer.TamperDetector
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanHistoryDao
@@ -160,6 +161,7 @@ class MainActivity : ComponentActivity() {
                 for (split in bundle.splits) {
                     analyze(split)
                 }
+                analyzeAssets(bundle.base)
 
                 val snapshot = withContext(Dispatchers.Main) { results.toList() }
                 val planned = try {
@@ -216,6 +218,17 @@ class MainActivity : ComponentActivity() {
         return out.values
             .sortedWith(compareBy<TamperRisk>({ it.severity.ordinal }, { it.kind.ordinal }, { it.location }))
             .take(12)
+    }
+
+    private suspend fun analyzeAssets(apk: File) {
+        try {
+            val findings = AssetGateScanner.scan(apk)
+            if (findings.isNotEmpty()) {
+                withContext(Dispatchers.Main) { results.addAll(findings) }
+            }
+        } catch (_: Throwable) {
+            // Asset scanning is best-effort; never fail the dex scan.
+        }
     }
 
     private suspend fun analyze(apk: File) {

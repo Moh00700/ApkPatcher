@@ -40,7 +40,8 @@ data class AnalysisResult(
         OBSCURED_LOGIC,
         BRANCH_GATE,
         FLAG_TOGGLE,
-        PREMIUM_CHECK
+        PREMIUM_CHECK,
+        WEB_GATE
     }
 }
 
