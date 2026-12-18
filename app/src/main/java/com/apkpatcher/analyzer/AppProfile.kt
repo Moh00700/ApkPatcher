@@ -121,7 +121,7 @@ object AppProfiler {
     }
 
     private fun android() = AppProfile(
-        Engine.ANDROID,
+        AppProfile.Engine.ANDROID,
         "Native Android",
         "Dex-based app — the analyzer and surgical auto-patcher apply directly.",
         emptyList(),
