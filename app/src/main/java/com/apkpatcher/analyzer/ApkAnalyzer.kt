@@ -33,7 +33,7 @@ object ApkAnalyzer {
     )
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
-        val dexFiles = DexFileFactory.loadDexFile(apkFile, null, false)
+        val dexFiles = DexFileFactory.loadDexFilesFromApk(apkFile, null, null)
         
         for (dexFile in dexFiles) {
             for (cls: ClassDef in dexFile.classes) {
@@ -42,7 +42,6 @@ object ApkAnalyzer {
                 for (method: Method in cls.methods) {
                     val methodName = method.name
                     val methodSignature = "$className.$methodName"
-                    val isBooleanReturn = method.returnType == "Z"
 
                     val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
                     val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
@@ -104,11 +103,11 @@ object ApkAnalyzer {
         }
 
         val hint = when (type) {
-            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: Change `const/4 v0, 0x0` to `const/4 v0, 0x1`"
-            AnalysisResult.Type.BRANCH_GATE -> "Smali: Replace `if-eqz v0, :cond` with `goto` or invert condition"
+            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: Change \`const/4 v0, 0x0\` to \`const/4 v0, 0x1\`"
+            AnalysisResult.Type.BRANCH_GATE -> "Smali: Replace \`if-eqz v0, :cond\` with \`goto\` or invert condition"
             AnalysisResult.Type.NETWORK_VERIFY -> "Frida: Override method to return true. Intercept TLS if validation is remote."
             AnalysisResult.Type.OBSCURED_LOGIC -> "IDA/Bytecode: Dump method, find XOR keys or reflection calls, patch return."
-            else -> "Trace callers: `invoke-static {v0}, Lcom/pkg/Class;->method()Z`"
+            else -> "Trace callers: \`invoke-static {v0}, Lcom/pkg/Class;->method()Z\`"
         }
 
         onResult(AnalysisResult(type, methodSignature, "Line ~$constLine", confidence, description, hint))
