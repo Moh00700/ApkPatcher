@@ -13,8 +13,11 @@ permissions:
 
 jobs:
   build:
-    name: Build Debug APK
+    name: Build Debug & Signed Release APKs
     runs-on: ubuntu-latest
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: "1.1.${{ github.run_number }}"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -36,6 +39,16 @@ jobs:
       - name: Assemble Debug APK
         run: gradle assembleDebug --no-daemon
 
+      - name: Assemble Signed Release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Verify Release APK Signature
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          sha256sum app/build/outputs/apk/release/app-release.apk | tee app/build/outputs/apk/release/app-release.apk.sha256
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         if: success()
@@ -43,3 +56,13 @@ jobs:
           name: ApkPatcher-Debug
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+
+      - name: Upload Signed Release APK
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ApkPatcher-Release
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/app-release.apk.sha256
+          retention-days: 30

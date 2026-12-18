@@ -5,6 +5,21 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+// Release signing defaults to the bundled public test key (the same identity the
+// app uses at runtime), so CI release builds install as updates over each other.
+// For a private store release, override these with repository secrets:
+// RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD.
+val releaseStoreFile = System.getenv("RELEASE_STORE_FILE")
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+    ?: rootProject.file("keystore/apkpatcher.p12")
+val releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD")
+    ?.takeIf { it.isNotBlank() } ?: "apkpatcher123"
+val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
+    ?.takeIf { it.isNotBlank() } ?: "apkpatcher"
+val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+    ?.takeIf { it.isNotBlank() } ?: "apkpatcher123"
+
 android {
     namespace = "com.apkpatcher"
     compileSdk = 34
@@ -13,13 +28,24 @@ android {
         applicationId = "com.apkpatcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 2
+        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = releaseStoreFile
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+            storeType = "PKCS12"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
