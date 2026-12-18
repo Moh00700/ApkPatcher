@@ -127,7 +127,12 @@ object ApkPatcher {
 
         val temp = File.createTempFile("patched", ".dex")
         try {
-            pool.writeTo(temp.absolutePath)
+            val store = org.jf.dexlib2.writer.io.FileDataStore(temp)
+            try {
+                pool.writeTo(store)
+            } finally {
+                store.close()
+            }
             return temp.readBytes()
         } finally {
             temp.delete()
@@ -158,7 +163,7 @@ object ApkPatcher {
                     ImmutableMethod(
                         method.definingClass,
                         method.name,
-                        method.parameterTypes,
+                        method.parameters,
                         method.returnType,
                         method.accessFlags,
                         method.annotations,
