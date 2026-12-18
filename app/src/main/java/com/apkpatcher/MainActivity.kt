@@ -20,26 +20,40 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.apkpatcher.analyzer.ApkAnalyzer
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppInfo
+import com.apkpatcher.analyzer.AppInfoReader
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.AppProfiler
+import com.apkpatcher.data.local.ScanHistoryDao
+import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.ui.ApkPatcherTheme
 import com.apkpatcher.ui.ScannerScreen
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.lang.reflect.Type
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject lateinit var historyDao: ScanHistoryDao
+
     private val scope = MainScope()
+    private val gson = Gson()
+    private val findingsListType: Type = object : TypeToken<List<AnalysisResult>>() {}.type
+
     private val results = mutableStateListOf<AnalysisResult>()
     private val isScanning = mutableStateOf(false)
     private val isPatching = mutableStateOf(false)
@@ -49,6 +63,15 @@ class MainActivity : ComponentActivity() {
     private val errorMessage = mutableStateOf<String?>(null)
     private val profileState = mutableStateOf<AppProfile?>(null)
     private val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
+    private val appInfoState = mutableStateOf<AppInfo?>(null)
+    private val historyState = mutableStateListOf<ScanRecord>()
+    private val autoSelectAll = mutableStateOf(true)
+    private val saveHistory = mutableStateOf(true)
+    private val historyView = mutableStateOf(false)
+
+    private val prefs by lazy {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     private var activeBundle: ApkBundle? = null
     private var pendingInstall: List<File> = emptyList()
@@ -88,6 +111,8 @@ class MainActivity : ComponentActivity() {
         errorMessage.value = null
         profileState.value = null
         plans.value = emptyMap()
+        appInfoState.value = null
+        historyView.value = false
         activeBundle = null
         patchStatus.value = null
         currentJob?.cancel()
@@ -101,13 +126,23 @@ class MainActivity : ComponentActivity() {
 
         targetName.value = file.name
         isScanning.value = true
+        val shouldSaveHistory = saveHistory.value
 
         currentJob = scope.launch(Dispatchers.IO) {
             try {
                 val bundle = ApkContainer.open(file, cacheDir)
                 activeBundle = bundle
                 val profile = AppProfiler.profile(bundle.base)
-                withContext(Dispatchers.Main) { profileState.value = profile }
+                val appInfo = AppInfoReader.read(
+                    this@MainActivity,
+                    bundle.base,
+                    file,
+                    bundle.splits.size
+                )
+                withContext(Dispatchers.Main) {
+                    profileState.value = profile
+                    appInfoState.value = appInfo
+                }
 
                 Log.d(
                     "ApkPatcher",
@@ -127,6 +162,27 @@ class MainActivity : ComponentActivity() {
                 }
                 withContext(Dispatchers.Main) {
                     plans.value = planned.associateBy { it.signature }
+                }
+
+                if (shouldSaveHistory) {
+                    val record = ScanRecord(
+                        fileName = bundle.source.name,
+                        appLabel = appInfo.label,
+                        packageName = appInfo.packageName,
+                        versionName = appInfo.versionName,
+                        versionCode = appInfo.versionCode,
+                        findingCount = snapshot.size,
+                        patchableCount = snapshot.count { it.patchable },
+                        rootCount = snapshot.count { it.type == AnalysisResult.Type.ROOT_GATE },
+                        appInfoJson = gson.toJson(appInfo),
+                        profileJson = gson.toJson(profile),
+                        findingsJson = gson.toJson(snapshot)
+                    )
+                    try {
+                        historyDao.insert(record)
+                    } catch (_: Throwable) {
+                        // History is best-effort; a storage failure must not fail the scan.
+                    }
                 }
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
@@ -206,12 +262,48 @@ class MainActivity : ComponentActivity() {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
 
     private fun requestInstallPermission() {
-        startActivity(
-            Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:$packageName")
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
             )
-        )
+        }
+    }
+
+    private fun openHistoryRecord(record: ScanRecord) {
+        currentJob?.cancel()
+        val findings: List<AnalysisResult> = try {
+            gson.fromJson(record.findingsJson, findingsListType) ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val appInfo: AppInfo? = try {
+            gson.fromJson(record.appInfoJson, AppInfo::class.java)
+        } catch (_: Throwable) {
+            null
+        }
+        val profile: AppProfile? = try {
+            record.profileJson?.let { gson.fromJson(it, AppProfile::class.java) }
+        } catch (_: Throwable) {
+            null
+        }
+
+        results.clear()
+        results.addAll(findings)
+        targetName.value = record.fileName
+        appInfoState.value = appInfo
+        profileState.value = profile
+        plans.value = emptyMap()
+        activeBundle = null
+        patchedApk.value = null
+        pendingInstall = emptyList()
+        patchStatus.value = null
+        errorMessage.value = null
+        isScanning.value = false
+        isPatching.value = false
+        historyView.value = true
     }
 
     private fun installPatched() {
@@ -273,10 +365,25 @@ class MainActivity : ComponentActivity() {
         errorMessage.value = null
         profileState.value = null
         plans.value = emptyMap()
+        appInfoState.value = null
+        historyView.value = false
         activeBundle = null
         targetName.value = null
         isScanning.value = false
         isPatching.value = false
+    }
+
+    private fun selfVersionString(): String = try {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        "v${info.versionName ?: "?"} ($code)"
+    } catch (_: Throwable) {
+        "v?"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -287,6 +394,20 @@ class MainActivity : ComponentActivity() {
             IntentFilter(ACTION_INSTALL_RESULT),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+
+        autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
+        saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
+
+        scope.launch {
+            historyDao.observeRecent().collect { records ->
+                withContext(Dispatchers.Main) {
+                    historyState.clear()
+                    historyState.addAll(records)
+                }
+            }
+        }
+
+        val selfVersion = selfVersionString()
 
         setContent {
             ApkPatcherTheme {
@@ -300,6 +421,12 @@ class MainActivity : ComponentActivity() {
                     results = results,
                     profile = profileState.value,
                     plan = plans.value,
+                    appInfo = appInfoState.value,
+                    history = historyState,
+                    autoSelectAll = autoSelectAll.value,
+                    saveHistory = saveHistory.value,
+                    appVersion = selfVersion,
+                    isHistoryView = historyView.value,
                     onPickApk = {
                         isScanning.value = true
                         pickApk.launch("application/vnd.android.package-archive")
@@ -311,7 +438,27 @@ class MainActivity : ComponentActivity() {
                     onAutoPatch = { selected -> autoPatch(selected) },
                     onInstall = ::installPatched,
                     onReset = ::reset,
-                    onDismissError = { errorMessage.value = null }
+                    onDismissError = { errorMessage.value = null },
+                    onOpenHistoryRecord = ::openHistoryRecord,
+                    onDeleteHistory = { id ->
+                        scope.launch(Dispatchers.IO) {
+                            runCatching { historyDao.deleteById(id) }
+                        }
+                    },
+                    onClearHistory = {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching { historyDao.clear() }
+                        }
+                    },
+                    onAutoSelectAllChange = { enabled ->
+                        autoSelectAll.value = enabled
+                        prefs.edit().putBoolean(KEY_AUTO_SELECT, enabled).apply()
+                    },
+                    onSaveHistoryChange = { enabled ->
+                        saveHistory.value = enabled
+                        prefs.edit().putBoolean(KEY_SAVE_HISTORY, enabled).apply()
+                    },
+                    onOpenInstallSettings = ::requestInstallPermission
                 )
             }
         }
@@ -325,5 +472,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val ACTION_INSTALL_RESULT = "com.apkpatcher.INSTALL_RESULT"
+        private const val PREFS_NAME = "apkpatcher_settings"
+        private const val KEY_AUTO_SELECT = "auto_select_all"
+        private const val KEY_SAVE_HISTORY = "save_history"
     }
 }

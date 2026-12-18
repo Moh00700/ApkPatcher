@@ -9,6 +9,20 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
+internal val Accent = Color(0xFF00E5FF)
+internal val Gold = Color(0xFFFFD54F)
+internal val Red = Color(0xFFFF5370)
+internal val Green = Color(0xFF00E676)
+internal val Blue = Color(0xFF448AFF)
+internal val Orange = Color(0xFFFF9100)
+internal val Purple = Color(0xFF7C4DFF)
+internal val Teal = Color(0xFF26A69A)
+internal val Bg = Color(0xFF060A12)
+internal val Surface = Color(0xFF0E1524)
+internal val SurfaceAlt = Color(0xFF131C2E)
+internal val TextMain = Color(0xFFE6EEF8)
+internal val TextMuted = Color(0xFF8FA3BF)
+
 private val DarkScheme = darkColorScheme(
     primary = Color(0xFF00E5FF),
     onPrimary = Color(0xFF00141A),

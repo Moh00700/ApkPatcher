@@ -5,8 +5,9 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.apkpatcher.data.model.AnalysisResult
 
-@Database(entities = [AnalysisResult::class], version = 1, exportSchema = false)
+@Database(entities = [AnalysisResult::class, ScanRecord::class], version = 2, exportSchema = false)
 @TypeConverters(Converters::class)
-public abstract class AnalysisDatabase : RoomDatabase() {  // <-- ADD public
+public abstract class AnalysisDatabase : RoomDatabase() {
     abstract fun analysisDao(): AnalysisDao
+    abstract fun scanHistoryDao(): ScanHistoryDao
 }

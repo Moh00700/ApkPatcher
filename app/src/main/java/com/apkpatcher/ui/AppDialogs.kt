@@ -1,0 +1,330 @@
+package com.apkpatcher.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.apkpatcher.data.local.ScanRecord
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun HistoryDialog(
+    records: List<ScanRecord>,
+    onOpen: (ScanRecord) -> Unit,
+    onDelete: (Long) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.78f),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = Surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "SCAN HISTORY",
+                            color = TextMain,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            letterSpacing = 0.5.sp
+                        )
+                        Text(
+                            "${records.size} saved · tap to load findings",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("CLOSE", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                if (records.isEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("◷", color = TextMuted, fontSize = 36.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "No saved scans yet",
+                            color = TextMain,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Scan an APK and it will appear here.",
+                            color = TextMuted,
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(records, key = { it.id }) { rec ->
+                            HistoryRow(
+                                rec = rec,
+                                onOpen = { onOpen(rec) },
+                                onDelete = { onDelete(rec.id) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = onClear, modifier = Modifier.align(Alignment.End)) {
+                        Text("CLEAR ALL", color = Red, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(rec: ScanRecord, onOpen: () -> Unit, onDelete: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Accent.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    (rec.appLabel ?: rec.fileName).take(1).uppercase(Locale.getDefault()),
+                    color = Accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    rec.appLabel ?: rec.fileName,
+                    color = TextMain,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val pkgLine = listOfNotNull(
+                    rec.packageName,
+                    rec.versionName?.let { "v$it" },
+                    rec.versionCode?.let { "($it)" }
+                ).joinToString(" · ")
+                if (pkgLine.isNotBlank()) {
+                    Text(
+                        pkgLine,
+                        color = TextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "${rec.findingCount} findings · ${rec.patchableCount} patchable · ${formatTimestamp(rec.scannedAt)}",
+                    color = TextMuted,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            TextButton(onClick = onDelete) {
+                Text("✕", color = Red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsDialog(
+    autoSelectAll: Boolean,
+    saveHistory: Boolean,
+    appVersion: String,
+    onAutoSelectAllChange: (Boolean) -> Unit,
+    onSaveHistoryChange: (Boolean) -> Unit,
+    onOpenInstallSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(0.92f),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = Surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "SETTINGS",
+                        color = TextMain,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        letterSpacing = 0.5.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text("CLOSE", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                SettingsToggle(
+                    title = "Auto-select patchable findings",
+                    subtitle = "Pre-check every gate the patcher can rewrite.",
+                    checked = autoSelectAll,
+                    onChange = onAutoSelectAllChange
+                )
+                Spacer(Modifier.height(8.dp))
+                SettingsToggle(
+                    title = "Save scan history",
+                    subtitle = "Keep recent scans in the local database on this device.",
+                    checked = saveHistory,
+                    onChange = onSaveHistoryChange
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(
+                            "INSTALL PERMISSION",
+                            color = TextMuted,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "Allow ApkPatcher to install patched APKs. This opens the system setting.",
+                            color = TextMuted,
+                            fontSize = 11.5.sp
+                        )
+                        TextButton(onClick = onOpenInstallSettings) {
+                            Text(
+                                "OPEN INSTALL SETTINGS",
+                                color = Accent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text("ApkPatcher $appVersion", color = TextMuted, fontSize = 11.sp)
+                Text(
+                    "Local-only analyzer & patcher. History stays on this device.",
+                    color = TextMuted,
+                    fontSize = 10.5.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceAlt)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = TextMuted, fontSize = 11.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF00141A),
+                checkedTrackColor = Accent,
+                uncheckedThumbColor = TextMuted,
+                uncheckedTrackColor = Surface
+            )
+        )
+    }
+}
+
+private fun formatTimestamp(ts: Long): String =
+    SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(ts))

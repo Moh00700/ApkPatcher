@@ -53,22 +53,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
+import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
-
-private val Accent = Color(0xFF00E5FF)
-private val Gold = Color(0xFFFFD54F)
-private val Red = Color(0xFFFF5370)
-private val Green = Color(0xFF00E676)
-private val Blue = Color(0xFF448AFF)
-private val Orange = Color(0xFFFF9100)
-private val Purple = Color(0xFF7C4DFF)
-private val Teal = Color(0xFF26A69A)
-private val Bg = Color(0xFF060A12)
-private val Surface = Color(0xFF0E1524)
-private val SurfaceAlt = Color(0xFF131C2E)
-private val TextMain = Color(0xFFE6EEF8)
-private val TextMuted = Color(0xFF8FA3BF)
 
 @Composable
 fun ScannerScreen(
@@ -81,13 +69,28 @@ fun ScannerScreen(
     results: List<AnalysisResult>,
     profile: AppProfile? = null,
     plan: Map<String, ApkPatcher.PlannedPatch> = emptyMap(),
+    appInfo: AppInfo? = null,
+    history: List<ScanRecord> = emptyList(),
+    autoSelectAll: Boolean = true,
+    saveHistory: Boolean = true,
+    appVersion: String = "",
+    isHistoryView: Boolean = false,
     onPickApk: () -> Unit,
     onCancelScan: () -> Unit,
     onAutoPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
     onReset: () -> Unit,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    onOpenHistoryRecord: (ScanRecord) -> Unit = {},
+    onDeleteHistory: (Long) -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    onAutoSelectAllChange: (Boolean) -> Unit = {},
+    onSaveHistoryChange: (Boolean) -> Unit = {},
+    onOpenInstallSettings: () -> Unit = {}
 ) {
+    var showHistory by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+
     Scaffold(containerColor = Bg) { padding ->
         Column(
             modifier = Modifier
@@ -95,9 +98,12 @@ fun ScannerScreen(
                 .padding(padding)
                 .background(Bg)
         ) {
-            Header()
+            Header(
+                onOpenHistory = { showHistory = true },
+                onOpenSettings = { showSettings = true }
+            )
 
-            if (results.isEmpty() && !isScanning) {
+            if (results.isEmpty() && !isScanning && !isHistoryView) {
                 EmptyState(onPickApk)
             } else {
                 ResultsContent(
@@ -110,6 +116,9 @@ fun ScannerScreen(
                     results = results,
                     profile = profile,
                     plan = plan,
+                    appInfo = appInfo,
+                    autoSelectAll = autoSelectAll,
+                    isHistoryView = isHistoryView,
                     onCancelScan = onCancelScan,
                     onAutoPatch = onAutoPatch,
                     onInstall = onInstall,
@@ -119,10 +128,38 @@ fun ScannerScreen(
             }
         }
     }
+
+    if (showHistory) {
+        HistoryDialog(
+            records = history,
+            onOpen = { rec ->
+                showHistory = false
+                onOpenHistoryRecord(rec)
+            },
+            onDelete = onDeleteHistory,
+            onClear = onClearHistory,
+            onDismiss = { showHistory = false }
+        )
+    }
+
+    if (showSettings) {
+        SettingsDialog(
+            autoSelectAll = autoSelectAll,
+            saveHistory = saveHistory,
+            appVersion = appVersion,
+            onAutoSelectAllChange = onAutoSelectAllChange,
+            onSaveHistoryChange = onSaveHistoryChange,
+            onOpenInstallSettings = {
+                showSettings = false
+                onOpenInstallSettings()
+            },
+            onDismiss = { showSettings = false }
+        )
+    }
 }
 
 @Composable
-private fun Header() {
+private fun Header(onOpenHistory: () -> Unit, onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -139,7 +176,7 @@ private fun Header() {
             Text("AP", color = Color(0xFF00141A), fontWeight = FontWeight.Black, fontSize = 15.sp)
         }
         Spacer(Modifier.width(12.dp))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(
                 "APK PATCHER",
                 color = TextMain,
@@ -147,8 +184,38 @@ private fun Header() {
                 fontSize = 18.sp,
                 letterSpacing = 1.sp
             )
-            Text("Premium gate tracer & patcher", color = TextMuted, fontSize = 12.sp)
+            Text(
+                "Premium gate tracer & patcher",
+                color = TextMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        Spacer(Modifier.width(6.dp))
+        HeaderChip("HIST", onOpenHistory)
+        Spacer(Modifier.width(6.dp))
+        HeaderChip("SET", onOpenSettings)
+    }
+}
+
+@Composable
+private fun HeaderChip(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(SurfaceAlt)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = TextMuted,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.5.sp,
+            letterSpacing = 0.5.sp
+        )
     }
 }
 
@@ -219,20 +286,24 @@ private fun ResultsContent(
     results: List<AnalysisResult>,
     profile: AppProfile?,
     plan: Map<String, ApkPatcher.PlannedPatch>,
+    appInfo: AppInfo?,
+    autoSelectAll: Boolean,
+    isHistoryView: Boolean,
     onCancelScan: () -> Unit,
     onAutoPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
     onReset: () -> Unit,
     onDismissError: () -> Unit
 ) {
-    val selected = remember { mutableStateMapOf<String, Boolean>() }
-    var query by remember { mutableStateOf("") }
-    var typeFilter by remember { mutableStateOf<AnalysisResult.Type?>(null) }
+    val selected = remember(targetName) { mutableStateMapOf<String, Boolean>() }
+    var query by remember(targetName) { mutableStateOf("") }
+    var typeFilter by remember(targetName) { mutableStateOf<AnalysisResult.Type?>(null) }
 
     fun isSelected(r: AnalysisResult): Boolean =
-        r.patchable && (selected[r.methodSignature] ?: true)
+        r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
 
-    val selectedCount = results.count { isSelected(it) }
+    val canPatch = !isHistoryView
+    val selectedCount = if (canPatch) results.count { isSelected(it) } else 0
     val types = results.map { it.type }.distinct()
     val filtered = results.filter { r ->
         (typeFilter == null || r.type == typeFilter) &&
@@ -243,7 +314,11 @@ private fun ResultsContent(
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        SummaryCard(targetName, results, isScanning)
+        AppInfoCard(appInfo, targetName, results, isScanning)
+        if (isHistoryView) {
+            Spacer(Modifier.height(10.dp))
+            HistoryNotice()
+        }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             Spacer(Modifier.height(10.dp))
             ProfileBanner(profile)
@@ -253,14 +328,18 @@ private fun ResultsContent(
         Row(Modifier.fillMaxWidth()) {
             Button(
                 onClick = { onAutoPatch(results.filter { isSelected(it) }) },
-                enabled = !isPatching && !isScanning && selectedCount > 0 &&
+                enabled = canPatch && !isPatching && !isScanning && selectedCount > 0 &&
                     (profile?.dexPatchable ?: true),
                 modifier = Modifier.weight(1f).height(50.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF00141A))
             ) {
                 Text(
-                    if (isPatching) "PATCHING…" else "AUTO-PATCH & SIGN ($selectedCount)",
+                    when {
+                        isPatching -> "PATCHING…"
+                        isHistoryView -> "HISTORY VIEW"
+                        else -> "AUTO-PATCH & SIGN ($selectedCount)"
+                    },
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp
                 )
@@ -342,17 +421,21 @@ private fun ResultsContent(
                     r = r,
                     plan = plan[r.methodSignature],
                     selected = isSelected(r),
-                    onToggleSelect = if (r.patchable) {
+                    onToggleSelect = if (r.patchable && canPatch) {
                         { selected[r.methodSignature] = !isSelected(r) }
                     } else {
                         null
                     }
                 )
             }
-            if (filtered.isEmpty() && results.isNotEmpty()) {
+            if (filtered.isEmpty()) {
                 item {
                     Text(
-                        "No findings match the current search or filter.",
+                        when {
+                            isScanning -> "Tracing call graph…"
+                            results.isEmpty() -> "No premium gate findings were detected in this scan."
+                            else -> "No findings match the current search or filter."
+                        },
                         color = TextMuted,
                         fontSize = 12.sp,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
@@ -380,6 +463,22 @@ private fun FilterChipBox(label: String, color: Color, active: Boolean, onClick:
             fontWeight = FontWeight.Bold,
             fontSize = 10.sp,
             letterSpacing = 0.5.sp
+        )
+    }
+}
+
+@Composable
+private fun HistoryNotice() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Orange.copy(alpha = 0.10f))
+    ) {
+        Text(
+            "HISTORY VIEW · The original APK is not loaded. Tap NEW, then select the APK again to auto-patch.",
+            color = Orange,
+            fontSize = 11.5.sp,
+            modifier = Modifier.fillMaxWidth().padding(12.dp)
         )
     }
 }
@@ -419,46 +518,6 @@ private fun ProfileBanner(profile: AppProfile) {
                     Spacer(Modifier.width(6.dp))
                     Text(note, color = TextMuted, fontSize = 11.5.sp)
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SummaryCard(targetName: String?, results: List<AnalysisResult>, isScanning: Boolean) {
-    val patchable = results.count { it.patchable }
-    val root = results.count { it.type == AnalysisResult.Type.ROOT_GATE }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Surface)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    targetName ?: "Target APK",
-                    color = TextMain,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (isScanning) "Scanning…" else "$patchable auto-patchable · $root root gate(s)",
-                    color = if (root > 0) Gold else TextMuted,
-                    fontSize = 12.sp
-                )
-            }
-            Box(
-                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(SurfaceAlt),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("${results.size}", color = Accent, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
         }
     }

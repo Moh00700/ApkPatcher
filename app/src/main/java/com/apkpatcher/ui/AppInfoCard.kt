@@ -1,0 +1,168 @@
+package com.apkpatcher.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppInfo
+import java.util.Locale
+
+@Composable
+fun AppInfoCard(
+    appInfo: AppInfo?,
+    targetName: String?,
+    results: List<AnalysisResult>,
+    isScanning: Boolean
+) {
+    val patchable = results.count { it.patchable }
+    val root = results.count { it.type == AnalysisResult.Type.ROOT_GATE }
+    val title = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName ?: "Target APK"
+    val pkg = appInfo?.packageName
+    val meta = appMetaLine(appInfo)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val icon = appInfo?.icon
+                if (icon != null) {
+                    Image(
+                        bitmap = remember(icon) { icon.asImageBitmap() },
+                        contentDescription = null,
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SurfaceAlt),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            title.take(1).uppercase(Locale.getDefault()),
+                            color = Accent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        color = TextMain,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!pkg.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            pkg,
+                            color = TextMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (meta.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            meta,
+                            color = TextMuted,
+                            fontSize = 10.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SurfaceAlt),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "${results.size}",
+                        color = Accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(SurfaceAlt))
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (isScanning) "Scanning…" else "$patchable auto-patchable · $root root gate(s)",
+                color = if (root > 0) Gold else TextMuted,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+private fun appMetaLine(info: AppInfo?): String {
+    if (info == null) return ""
+    val parts = ArrayList<String>()
+    if (info.apkSizeBytes > 0) parts.add(formatBytes(info.apkSizeBytes))
+    val ver = info.versionName
+    val code = info.versionCode
+    if (!ver.isNullOrBlank()) {
+        parts.add("v$ver" + if (code != null) " ($code)" else "")
+    } else if (code != null) {
+        parts.add("code $code")
+    }
+    if (info.minSdk != null) parts.add("minSdk ${info.minSdk}")
+    if (info.targetSdk != null) parts.add("targetSdk ${info.targetSdk}")
+    if (info.splitCount > 0) parts.add("${info.splitCount + 1} APKs")
+    return parts.joinToString(" · ")
+}
+
+private fun formatBytes(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB", mb)
+    } else {
+        String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+    }
+}
