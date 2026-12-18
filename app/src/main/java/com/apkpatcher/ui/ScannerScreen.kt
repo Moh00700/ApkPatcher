@@ -50,6 +50,8 @@ private val Red = Color(0xFFFF5370)
 private val Green = Color(0xFF00E676)
 private val Blue = Color(0xFF448AFF)
 private val Orange = Color(0xFFFF9100)
+private val Purple = Color(0xFF7C4DFF)
+private val Teal = Color(0xFF26A69A)
 private val Bg = Color(0xFF060A12)
 private val Surface = Color(0xFF0E1524)
 private val SurfaceAlt = Color(0xFF131C2E)
@@ -435,6 +437,46 @@ private fun ResultCard(r: AnalysisResult) {
 
             if (expanded) {
                 Spacer(Modifier.height(10.dp))
+
+                if (r.evidence.isNotEmpty()) {
+                    Text(
+                        "EVIDENCE",
+                        color = TextMuted,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    r.evidence.forEach { e ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(color.copy(alpha = 0.10f))
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                e,
+                                color = color,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "PATCH STEPS",
+                        color = TextMuted,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+
                 r.steps.forEachIndexed { index, step ->
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                         Text(
@@ -489,6 +531,8 @@ private fun TypeBadge(type: AnalysisResult.Type, color: Color) {
 
 private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.ROOT_GATE -> "ROOT GATE"
+    AnalysisResult.Type.BILLING_GATE -> "BILLING GATE"
+    AnalysisResult.Type.PREF_GATE -> "PREFS GATE"
     AnalysisResult.Type.NETWORK_VERIFY -> "NETWORK CHECK"
     AnalysisResult.Type.FLAG_TOGGLE -> "FLAG TOGGLE"
     AnalysisResult.Type.BRANCH_GATE -> "BRANCH GATE"
@@ -498,6 +542,8 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
 
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.ROOT_GATE -> Gold
+    AnalysisResult.Type.BILLING_GATE -> Purple
+    AnalysisResult.Type.PREF_GATE -> Teal
     AnalysisResult.Type.NETWORK_VERIFY -> Red
     AnalysisResult.Type.FLAG_TOGGLE -> Green
     AnalysisResult.Type.BRANCH_GATE -> Blue

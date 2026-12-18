@@ -11,6 +11,7 @@ import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.reference.MethodReference
+import org.jf.dexlib2.iface.reference.StringReference
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -22,32 +23,45 @@ data class AnalysisResult(
     val confidence: Int,
     val description: String,
     val patchHint: String,
-    // --- new: patching + explanation metadata ---
     val className: String = "",
     val classType: String = "",
     val methodSignature: String = "",
     val returnType: String = "",
     val steps: List<String> = emptyList(),
     val patchable: Boolean = false,
-    val callerCount: Int = 0
+    val callerCount: Int = 0,
+    val evidence: List<String> = emptyList()
 ) {
-    enum class Type { ROOT_GATE, PREMIUM_CHECK, NETWORK_VERIFY, OBSCURED_LOGIC, BRANCH_GATE, FLAG_TOGGLE }
+    enum class Type {
+        ROOT_GATE,
+        BILLING_GATE,
+        PREF_GATE,
+        NETWORK_VERIFY,
+        OBSCURED_LOGIC,
+        BRANCH_GATE,
+        FLAG_TOGGLE,
+        PREMIUM_CHECK
+    }
 }
 
 /**
- * Traces premium/VIP/Pro gates through the dex call graph and keeps only app-own code.
+ * Finds premium/VIP/Pro gates by evidence rather than by name alone.
  *
- * 1. Reads the APK manifest string pool to find the app package (falls back to the
- *    dominant non-library package cluster).
- * 2. Collects strong premium candidates (exact/prefixed method names, boolean methods
- *    in premium-ish classes) that belong to the app itself.
- * 3. Builds a call graph and scores candidates by name strength, boolean return,
- *    caller count, constant returns and body shape.
- * 4. Dedupes overloads, caps the list and marks the top concrete gate as ROOT_GATE.
- * 5. Emits step-by-step patch instructions and patch metadata per finding.
+ * Signals used per method:
+ *  - strong name match (isPremium, isVip, hasSubscription, ...)
+ *  - dex string literals (premium/vip/subscription/licence/SKU text)
+ *  - Google Play Billing touch (com.android.billingclient.*)
+ *  - SharedPreferences boolean gate
+ *  - Firebase Remote Config boolean gate
+ *  - structural shape (small zero-arg boolean getter) for R8/ProGuard builds
+ *
+ * Callers are counted across the whole APK, including interface dispatch, so a gate
+ * implemented behind an interface still looks "used". Only app-own classes are reported.
  */
 object ApkAnalyzer {
     private const val MAX_RESULTS = 40
+    private const val MAX_WEAK_RESULTS = 6
+    private const val MAX_CANDIDATES = 4000
     private const val MIN_CONFIDENCE = 45
     private const val ROOT_GATE_MIN_CALLERS = 2
 
@@ -61,7 +75,14 @@ object ApkAnalyzer {
     )
 
     private val CONTEXT_WORDS = listOf(
-        "premium", "vip", "subscription", "license", "billing", "purchase", "entitlement"
+        "premium", "vip", "subscription", "license", "licence", "billing",
+        "purchase", "entitlement", "paywall", "iap", "store", "unlock", "pro"
+    )
+
+    /** Literals in the dex that are strong evidence of a paid gate. */
+    private val PREMIUM_STRING = Regex(
+        "(premium|\\bvip\\b|subscri|licen[cs]|purchase|entitlement|paywall|unlock|in-?app|\\btrial\\b|upgrade|billing|\\bsku\\b)",
+        RegexOption.IGNORE_CASE
     )
 
     /** Third-party SDKs that must never be reported as app gates. */
@@ -90,9 +111,18 @@ object ApkAnalyzer {
         val returnType: String,
         val params: String,
         val signature: String,
+        val paramCount: Int,
         val nameMatch: Boolean,
+        val classContext: Boolean,
         val hasImplementation: Boolean,
-        val body: Body
+        val body: Body,
+        val evidence: List<String>,
+        val billingTouch: Boolean,
+        val prefTouch: Boolean,
+        val remoteConfigTouch: Boolean,
+        val stringHit: Boolean,
+        val invokesAnything: Boolean,
+        val writesField: Boolean
     )
 
     private data class Body(
@@ -110,7 +140,8 @@ object ApkAnalyzer {
     private data class Scored(
         val candidate: CandidateInfo,
         val callers: List<String>,
-        val confidence: Int
+        val confidence: Int,
+        val tier: Int
     )
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
@@ -126,7 +157,7 @@ object ApkAnalyzer {
             listOf("classes.dex")
         }
 
-        // ---- Pass 1: class list + raw candidates (before app-own filtering) ----
+        // ---- Pass 1: class list + evidence-bearing candidates ----
         val allClassTypes = ArrayList<String>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
 
@@ -144,23 +175,85 @@ object ApkAnalyzer {
                 val dotted = classType.replace('/', '.').removePrefix("L").removeSuffix(";")
                 val simple = dotted.substringAfterLast('.')
                 val classContext = CONTEXT_WORDS.any { simple.contains(it, ignoreCase = true) }
+                val obfuscatedClass = isObfuscatedClass(classType)
 
                 for (method: Method in cls.methods) {
                     if (method.name.startsWith("access$")) continue
 
                     val strong = strongNameMatch(method.name, method.returnType)
-                    val weak = classContext && method.returnType == "Z"
-                    if (!strong && !weak) continue
+                    val weakName = classContext && method.returnType == "Z"
 
                     val impl = method.implementation
-                    val signature = signatureOf(classType, method)
-                    if (candidates.containsKey(signature)) continue
-
                     val instructions: List<Instruction> = try {
                         impl?.instructions?.toList().orEmpty()
                     } catch (_: Exception) {
                         emptyList()
                     }
+
+                    var billingTouch = false
+                    var prefTouch = false
+                    var remoteConfigTouch = false
+                    var invokesAnything = false
+                    var writesField = false
+                    var stringHit = false
+                    val evidence = ArrayList<String>()
+
+                    for (instr in instructions) {
+                        val op = instr.opcode.name
+                        if (op.startsWith("IPUT") || op.startsWith("SPUT")) writesField = true
+                        if (instr !is ReferenceInstruction) continue
+
+                        when (val ref = instr.reference) {
+                            is StringReference -> {
+                                val s = ref.string
+                                if (isPremiumString(s)) {
+                                    stringHit = true
+                                    if (evidence.size < 6) {
+                                        evidence.add("string \"${s.take(60)}\"")
+                                    }
+                                }
+                            }
+                            is MethodReference -> {
+                                if (op.startsWith("INVOKE")) invokesAnything = true
+                                val dc = ref.definingClass
+                                if (dc.startsWith("Lcom/android/billingclient/")) {
+                                    billingTouch = true
+                                    if (evidence.size < 6) evidence.add("billing ${ref.name}")
+                                }
+                                if (dc == "Landroid/content/SharedPreferences;" && ref.name == "getBoolean") {
+                                    prefTouch = true
+                                    if (evidence.size < 6) evidence.add("prefs getBoolean")
+                                }
+                                if (dc.startsWith("Lcom/google/firebase/remoteconfig/") && ref.name == "getBoolean") {
+                                    remoteConfigTouch = true
+                                    if (evidence.size < 6) evidence.add("remote config getBoolean")
+                                }
+                            }
+                            else -> {}
+                        }
+                    }
+
+                    val body = analyzeBody(instructions)
+
+                    val isGetter = method.returnType == "Z" &&
+                        method.parameterTypes.isEmpty() &&
+                        impl != null &&
+                        instructions.size in 1..40 &&
+                        !invokesAnything &&
+                        !writesField
+
+                    val structural = isGetter && (
+                        stringHit || classContext || billingTouch || prefTouch ||
+                            remoteConfigTouch || obfuscatedClass
+                        )
+
+                    if (!strong && !weakName && !structural) continue
+
+                    // Keep the candidate set bounded on huge APKs.
+                    if (!strong && !weakName && candidates.size >= MAX_CANDIDATES) continue
+
+                    val signature = signatureOf(classType, method)
+                    if (candidates.containsKey(signature)) continue
 
                     candidates[signature] = CandidateInfo(
                         classType = classType,
@@ -169,9 +262,18 @@ object ApkAnalyzer {
                         returnType = method.returnType,
                         params = method.parameterTypes.joinToString("") { it.toString() },
                         signature = signature,
+                        paramCount = method.parameterTypes.size,
                         nameMatch = strong,
+                        classContext = classContext,
                         hasImplementation = impl != null,
-                        body = analyzeBody(instructions)
+                        body = body,
+                        evidence = evidence.distinct().take(4),
+                        billingTouch = billingTouch,
+                        prefTouch = prefTouch,
+                        remoteConfigTouch = remoteConfigTouch,
+                        stringHit = stringHit,
+                        invokesAnything = invokesAnything,
+                        writesField = writesField
                     )
                 }
             }
@@ -186,7 +288,14 @@ object ApkAnalyzer {
 
         val appSignatures = appCandidates.map { it.signature }.toHashSet()
 
-        // ---- Pass 2: count real callers of app-own candidates ----
+        // Interface dispatch fallback: index candidates by member signature.
+        val byMember = HashMap<String, MutableList<String>>()
+        for (c in appCandidates) {
+            byMember.getOrPut(memberKey(c.methodName, c.params, c.returnType)) { ArrayList() }
+                .add(c.signature)
+        }
+
+        // ---- Pass 2: count callers ----
         val callers = HashMap<String, MutableList<String>>()
 
         for (entryName in entryNames) {
@@ -203,42 +312,80 @@ object ApkAnalyzer {
 
                     for (instr in impl.instructions) {
                         if (instr !is ReferenceInstruction) continue
-                        val ref = instr.reference
-                        if (ref !is MethodReference) continue
+                        val ref = instr.reference as? MethodReference ?: continue
 
                         val target = signatureOfRef(ref)
                         if (target in appSignatures) {
                             callers.getOrPut(target) { ArrayList() }.add(callerSig)
+                            continue
                         }
+
+                        if (!isAppOwn(ref.definingClass, appRoots)) continue
+                        val mk = memberKey(
+                            ref.name,
+                            ref.parameterTypes.joinToString("") { it.toString() },
+                            ref.returnType
+                        )
+                        val sameName = byMember[mk] ?: continue
+                        if (sameName.size > 3) continue
+                        for (s in sameName) callers.getOrPut(s) { ArrayList() }.add(callerSig)
                     }
                 }
             }
         }
 
-        // ---- Score ----
-        val scored = appCandidates.map { c ->
-            val callerList = callers[c.signature] ?: emptyList()
-            val body = c.body
+        // ---- Score + select ----
+        val scored = appCandidates.mapNotNull { c ->
+            val callerList = callers[c.signature].orEmpty().distinct()
+            val n = callerList.size
 
-            var score = 35
-            if (c.nameMatch) score += 30
-            if (c.returnType == "Z") score += 15
-            score += when {
-                callerList.size >= 5 -> 20
-                callerList.size >= 2 -> 15
-                callerList.isNotEmpty() -> 8
-                else -> if (c.nameMatch) 0 else -25
+            val strong = c.nameMatch ||
+                c.billingTouch ||
+                (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
+                (c.stringHit && c.returnType == "Z" && n >= 1)
+
+            val medium = c.classContext && c.returnType == "Z" && n >= 2 && !c.writesField
+
+            val weak = c.returnType == "Z" &&
+                n >= 4 &&
+                isObfuscatedClass(c.classType) &&
+                !c.invokesAnything &&
+                !c.writesField &&
+                c.body.instrCount <= 24
+
+            if (!strong && !medium && !weak) return@mapNotNull null
+
+            val tier = when {
+                strong -> 0
+                medium -> 1
+                else -> 2
             }
-            if (body.hasConstTrue || body.hasConstFalse) score += 10
-            if (body.hasNetworkCall) score += 5
-            if (body.hasBranch) score += 5
-            if (body.instrCount in 1..24) score += 5
 
-            Scored(c, callerList, score.coerceIn(0, 99))
+            var score = 30
+            if (c.nameMatch) score += 30
+            if (c.billingTouch) score += 28
+            if (c.remoteConfigTouch) score += 20
+            if (c.prefTouch && c.stringHit) score += 22
+            if (c.stringHit) score += 14
+            if (c.returnType == "Z") score += 12
+            if (c.classContext) score += 10
+            score += when {
+                n >= 5 -> 20
+                n >= 2 -> 14
+                n == 1 -> 6
+                else -> -20
+            }
+            if (c.body.hasConstTrue || c.body.hasConstFalse) score += 6
+            if (c.body.hasNetworkCall) score += 4
+            if (c.body.instrCount in 1..24) score += 4
+            if (c.writesField) score -= 15
+
+            Scored(c, callerList, score.coerceIn(0, 99), tier)
         }
             .filter { it.confidence >= MIN_CONFIDENCE }
             .sortedWith(
-                compareByDescending<Scored> { it.confidence }
+                compareBy<Scored> { it.tier }
+                    .thenByDescending { it.confidence }
                     .thenByDescending { it.callers.size }
             )
 
@@ -250,13 +397,24 @@ object ApkAnalyzer {
             if (seen.add(key)) unique.add(s)
         }
 
-        val top = unique.take(MAX_RESULTS)
+        val top = ArrayList<Scored>()
+        var weakCount = 0
+        for (s in unique) {
+            if (s.tier == 2) {
+                if (weakCount >= MAX_WEAK_RESULTS) continue
+                weakCount++
+            }
+            top.add(s)
+            if (top.size >= MAX_RESULTS) break
+        }
 
         val rootSig = top.firstOrNull {
-            it.candidate.nameMatch && it.callers.size >= ROOT_GATE_MIN_CALLERS && it.candidate.hasImplementation
+            it.tier == 0 &&
+                it.callers.size >= ROOT_GATE_MIN_CALLERS &&
+                it.candidate.hasImplementation
         }?.candidate?.signature
             ?: top.firstOrNull {
-                it.candidate.nameMatch && it.callers.size >= ROOT_GATE_MIN_CALLERS
+                it.tier == 0 && it.candidate.hasImplementation
             }?.candidate?.signature
 
         for (s in top) {
@@ -279,11 +437,9 @@ object ApkAnalyzer {
         val manifestStrings = readManifestStrings(apk)
         if (manifestStrings.isNotEmpty()) {
             val pkgRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
-            val candidates = manifestStrings
+            val best = manifestStrings
                 .filter { it.length in 4..100 && pkgRegex.matches(it) && !isKnownLibraryPackage(it) }
                 .distinct()
-
-            val best = candidates
                 .map { pkg ->
                     val prefix = "L" + pkg.replace('.', '/') + "/"
                     pkg to classTypes.count { it.startsWith(prefix) }
@@ -436,6 +592,11 @@ object ApkAnalyzer {
     // Matching + analysis
     // ---------------------------------------------------------------------
 
+    private fun isPremiumString(s: String): Boolean {
+        if (s.length < 3 || s.length > 160) return false
+        return PREMIUM_STRING.containsMatchIn(s)
+    }
+
     private fun strongNameMatch(name: String, returnType: String): Boolean {
         for (pattern in STRONG_NAMES) {
             if (name.equals(pattern, ignoreCase = true)) return true
@@ -496,6 +657,9 @@ object ApkAnalyzer {
         val body = candidate.body
         val type = when {
             isRoot -> AnalysisResult.Type.ROOT_GATE
+            candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
+            candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
+            candidate.remoteConfigTouch -> AnalysisResult.Type.NETWORK_VERIFY
             body.hasNetworkCall -> AnalysisResult.Type.NETWORK_VERIFY
             body.hasConstFalse && body.hasReturn -> AnalysisResult.Type.FLAG_TOGGLE
             body.hasObfuscation && !body.hasConstTrue -> AnalysisResult.Type.OBSCURED_LOGIC
@@ -504,7 +668,7 @@ object ApkAnalyzer {
         }
 
         val callerTrace = if (callers.isEmpty()) {
-            "no direct callers found (may be reached via interface/reflection)"
+            "no direct callers found (may be reached via interface or reflection)"
         } else {
             "called from ${callers.size} site(s): " +
                 callers.distinct().take(3).joinToString(", ") { it.replace('/', '.') }
@@ -512,22 +676,30 @@ object ApkAnalyzer {
 
         val description = when (type) {
             AnalysisResult.Type.ROOT_GATE ->
-                "Central premium/VIP gate. $callerTrace. Patch this method first — the other matches likely route through it."
+                "Central gate for this app. $callerTrace. Patch this method first — the other findings usually route through it."
+            AnalysisResult.Type.BILLING_GATE ->
+                "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
+            AnalysisResult.Type.PREF_GATE ->
+                "Reads a stored boolean (SharedPreferences) whose key looks premium-related. $callerTrace. Force the returned value to true."
             AnalysisResult.Type.NETWORK_VERIFY ->
-                "Server-side entitlement check. $callerTrace. Force this method to return success or patch the remote response."
+                "Entitlement is decided remotely (network or remote config). $callerTrace. Force local success, but the server may re-check."
             AnalysisResult.Type.OBSCURED_LOGIC ->
-                "Obfuscated branch logic around a premium check. $callerTrace. Inspect nearby constants and exception handlers."
+                "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
                 "Hardcoded boolean gate. $callerTrace. Flip the false constant near instruction #${body.constLine}."
             AnalysisResult.Type.BRANCH_GATE ->
                 "Conditional branch controls access. $callerTrace. Patch the branch to always pass."
-            else ->
-                "Possible premium/license check. $callerTrace. Trace callers and force the return value."
+            AnalysisResult.Type.PREMIUM_CHECK ->
+                "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
         }
 
         val hint = when (type) {
             AnalysisResult.Type.ROOT_GATE ->
                 "Force ${candidate.methodName} to return true (0x1)."
+            AnalysisResult.Type.BILLING_GATE ->
+                "Return true when the purchase state is PURCHASED (1), or force the whole method to true."
+            AnalysisResult.Type.PREF_GATE ->
+                "Force this method to return true instead of the stored preference value."
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val reg = if (body.constRegister >= 0) "v${body.constRegister}" else "vX"
                 "Change `const/4 $reg, 0x0` to `const/4 $reg, 0x1`."
@@ -535,9 +707,9 @@ object ApkAnalyzer {
             AnalysisResult.Type.BRANCH_GATE ->
                 "Replace the `if-*` branch with `goto` or invert the condition."
             AnalysisResult.Type.NETWORK_VERIFY ->
-                "Hook this method to return true, or intercept/patch the remote entitlement response."
+                "Hook this method to return true, or patch the remote entitlement response."
             AnalysisResult.Type.OBSCURED_LOGIC ->
-                "Inspect in smali/bytecode and patch the final return path."
+                "Inspect in smali and patch the final return path."
             else ->
                 "Force the method result to the expected success value."
         }
@@ -559,7 +731,8 @@ object ApkAnalyzer {
             returnType = candidate.returnType,
             steps = steps,
             patchable = patchable,
-            callerCount = callers.size
+            callerCount = callers.size,
+            evidence = candidate.evidence
         )
     }
 
@@ -582,8 +755,17 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.BRANCH_GATE ->
                 steps += "Find the `if-*` branch that guards the premium path and replace it with `goto` (or invert `if-eqz`/`if-nez`)."
+            AnalysisResult.Type.BILLING_GATE -> {
+                steps += "This method consumes Play Billing state. Find the `getPurchaseState()` comparison and force the PURCHASED (1) path."
+                steps += "If the check is `state == 1`, replace the comparison with `const/4 vX, 0x1` before the branch, or patch the method to `return true`."
+                steps += "Apps with server-side receipt validation may re-lock the feature after a sync."
+            }
+            AnalysisResult.Type.PREF_GATE -> {
+                steps += "The gate reads a SharedPreferences boolean. Force this method to `return true`, or write the preference before the read."
+                steps += "Patching the method is safer: it works even if the preference is never written."
+            }
             AnalysisResult.Type.NETWORK_VERIFY ->
-                steps += "This method performs a network/server entitlement check. Force it to return true locally, or patch the response handling; a UI-only change may be overwritten by the server."
+                steps += "This method decides entitlement from a network/remote-config response. Force it to return true locally; the server may overwrite the state later."
             AnalysisResult.Type.ROOT_GATE, AnalysisResult.Type.PREMIUM_CHECK, AnalysisResult.Type.OBSCURED_LOGIC -> {
                 if (candidate.returnType == "Z") {
                     steps += "Replace the body with `const/4 v0, 0x1` followed by `return v0` (force success)."
@@ -602,6 +784,9 @@ object ApkAnalyzer {
         steps += "Launch the app and verify the premium/VIP/Pro feature is unlocked."
         return steps
     }
+
+    private fun memberKey(name: String, params: String, returnType: String) =
+        "$name($params)$returnType"
 
     private fun signatureOf(classType: String, method: Method): String {
         val params = method.parameterTypes.joinToString("") { it.toString() }
