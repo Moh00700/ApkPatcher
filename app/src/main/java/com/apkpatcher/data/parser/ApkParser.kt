@@ -11,9 +11,7 @@ import org.jf.axml.AxmlReader
 import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
-import org.jf.dexlib2.iface.instruction.Instruction
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 class ApkParser {
 
