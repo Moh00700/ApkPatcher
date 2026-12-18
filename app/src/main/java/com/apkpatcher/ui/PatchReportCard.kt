@@ -1,0 +1,163 @@
+package com.apkpatcher.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.apkpatcher.patcher.ApkPatcher
+
+@Composable
+fun PatchReportCard(report: ApkPatcher.PatchReport) {
+    var expanded by remember(report.output) { mutableStateOf(true) }
+    val clipboard = LocalClipboardManager.current
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "PATCH REPORT",
+                    color = Gold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${report.applied.size} applied · ${report.skipped.size} skipped",
+                    color = TextMuted,
+                    fontSize = 10.sp
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (expanded) "▲" else "▼", color = Gold, fontSize = 10.sp)
+            }
+
+            if (expanded) {
+                Spacer(Modifier.height(10.dp))
+                ReportSection(
+                    title = "APPLIED",
+                    color = Green,
+                    lines = report.applied,
+                    emptyText = "No rewrites were applied."
+                )
+                Spacer(Modifier.height(9.dp))
+                ReportSection(
+                    title = "SKIPPED",
+                    color = Orange,
+                    lines = report.skipped,
+                    emptyText = "Nothing was skipped."
+                )
+                Spacer(Modifier.height(9.dp))
+                ReportSection(
+                    title = "VERIFICATION",
+                    color = Accent,
+                    lines = report.verification,
+                    emptyText = "No verification lines."
+                )
+                Spacer(Modifier.height(2.dp))
+                TextButton(
+                    onClick = { clipboard.setText(AnnotatedString(reportText(report))) }
+                ) {
+                    Text(
+                        "COPY REPORT",
+                        color = Accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportSection(
+    title: String,
+    color: Color,
+    lines: List<String>,
+    emptyText: String
+) {
+    Text(
+        title,
+        color = color,
+        fontWeight = FontWeight.Bold,
+        fontSize = 10.sp,
+        letterSpacing = 1.sp
+    )
+    Spacer(Modifier.height(5.dp))
+    if (lines.isEmpty()) {
+        Text(emptyText, color = TextMuted, fontSize = 10.5.sp)
+    } else {
+        Column {
+            lines.forEach { line ->
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 3.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(color.copy(alpha = 0.08f))
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        line,
+                        color = TextMain,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun reportText(report: ApkPatcher.PatchReport): String = buildString {
+    appendLine("PATCH REPORT")
+    appendLine("Output: ${report.output}")
+    appendLine()
+    appendLine("Applied (${report.applied.size}):")
+    if (report.applied.isEmpty()) appendLine("- none")
+    report.applied.forEach { appendLine("- $it") }
+    appendLine()
+    appendLine("Skipped (${report.skipped.size}):")
+    if (report.skipped.isEmpty()) appendLine("- none")
+    report.skipped.forEach { appendLine("- $it") }
+    appendLine()
+    appendLine("Verification (${report.verification.size}):")
+    if (report.verification.isEmpty()) appendLine("- none")
+    report.verification.forEach { appendLine("- $it") }
+}

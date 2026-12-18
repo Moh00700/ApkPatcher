@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private val isPatching = mutableStateOf(false)
     private val patchStatus = mutableStateOf<String?>(null)
     private val patchedApk = mutableStateOf<File?>(null)
+    private val patchReport = mutableStateOf<ApkPatcher.PatchReport?>(null)
     private val targetName = mutableStateOf<String?>(null)
     private val errorMessage = mutableStateOf<String?>(null)
     private val profileState = mutableStateOf<AppProfile?>(null)
@@ -112,6 +113,7 @@ class MainActivity : ComponentActivity() {
     private fun processUri(uri: Uri) {
         results.clear()
         patchedApk.value = null
+        patchReport.value = null
         pendingInstall = emptyList()
         errorMessage.value = null
         profileState.value = null
@@ -252,6 +254,7 @@ class MainActivity : ComponentActivity() {
         isPatching.value = true
         patchStatus.value = "Preparing…"
         patchedApk.value = null
+        patchReport.value = null
         pendingInstall = emptyList()
         errorMessage.value = null
 
@@ -271,16 +274,18 @@ class MainActivity : ComponentActivity() {
                     withContext(Dispatchers.Main) {
                         pendingInstall = report.apks
                         patchedApk.value = report.archive
+                        patchReport.value = report.report
                         patchStatus.value = null
                     }
                 } else {
                     val out = File(outDir, "patched-${System.currentTimeMillis()}.apk")
-                    ApkPatcher.patch(this@MainActivity, bundle.base, out, findings) { msg ->
+                    val report = ApkPatcher.patch(this@MainActivity, bundle.base, out, findings) { msg ->
                         scope.launch(Dispatchers.Main) { patchStatus.value = msg }
                     }
                     withContext(Dispatchers.Main) {
                         pendingInstall = listOf(out)
                         patchedApk.value = out
+                        patchReport.value = report
                         patchStatus.value = null
                     }
                 }
@@ -341,6 +346,7 @@ class MainActivity : ComponentActivity() {
         plans.value = emptyMap()
         activeBundle = null
         patchedApk.value = null
+        patchReport.value = null
         pendingInstall = emptyList()
         patchStatus.value = null
         errorMessage.value = null
@@ -403,6 +409,7 @@ class MainActivity : ComponentActivity() {
         currentJob?.cancel()
         results.clear()
         patchedApk.value = null
+        patchReport.value = null
         pendingInstall = emptyList()
         patchStatus.value = null
         errorMessage.value = null
@@ -461,6 +468,7 @@ class MainActivity : ComponentActivity() {
                     isPatching = isPatching.value,
                     patchStatus = patchStatus.value,
                     patchedApkPath = patchedApk.value?.absolutePath,
+                    patchReport = patchReport.value,
                     errorMessage = errorMessage.value,
                     results = results,
                     profile = profileState.value,

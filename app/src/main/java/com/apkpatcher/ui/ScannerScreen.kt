@@ -66,6 +66,7 @@ fun ScannerScreen(
     isPatching: Boolean,
     patchStatus: String?,
     patchedApkPath: String?,
+    patchReport: ApkPatcher.PatchReport? = null,
     errorMessage: String?,
     results: List<AnalysisResult>,
     profile: AppProfile? = null,
@@ -114,6 +115,7 @@ fun ScannerScreen(
                     isPatching = isPatching,
                     patchStatus = patchStatus,
                     patchedApkPath = patchedApkPath,
+                    patchReport = patchReport,
                     errorMessage = errorMessage,
                     results = results,
                     profile = profile,
@@ -285,6 +287,7 @@ private fun ResultsContent(
     isPatching: Boolean,
     patchStatus: String?,
     patchedApkPath: String?,
+    patchReport: ApkPatcher.PatchReport?,
     errorMessage: String?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
@@ -374,6 +377,10 @@ private fun ResultsContent(
         if (patchedApkPath != null) {
             Spacer(Modifier.height(10.dp))
             PatchedCard(patchedApkPath, onInstall)
+        }
+        if (patchReport != null) {
+            Spacer(Modifier.height(10.dp))
+            PatchReportCard(patchReport)
         }
         if (errorMessage != null) {
             Spacer(Modifier.height(10.dp))
