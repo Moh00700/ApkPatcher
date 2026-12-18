@@ -1,12 +1,13 @@
-// app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
 package com.apkpatcher.analyzer
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
+import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
-import org.jf.dexlib2.iface.instruction.Instruction
+import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import java.io.File
 
 data class AnalysisResult(
@@ -34,29 +35,48 @@ object ApkAnalyzer {
     )
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
-        // CORRECT API: loadDexFile returns single DexBackedDexFile
-        val dexFile = DexFileFactory.loadDexFile(apkFile, null, false)
-        if (dexFile == null) return@withContext
+        val container = try {
+            DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
+        } catch (_: Exception) {
+            return@withContext
+        }
 
-        for (cls: ClassDef in dexFile.classes) {
-            val className = cls.type.replace('/', '.')
+        val entryNames = try {
+            container.dexEntryNames
+        } catch (_: Exception) {
+            listOf("classes.dex")
+        }
 
-            for (method: Method in cls.methods) {
-                val methodName = method.name
-                val methodSignature = "$className.$methodName"
+        for (entryName in entryNames) {
+            val dexFile = try {
+                container.getEntry(entryName)
+            } catch (_: Exception) {
+                null
+            } ?: continue
 
-                val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
-                val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
+            for (cls: ClassDef in dexFile.classes) {
+                val className = cls.type.replace('/', '.').removePrefix("L").removeSuffix(";")
 
-                if (matchesSig || matchesPackage) {
-                    analyzeMethod(method, methodSignature, onResult)
+                for (method: Method in cls.methods) {
+                    val methodName = method.name
+                    val methodSignature = "$className.$methodName"
+
+                    val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
+                    val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
+
+                    if (matchesSig || matchesPackage) {
+                        analyzeMethod(method, methodSignature, onResult)
+                    }
                 }
             }
         }
     }
 
     private fun analyzeMethod(method: Method, methodSignature: String, onResult: (AnalysisResult) -> Unit) {
-        val instructions = method.instructions ?: return
+        val implementation = method.implementation ?: return
+        val instructions = implementation.instructions.toList()
+        if (instructions.isEmpty()) return
+
         var hasConstTrue = false
         var hasConstFalse = false
         var hasReturn = false
@@ -65,22 +85,33 @@ object ApkAnalyzer {
         var constLine = 0
 
         instructions.forEachIndexed { index, instr ->
-            val code = instr.opcode.name.lowercase()
-            val line = index
+            val code = instr.opcode.name
 
-            if (code.contains("const") && code.contains("/z")) {
-                val value = instr.tryGetConstant()?.toString()?.lowercase()
-                if (value == "true") { hasConstTrue = true; constLine = line }
-                if (value == "false") { hasConstFalse = true; constLine = line }
+            if (instr is NarrowLiteralInstruction && code.startsWith("const")) {
+                when (instr.narrowLiteral) {
+                    1 -> {
+                        hasConstTrue = true
+                        constLine = index
+                    }
+                    0 -> {
+                        hasConstFalse = true
+                        constLine = index
+                    }
+                }
             }
-            if (code.contains("return")) { hasReturn = true }
-            if (code.contains("invoke")) {
-                val ref = instr.tryGetReference()?.toString()?.lowercase() ?: ""
+
+            if (code.startsWith("return")) {
+                hasReturn = true
+            }
+
+            if (instr is ReferenceInstruction && code.startsWith("invoke")) {
+                val ref = runCatching { instr.reference.toString().lowercase() }.getOrDefault("")
                 if (ref.contains("http") || ref.contains("socket") || ref.contains("okhttp") || ref.contains("retrofit")) {
                     hasNetworkCall = true
                 }
             }
-            if (code.contains("move-exception") || code.contains("goto") || code.contains("if-")) {
+
+            if (code == "move-exception" || code.startsWith("goto") || code.startsWith("if-")) {
                 if (!hasNetworkCall) hasObfuscation = true
             }
         }
@@ -90,30 +121,46 @@ object ApkAnalyzer {
             hasNetworkCall -> AnalysisResult.Type.NETWORK_VERIFY
             hasObfuscation && !hasConstTrue -> AnalysisResult.Type.OBSCURED_LOGIC
             hasConstFalse && hasReturn -> AnalysisResult.Type.FLAG_TOGGLE
-            instructions.any { it.opcode.name.contains("if-") } -> AnalysisResult.Type.BRANCH_GATE
+            instructions.any { it.opcode.name.startsWith("if-") } -> AnalysisResult.Type.BRANCH_GATE
             else -> AnalysisResult.Type.PREMIUM_CHECK
         }
 
         val description = when (type) {
             AnalysisResult.Type.NETWORK_VERIFY -> "Server-side entitlement check. Patches require hooking network responses or stubbing the client."
-            AnalysisResult.Type.OBSCURED_LOGIC -> "Obfuscated or XOR/byte-level check. Look for constant arrays or reflection stubs nearby."
-            AnalysisResult.Type.FLAG_TOGGLE -> "Hardcoded boolean gate. Change constant at index $constLine to 0x1 (true)."
-            AnalysisResult.Type.BRANCH_GATE -> "Conditional branch controls access. Patch branch condition to always pass or bypass gate."
-            else -> "Standard license flag. Trace return value to calling methods."
+            AnalysisResult.Type.OBSCURED_LOGIC -> "Obfuscated or branch-heavy logic. Inspect nearby constants, reflection, or exception handlers."
+            AnalysisResult.Type.FLAG_TOGGLE -> "Hardcoded boolean gate. Change the false constant near line $constLine to 0x1 (true)."
+            AnalysisResult.Type.BRANCH_GATE -> "Conditional branch controls access. Patch the branch condition to always pass or bypass the gate."
+            else -> "Possible premium/license check. Trace return value and callers to confirm patch point."
         }
 
         val hint = when (type) {
-            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: Change `const/4 v0, 0x0` to `const/4 v0, 0x1`"
-            AnalysisResult.Type.BRANCH_GATE -> "Smali: Replace `if-eqz v0, :cond` with `goto` or invert condition"
-            AnalysisResult.Type.NETWORK_VERIFY -> "Frida: Override method to return true. Intercept TLS if validation is remote."
-            AnalysisResult.Type.OBSCURED_LOGIC -> "IDA/Bytecode: Dump method, find XOR keys or reflection calls, patch return."
-            else -> "Trace callers: `invoke-static {v0}, Lcom/pkg/Class;->method()Z`"
+            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: change `const/4 vX, 0x0` to `const/4 vX, 0x1` near the reported line."
+            AnalysisResult.Type.BRANCH_GATE -> "Smali: replace the `if-*` branch with `goto` or invert the condition."
+            AnalysisResult.Type.NETWORK_VERIFY -> "Hook this method to return true, or intercept/patch the remote entitlement response."
+            AnalysisResult.Type.OBSCURED_LOGIC -> "Inspect the method in smali/bytecode and patch the final return path after confirming logic."
+            else -> "Trace callers and force the method result to the expected success value."
         }
 
-        onResult(AnalysisResult(type, methodSignature, "Line ~$constLine", confidence, description, hint))
+        onResult(
+            AnalysisResult(
+                type = type,
+                location = methodSignature,
+                method = method.name,
+                line = constLine.takeIf { hasConstTrue || hasConstFalse },
+                confidence = confidence,
+                description = description,
+                patchHint = hint
+            )
+        )
     }
 
-    private fun buildConfidence(hasTrue: Boolean, hasFalse: Boolean, hasNetwork: Boolean, hasObfuscated: Boolean, instrCount: Int): Int {
+    private fun buildConfidence(
+        hasTrue: Boolean,
+        hasFalse: Boolean,
+        hasNetwork: Boolean,
+        hasObfuscated: Boolean,
+        instrCount: Int
+    ): Int {
         var score = 50
         if (hasTrue || hasFalse) score += 20
         if (hasNetwork) score += 15
