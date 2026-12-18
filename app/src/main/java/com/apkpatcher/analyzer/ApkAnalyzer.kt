@@ -33,22 +33,22 @@ object ApkAnalyzer {
     )
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
-        val dexFiles = DexFileFactory.loadDexFilesFromApk(apkFile, null, null)
-        
-        for (dexFile in dexFiles) {
-            for (cls: ClassDef in dexFile.classes) {
-                val className = cls.type.replace('/', '.')
+        // loadDexFile returns a single DexBackedDexFile for the whole APK
+        val dexFile = DexFileFactory.loadDexFile(apkFile, null, false)
+        if (dexFile == null) return@withContext
 
-                for (method: Method in cls.methods) {
-                    val methodName = method.name
-                    val methodSignature = "$className.$methodName"
+        for (cls: ClassDef in dexFile.classes) {
+            val className = cls.type.replace('/', '.')
 
-                    val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
-                    val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
+            for (method: Method in cls.methods) {
+                val methodName = method.name
+                val methodSignature = "$className.$methodName"
 
-                    if (matchesSig || matchesPackage) {
-                        analyzeMethod(method, methodSignature, onResult)
-                    }
+                val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
+                val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
+
+                if (matchesSig || matchesPackage) {
+                    analyzeMethod(method, methodSignature, onResult)
                 }
             }
         }
@@ -62,7 +62,6 @@ object ApkAnalyzer {
         var hasNetworkCall = false
         var hasObfuscation = false
         var constLine = 0
-        var returnLine = 0
 
         instructions.forEachIndexed { index, instr ->
             val code = instr.opcode.name.lowercase()
@@ -73,7 +72,7 @@ object ApkAnalyzer {
                 if (value == "true") { hasConstTrue = true; constLine = line }
                 if (value == "false") { hasConstFalse = true; constLine = line }
             }
-            if (code.contains("return")) { hasReturn = true; returnLine = line }
+            if (code.contains("return")) { hasReturn = true }
             if (code.contains("invoke")) {
                 val ref = instr.tryGetReference()?.toString()?.lowercase() ?: ""
                 if (ref.contains("http") || ref.contains("socket") || ref.contains("okhttp") || ref.contains("retrofit")) {
@@ -103,11 +102,11 @@ object ApkAnalyzer {
         }
 
         val hint = when (type) {
-            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: Change \`const/4 v0, 0x0\` to \`const/4 v0, 0x1\`"
-            AnalysisResult.Type.BRANCH_GATE -> "Smali: Replace \`if-eqz v0, :cond\` with \`goto\` or invert condition"
+            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: Change `const/4 v0, 0x0` to `const/4 v0, 0x1`"
+            AnalysisResult.Type.BRANCH_GATE -> "Smali: Replace `if-eqz v0, :cond` with `goto` or invert condition"
             AnalysisResult.Type.NETWORK_VERIFY -> "Frida: Override method to return true. Intercept TLS if validation is remote."
             AnalysisResult.Type.OBSCURED_LOGIC -> "IDA/Bytecode: Dump method, find XOR keys or reflection calls, patch return."
-            else -> "Trace callers: \`invoke-static {v0}, Lcom/pkg/Class;->method()Z\`"
+            else -> "Trace callers: `invoke-static {v0}, Lcom/pkg/Class;->method()Z`"
         }
 
         onResult(AnalysisResult(type, methodSignature, "Line ~$constLine", confidence, description, hint))
