@@ -51,6 +51,9 @@ dependencies {
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
+    implementation("com.squareup.okio:okio:3.9.0")   // <-- ADD THIS LINE
+    implementation("com.android.tools.build:axml:3.0.0") // <-- ADD THIS LINE for AXML parsing
     kapt("androidx.room:room-compiler:2.6.1")
     kapt("com.google.dagger:hilt-compiler:2.48")
+
 }
