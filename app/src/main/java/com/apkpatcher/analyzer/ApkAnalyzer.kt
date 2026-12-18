@@ -30,7 +30,10 @@ data class AnalysisResult(
     val steps: List<String> = emptyList(),
     val patchable: Boolean = false,
     val callerCount: Int = 0,
-    val evidence: List<String> = emptyList()
+    val evidence: List<String> = emptyList(),
+    /** Set for findings inside a plain JS asset (React Native / Cordova / Ionic). */
+    val assetPath: String? = null,
+    val assetToken: String? = null
 ) {
     enum class Type {
         ROOT_GATE,

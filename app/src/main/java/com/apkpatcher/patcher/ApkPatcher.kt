@@ -4,6 +4,7 @@ import android.content.Context
 import com.android.apksig.ApkSigner
 import com.android.apksig.ApkVerifier
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.JsGatePatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
@@ -33,6 +34,7 @@ import java.io.RandomAccessFile
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.util.Locale
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
@@ -61,7 +63,7 @@ object ApkPatcher {
     private const val KEY_ALIAS = "apkpatcher"
     private const val MIN_SDK = 26
 
-    enum class Strategy { CONST_FLIP, RETURN_OVERRIDE, SKIP }
+    enum class Strategy { CONST_FLIP, RETURN_OVERRIDE, ASSET_REWRITE, SKIP }
 
     data class PlannedPatch(
         val signature: String,
@@ -101,26 +103,33 @@ object ApkPatcher {
     ): List<PlannedPatch> = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         if (wanted.isEmpty()) return@withContext emptyList()
+        val dexWanted = wanted.filterValues { it.assetPath.isNullOrEmpty() }
+        val assetWanted = wanted.values.filter { !it.assetPath.isNullOrEmpty() }
 
         val tempDir = File(context.cacheDir, "plan_${System.currentTimeMillis()}")
         tempDir.mkdirs()
         val out = ArrayList<PlannedPatch>()
         try {
-            eachDex(inputApk, tempDir) { dex, _ ->
-                for (t in inspectDex(dex, wanted)) {
-                    out.add(
-                        PlannedPatch(
-                            signature = t.signature,
-                            className = t.signature.substringBefore("->")
-                                .removePrefix("L").removeSuffix(";").replace('/', '.'),
-                            methodName = t.method.name,
-                            returnType = t.method.returnType,
-                            strategy = t.strategy,
-                            applicable = t.strategy != Strategy.SKIP,
-                            detail = t.detail
+            if (dexWanted.isNotEmpty()) {
+                eachDex(inputApk, tempDir) { dex, _ ->
+                    for (t in inspectDex(dex, dexWanted)) {
+                        out.add(
+                            PlannedPatch(
+                                signature = t.signature,
+                                className = t.signature.substringBefore("->")
+                                    .removePrefix("L").removeSuffix(";").replace('/', '.'),
+                                methodName = t.method.name,
+                                returnType = t.method.returnType,
+                                strategy = t.strategy,
+                                applicable = t.strategy != Strategy.SKIP,
+                                detail = t.detail
+                            )
                         )
-                    )
+                    }
                 }
+            }
+            if (assetWanted.isNotEmpty()) {
+                out.addAll(planAssets(inputApk, assetWanted))
             }
         } finally {
             tempDir.deleteRecursively()
@@ -197,46 +206,56 @@ object ApkPatcher {
         val skipped = ArrayList<String>()
         val verification = ArrayList<String>()
         val patchedDex = HashMap<String, ByteArray>()
+        val patchedAssets = HashMap<String, ByteArray>()
         val found = HashSet<String>()
+        val dexWanted = wanted.filterValues { it.assetPath.isNullOrEmpty() }
+        val assetWanted = wanted.values.filter { !it.assetPath.isNullOrEmpty() }
 
         try {
             onProgress("Planning surgical patches…")
 
-            eachDex(inputApk, tempDir) { dex, entryName ->
-                val targets = inspectDex(dex, wanted)
-                if (targets.isEmpty()) return@eachDex
+            if (dexWanted.isNotEmpty()) {
+                eachDex(inputApk, tempDir) { dex, entryName ->
+                    val targets = inspectDex(dex, dexWanted)
+                    if (targets.isEmpty()) return@eachDex
 
-                for (t in targets) {
-                    found.add(t.signature)
-                    if (t.strategy == Strategy.SKIP) {
-                        skipped.add("${t.signature} — ${t.detail}")
+                    for (t in targets) {
+                        found.add(t.signature)
+                        if (t.strategy == Strategy.SKIP) {
+                            skipped.add("${t.signature} — ${t.detail}")
+                        }
+                    }
+
+                    val applicable = targets.filter { it.strategy != Strategy.SKIP }
+                    if (applicable.isEmpty()) return@eachDex
+
+                    onProgress("Rewriting $entryName (${applicable.size} method(s))…")
+                    val bytes = patchDex(dex, applicable, applied, skipped) ?: return@eachDex
+                    patchedDex[entryName] = bytes
+
+                    val check = verifyDex(entryName, bytes, applicable, tempDir)
+                    verification.addAll(check)
+                    if (check.any { it.contains("FAILED") }) {
+                        throw IllegalStateException("Patched dex failed verification: $entryName")
                     }
                 }
 
-                val applicable = targets.filter { it.strategy != Strategy.SKIP }
-                if (applicable.isEmpty()) return@eachDex
-
-                onProgress("Rewriting $entryName (${applicable.size} method(s))…")
-                val bytes = patchDex(dex, applicable, applied, skipped) ?: return@eachDex
-                patchedDex[entryName] = bytes
-
-                val check = verifyDex(entryName, bytes, applicable, tempDir)
-                verification.addAll(check)
-                if (check.any { it.contains("FAILED") }) {
-                    throw IllegalStateException("Patched dex failed verification: $entryName")
+                for (sig in dexWanted.keys) {
+                    if (sig !in found) skipped.add("$sig — not found in any dex file")
                 }
             }
 
-            for (sig in wanted.keys) {
-                if (sig !in found) skipped.add("$sig — not found in any dex file")
+            if (assetWanted.isNotEmpty()) {
+                onProgress("Rewriting JS assets (${assetWanted.size} finding(s))…")
+                patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped))
             }
 
-            if (patchedDex.isEmpty()) {
+            if (patchedDex.isEmpty() && patchedAssets.isEmpty()) {
                 throw IllegalStateException("Nothing could be patched:\n" + skipped.take(8).joinToString("\n"))
             }
 
             onProgress("Repacking APK…")
-            repack(inputApk, unsigned, patchedDex, tempDir)
+            repack(inputApk, unsigned, patchedDex, patchedAssets, tempDir)
 
             onProgress("Signing APK…")
             outputApk.parentFile?.mkdirs()
@@ -244,11 +263,149 @@ object ApkPatcher {
 
             onProgress("Verifying signature…")
             verifyApk(outputApk, verification)
+            if (patchedAssets.isNotEmpty()) {
+                verifyAssets(outputApk, patchedAssets, verification)
+            }
 
             onProgress("Patched, verified and signed")
             PatchReport(applied, skipped, verification, outputApk.absolutePath)
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Plain-JS asset rewrites (React Native / Cordova / Ionic)
+    // ---------------------------------------------------------------------
+
+    private fun planAssets(inputApk: File, targets: List<AnalysisResult>): List<PlannedPatch> {
+        val out = ArrayList<PlannedPatch>()
+        try {
+            ZipFile(inputApk).use { zip ->
+                for ((path, findings) in targets.groupBy { it.assetPath.orEmpty() }) {
+                    val entry = zip.getEntry(path)
+                    if (entry == null) {
+                        for (f in findings) {
+                            out.add(assetPlan(f, Strategy.SKIP, "asset $path not found in APK"))
+                        }
+                        continue
+                    }
+                    val bytes = try {
+                        zip.getInputStream(entry).use { it.readBytes() }
+                    } catch (t: Throwable) {
+                        for (f in findings) {
+                            out.add(assetPlan(f, Strategy.SKIP, "could not read asset: ${t.message}"))
+                        }
+                        continue
+                    }
+                    val result = JsGatePatcher.rewrite(
+                        String(bytes, Charsets.UTF_8),
+                        findings.map { it.assetToken.orEmpty() }
+                    )
+                    for (f in findings) {
+                        val token = f.assetToken.orEmpty()
+                        val details = result.applied[token.lowercase(Locale.US)]
+                        if (details == null) {
+                            out.add(
+                                assetPlan(
+                                    f,
+                                    Strategy.SKIP,
+                                    "no safe boolean rewrite found for \"$token\" — manual edit needed"
+                                )
+                            )
+                        } else {
+                            out.add(
+                                assetPlan(f, Strategy.ASSET_REWRITE, details.joinToString("; "))
+                            )
+                        }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            for (f in targets) {
+                if (out.none { it.signature == f.methodSignature }) {
+                    out.add(assetPlan(f, Strategy.SKIP, "could not inspect assets: ${t.message}"))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun assetPlan(f: AnalysisResult, strategy: Strategy, detail: String): PlannedPatch =
+        PlannedPatch(
+            signature = f.methodSignature,
+            className = "JavaScript",
+            methodName = f.assetToken.orEmpty(),
+            returnType = "JS",
+            strategy = strategy,
+            applicable = strategy != Strategy.SKIP,
+            detail = detail
+        )
+
+    private fun patchAssets(
+        inputApk: File,
+        targets: List<AnalysisResult>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>
+    ): Map<String, ByteArray> {
+        val out = HashMap<String, ByteArray>()
+        ZipFile(inputApk).use { zip ->
+            for ((path, findings) in targets.groupBy { it.assetPath.orEmpty() }) {
+                val entry = zip.getEntry(path)
+                if (entry == null) {
+                    for (f in findings) {
+                        skipped.add("${f.methodSignature} — asset $path not found in APK")
+                    }
+                    continue
+                }
+                val bytes = try {
+                    zip.getInputStream(entry).use { it.readBytes() }
+                } catch (t: Throwable) {
+                    for (f in findings) {
+                        skipped.add("${f.methodSignature} — could not read asset: ${t.message}")
+                    }
+                    continue
+                }
+                val result = JsGatePatcher.rewrite(
+                    String(bytes, Charsets.UTF_8),
+                    findings.map { it.assetToken.orEmpty() }
+                )
+                var changed = false
+                for (f in findings) {
+                    val token = f.assetToken.orEmpty()
+                    val details = result.applied[token.lowercase(Locale.US)]
+                    if (details == null) {
+                        skipped.add(
+                            "${f.methodSignature} — no safe boolean rewrite for \"$token\" (manual edit needed)"
+                        )
+                    } else {
+                        changed = true
+                        applied.add("$path — $token: ${details.joinToString("; ")}")
+                    }
+                }
+                if (changed) {
+                    out[path] = result.text.toByteArray(Charsets.UTF_8)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun verifyAssets(
+        apk: File,
+        patched: Map<String, ByteArray>,
+        verification: MutableList<String>
+    ) {
+        ZipFile(apk).use { zip ->
+            for ((path, expected) in patched) {
+                val entry = zip.getEntry(path)
+                    ?: throw IllegalStateException("Patched asset missing after signing: $path")
+                val actual = zip.getInputStream(entry).use { it.readBytes() }
+                if (!actual.contentEquals(expected)) {
+                    throw IllegalStateException("Patched asset did not persist after signing: $path")
+                }
+                verification.add("$path ok: JS gate rewrite persisted (${actual.size} bytes)")
+            }
         }
     }
 
@@ -430,7 +587,7 @@ object ApkPatcher {
         return when (strategy) {
             Strategy.CONST_FLIP -> flipConst(impl)
             Strategy.RETURN_OVERRIDE -> overrideReturns(impl)
-            Strategy.SKIP -> null
+            Strategy.ASSET_REWRITE, Strategy.SKIP -> null
         }
     }
 
@@ -607,7 +764,7 @@ object ApkPatcher {
         tempDir.mkdirs()
         try {
             val unsigned = File(tempDir, "unsigned.apk")
-            repack(input, unsigned, emptyMap(), tempDir)
+            repack(input, unsigned, emptyMap(), emptyMap(), tempDir)
             output.parentFile?.mkdirs()
             signApk(context, unsigned, output)
         } finally {
@@ -633,6 +790,7 @@ object ApkPatcher {
         inputApk: File,
         outFile: File,
         patchedDex: Map<String, ByteArray>,
+        patchedAssets: Map<String, ByteArray>,
         tempDir: File
     ) {
         ZipFile(inputApk).use { zip ->
@@ -643,7 +801,7 @@ object ApkPatcher {
                 val name = entry.name
                 if (isSignatureFile(name)) continue
 
-                val patched = patchedDex[name]
+                val patched = patchedDex[name] ?: patchedAssets[name]
                 if (patched != null) {
                     entries.add(
                         OutEntry(

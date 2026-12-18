@@ -359,10 +359,11 @@ object AssetGateScanner {
             hit.hermes ->
                 "Manual edit: disassemble with hbctool, patch the branch/constant for \"${hit.token}\", reassemble."
             else ->
-                "Manual edit: change the condition using \"${hit.token}\" so the premium branch always runs."
+                "Auto-rewrite: boolean guards/assignments for \"${hit.token}\" are flipped when patched; otherwise edit manually."
         }
 
         val steps = buildSteps(hit, where)
+        val auto = !hit.hermes && !hit.sdk
 
         val evidence = ArrayList<String>(2)
         evidence.add("match: ${hit.token}")
@@ -381,9 +382,11 @@ object AssetGateScanner {
             methodSignature = signature,
             returnType = "",
             steps = steps,
-            patchable = false,
+            patchable = auto,
             callerCount = 0,
-            evidence = evidence
+            evidence = evidence,
+            assetPath = hit.path,
+            assetToken = hit.token
         )
     }
 
