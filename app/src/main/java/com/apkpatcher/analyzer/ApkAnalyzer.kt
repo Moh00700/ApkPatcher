@@ -695,6 +695,8 @@ object ApkAnalyzer {
                 "Conditional branch controls access. $callerTrace. Patch the branch to always pass."
             AnalysisResult.Type.PREMIUM_CHECK ->
                 "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
+            AnalysisResult.Type.WEB_GATE ->
+                "Web/JS gate (handled by the asset scanner). $callerTrace. Edit the JavaScript asset manually."
         }
 
         val hint = when (type) {
@@ -771,7 +773,8 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.NETWORK_VERIFY ->
                 steps += "This method decides entitlement from a network/remote-config response. Force it to return true locally; the server may overwrite the state later."
-            AnalysisResult.Type.ROOT_GATE, AnalysisResult.Type.PREMIUM_CHECK, AnalysisResult.Type.OBSCURED_LOGIC -> {
+            AnalysisResult.Type.ROOT_GATE, AnalysisResult.Type.PREMIUM_CHECK,
+            AnalysisResult.Type.OBSCURED_LOGIC, AnalysisResult.Type.WEB_GATE -> {
                 if (candidate.returnType == "Z") {
                     steps += "Replace the body with `const/4 v0, 0x1` followed by `return v0` (force success)."
                 } else {
