@@ -1,0 +1,473 @@
+From 1d0f11743119c461d2d7d4773844e10d465b3014 Mon Sep 17 00:00:00 2001
+From: MOH <mohammadisbih@gmail.com>
+Date: Fri, 18 Dec 2026 04:31:01 +0000
+Subject: [PATCH] Fix ApkAnalyzer dex parsing and scanner state updates
+
+---
+ .../main/java/com/apkpatcher/MainActivity.kt  |  53 ++++++--
+ .../com/apkpatcher/analyzer/ApkAnalyzer.kt    | 123 ++++++++++++------
+ .../java/com/apkpatcher/ui/ScannerScreen.kt   |  73 ++++++-----
+ 3 files changed, 167 insertions(+), 82 deletions(-)
+
+diff --git a/app/src/main/java/com/apkpatcher/MainActivity.kt b/app/src/main/java/com/apkpatcher/MainActivity.kt
+index 96661f3..767b35d 100644
+--- a/app/src/main/java/com/apkpatcher/MainActivity.kt
++++ b/app/src/main/java/com/apkpatcher/MainActivity.kt
+@@ -1,46 +1,67 @@
+ package com.apkpatcher
+ 
+-import android.content.Intent
+ import android.net.Uri
+ import android.os.Bundle
+ import android.util.Log
+ import androidx.activity.ComponentActivity
+ import androidx.activity.compose.setContent
+ import androidx.activity.result.contract.ActivityResultContracts
+-import androidx.compose.material3.Text
++import androidx.compose.runtime.mutableStateListOf
++import androidx.compose.runtime.mutableStateOf
+ import com.apkpatcher.analyzer.ApkAnalyzer
+ import com.apkpatcher.analyzer.AnalysisResult
+-import com.apkpatcher.data.repository.AnalysisRepository
+ import com.apkpatcher.ui.ApkPatcherTheme
+ import com.apkpatcher.ui.ScannerScreen
+ import com.apkpatcher.util.FileUtil
+ import dagger.hilt.android.AndroidEntryPoint
+-import kotlinx.coroutines.*
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.MainScope
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
+ import java.io.File
+-import java.util.concurrent.CopyOnWriteArrayList
+ 
+ @AndroidEntryPoint
+ class MainActivity : ComponentActivity() {
+     private val scope = MainScope()
+-    private val results = CopyOnWriteArrayList<AnalysisResult>()
++    private val results = mutableStateListOf<AnalysisResult>()
++    private val isScanning = mutableStateOf(false)
+     private var currentJob: Job? = null
+ 
+     private val pickApk = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+-        uri?.let { processUri(it) }
++        if (uri == null) {
++            isScanning.value = false
++            return@registerForActivityResult
++        }
++        processUri(uri)
+     }
+ 
+     private fun processUri(uri: Uri) {
+         results.clear()
+         currentJob?.cancel()
+-        val file = FileUtil.copyUriToCache(uri, this) ?: return
++        val file = FileUtil.copyUriToCache(uri, this)
++        if (file == null) {
++            isScanning.value = false
++            return
++        }
+         scanFile(file)
+     }
+ 
+     private fun scanFile(file: File) {
++        isScanning.value = true
+         currentJob = scope.launch(Dispatchers.IO) {
+             Log.d("ApkPatcher", "Starting deep analysis on ${file.name}")
+-            ApkAnalyzer.scan(file) { result ->
+-                results.add(result)
++            try {
++                ApkAnalyzer.scan(file) { result ->
++                    scope.launch(Dispatchers.Main) {
++                        results.add(result)
++                    }
++                }
++            } finally {
++                withContext(Dispatchers.Main) {
++                    isScanning.value = false
++                }
+             }
+         }
+     }
+@@ -50,9 +71,17 @@ class MainActivity : ComponentActivity() {
+         setContent {
+             ApkPatcherTheme {
+                 ScannerScreen(
+-                    onPickApk = { pickApk.launch("application/vnd.android.package-archive") },
++                    isScanning = isScanning.value,
++                    onPickApk = {
++                        isScanning.value = true
++                        pickApk.launch("application/vnd.android.package-archive")
++                    },
+                     results = results,
+-                    onCancel = { currentJob?.cancel(); results.clear() }
++                    onCancel = {
++                        currentJob?.cancel()
++                        isScanning.value = false
++                        results.clear()
++                    }
+                 )
+             }
+         }
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+index 23a05ce..3af6b82 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+@@ -1,12 +1,13 @@
+-// app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+ package com.apkpatcher.analyzer
+ 
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+ import org.jf.dexlib2.DexFileFactory
++import org.jf.dexlib2.Opcodes
+ import org.jf.dexlib2.iface.ClassDef
+ import org.jf.dexlib2.iface.Method
+-import org.jf.dexlib2.iface.instruction.Instruction
++import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
++import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+ import java.io.File
+ 
+ data class AnalysisResult(
+@@ -34,29 +35,48 @@ object ApkAnalyzer {
+     )
+ 
+     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
+-        // CORRECT API: loadDexFile returns single DexBackedDexFile
+-        val dexFile = DexFileFactory.loadDexFile(apkFile, null, false)
+-        if (dexFile == null) return@withContext
++        val container = try {
++            DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
++        } catch (_: Exception) {
++            return@withContext
++        }
++
++        val entryNames = try {
++            container.dexEntryNames
++        } catch (_: Exception) {
++            listOf("classes.dex")
++        }
+ 
+-        for (cls: ClassDef in dexFile.classes) {
+-            val className = cls.type.replace('/', '.')
++        for (entryName in entryNames) {
++            val dexFile = try {
++                container.getEntry(entryName)
++            } catch (_: Exception) {
++                null
++            } ?: continue
+ 
+-            for (method: Method in cls.methods) {
+-                val methodName = method.name
+-                val methodSignature = "$className.$methodName"
++            for (cls: ClassDef in dexFile.classes) {
++                val className = cls.type.replace('/', '.').removePrefix("L").removeSuffix(";")
+ 
+-                val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
+-                val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
++                for (method: Method in cls.methods) {
++                    val methodName = method.name
++                    val methodSignature = "$className.$methodName"
+ 
+-                if (matchesSig || matchesPackage) {
+-                    analyzeMethod(method, methodSignature, onResult)
++                    val matchesSig = PREMIUM_SIGNATURES.any { methodName.contains(it, ignoreCase = true) }
++                    val matchesPackage = TRIGGER_STRINGS.any { className.contains(it, ignoreCase = true) }
++
++                    if (matchesSig || matchesPackage) {
++                        analyzeMethod(method, methodSignature, onResult)
++                    }
+                 }
+             }
+         }
+     }
+ 
+     private fun analyzeMethod(method: Method, methodSignature: String, onResult: (AnalysisResult) -> Unit) {
+-        val instructions = method.instructions ?: return
++        val implementation = method.implementation ?: return
++        val instructions = implementation.instructions.toList()
++        if (instructions.isEmpty()) return
++
+         var hasConstTrue = false
+         var hasConstFalse = false
+         var hasReturn = false
+@@ -65,22 +85,33 @@ object ApkAnalyzer {
+         var constLine = 0
+ 
+         instructions.forEachIndexed { index, instr ->
+-            val code = instr.opcode.name.lowercase()
+-            val line = index
++            val code = instr.opcode.name
++
++            if (instr is NarrowLiteralInstruction && code.startsWith("const")) {
++                when (instr.narrowLiteral) {
++                    1 -> {
++                        hasConstTrue = true
++                        constLine = index
++                    }
++                    0 -> {
++                        hasConstFalse = true
++                        constLine = index
++                    }
++                }
++            }
+ 
+-            if (code.contains("const") && code.contains("/z")) {
+-                val value = instr.tryGetConstant()?.toString()?.lowercase()
+-                if (value == "true") { hasConstTrue = true; constLine = line }
+-                if (value == "false") { hasConstFalse = true; constLine = line }
++            if (code.startsWith("return")) {
++                hasReturn = true
+             }
+-            if (code.contains("return")) { hasReturn = true }
+-            if (code.contains("invoke")) {
+-                val ref = instr.tryGetReference()?.toString()?.lowercase() ?: ""
++
++            if (instr is ReferenceInstruction && code.startsWith("invoke")) {
++                val ref = runCatching { instr.reference.toString().lowercase() }.getOrDefault("")
+                 if (ref.contains("http") || ref.contains("socket") || ref.contains("okhttp") || ref.contains("retrofit")) {
+                     hasNetworkCall = true
+                 }
+             }
+-            if (code.contains("move-exception") || code.contains("goto") || code.contains("if-")) {
++
++            if (code == "move-exception" || code.startsWith("goto") || code.startsWith("if-")) {
+                 if (!hasNetworkCall) hasObfuscation = true
+             }
+         }
+@@ -90,30 +121,46 @@ object ApkAnalyzer {
+             hasNetworkCall -> AnalysisResult.Type.NETWORK_VERIFY
+             hasObfuscation && !hasConstTrue -> AnalysisResult.Type.OBSCURED_LOGIC
+             hasConstFalse && hasReturn -> AnalysisResult.Type.FLAG_TOGGLE
+-            instructions.any { it.opcode.name.contains("if-") } -> AnalysisResult.Type.BRANCH_GATE
++            instructions.any { it.opcode.name.startsWith("if-") } -> AnalysisResult.Type.BRANCH_GATE
+             else -> AnalysisResult.Type.PREMIUM_CHECK
+         }
+ 
+         val description = when (type) {
+             AnalysisResult.Type.NETWORK_VERIFY -> "Server-side entitlement check. Patches require hooking network responses or stubbing the client."
+-            AnalysisResult.Type.OBSCURED_LOGIC -> "Obfuscated or XOR/byte-level check. Look for constant arrays or reflection stubs nearby."
+-            AnalysisResult.Type.FLAG_TOGGLE -> "Hardcoded boolean gate. Change constant at index $constLine to 0x1 (true)."
+-            AnalysisResult.Type.BRANCH_GATE -> "Conditional branch controls access. Patch branch condition to always pass or bypass gate."
+-            else -> "Standard license flag. Trace return value to calling methods."
++            AnalysisResult.Type.OBSCURED_LOGIC -> "Obfuscated or branch-heavy logic. Inspect nearby constants, reflection, or exception handlers."
++            AnalysisResult.Type.FLAG_TOGGLE -> "Hardcoded boolean gate. Change the false constant near line $constLine to 0x1 (true)."
++            AnalysisResult.Type.BRANCH_GATE -> "Conditional branch controls access. Patch the branch condition to always pass or bypass the gate."
++            else -> "Possible premium/license check. Trace return value and callers to confirm patch point."
+         }
+ 
+         val hint = when (type) {
+-            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: Change `const/4 v0, 0x0` to `const/4 v0, 0x1`"
+-            AnalysisResult.Type.BRANCH_GATE -> "Smali: Replace `if-eqz v0, :cond` with `goto` or invert condition"
+-            AnalysisResult.Type.NETWORK_VERIFY -> "Frida: Override method to return true. Intercept TLS if validation is remote."
+-            AnalysisResult.Type.OBSCURED_LOGIC -> "IDA/Bytecode: Dump method, find XOR keys or reflection calls, patch return."
+-            else -> "Trace callers: `invoke-static {v0}, Lcom/pkg/Class;->method()Z`"
++            AnalysisResult.Type.FLAG_TOGGLE -> "Smali: change `const/4 vX, 0x0` to `const/4 vX, 0x1` near the reported line."
++            AnalysisResult.Type.BRANCH_GATE -> "Smali: replace the `if-*` branch with `goto` or invert the condition."
++            AnalysisResult.Type.NETWORK_VERIFY -> "Hook this method to return true, or intercept/patch the remote entitlement response."
++            AnalysisResult.Type.OBSCURED_LOGIC -> "Inspect the method in smali/bytecode and patch the final return path after confirming logic."
++            else -> "Trace callers and force the method result to the expected success value."
+         }
+ 
+-        onResult(AnalysisResult(type, methodSignature, "Line ~$constLine", confidence, description, hint))
++        onResult(
++            AnalysisResult(
++                type = type,
++                location = methodSignature,
++                method = method.name,
++                line = constLine.takeIf { hasConstTrue || hasConstFalse },
++                confidence = confidence,
++                description = description,
++                patchHint = hint
++            )
++        )
+     }
+ 
+-    private fun buildConfidence(hasTrue: Boolean, hasFalse: Boolean, hasNetwork: Boolean, hasObfuscated: Boolean, instrCount: Int): Int {
++    private fun buildConfidence(
++        hasTrue: Boolean,
++        hasFalse: Boolean,
++        hasNetwork: Boolean,
++        hasObfuscated: Boolean,
++        instrCount: Int
++    ): Int {
+         var score = 50
+         if (hasTrue || hasFalse) score += 20
+         if (hasNetwork) score += 15
+@@ -121,4 +168,4 @@ object ApkAnalyzer {
+         if (instrCount < 10) score -= 10
+         return score.coerceIn(0, 100)
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt b/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt
+index 1f2f362..9462bc1 100644
+--- a/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt
++++ b/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt
+@@ -4,25 +4,26 @@ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.size
+-import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.items
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.Card
+-import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.CardDefaults
+ import androidx.compose.material3.ExperimentalMaterial3Api
+-import androidx.compose.material3.Icon
+ import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TopAppBar
+ import androidx.compose.material3.TopAppBarDefaults
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+@@ -32,35 +33,35 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import com.apkpatcher.analyzer.AnalysisResult
+ import kotlinx.coroutines.delay
+-import java.util.concurrent.CopyOnWriteArrayList
+ 
+ @OptIn(ExperimentalMaterial3Api::class)
+ @Composable
+ fun ScannerScreen(
++    isScanning: Boolean,
+     onPickApk: () -> Unit,
+-    results: CopyOnWriteArrayList<AnalysisResult>,
++    results: List<AnalysisResult>,
+     onCancel: () -> Unit
+ ) {
+-    var isScanning by remember { mutableStateOf(false) }
+     var progress by remember { mutableStateOf(0f) }
+ 
+-    androidx.compose.runtime.LaunchedEffect(results.size) {
+-        if (results.isNotEmpty()) isScanning = false
++    LaunchedEffect(isScanning, results.size) {
+         if (isScanning) {
+-            delay(100)
+-            progress = (results.size % 10) * 10f
++            while (true) {
++                progress = ((results.size % 10) + 1) / 10f
++                delay(250)
++            }
++        } else {
++            progress = 0f
+         }
+     }
+ 
+-    androidx.compose.material3.Scaffold(
++    Scaffold(
+         topBar = {
+             TopAppBar(
+                 title = { Text("ApkPatcher") },
+@@ -70,29 +71,38 @@ fun ScannerScreen(
+         containerColor = Color(0xFF0A0E17)
+     ) { padding ->
+         Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+-            if (results.isEmpty()) {
++            if (results.isEmpty() && !isScanning) {
+                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                         Text("DEEP BYTECODE SCANNER", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
+-                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(12.dp))
++                        Spacer(modifier = Modifier.height(12.dp))
+                         Text("Select APK to trace premium gates, obfuscated checks, and network validations.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+-                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(24.dp))
+-                        Button(onClick = { isScanning = true; onPickApk() }) { Text("SELECT TARGET APK") }
++                        Spacer(modifier = Modifier.height(24.dp))
++                        Button(onClick = onPickApk) { Text("SELECT TARGET APK") }
+                     }
+                 }
+-            } else if (isScanning) {
+-                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+-                Text("Analyzing control flow...", modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary)
+             } else {
+-                Text("SCAN COMPLETE: ${results.size} FINDINGS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(12.dp))
+-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                if (isScanning) {
++                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
++                    Text("Analyzing control flow...", modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary)
++                    Spacer(modifier = Modifier.height(12.dp))
++                }
++
++                Text(
++                    if (isScanning) "SCANNING: ${results.size} FINDINGS SO FAR" else "SCAN COMPLETE: ${results.size} FINDINGS",
++                    fontWeight = FontWeight.Bold,
++                    color = MaterialTheme.colorScheme.tertiary
++                )
++                Spacer(modifier = Modifier.height(12.dp))
++                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                     items(results) { r ->
+                         ScanResultCard(r)
+                     }
+                 }
+-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(16.dp))
+-                Button(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("CLEAR & SCAN NEW") }
++                Spacer(modifier = Modifier.height(16.dp))
++                Button(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
++                    Text(if (isScanning) "CANCEL SCAN" else "CLEAR & SCAN NEW")
++                }
+             }
+         }
+     }
+@@ -102,11 +112,11 @@ fun ScannerScreen(
+ private fun ScanResultCard(r: AnalysisResult) {
+     Card(
+         modifier = Modifier.fillMaxWidth(),
+-        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF121621)),
++        colors = CardDefaults.cardColors(containerColor = Color(0xFF121621)),
+         shape = MaterialTheme.shapes.medium
+     ) {
+         Column(modifier = Modifier.padding(14.dp)) {
+-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
+                 val typeColor = when (r.type) {
+                     AnalysisResult.Type.NETWORK_VERIFY -> Color(0xFFFF1744)
+                     AnalysisResult.Type.OBSCURED_LOGIC -> Color(0xFFFF9100)
+@@ -117,15 +127,14 @@ private fun ScanResultCard(r: AnalysisResult) {
+                 Text(r.type.name, color = typeColor, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                 Text("${r.confidence}% MATCH", color = typeColor, fontWeight = FontWeight.Medium)
+             }
+-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(6.dp))
++            Spacer(modifier = Modifier.height(6.dp))
+             Text(r.location, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(4.dp))
++            Spacer(modifier = Modifier.height(4.dp))
+             Text(r.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(4.dp))
++            Spacer(modifier = Modifier.height(4.dp))
+             Box(
+                 modifier = Modifier
+                     .fillMaxWidth()
+-                    .height(36.dp)
+                     .clip(MaterialTheme.shapes.small)
+                     .background(brush = Brush.horizontalGradient(listOf(Color(0x1A00E5FF), Color.Transparent)))
+             ) {
+-- 
+2.43.0
+
