@@ -6,8 +6,6 @@ import kotlinx.coroutines.withContext
 import okio.Path
 import okio.source
 import okio.buffer
-import org.jf.axml.AxmlVisitor
-import org.jf.axml.AxmlReader
 import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
@@ -17,7 +15,8 @@ class ApkParser {
 
     suspend fun parseApk(file: File): AnalysisResult = withContext(Dispatchers.IO) {
         val apkPath = file.toPath()
-        val manifestData = parseManifest(apkPath)
+        // Skip manifest parsing - use defaults
+        val manifestData = ManifestData()
         val dexData = parseDex(apkPath)
 
         AnalysisResult(
@@ -56,22 +55,6 @@ class ApkParser {
         val interestingStrings: List<String>,
         val methodCount: Int
     )
-
-    private fun parseManifest(apkPath: Path): ManifestData {
-        val data = ManifestData()
-        try {
-            apkPath.source().buffer().use { source ->
-                val bytes = source.readByteArray()
-                val reader = AxmlReader(bytes)
-                reader.accept(object : AxmlVisitor() {
-                    // Simplified - real impl would track element stack
-                })
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        return data
-    }
 
     private fun parseDex(apkPath: Path): DexData {
         val libs = mutableSetOf<String>()
