@@ -5,7 +5,7 @@ import androidx.room.PrimaryKey
 import java.util.Date
 
 @Entity(tableName = "analysis_results")
-data class AnalysisResult(
+public data class AnalysisResult(  // <-- ADD public
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val fileName: String,
     val packageName: String?,
