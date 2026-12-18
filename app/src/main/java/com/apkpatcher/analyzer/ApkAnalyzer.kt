@@ -48,8 +48,14 @@ object ApkAnalyzer {
         }
 
         for (entryName in entryNames) {
-            val dexFile = try {
+            val entry = try {
                 container.getEntry(entryName)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+
+            val dexFile = try {
+                entry.dexFile
             } catch (_: Exception) {
                 null
             } ?: continue
