@@ -6,7 +6,7 @@ import com.google.gson.reflect.TypeToken
 import java.lang.reflect.Type
 import java.util.Date
 
-class Converters {
+public class Converters {  // <-- ADD public
     private val gson = Gson()
     private val listType: Type = object : TypeToken<List<String>>() {}.type
 
