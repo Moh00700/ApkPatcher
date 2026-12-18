@@ -1,3 +1,4 @@
+// app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
 package com.apkpatcher.analyzer
 
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ object ApkAnalyzer {
     )
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
-        // loadDexFile returns a single DexBackedDexFile for the whole APK
+        // loadDexFile returns single DexBackedDexFile for entire APK
         val dexFile = DexFileFactory.loadDexFile(apkFile, null, false)
         if (dexFile == null) return@withContext
 
