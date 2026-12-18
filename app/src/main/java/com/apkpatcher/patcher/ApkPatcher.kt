@@ -18,7 +18,6 @@ import org.jf.dexlib2.immutable.instruction.ImmutableInstruction11n
 import org.jf.dexlib2.immutable.instruction.ImmutableInstruction11x
 import org.jf.dexlib2.writer.pool.DexPool
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -126,9 +125,13 @@ object ApkPatcher {
             }
         }
 
-        val out = ByteArrayOutputStream()
-        pool.writeTo(out)
-        return out.toByteArray()
+        val temp = File.createTempFile("patched", ".dex")
+        try {
+            pool.writeTo(temp.absolutePath)
+            return temp.readBytes()
+        } finally {
+            temp.delete()
+        }
     }
 
     private fun rebuildClass(cls: ClassDef, signatures: Set<String>): ClassDef {
@@ -151,7 +154,18 @@ object ApkPatcher {
                     emptyList(),
                     emptyList()
                 )
-                newMethods.add(ImmutableMethod.of(method, newImpl))
+                newMethods.add(
+                    ImmutableMethod(
+                        method.definingClass,
+                        method.name,
+                        method.parameterTypes,
+                        method.returnType,
+                        method.accessFlags,
+                        method.annotations,
+                        method.hiddenApiRestrictions,
+                        newImpl
+                    )
+                )
             } else {
                 newMethods.add(method)
             }
@@ -393,7 +407,7 @@ object ApkPatcher {
         val key = keyStore.getKey(KEY_ALIAS, KEYSTORE_PASS.toCharArray()) as PrivateKey
         val cert = keyStore.getCertificate(KEY_ALIAS) as X509Certificate
 
-        val signerConfig = ApkSigner.SignerConfig(KEY_ALIAS, key, listOf(cert), MIN_SDK)
+        val signerConfig = ApkSigner.SignerConfig.Builder(KEY_ALIAS, key, listOf(cert)).build()
 
         ApkSigner.Builder(listOf(signerConfig))
             .setInputApk(input)
