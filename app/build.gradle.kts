@@ -50,9 +50,6 @@ dependencies {
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
-    // Annotation processors — correct artifacts for KAPT
     kapt("androidx.room:room-compiler:2.6.1")
     kapt("com.google.dagger:hilt-compiler:2.48")
-    // Required for Room schema export (avoids NonExistentClass stub error)
-    kapt("androidx.room:room-common:2.6.1")
 }
