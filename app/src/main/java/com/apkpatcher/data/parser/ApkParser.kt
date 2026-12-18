@@ -62,26 +62,26 @@ class ApkParser {
         var methodCount = 0
 
         try {
-            val dexFiles = DexFileFactory.loadDexFile(apkPath.toFile(), null, false)
-            
-            for (dexFile in dexFiles) {
-                for (cls: ClassDef in dexFile.classes) {
-                    val className = cls.type
-                    
-                    // Detect Libraries
-                    if (className.contains("okhttp") || className.contains("retrofit") 
-                        || className.contains("firebase") || className.contains("billing")
-                        || className.contains("stripe") || className.contains("playcore")) {
-                        val parts = className.split('/')
-                        if (parts.size > 2) libs.add(parts[1..2].joinToString("/"))
-                    }
+            // loadDexFile returns single DexBackedDexFile
+            val dexFile = DexFileFactory.loadDexFile(apkPath.toFile(), null, false)
+            if (dexFile == null) return DexData(emptyList(), emptyList(), 0)
 
-                    for (method: Method in cls.methods) {
-                        methodCount++
-                        method.instructions?.forEach { instr ->
-                            instr.referencedStrings?.forEach { s ->
-                                if (isInterestingString(s)) strings.add(s)
-                            }
+            for (cls: ClassDef in dexFile.classes) {
+                val className = cls.type
+                
+                // Detect Libraries
+                if (className.contains("okhttp") || className.contains("retrofit") 
+                    || className.contains("firebase") || className.contains("billing")
+                    || className.contains("stripe") || className.contains("playcore")) {
+                    val parts = className.split('/')
+                    if (parts.size > 2) libs.add(parts[1..2].joinToString("/"))
+                }
+
+                for (method: Method in cls.methods) {
+                    methodCount++
+                    method.instructions?.forEach { instr ->
+                        instr.referencedStrings?.forEach { s ->
+                            if (isInterestingString(s)) strings.add(s)
                         }
                     }
                 }
