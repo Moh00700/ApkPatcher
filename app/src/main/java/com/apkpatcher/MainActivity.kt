@@ -24,6 +24,8 @@ import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppInfoReader
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.AppProfiler
+import com.apkpatcher.analyzer.TamperDetector
+import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanHistoryDao
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
     private val scope = MainScope()
     private val gson = Gson()
     private val findingsListType: Type = object : TypeToken<List<AnalysisResult>>() {}.type
+    private val tamperListType: Type = object : TypeToken<List<TamperRisk>>() {}.type
 
     private val results = mutableStateListOf<AnalysisResult>()
     private val isScanning = mutableStateOf(false)
@@ -64,6 +67,7 @@ class MainActivity : ComponentActivity() {
     private val profileState = mutableStateOf<AppProfile?>(null)
     private val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
     private val appInfoState = mutableStateOf<AppInfo?>(null)
+    private val tamperRisks = mutableStateOf<List<TamperRisk>>(emptyList())
     private val historyState = mutableStateListOf<ScanRecord>()
     private val autoSelectAll = mutableStateOf(true)
     private val saveHistory = mutableStateOf(true)
@@ -112,6 +116,7 @@ class MainActivity : ComponentActivity() {
         profileState.value = null
         plans.value = emptyMap()
         appInfoState.value = null
+        tamperRisks.value = emptyList()
         historyView.value = false
         activeBundle = null
         patchStatus.value = null
@@ -139,9 +144,11 @@ class MainActivity : ComponentActivity() {
                     file,
                     bundle.splits.size
                 )
+                val risks = detectTamper(listOf(bundle.base) + bundle.splits)
                 withContext(Dispatchers.Main) {
                     profileState.value = profile
                     appInfoState.value = appInfo
+                    tamperRisks.value = risks
                 }
 
                 Log.d(
@@ -176,7 +183,8 @@ class MainActivity : ComponentActivity() {
                         rootCount = snapshot.count { it.type == AnalysisResult.Type.ROOT_GATE },
                         appInfoJson = gson.toJson(appInfo),
                         profileJson = gson.toJson(profile),
-                        findingsJson = gson.toJson(snapshot)
+                        findingsJson = gson.toJson(snapshot),
+                        tamperJson = gson.toJson(risks)
                     )
                     try {
                         historyDao.insert(record)
@@ -192,6 +200,22 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.Main) { isScanning.value = false }
             }
         }
+    }
+
+    private suspend fun detectTamper(apks: List<File>): List<TamperRisk> {
+        val out = LinkedHashMap<String, TamperRisk>()
+        for (apk in apks) {
+            try {
+                for (risk in TamperDetector.detect(apk)) {
+                    out.putIfAbsent("${risk.kind}|${risk.location}", risk)
+                }
+            } catch (_: Throwable) {
+                // Tamper detection is advisory; never fail the scan.
+            }
+        }
+        return out.values
+            .sortedWith(compareBy<TamperRisk>({ it.severity.ordinal }, { it.kind.ordinal }, { it.location }))
+            .take(12)
     }
 
     private suspend fun analyze(apk: File) {
@@ -289,12 +313,18 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
             null
         }
+        val risks: List<TamperRisk> = try {
+            record.tamperJson?.let { gson.fromJson(it, tamperListType) } ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
 
         results.clear()
         results.addAll(findings)
         targetName.value = record.fileName
         appInfoState.value = appInfo
         profileState.value = profile
+        tamperRisks.value = risks
         plans.value = emptyMap()
         activeBundle = null
         patchedApk.value = null
@@ -366,6 +396,7 @@ class MainActivity : ComponentActivity() {
         profileState.value = null
         plans.value = emptyMap()
         appInfoState.value = null
+        tamperRisks.value = emptyList()
         historyView.value = false
         activeBundle = null
         targetName.value = null
@@ -422,6 +453,7 @@ class MainActivity : ComponentActivity() {
                     profile = profileState.value,
                     plan = plans.value,
                     appInfo = appInfoState.value,
+                    tamperRisks = tamperRisks.value,
                     history = historyState,
                     autoSelectAll = autoSelectAll.value,
                     saveHistory = saveHistory.value,

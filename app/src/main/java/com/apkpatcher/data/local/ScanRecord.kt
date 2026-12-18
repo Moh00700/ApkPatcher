@@ -21,5 +21,6 @@ data class ScanRecord(
     val rootCount: Int = 0,
     val appInfoJson: String,
     val profileJson: String? = null,
-    val findingsJson: String
+    val findingsJson: String,
+    val tamperJson: String? = null
 )

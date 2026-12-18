@@ -433,7 +433,7 @@ object ApkAnalyzer {
     // App-own detection
     // ---------------------------------------------------------------------
 
-    private fun detectAppRoots(apk: File, classTypes: List<String>): List<String> {
+    internal fun detectAppRoots(apk: File, classTypes: List<String>): List<String> {
         val manifestStrings = readManifestStrings(apk)
         if (manifestStrings.isNotEmpty()) {
             val pkgRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
@@ -470,7 +470,7 @@ object ApkAnalyzer {
         return listOfNotNull(counts.maxByOrNull { it.value }?.key)
     }
 
-    private fun isAppOwn(classType: String, appRoots: List<String>): Boolean {
+    internal fun isAppOwn(classType: String, appRoots: List<String>): Boolean {
         if (LIBRARY_PREFIXES.any { classType.startsWith(it) }) return false
         if (appRoots.isEmpty()) return true
         if (appRoots.any { classType.startsWith("L$it/") }) return true

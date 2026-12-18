@@ -1,0 +1,508 @@
+package com.apkpatcher.analyzer
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jf.dexlib2.DexFileFactory
+import org.jf.dexlib2.Opcodes
+import org.jf.dexlib2.iface.ClassDef
+import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.reference.FieldReference
+import org.jf.dexlib2.iface.reference.MethodReference
+import org.jf.dexlib2.iface.reference.StringReference
+import java.io.File
+import java.util.zip.ZipFile
+
+data class TamperRisk(
+    val kind: Kind,
+    val severity: Severity,
+    val title: String,
+    val location: String,
+    val evidence: List<String>,
+    val description: String,
+    val recommendation: String
+) {
+    enum class Kind {
+        SIGNATURE_CHECK,
+        PLAY_INTEGRITY,
+        LICENSE_CHECK,
+        ROOT_CHECK,
+        EMULATOR_CHECK,
+        DEBUGGER_CHECK,
+        HOOK_CHECK,
+        PACKER
+    }
+
+    enum class Severity { HIGH, MEDIUM, LOW }
+}
+
+/**
+ * Finds checks that commonly break a re-signed APK: signature verification,
+ * Play Integrity / SafetyNet, legacy LVL, native packers, root/emulator/hook
+ * detection. This is advisory: the auto-patcher does not rewrite these.
+ */
+object TamperDetector {
+    private const val MAX_RISKS = 12
+
+    private val SIGNATURE_STRING = Regex(
+        "(signature|signing certificate|sha-?256|message ?digest)",
+        RegexOption.IGNORE_CASE
+    )
+    private val INTEGRITY_STRING = Regex(
+        "(integrity|attest|safetynet|recaptcha)",
+        RegexOption.IGNORE_CASE
+    )
+    private val LICENSE_STRING = Regex(
+        "(licensing|\\blvl\\b|licensechecker|licensevalidator|ilicensingservice)",
+        RegexOption.IGNORE_CASE
+    )
+    private val ROOT_STRING = Regex(
+        "(/system/app/superuser\\.apk|/system/xbin/su|/system/bin/su|/sbin/su|" +
+            "/data/local/su|/data/local/bin/su|/data/local/xbin/su|/system/sd/xbin/su|" +
+            "/system/bin/failsafe/su|/su/bin/su|/magisk|/sbin/\\.magisk|/data/adb/modules|" +
+            "test-keys|busybox|superuser|rootbeer|rooted|daemonsu)",
+        RegexOption.IGNORE_CASE
+    )
+    private val EMULATOR_STRING = Regex(
+        "(goldfish|ro\\.kernel\\.qemu|sdk_gphone|generic_x86|vbox86|genymotion|emulator)",
+        RegexOption.IGNORE_CASE
+    )
+    private val HOOK_STRING = Regex(
+        "(frida|xposed|substrate|lsposed|/proc/self/maps)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SIGNATURE_NAME = Regex(
+        "(signature|signing|certificate|checksignature|verifysignature|getsignature|validatecert)",
+        RegexOption.IGNORE_CASE
+    )
+    private val INTEGRITY_NAME = Regex(
+        "(integrity|attest|safetynet|recaptcha)",
+        RegexOption.IGNORE_CASE
+    )
+    private val LICENSE_NAME = Regex(
+        "(licensing|\\blvl\\b|licensechecker|licensevalidator|ilicensingservice)",
+        RegexOption.IGNORE_CASE
+    )
+    private val ROOT_NAME = Regex(
+        "(isrooted|checkroot|rootcheck|detectroot|issuperuser|roottools|superuser)",
+        RegexOption.IGNORE_CASE
+    )
+    private val EMULATOR_NAME = Regex(
+        "(isemulator|checkemulator|emulatorcheck|detectemulator)",
+        RegexOption.IGNORE_CASE
+    )
+    private val DEBUGGER_NAME = Regex(
+        "(debugger|antidebug|isdebug)",
+        RegexOption.IGNORE_CASE
+    )
+    private val HOOK_NAME = Regex(
+        "(frida|xposed|substrate|lsposed|hookdetect|detecthook|antihook)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val PACKAGE_SIGNATURE_METHODS = setOf(
+        "getPackageInfo",
+        "getPackageArchiveInfo",
+        "checkSignatures"
+    )
+
+    private val BUILD_FIELDS = setOf(
+        "TAGS", "FINGERPRINT", "MODEL", "HARDWARE", "PRODUCT", "BRAND", "MANUFACTURER", "DEVICE"
+    )
+
+    private val PACKER_LIBS = listOf(
+        "libpairipcore.so",
+        "libjiagu.so",
+        "libjiagu_art.so",
+        "libDexHelper.so",
+        "libmobisec.so",
+        "libsgmain.so",
+        "libsgsecuritybody.so",
+        "libtup.so",
+        "libnesec.so",
+        "libkwscmm.so",
+        "libappguard.so",
+        "libmetasec_ml.so"
+    )
+    private val PACKER_LIB_PREFIXES = listOf(
+        "libjiagu",
+        "libshella",
+        "libshellx",
+        "libDexHelper",
+        "libmobisec",
+        "libsgmain",
+        "libsgsecuritybody",
+        "libnesec",
+        "libkwscmm",
+        "libappguard"
+    )
+
+    suspend fun detect(apk: File): List<TamperRisk> = withContext(Dispatchers.IO) { scan(apk) }
+
+    private fun scan(apk: File): List<TamperRisk> {
+        val risks = LinkedHashMap<String, TamperRisk>()
+
+        val container = try {
+            DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
+        } catch (_: Throwable) {
+            return nativeRisks(apk)
+        }
+
+        val entries = try {
+            container.dexEntryNames
+        } catch (_: Throwable) {
+            listOf("classes.dex")
+        }
+
+        val classTypes = ArrayList<String>()
+        for (entry in entries) {
+            val dex = try {
+                container.getEntry(entry)?.dexFile
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            for (cls in dex.classes) classTypes.add(cls.type)
+        }
+
+        val roots = try {
+            ApkAnalyzer.detectAppRoots(apk, classTypes)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+        for (entry in entries) {
+            val dex = try {
+                container.getEntry(entry)?.dexFile
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            for (cls in dex.classes) scanClass(cls, roots, risks)
+        }
+
+        for (risk in nativeRisks(apk)) {
+            add(risks, risk)
+        }
+
+        return risks.values
+            .sortedWith(compareBy<TamperRisk>({ severityRank(it.severity) }, { it.kind.name }, { it.location }))
+            .take(MAX_RISKS)
+    }
+
+    private fun scanClass(
+        cls: ClassDef,
+        roots: List<String>,
+        risks: LinkedHashMap<String, TamperRisk>
+    ) {
+        val dotted = cls.type.replace('/', '.').removePrefix("L").removeSuffix(";")
+
+        val knownKind = knownClassKind(cls.type)
+        if (knownKind != null) {
+            add(risks, makeRisk(knownKind, dotted, listOf("class $dotted")))
+        }
+        if (!ApkAnalyzer.isAppOwn(cls.type, roots)) return
+
+        var packageInfoCall = false
+        var checkSignaturesCall = false
+        var signatureClassRef = false
+        var signatureFieldRef = false
+        var debuggerCall = false
+        var execCall = false
+        var fileExistsCall = false
+        var buildField = false
+        var integrityRef = false
+        var licenseRef = false
+        var packerRef = false
+
+        val stringHits = LinkedHashSet<String>()
+        val methodRefs = LinkedHashSet<String>()
+        val fieldRefs = LinkedHashSet<String>()
+        val methodNames = LinkedHashSet<String>()
+
+        for (method in cls.methods) {
+            val name = method.name
+            if (SIGNATURE_NAME.containsMatchIn(name) ||
+                INTEGRITY_NAME.containsMatchIn(name) ||
+                LICENSE_NAME.containsMatchIn(name) ||
+                ROOT_NAME.containsMatchIn(name) ||
+                EMULATOR_NAME.containsMatchIn(name) ||
+                DEBUGGER_NAME.containsMatchIn(name) ||
+                HOOK_NAME.containsMatchIn(name)
+            ) {
+                methodNames.add(name)
+            }
+
+            val impl = method.implementation ?: continue
+            val instructions = try {
+                impl.instructions.toList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (instructions.isEmpty()) continue
+
+            for (instruction in instructions) {
+                if (instruction !is ReferenceInstruction) continue
+                when (val ref = instruction.reference) {
+                    is StringReference -> {
+                        val s = ref.string
+                        if (SIGNATURE_STRING.containsMatchIn(s) ||
+                            INTEGRITY_STRING.containsMatchIn(s) ||
+                            LICENSE_STRING.containsMatchIn(s) ||
+                            ROOT_STRING.containsMatchIn(s) ||
+                            EMULATOR_STRING.containsMatchIn(s) ||
+                            HOOK_STRING.containsMatchIn(s) ||
+                            s.equals("su", ignoreCase = true)
+                        ) {
+                            if (stringHits.size < 8) stringHits.add(s)
+                        }
+                    }
+
+                    is MethodReference -> {
+                        val dc = ref.definingClass
+                        val n = ref.name
+                        when {
+                            dc == "Landroid/content/pm/PackageManager;" &&
+                                n in PACKAGE_SIGNATURE_METHODS -> {
+                                if (n == "checkSignatures") checkSignaturesCall = true
+                                packageInfoCall = true
+                                methodRefs.add("PackageManager.$n")
+                            }
+                            dc == "Landroid/content/pm/Signature;" -> {
+                                signatureClassRef = true
+                                methodRefs.add("Signature.$n")
+                            }
+                            dc == "Landroid/os/Debug;" &&
+                                (n == "isDebuggerConnected" || n == "waitingForDebugger") -> {
+                                debuggerCall = true
+                                methodRefs.add("Debug.$n")
+                            }
+                            dc == "Ljava/lang/Runtime;" && n == "exec" -> {
+                                execCall = true
+                                methodRefs.add("Runtime.exec")
+                            }
+                            dc == "Ljava/lang/ProcessBuilder;" && n == "start" -> {
+                                execCall = true
+                                methodRefs.add("ProcessBuilder.start")
+                            }
+                            dc == "Ljava/io/File;" && n == "exists" -> {
+                                fileExistsCall = true
+                            }
+                            dc.startsWith("Lcom/google/android/play/core/integrity/") ||
+                                dc.startsWith("Lcom/google/android/gms/safetynet/") -> {
+                                integrityRef = true
+                                methodRefs.add(dc.substringAfterLast('/').removeSuffix(";"))
+                            }
+                            dc.startsWith("Lcom/google/android/vending/licensing/") -> {
+                                licenseRef = true
+                                methodRefs.add(dc.substringAfterLast('/').removeSuffix(";"))
+                            }
+                            dc.startsWith("Lcom/pairip/") -> {
+                                packerRef = true
+                                methodRefs.add("pairip")
+                            }
+                        }
+                    }
+
+                    is FieldReference -> {
+                        val dc = ref.definingClass
+                        val n = ref.name
+                        if (dc == "Landroid/content/pm/PackageInfo;" &&
+                            (n == "signatures" || n == "signingInfo")
+                        ) {
+                            signatureFieldRef = true
+                            fieldRefs.add("PackageInfo.$n")
+                        }
+                        if (dc == "Landroid/os/Build;" && n in BUILD_FIELDS) {
+                            buildField = true
+                            fieldRefs.add("Build.$n")
+                        }
+                        if (dc == "Landroid/content/pm/PackageManager;" &&
+                            (n == "GET_SIGNATURES" || n == "GET_SIGNING_CERTIFICATES")
+                        ) {
+                            signatureFieldRef = true
+                            fieldRefs.add("PackageManager.$n")
+                        }
+                    }
+                }
+            }
+        }
+
+        val signatureString = stringHits.any { SIGNATURE_STRING.containsMatchIn(it) }
+        val integrityString = stringHits.any { INTEGRITY_STRING.containsMatchIn(it) }
+        val licenseString = stringHits.any { LICENSE_STRING.containsMatchIn(it) }
+        val rootString = stringHits.any {
+            ROOT_STRING.containsMatchIn(it) || it.equals("su", ignoreCase = true)
+        }
+        val emulatorString = stringHits.any { EMULATOR_STRING.containsMatchIn(it) }
+        val hookString = stringHits.any { HOOK_STRING.containsMatchIn(it) }
+
+        val signatureName = methodNames.any { SIGNATURE_NAME.containsMatchIn(it) }
+        val integrityName = methodNames.any { INTEGRITY_NAME.containsMatchIn(it) }
+        val licenseName = methodNames.any { LICENSE_NAME.containsMatchIn(it) }
+        val rootName = methodNames.any { ROOT_NAME.containsMatchIn(it) }
+        val emulatorName = methodNames.any { EMULATOR_NAME.containsMatchIn(it) }
+        val debuggerName = methodNames.any { DEBUGGER_NAME.containsMatchIn(it) }
+        val hookName = methodNames.any { HOOK_NAME.containsMatchIn(it) }
+
+        val evidence = ArrayList<String>()
+        stringHits.take(3).forEach { evidence.add("string \"${it.take(70)}\"") }
+        methodRefs.take(3).forEach { evidence.add(it) }
+        fieldRefs.take(2).forEach { evidence.add(it) }
+        methodNames.take(2).forEach { evidence.add("method $it") }
+        if (evidence.isEmpty()) evidence.add("class $dotted")
+
+        val signatureCheck = checkSignaturesCall || signatureClassRef || signatureFieldRef ||
+            (packageInfoCall && signatureString) || signatureName
+        if (signatureCheck) {
+            add(risks, makeRisk(TamperRisk.Kind.SIGNATURE_CHECK, dotted, evidence))
+        }
+
+        if (integrityRef || integrityString || integrityName) {
+            add(risks, makeRisk(TamperRisk.Kind.PLAY_INTEGRITY, dotted, evidence))
+        }
+
+        if (licenseRef || licenseString || licenseName) {
+            add(risks, makeRisk(TamperRisk.Kind.LICENSE_CHECK, dotted, evidence))
+        }
+
+        if (packerRef) {
+            add(risks, makeRisk(TamperRisk.Kind.PACKER, dotted, evidence))
+        }
+
+        val rootCheck = rootString || rootName ||
+            (execCall && rootString) ||
+            (buildField && stringHits.any { it.contains("test-keys", ignoreCase = true) })
+        if (rootCheck) {
+            add(risks, makeRisk(TamperRisk.Kind.ROOT_CHECK, dotted, evidence))
+        }
+
+        if (emulatorString || emulatorName || (buildField && emulatorString)) {
+            add(risks, makeRisk(TamperRisk.Kind.EMULATOR_CHECK, dotted, evidence))
+        }
+
+        if (debuggerCall || debuggerName) {
+            add(risks, makeRisk(TamperRisk.Kind.DEBUGGER_CHECK, dotted, evidence))
+        }
+
+        if (hookString || hookName || (fileExistsCall && hookString)) {
+            add(risks, makeRisk(TamperRisk.Kind.HOOK_CHECK, dotted, evidence))
+        }
+    }
+
+    private fun knownClassKind(classType: String): TamperRisk.Kind? = when {
+        classType.startsWith("Lcom/google/android/play/core/integrity/") ->
+            TamperRisk.Kind.PLAY_INTEGRITY
+        classType.startsWith("Lcom/google/android/gms/safetynet/") ->
+            TamperRisk.Kind.PLAY_INTEGRITY
+        classType.startsWith("Lcom/google/android/vending/licensing/") ->
+            TamperRisk.Kind.LICENSE_CHECK
+        classType.startsWith("Lcom/pairip/") -> TamperRisk.Kind.PACKER
+        classType.startsWith("Lcom/scottyab/rootbeer/") -> TamperRisk.Kind.ROOT_CHECK
+        else -> null
+    }
+
+    private fun nativeRisks(apk: File): List<TamperRisk> {
+        val hits = ArrayList<String>()
+        try {
+            ZipFile(apk).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory || !entry.name.startsWith("lib/")) continue
+                    val base = entry.name.substringAfterLast('/')
+                    if (PACKER_LIBS.any { base.equals(it, ignoreCase = true) } ||
+                        PACKER_LIB_PREFIXES.any { base.startsWith(it, ignoreCase = true) }
+                    ) {
+                        if (hits.size < 8) hits.add(entry.name)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        if (hits.isEmpty()) return emptyList()
+        return listOf(
+            makeRisk(
+                TamperRisk.Kind.PACKER,
+                "lib/",
+                hits
+            )
+        )
+    }
+
+    private fun add(risks: LinkedHashMap<String, TamperRisk>, risk: TamperRisk) {
+        val key = "${risk.kind}:${risk.location}"
+        if (!risks.containsKey(key)) {
+            risks[key] = risk
+        }
+    }
+
+    private fun makeRisk(
+        kind: TamperRisk.Kind,
+        location: String,
+        evidence: List<String>
+    ): TamperRisk {
+        val severity = when (kind) {
+            TamperRisk.Kind.SIGNATURE_CHECK,
+            TamperRisk.Kind.PLAY_INTEGRITY,
+            TamperRisk.Kind.LICENSE_CHECK,
+            TamperRisk.Kind.PACKER -> TamperRisk.Severity.HIGH
+            TamperRisk.Kind.ROOT_CHECK,
+            TamperRisk.Kind.DEBUGGER_CHECK,
+            TamperRisk.Kind.HOOK_CHECK -> TamperRisk.Severity.MEDIUM
+            TamperRisk.Kind.EMULATOR_CHECK -> TamperRisk.Severity.LOW
+        }
+        val title = when (kind) {
+            TamperRisk.Kind.SIGNATURE_CHECK -> "APK signature check"
+            TamperRisk.Kind.PLAY_INTEGRITY -> "Play Integrity / SafetyNet"
+            TamperRisk.Kind.LICENSE_CHECK -> "Legacy license verification"
+            TamperRisk.Kind.ROOT_CHECK -> "Root detection"
+            TamperRisk.Kind.EMULATOR_CHECK -> "Emulator detection"
+            TamperRisk.Kind.DEBUGGER_CHECK -> "Debugger detection"
+            TamperRisk.Kind.HOOK_CHECK -> "Hook / Frida detection"
+            TamperRisk.Kind.PACKER -> "Native packer / anti-tamper"
+        }
+        val description = when (kind) {
+            TamperRisk.Kind.SIGNATURE_CHECK ->
+                "This code compares the APK signing certificate. The auto-patcher re-signs with a test key, so the check can fail and block the app."
+            TamperRisk.Kind.PLAY_INTEGRITY ->
+                "The app requests a Google-signed integrity verdict. A patched and re-signed APK normally fails device or app integrity."
+            TamperRisk.Kind.LICENSE_CHECK ->
+                "The app uses Google Play Licensing (LVL) or a similar license validator. Re-signing breaks the license response."
+            TamperRisk.Kind.ROOT_CHECK ->
+                "Looks for su binaries, Magisk, test-keys or root packages. A rooted test device may be rejected even if the patch is correct."
+            TamperRisk.Kind.EMULATOR_CHECK ->
+                "Looks for emulator fingerprints or QEMU properties. Test the patched APK on a physical device."
+            TamperRisk.Kind.DEBUGGER_CHECK ->
+                "Checks whether a debugger is attached. Detach debuggers while testing the patched build."
+            TamperRisk.Kind.HOOK_CHECK ->
+                "Looks for Frida, Xposed/LSPosed, Substrate or suspicious memory maps. Hooking tools may make the app refuse to run."
+            TamperRisk.Kind.PACKER ->
+                "A native hardening library protects the dex and may verify integrity at startup. Surgical dex patching often produces an APK that will not launch."
+        }
+        val recommendation = when (kind) {
+            TamperRisk.Kind.SIGNATURE_CHECK ->
+                "Patch the check to return success or remove the signature comparison, then rebuild and re-sign. Server-side checks cannot be bypassed locally."
+            TamperRisk.Kind.PLAY_INTEGRITY ->
+                "Local dex patching usually cannot produce a valid verdict. Expect server-side re-lock; test the feature after patching."
+            TamperRisk.Kind.LICENSE_CHECK ->
+                "Force the license validator to allow, or remove the LVL dependency. Server-side license checks may still re-lock the feature."
+            TamperRisk.Kind.ROOT_CHECK ->
+                "Test on a non-rooted device or hide root. This warning is about the test environment, not the patch itself."
+            TamperRisk.Kind.EMULATOR_CHECK ->
+                "Use a physical device for verification."
+            TamperRisk.Kind.DEBUGGER_CHECK ->
+                "Disconnect the debugger and relaunch the patched app."
+            TamperRisk.Kind.HOOK_CHECK ->
+                "Remove hooking tools during verification; the app may also detect the patched environment."
+            TamperRisk.Kind.PACKER ->
+                "Unpack or patch the native protection first. The dex auto-patcher may not be sufficient for this app."
+        }
+        return TamperRisk(kind, severity, title, location, evidence.take(6), description, recommendation)
+    }
+
+    private fun severityRank(severity: TamperRisk.Severity): Int = when (severity) {
+        TamperRisk.Severity.HIGH -> 0
+        TamperRisk.Severity.MEDIUM -> 1
+        TamperRisk.Severity.LOW -> 2
+    }
+}

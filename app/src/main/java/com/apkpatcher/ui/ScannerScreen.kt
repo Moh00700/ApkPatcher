@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
+import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 
@@ -70,6 +71,7 @@ fun ScannerScreen(
     profile: AppProfile? = null,
     plan: Map<String, ApkPatcher.PlannedPatch> = emptyMap(),
     appInfo: AppInfo? = null,
+    tamperRisks: List<TamperRisk> = emptyList(),
     history: List<ScanRecord> = emptyList(),
     autoSelectAll: Boolean = true,
     saveHistory: Boolean = true,
@@ -103,7 +105,7 @@ fun ScannerScreen(
                 onOpenSettings = { showSettings = true }
             )
 
-            if (results.isEmpty() && !isScanning && !isHistoryView) {
+            if (results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty()) {
                 EmptyState(onPickApk)
             } else {
                 ResultsContent(
@@ -117,6 +119,7 @@ fun ScannerScreen(
                     profile = profile,
                     plan = plan,
                     appInfo = appInfo,
+                    tamperRisks = tamperRisks,
                     autoSelectAll = autoSelectAll,
                     isHistoryView = isHistoryView,
                     onCancelScan = onCancelScan,
@@ -287,6 +290,7 @@ private fun ResultsContent(
     profile: AppProfile?,
     plan: Map<String, ApkPatcher.PlannedPatch>,
     appInfo: AppInfo?,
+    tamperRisks: List<TamperRisk>,
     autoSelectAll: Boolean,
     isHistoryView: Boolean,
     onCancelScan: () -> Unit,
@@ -298,6 +302,8 @@ private fun ResultsContent(
     val selected = remember(targetName) { mutableStateMapOf<String, Boolean>() }
     var query by remember(targetName) { mutableStateOf("") }
     var typeFilter by remember(targetName) { mutableStateOf<AnalysisResult.Type?>(null) }
+    var pendingPatch by remember(targetName) { mutableStateOf<List<AnalysisResult>?>(null) }
+    val highRiskTamper = tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }
 
     fun isSelected(r: AnalysisResult): Boolean =
         r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
@@ -323,11 +329,18 @@ private fun ResultsContent(
             Spacer(Modifier.height(10.dp))
             ProfileBanner(profile)
         }
+        if (tamperRisks.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            TamperCard(tamperRisks)
+        }
         Spacer(Modifier.height(12.dp))
 
         Row(Modifier.fillMaxWidth()) {
             Button(
-                onClick = { onAutoPatch(results.filter { isSelected(it) }) },
+                onClick = {
+                    val chosen = results.filter { isSelected(it) }
+                    if (highRiskTamper) pendingPatch = chosen else onAutoPatch(chosen)
+                },
                 enabled = canPatch && !isPatching && !isScanning && selectedCount > 0 &&
                     (profile?.dexPatchable ?: true),
                 modifier = Modifier.weight(1f).height(50.dp),
@@ -445,6 +458,17 @@ private fun ResultsContent(
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+
+    pendingPatch?.let { chosen ->
+        TamperWarningDialog(
+            risks = tamperRisks,
+            onConfirm = {
+                pendingPatch = null
+                onAutoPatch(chosen)
+            },
+            onDismiss = { pendingPatch = null }
+        )
     }
 }
 
