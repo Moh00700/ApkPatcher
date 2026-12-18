@@ -24,11 +24,13 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      - name: Build with Gradle 8.6
-        uses: gradle/gradle-build-action@v3
+      - name: Build with Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.6'
           arguments: assembleDebug --no-daemon
+          cache-read-only: false
+          cache-write-only: false
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
