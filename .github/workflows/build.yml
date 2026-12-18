@@ -33,11 +33,8 @@ jobs:
           cache-read-only: false
           cache-write-only: false
 
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
-
       - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
