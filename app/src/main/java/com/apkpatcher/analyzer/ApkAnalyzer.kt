@@ -51,7 +51,9 @@ data class AnalysisResult(
         ENCRYPTED_CONFIG,
         WEB_GATE,
         NATIVE_GATE,
-        RESOURCE_GATE
+        RESOURCE_GATE,
+        UNITY_METADATA,
+        FLUTTER_SNAPSHOT
     }
 }
 
@@ -933,6 +935,10 @@ object ApkAnalyzer {
                 "Native code gate (reported by the native/resource scanner). $callerTrace. Patch the native library manually in Ghidra/IDA."
             AnalysisResult.Type.RESOURCE_GATE ->
                 "Resource string clue (reported by the native/resource scanner). $callerTrace. Trace the gate that controls this paywall copy."
+            AnalysisResult.Type.UNITY_METADATA ->
+                "Unity IL2CPP metadata clue (reported by the engine scanner). $callerTrace. Dump with Il2CppDumper and patch libil2cpp.so."
+            AnalysisResult.Type.FLUTTER_SNAPSHOT ->
+                "Flutter Dart kernel clue (reported by the engine scanner). $callerTrace. Recover symbols with blutter and patch libapp.so."
         }
 
         val hint = when (type) {
@@ -1079,6 +1085,10 @@ object ApkAnalyzer {
                 steps += "This gate lives in native code, not dex. Open the library in Ghidra/IDA, locate the referenced function and patch its branch, then re-sign."
             AnalysisResult.Type.RESOURCE_GATE ->
                 steps += "This is paywall copy from resources.arsc. Decode with apktool/jadx and trace the gate method that controls this screen."
+            AnalysisResult.Type.UNITY_METADATA ->
+                steps += "Run Il2CppDumper on libil2cpp.so + global-metadata.dat, find the premium method in dump.cs, then patch libil2cpp.so."
+            AnalysisResult.Type.FLUTTER_SNAPSHOT ->
+                steps += "Use blutter against lib/arm64-v8a/libapp.so to locate the Dart gate, then patch libapp.so and re-sign."
         }
 
         steps += "Rebuild the APK and sign it with your own key (or use the AUTO-PATCH button in this app)."

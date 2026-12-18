@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
+import com.apkpatcher.analyzer.EngineWorkflow
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
@@ -345,6 +346,11 @@ private fun ResultsContent(
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             Spacer(Modifier.height(10.dp))
             ProfileBanner(profile)
+            val workflow = profile.workflow
+            if (workflow != null) {
+                Spacer(Modifier.height(10.dp))
+                EngineWorkflowCard(workflow)
+            }
         }
         if (tamperRisks.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -583,6 +589,115 @@ private fun ProfileBanner(profile: AppProfile) {
                     Text("•", color = accent, fontSize = 12.sp)
                     Spacer(Modifier.width(6.dp))
                     Text(note, color = TextMuted, fontSize = 11.5.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineWorkflowCard(workflow: EngineWorkflow) {
+    val accent = Teal
+    val clipboard = LocalClipboardManager.current
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(
+                "ENGINE WORKFLOW",
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 1.sp
+            )
+
+            if (workflow.files.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                workflow.files.forEachIndexed { index, file ->
+                    if (index > 0) Spacer(Modifier.height(6.dp))
+                    Text(
+                        file.role,
+                        color = TextMain,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                    Text(
+                        file.path,
+                        color = accent,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp
+                    )
+                    val meta = listOf(file.detail, workflowSizeLabel(file.sizeBytes))
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, color = TextMuted, fontSize = 10.5.sp)
+                    }
+                }
+            }
+
+            if (workflow.commands.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "COMMANDS",
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(workflow.commands.joinToString("\n")))
+                        }
+                    ) {
+                        Text("COPY", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                    }
+                }
+                workflow.commands.forEach { command ->
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Surface)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            "$ $command",
+                            color = TextMain,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+
+            if (workflow.steps.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "STEPS",
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp
+                )
+                workflow.steps.forEachIndexed { index, step ->
+                    Spacer(Modifier.height(5.dp))
+                    Row {
+                        Text(
+                            "${index + 1}.",
+                            color = accent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(step, color = TextMuted, fontSize = 11.5.sp)
+                    }
                 }
             }
         }
@@ -880,6 +995,19 @@ private fun copyText(r: AnalysisResult): String = buildString {
     }
 }
 
+private fun workflowSizeLabel(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = bytes / 1024.0
+    return if (kb >= 1024.0) {
+        val mb = kb / 1024.0
+        val whole = mb.toLong()
+        val tenth = ((mb - whole) * 10).toInt().coerceIn(0, 9)
+        "$whole.$tenth MB"
+    } else {
+        "${kb.toLong().coerceAtLeast(1)} KB"
+    }
+}
+
 @Composable
 private fun TypeBadge(type: AnalysisResult.Type, color: Color) {
     Box(
@@ -913,6 +1041,8 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.WEB_GATE -> "WEB / JS GATE"
     AnalysisResult.Type.NATIVE_GATE -> "NATIVE GATE"
     AnalysisResult.Type.RESOURCE_GATE -> "PAYWALL COPY"
+    AnalysisResult.Type.UNITY_METADATA -> "UNITY METADATA"
+    AnalysisResult.Type.FLUTTER_SNAPSHOT -> "FLUTTER DART"
 }
 
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
@@ -930,4 +1060,6 @@ private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.WEB_GATE -> Pink
     AnalysisResult.Type.NATIVE_GATE -> Purple
     AnalysisResult.Type.RESOURCE_GATE -> Gold
+    AnalysisResult.Type.UNITY_METADATA -> Green
+    AnalysisResult.Type.FLUTTER_SNAPSHOT -> Blue
 }

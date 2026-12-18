@@ -210,14 +210,29 @@ object NativeResourceScanner {
         if (abis.isNotEmpty()) evidence.add("ABIs: ${abis.joinToString(", ")}")
         for (token in top) evidence.add("string: \"${token.take(100)}\"")
 
-        val steps = listOf(
-            "Extract the APK and open ${candidate.entryName} in Ghidra, IDA or radare2 (or run `strings` to reproduce the matches).",
-            "Search for the strings in Evidence ($quoted) and follow their cross-references into the native function.",
-            "Identify the function or branch that decides premium access and patch it (for example return true from an ARM64 helper: `mov w0, #1; ret`, or Thumb: `movs r0, #1; bx lr`).",
-            "If this is a Unity IL2CPP library, dump metadata with Il2CppDumper first and locate the method name before patching libil2cpp.so.",
-            "Repack the APK, keep 4 KB alignment for .so files, re-sign it, uninstall the original app and install the patched copy.",
-            "Dex findings are still auto-patchable separately; this native gate is manual."
-        )
+        val steps = ArrayList<String>()
+        when (baseName) {
+            "libapp.so" -> {
+                steps.add("Flutter AOT app logic lives in libapp.so. Use blutter to recover Dart symbols: run `python3 blutter.py <extracted>/lib/arm64-v8a blutter_out` from the blutter repo (arm64 and recent Dart versions supported).")
+                steps.add("Search blutter_out/objs.txt and blutter_out/asm for the strings in Evidence ($quoted) to find the Dart getter/branch that decides premium access.")
+                steps.add("Patch the ARM64 instructions in libapp.so (or hook the method with the generated blutter_out/blutter_frida.js), and keep 4 KB alignment for the .so.")
+                steps.add("Repack the APK, re-sign it, uninstall the original app and install the patched copy; verify the premium feature.")
+            }
+            "libil2cpp.so" -> {
+                steps.add("Unity IL2CPP game logic lives in libil2cpp.so plus assets/bin/Data/Managed/Metadata/global-metadata.dat. Run `Il2CppDumper.exe libil2cpp.so global-metadata.dat dump_out`.")
+                steps.add("Search dump_out/dump.cs for the strings in Evidence ($quoted) to find the premium method; open libil2cpp.so in Ghidra/IDA and apply dump_out/ghidra.py (or ida.py).")
+                steps.add("Patch the method/branch to return true (ARM64: `mov w0, #1; ret`; Thumb: `movs r0, #1; bx lr`).")
+                steps.add("If the metadata header is encrypted/obfuscated, try Zygisk-Il2CppDumper on a rooted test device, then retry Il2CppDumper.")
+                steps.add("Repack the APK with 4 KB .so alignment, re-sign it, uninstall the original app and install the patched copy.")
+            }
+            else -> {
+                steps.add("Extract the APK and open ${candidate.entryName} in Ghidra, IDA or radare2 (or run `strings` to reproduce the matches).")
+                steps.add("Search for the strings in Evidence ($quoted) and follow their cross-references into the native function.")
+                steps.add("Identify the function or branch that decides premium access and patch it (for example return true from an ARM64 helper: `mov w0, #1; ret`, or Thumb: `movs r0, #1; bx lr`).")
+                steps.add("Repack the APK, keep 4 KB alignment for .so files, re-sign it, uninstall the original app and install the patched copy.")
+            }
+        }
+        steps.add("Dex findings are still auto-patchable separately; this native gate is manual.")
 
         return AnalysisResult(
             type = AnalysisResult.Type.NATIVE_GATE,
