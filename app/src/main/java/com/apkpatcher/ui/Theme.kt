@@ -1,38 +1,42 @@
 package com.apkpatcher.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.core.view.WindowCompat
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+
+private val DarkScheme = darkColorScheme(
+    primary = Color(0xFF00E5FF),
+    onPrimary = Color(0xFF00141A),
+    secondary = Color(0xFF7C4DFF),
+    onSecondary = Color(0xFFFFFFFF),
+    tertiary = Color(0xFFFFD54F),
+    onTertiary = Color(0xFF1A1400),
+    background = Color(0xFF060A12),
+    onBackground = Color(0xFFE6EEF8),
+    surface = Color(0xFF0E1524),
+    onSurface = Color(0xFFE6EEF8),
+    surfaceVariant = Color(0xFF131C2E),
+    onSurfaceVariant = Color(0xFF8FA3BF),
+    error = Color(0xFFFF5370)
+)
 
 @Composable
-fun ApkPatcherTheme(
-    darkTheme: Boolean = true,
-    content: @Composable () -> Unit
-) {
-    val context = LocalContext.current
-    val colorScheme = if (android.os.Build.VERSION.SDK_INT >= 31) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        if (darkTheme) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()
-    }
+fun ApkPatcherTheme(content: @Composable () -> Unit) {
     val view = LocalView.current
-    val activity = (view.context as? android.app.Activity)
+    val activity = view.context as? android.app.Activity
 
     SideEffect {
         activity?.window?.apply {
             WindowCompat.setDecorFitsSystemWindows(this, false)
             statusBarColor = Color.Transparent.toArgb()
-            navigationBarColor = Color.Transparent.toArgb()
+            navigationBarColor = Color(0xFF060A12).toArgb()
         }
     }
 
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    MaterialTheme(colorScheme = DarkScheme, content = content)
 }

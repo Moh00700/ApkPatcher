@@ -1,6 +1,7 @@
 package com.apkpatcher.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,20 +11,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,77 +35,434 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
-import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val Accent = Color(0xFF00E5FF)
+private val Gold = Color(0xFFFFD54F)
+private val Red = Color(0xFFFF5370)
+private val Green = Color(0xFF00E676)
+private val Blue = Color(0xFF448AFF)
+private val Orange = Color(0xFFFF9100)
+private val Bg = Color(0xFF060A12)
+private val Surface = Color(0xFF0E1524)
+private val SurfaceAlt = Color(0xFF131C2E)
+private val TextMain = Color(0xFFE6EEF8)
+private val TextMuted = Color(0xFF8FA3BF)
+
 @Composable
 fun ScannerScreen(
+    targetName: String?,
     isScanning: Boolean,
-    onPickApk: () -> Unit,
+    isPatching: Boolean,
+    patchStatus: String?,
+    patchedApkPath: String?,
+    errorMessage: String?,
     results: List<AnalysisResult>,
-    onCancel: () -> Unit
+    onPickApk: () -> Unit,
+    onCancelScan: () -> Unit,
+    onAutoPatch: () -> Unit,
+    onInstall: () -> Unit,
+    onReset: () -> Unit,
+    onDismissError: () -> Unit
 ) {
-    var progress by remember { mutableStateOf(0f) }
+    Scaffold(containerColor = Bg) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .background(Bg)
+        ) {
+            Header()
 
-    LaunchedEffect(isScanning, results.size) {
-        if (isScanning) {
-            while (true) {
-                progress = ((results.size % 10) + 1) / 10f
-                delay(250)
+            if (results.isEmpty() && !isScanning) {
+                EmptyState(onPickApk)
+            } else {
+                ResultsContent(
+                    targetName = targetName,
+                    isScanning = isScanning,
+                    isPatching = isPatching,
+                    patchStatus = patchStatus,
+                    patchedApkPath = patchedApkPath,
+                    errorMessage = errorMessage,
+                    results = results,
+                    onCancelScan = onCancelScan,
+                    onAutoPatch = onAutoPatch,
+                    onInstall = onInstall,
+                    onReset = onReset,
+                    onDismissError = onDismissError
+                )
             }
-        } else {
-            progress = 0f
         }
     }
+}
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("ApkPatcher") },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+@Composable
+private fun Header() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Accent),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("AP", color = Color(0xFF00141A), fontWeight = FontWeight.Black, fontSize = 15.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(
+                "APK PATCHER",
+                color = TextMain,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                letterSpacing = 1.sp
             )
-        },
-        containerColor = Color(0xFF0A0E17)
-    ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-            if (results.isEmpty() && !isScanning) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("DEEP BYTECODE SCANNER", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text("Select APK to trace premium gates, obfuscated checks, and network validations.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Button(onClick = onPickApk) { Text("SELECT TARGET APK") }
-                    }
-                }
-            } else {
-                if (isScanning) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text("Analyzing control flow...", modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
+            Text("Premium gate tracer & patcher", color = TextMuted, fontSize = 12.sp)
+        }
+    }
+}
 
+@Composable
+private fun EmptyState(onPickApk: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("◈", color = Accent, fontSize = 54.sp)
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "DEEP BYTECODE SCANNER",
+            color = TextMain,
+            fontWeight = FontWeight.Bold,
+            fontSize = 20.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Select an APK to trace premium, VIP and Pro gates through the call graph.",
+            color = TextMuted,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(24.dp))
+        FeatureLine("App-own code only — SDKs are filtered out")
+        FeatureLine("Ranked findings with the root gate highlighted")
+        FeatureLine("Step-by-step patch instructions per match")
+        FeatureLine("Auto-patch, sign and install")
+        Spacer(Modifier.height(28.dp))
+        Button(
+            onClick = onPickApk,
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF00141A))
+        ) {
+            Text("SELECT TARGET APK", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Everything stays on your device", color = TextMuted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun FeatureLine(text: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("•", color = Accent, fontSize = 16.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = TextMuted, fontSize = 12.5.sp)
+    }
+}
+
+@Composable
+private fun ResultsContent(
+    targetName: String?,
+    isScanning: Boolean,
+    isPatching: Boolean,
+    patchStatus: String?,
+    patchedApkPath: String?,
+    errorMessage: String?,
+    results: List<AnalysisResult>,
+    onCancelScan: () -> Unit,
+    onAutoPatch: () -> Unit,
+    onInstall: () -> Unit,
+    onReset: () -> Unit,
+    onDismissError: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        SummaryCard(targetName, results, isScanning)
+        Spacer(Modifier.height(12.dp))
+
+        Row(Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onAutoPatch,
+                enabled = !isPatching && !isScanning && results.any { it.patchable },
+                modifier = Modifier.weight(1f).height(50.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF00141A))
+            ) {
                 Text(
-                    if (isScanning) "SCANNING: ${results.size} FINDINGS SO FAR" else "SCAN COMPLETE: ${results.size} FINDINGS",
+                    if (isPatching) "PATCHING…" else "AUTO-PATCH & SIGN",
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.tertiary
+                    fontSize = 13.sp
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    items(results) { r ->
-                        ScanResultCard(r)
+            }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = if (isScanning) onCancelScan else onReset,
+                modifier = Modifier.height(50.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(if (isScanning) "STOP" else "NEW", color = TextMuted, fontSize = 13.sp)
+            }
+        }
+
+        if (isPatching) {
+            Spacer(Modifier.height(10.dp))
+            PatchProgress(patchStatus)
+        }
+        if (patchedApkPath != null) {
+            Spacer(Modifier.height(10.dp))
+            PatchedCard(patchedApkPath, onInstall)
+        }
+        if (errorMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            ErrorCard(errorMessage, onDismissError)
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            if (isScanning) "TRACING CALL GRAPH · ${results.size} FOUND" else "FINDINGS · ${results.size}",
+            color = TextMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp
+        )
+        Spacer(Modifier.height(8.dp))
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(results) { r -> ResultCard(r) }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun SummaryCard(targetName: String?, results: List<AnalysisResult>, isScanning: Boolean) {
+    val patchable = results.count { it.patchable }
+    val root = results.count { it.type == AnalysisResult.Type.ROOT_GATE }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    targetName ?: "Target APK",
+                    color = TextMain,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (isScanning) "Scanning…" else "$patchable auto-patchable · $root root gate(s)",
+                    color = if (root > 0) Gold else TextMuted,
+                    fontSize = 12.sp
+                )
+            }
+            Box(
+                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(SurfaceAlt),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("${results.size}", color = Accent, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PatchProgress(status: String?) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Accent)
+            Spacer(Modifier.width(12.dp))
+            Text(status ?: "Working…", color = TextMain, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun PatchedCard(path: String, onInstall: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(
+                "PATCHED APK READY",
+                color = Gold,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                letterSpacing = 0.5.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                path,
+                color = TextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onInstall,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF1A1400))
+            ) {
+                Text("INSTALL PATCHED APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("Uninstall the original app first (different signature).", color = TextMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun ErrorCard(message: String, onDismiss: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text("PATCH FAILED", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(message, color = TextMain, fontSize = 12.sp)
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                Text("DISMISS", color = TextMuted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultCard(r: AnalysisResult) {
+    var expanded by remember(r.methodSignature) { mutableStateOf(false) }
+    val color = typeColor(r.type)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TypeBadge(r.type, color)
+                Spacer(Modifier.weight(1f))
+                Text("${r.confidence}%", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                r.location,
+                color = TextMain,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(r.description, color = TextMuted, fontSize = 12.5.sp)
+
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = r.confidence / 100f,
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                color = color,
+                trackColor = SurfaceAlt
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (expanded) "Hide patch steps" else "How to patch",
+                    color = Accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(if (expanded) "▲" else "▼", color = Accent, fontSize = 11.sp)
+            }
+
+            if (expanded) {
+                Spacer(Modifier.height(10.dp))
+                r.steps.forEachIndexed { index, step ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                        Text(
+                            "${index + 1}.",
+                            color = Accent,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.width(22.dp)
+                        )
+                        Text(step, color = TextMuted, fontSize = 12.sp)
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (isScanning) "CANCEL SCAN" else "CLEAR & SCAN NEW")
+                if (r.patchHint.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SurfaceAlt)
+                    ) {
+                        Text(
+                            r.patchHint,
+                            color = Accent,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
             }
         }
@@ -109,38 +470,37 @@ fun ScannerScreen(
 }
 
 @Composable
-private fun ScanResultCard(r: AnalysisResult) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF121621)),
-        shape = MaterialTheme.shapes.medium
+private fun TypeBadge(type: AnalysisResult.Type, color: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val typeColor = when (r.type) {
-                    AnalysisResult.Type.ROOT_GATE -> Color(0xFFFFD600)
-                    AnalysisResult.Type.NETWORK_VERIFY -> Color(0xFFFF1744)
-                    AnalysisResult.Type.OBSCURED_LOGIC -> Color(0xFFFF9100)
-                    AnalysisResult.Type.FLAG_TOGGLE -> Color(0xFF00E676)
-                    AnalysisResult.Type.BRANCH_GATE -> Color(0xFF2979FF)
-                    else -> MaterialTheme.colorScheme.primary
-                }
-                Text(r.type.name, color = typeColor, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${r.confidence}% MATCH", color = typeColor, fontWeight = FontWeight.Medium)
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(r.location, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(r.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(modifier = Modifier.height(4.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.small)
-                    .background(brush = Brush.horizontalGradient(listOf(Color(0x1A00E5FF), Color.Transparent)))
-            ) {
-                Text(r.patchHint, modifier = Modifier.padding(8.dp), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFF00E5FF))
-            }
-        }
+        Text(
+            typeLabel(type),
+            color = color,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            letterSpacing = 0.5.sp
+        )
     }
+}
+
+private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
+    AnalysisResult.Type.ROOT_GATE -> "ROOT GATE"
+    AnalysisResult.Type.NETWORK_VERIFY -> "NETWORK CHECK"
+    AnalysisResult.Type.FLAG_TOGGLE -> "FLAG TOGGLE"
+    AnalysisResult.Type.BRANCH_GATE -> "BRANCH GATE"
+    AnalysisResult.Type.OBSCURED_LOGIC -> "OBFUSCATED"
+    AnalysisResult.Type.PREMIUM_CHECK -> "PREMIUM CHECK"
+}
+
+private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
+    AnalysisResult.Type.ROOT_GATE -> Gold
+    AnalysisResult.Type.NETWORK_VERIFY -> Red
+    AnalysisResult.Type.FLAG_TOGGLE -> Green
+    AnalysisResult.Type.BRANCH_GATE -> Blue
+    AnalysisResult.Type.OBSCURED_LOGIC -> Orange
+    AnalysisResult.Type.PREMIUM_CHECK -> Accent
 }
