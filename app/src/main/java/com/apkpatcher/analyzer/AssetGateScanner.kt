@@ -10,10 +10,11 @@ import java.util.zip.ZipFile
 
 /**
  * Scans JavaScript / web assets inside an APK for premium, VIP, Pro, subscription
- * and paywall gates. Covers Cordova / Ionic / Capacitor (`assets/www/**`) and
+ * and paywall gates. Covers Cordova / Ionic / Capacitor (`assets/www/`) and
  * React Native bundles (`assets/index.android.bundle`, plain JS or Hermes bytecode).
  *
- * Findings are advisory and never auto-patched: they carry manual edit steps.
+ * Plain-JS gate findings are auto-patchable by JsGatePatcher; Hermes bytecode and
+ * purchase-SDK findings carry manual edit steps only.
  */
 object AssetGateScanner {
     private const val MAX_FILES = 80
