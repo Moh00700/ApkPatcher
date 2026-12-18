@@ -51,7 +51,7 @@ dependencies {
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
-    implementation("com.squareup.okio:okio:3.9.0")   // Keep Okio
+    implementation("com.squareup.okio:okio:3.9.0")
     // REMOVED: axml dependency
     kapt("androidx.room:room-compiler:2.6.1")
     kapt("com.google.dagger:hilt-compiler:2.48")
