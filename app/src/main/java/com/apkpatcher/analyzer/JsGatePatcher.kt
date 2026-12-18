@@ -72,7 +72,7 @@ object JsGatePatcher {
             }
 
             // 5. gate = false
-            val assign = Regex("(?i)((?:this\\.)?$esc\\s*)=(?!=)(\\s*)false\\b")
+            val assign = Regex("(?i)\\b((?:this\\.)?$esc\\s*)=(?!=)(\\s*)false\\b")
             val r5 = replaceCount(out, assign) { m ->
                 m.groupValues[1] + "=" + m.groupValues[2] + "true"
             }

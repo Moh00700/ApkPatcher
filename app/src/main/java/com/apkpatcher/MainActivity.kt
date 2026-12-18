@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private val historyView = mutableStateOf(false)
     private val canReloadHistory = mutableStateOf(false)
     private val currentHistoryUri = mutableStateOf<String?>(null)
+    private val scanKey = mutableStateOf(0L)
 
     private val prefs by lazy {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
     private var activeBundle: ApkBundle? = null
     private var pendingInstall: List<File> = emptyList()
     private var currentJob: Job? = null
+    private var patchJob: Job? = null
 
     private val installReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -117,7 +119,10 @@ class MainActivity : ComponentActivity() {
         processUri(uri)
     }
 
-    private fun processUri(uri: Uri) {
+    private fun processUri(
+        uri: Uri,
+        unreadableMessage: String = "Could not read the selected file"
+    ) {
         results.clear()
         patchedApk.value = null
         patchReport.value = null
@@ -134,6 +139,11 @@ class MainActivity : ComponentActivity() {
         patchStatus.value = null
         targetName.value = null
         currentJob?.cancel()
+        currentJob = null
+        patchJob?.cancel()
+        patchJob = null
+        isPatching.value = false
+        scanKey.value++
 
         val sourceUri = uri.toString()
         val shouldSaveHistory = saveHistory.value
@@ -148,7 +158,7 @@ class MainActivity : ComponentActivity() {
                     withContext(Dispatchers.Main) {
                         if (currentJob === thisJob) {
                             isScanning.value = false
-                            errorMessage.value = "Could not read the selected file"
+                            errorMessage.value = unreadableMessage
                         }
                     }
                     return@launch
@@ -158,7 +168,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val bundle = ApkContainer.open(file, cacheDir)
-                activeBundle = bundle
                 val profile = AppProfiler.profile(bundle.base)
                 val appInfo = AppInfoReader.read(
                     this@MainActivity,
@@ -168,9 +177,12 @@ class MainActivity : ComponentActivity() {
                 )
                 val risks = detectTamper(listOf(bundle.base) + bundle.splits)
                 withContext(Dispatchers.Main) {
-                    profileState.value = profile
-                    appInfoState.value = appInfo
-                    tamperRisks.value = risks
+                    if (currentJob === thisJob) {
+                        activeBundle = bundle
+                        profileState.value = profile
+                        appInfoState.value = appInfo
+                        tamperRisks.value = risks
+                    }
                 }
 
                 Log.d(
@@ -178,23 +190,29 @@ class MainActivity : ComponentActivity() {
                     "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=${profile.engine}"
                 )
 
-                analyze(bundle.base)
+                analyze(bundle.base, thisJob)
                 for (split in bundle.splits) {
-                    analyze(split)
+                    analyze(split, thisJob)
                 }
-                analyzeAssets(bundle.base)
+                analyzeAssets(bundle.base, thisJob)
 
-                val snapshot = withContext(Dispatchers.Main) { results.toList() }
+                val snapshot = withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) results.toList() else emptyList()
+                }
                 val planned = try {
                     ApkPatcher.plan(this@MainActivity, bundle.base, snapshot)
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (_: Throwable) {
                     emptyList()
                 }
                 withContext(Dispatchers.Main) {
-                    plans.value = planned.associateBy { it.signature }
+                    if (currentJob === thisJob) {
+                        plans.value = planned.associateBy { it.signature }
+                    }
                 }
 
-                if (shouldSaveHistory) {
+                if (shouldSaveHistory && currentJob === thisJob && thisJob?.isActive == true) {
                     val record = ScanRecord(
                         fileName = bundle.source.name,
                         appLabel = appInfo.label,
@@ -212,6 +230,7 @@ class MainActivity : ComponentActivity() {
                     )
                     try {
                         historyDao.insert(record)
+                        historyDao.trim()
                     } catch (_: Throwable) {
                         // History is best-effort; a storage failure must not fail the scan.
                     }
@@ -248,25 +267,35 @@ class MainActivity : ComponentActivity() {
             .take(12)
     }
 
-    private suspend fun analyzeAssets(apk: File) {
+    private suspend fun analyzeAssets(apk: File, job: Job?) {
         try {
             val findings = AssetGateScanner.scan(apk)
             if (findings.isNotEmpty()) {
-                withContext(Dispatchers.Main) { results.addAll(findings) }
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) results.addAll(findings)
+                }
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (_: Throwable) {
             // Asset scanning is best-effort; never fail the dex scan.
         }
     }
 
-    private suspend fun analyze(apk: File) {
+    private suspend fun analyze(apk: File, job: Job?) {
         try {
             ApkAnalyzer.scan(apk) { result ->
-                scope.launch(Dispatchers.Main) { results.add(result) }
+                scope.launch(Dispatchers.Main) {
+                    if (currentJob === job) results.add(result)
+                }
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             withContext(Dispatchers.Main) {
-                errorMessage.value = t.message ?: t.toString()
+                if (currentJob === job) {
+                    errorMessage.value = t.message ?: t.toString()
+                }
             }
         }
     }
@@ -283,8 +312,10 @@ class MainActivity : ComponentActivity() {
         patchReport.value = null
         pendingInstall = emptyList()
         errorMessage.value = null
+        patchJob?.cancel()
 
-        scope.launch(Dispatchers.IO) {
+        patchJob = scope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
             try {
                 val outDir = getExternalFilesDir(null) ?: filesDir
                 if (bundle.splits.isNotEmpty()) {
@@ -295,35 +326,49 @@ class MainActivity : ComponentActivity() {
                         outDir,
                         findings
                     ) { msg ->
-                        scope.launch(Dispatchers.Main) { patchStatus.value = msg }
+                        scope.launch(Dispatchers.Main) {
+                            if (patchJob === thisJob) patchStatus.value = msg
+                        }
                     }
                     FileUtil.pruneOldOutputs(outDir, 3)
                     withContext(Dispatchers.Main) {
-                        pendingInstall = report.apks
-                        patchedApk.value = report.archive
-                        patchReport.value = report.report
-                        patchStatus.value = null
+                        if (patchJob === thisJob) {
+                            pendingInstall = report.apks
+                            patchedApk.value = report.archive
+                            patchReport.value = report.report
+                            patchStatus.value = null
+                        }
                     }
                 } else {
                     val out = File(outDir, "patched-${System.currentTimeMillis()}.apk")
                     val report = ApkPatcher.patch(this@MainActivity, bundle.base, out, findings) { msg ->
-                        scope.launch(Dispatchers.Main) { patchStatus.value = msg }
+                        scope.launch(Dispatchers.Main) {
+                            if (patchJob === thisJob) patchStatus.value = msg
+                        }
                     }
                     FileUtil.pruneOldOutputs(outDir, 3)
                     withContext(Dispatchers.Main) {
-                        pendingInstall = listOf(out)
-                        patchedApk.value = out
-                        patchReport.value = report
+                        if (patchJob === thisJob) {
+                            pendingInstall = listOf(out)
+                            patchedApk.value = out
+                            patchReport.value = report
+                            patchStatus.value = null
+                        }
+                    }
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (patchJob === thisJob) {
+                        errorMessage.value = t.message ?: t.toString()
                         patchStatus.value = null
                     }
                 }
-            } catch (t: Throwable) {
-                withContext(Dispatchers.Main) {
-                    errorMessage.value = t.message ?: t.toString()
-                    patchStatus.value = null
-                }
             } finally {
-                withContext(Dispatchers.Main) { isPatching.value = false }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (patchJob === thisJob) isPatching.value = false
+                }
             }
         }
     }
@@ -344,6 +389,9 @@ class MainActivity : ComponentActivity() {
 
     private fun openHistoryRecord(record: ScanRecord) {
         currentJob?.cancel()
+        currentJob = null
+        patchJob?.cancel()
+        patchJob = null
         val findings: List<AnalysisResult> = try {
             gson.fromJson(record.findingsJson, findingsListType) ?: emptyList()
         } catch (_: Throwable) {
@@ -383,6 +431,7 @@ class MainActivity : ComponentActivity() {
         historyView.value = true
         canReloadHistory.value = !record.sourceUri.isNullOrBlank()
         currentHistoryUri.value = record.sourceUri
+        scanKey.value++
     }
 
     private fun rescanUri(raw: String?) {
@@ -390,16 +439,10 @@ class MainActivity : ComponentActivity() {
             errorMessage.value = "No saved source URI for this history entry. Tap NEW and select the file again."
             return
         }
-        val uri = Uri.parse(raw)
-        val readable = runCatching {
-            contentResolver.openInputStream(uri)?.use { true } ?: false
-        }.getOrDefault(false)
-        if (!readable) {
-            errorMessage.value = "The saved file can no longer be opened. Tap NEW and select it again."
-            return
-        }
-        currentJob?.cancel()
-        processUri(uri)
+        processUri(
+            Uri.parse(raw),
+            unreadableMessage = "The saved file can no longer be opened. Tap NEW and select it again."
+        )
     }
 
     private fun rescanHistoryRecord(record: ScanRecord) = rescanUri(record.sourceUri)
@@ -429,35 +472,46 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun installSplits(apks: List<File>) {
-        val installer = packageManager.packageInstaller
-        try {
-            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            params.setSize(apks.sumOf { it.length() })
-            val sessionId = installer.createSession(params)
-            val session = installer.openSession(sessionId)
+        scope.launch(Dispatchers.IO) {
+            val installer = packageManager.packageInstaller
+            var sessionId = -1
             try {
-                apks.forEachIndexed { index, apk ->
-                    val name = "split_$index.apk"
-                    session.openWrite(name, 0, apk.length()).use { out ->
-                        apk.inputStream().use { input -> input.copyTo(out) }
-                        session.fsync(out)
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                params.setSize(apks.sumOf { it.length() })
+                sessionId = installer.createSession(params)
+                val session = installer.openSession(sessionId)
+                try {
+                    apks.forEachIndexed { index, apk ->
+                        val name = "split_$index.apk"
+                        session.openWrite(name, 0, apk.length()).use { out ->
+                            apk.inputStream().use { input -> input.copyTo(out) }
+                            session.fsync(out)
+                        }
                     }
+                    val callback = Intent(ACTION_INSTALL_RESULT).setPackage(packageName)
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+                    val pending = PendingIntent.getBroadcast(this@MainActivity, 0, callback, flags)
+                    session.commit(pending.intentSender)
+                } finally {
+                    session.close()
                 }
-                val callback = Intent(ACTION_INSTALL_RESULT).setPackage(packageName)
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-                val pending = PendingIntent.getBroadcast(this, 0, callback, flags)
-                session.commit(pending.intentSender)
-            } finally {
-                session.close()
+            } catch (t: Throwable) {
+                if (sessionId != -1) {
+                    runCatching { installer.abandonSession(sessionId) }
+                }
+                withContext(Dispatchers.Main) {
+                    errorMessage.value = "Could not start split install: ${t.message ?: t.toString()}"
+                }
             }
-        } catch (t: Throwable) {
-            errorMessage.value = "Could not start split install: ${t.message ?: t.toString()}"
         }
     }
 
     private fun reset() {
         currentJob?.cancel()
+        currentJob = null
+        patchJob?.cancel()
+        patchJob = null
         results.clear()
         patchedApk.value = null
         patchReport.value = null
@@ -475,6 +529,7 @@ class MainActivity : ComponentActivity() {
         targetName.value = null
         isScanning.value = false
         isPatching.value = false
+        scanKey.value++
     }
 
     private fun selfVersionString(): String = try {
@@ -532,11 +587,13 @@ class MainActivity : ComponentActivity() {
                     autoSelectAll = autoSelectAll.value,
                     saveHistory = saveHistory.value,
                     appVersion = selfVersion,
+                    scanKey = scanKey.value,
                     isHistoryView = historyView.value,
                     canReloadHistory = canReloadHistory.value,
                     onPickApk = { pickApk.launch(arrayOf("*/*")) },
                     onCancelScan = {
                         currentJob?.cancel()
+                        currentJob = null
                         isScanning.value = false
                     },
                     onAutoPatch = { selected -> autoPatch(selected) },

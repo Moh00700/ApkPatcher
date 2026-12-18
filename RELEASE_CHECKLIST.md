@@ -34,10 +34,10 @@
 3. CI verifies with `apksigner verify --verbose` and prints SHA-256.
 4. Artifacts: `ApkPatcher-Debug` and `ApkPatcher-Release` (30-day retention).
 
-Local equivalent:
+Local equivalent (CI uses Gradle 8.6; use `gradlew` if your checkout has the wrapper):
 
 ```bash
-./gradlew assembleDebug assembleRelease
+gradle assembleDebug assembleRelease
 apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
 sha256sum app/build/outputs/apk/release/app-release.apk
 ```

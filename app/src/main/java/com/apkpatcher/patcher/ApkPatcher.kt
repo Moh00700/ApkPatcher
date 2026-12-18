@@ -146,7 +146,7 @@ object ApkPatcher {
     ): PatchReport {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         if (wanted.isEmpty()) {
-            throw IllegalStateException("No auto-patchable findings (boolean or int gates)")
+            throw IllegalStateException("No auto-patchable findings selected (boolean/int or plain-JS gates)")
         }
         return patchSingle(context, inputApk, outputApk, wanted, onProgress)
     }
@@ -165,30 +165,41 @@ object ApkPatcher {
     ): BundleReport = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         if (wanted.isEmpty()) {
-            throw IllegalStateException("No auto-patchable findings (boolean or int gates)")
+            throw IllegalStateException("No auto-patchable findings selected (boolean/int or plain-JS gates)")
         }
 
         outputDir.mkdirs()
         val stamp = System.currentTimeMillis()
         val apks = ArrayList<File>()
+        val created = ArrayList<File>()
 
-        onProgress("Patching base APK…")
-        val baseOut = File(outputDir, "base-$stamp.apk")
-        val report = patchSingle(context, baseApk, baseOut, wanted, onProgress)
-        apks.add(baseOut)
+        try {
+            onProgress("Patching base APK…")
+            val baseOut = File(outputDir, "base-$stamp.apk")
+            val report = patchSingle(context, baseApk, baseOut, wanted, onProgress)
+            apks.add(baseOut)
+            created.add(baseOut)
 
-        splits.forEachIndexed { index, split ->
-            onProgress("Re-signing split ${index + 1}/${splits.size}…")
-            val out = File(outputDir, "split-${index + 1}-$stamp.apk")
-            resign(context, split, out)
-            apks.add(out)
+            splits.forEachIndexed { index, split ->
+                onProgress("Re-signing split ${index + 1}/${splits.size}…")
+                val out = File(outputDir, "split-${index + 1}-$stamp.apk")
+                resign(context, split, out)
+                val check = ArrayList<String>()
+                verifyApk(out, check)
+                apks.add(out)
+                created.add(out)
+            }
+
+            onProgress("Packaging patched .apks archive…")
+            val archive = File(outputDir, "patched-$stamp.apks")
+            created.add(archive)
+            writeApksArchive(archive, apks)
+
+            BundleReport(apks, archive, report.copy(output = archive.absolutePath))
+        } catch (t: Throwable) {
+            created.forEach { runCatching { it.delete() } }
+            throw t
         }
-
-        onProgress("Packaging patched .apks archive…")
-        val archive = File(outputDir, "patched-$stamp.apks")
-        writeApksArchive(archive, apks)
-
-        BundleReport(apks, archive, report.copy(output = archive.absolutePath))
     }
 
     private suspend fun patchSingle(
@@ -269,6 +280,9 @@ object ApkPatcher {
 
             onProgress("Patched, verified and signed")
             PatchReport(applied, skipped, verification, outputApk.absolutePath)
+        } catch (t: Throwable) {
+            outputApk.delete()
+            throw t
         } finally {
             tempDir.deleteRecursively()
         }
@@ -766,7 +780,12 @@ object ApkPatcher {
             val unsigned = File(tempDir, "unsigned.apk")
             repack(input, unsigned, emptyMap(), emptyMap(), tempDir)
             output.parentFile?.mkdirs()
-            signApk(context, unsigned, output)
+            try {
+                signApk(context, unsigned, output)
+            } catch (t: Throwable) {
+                output.delete()
+                throw t
+            }
         } finally {
             tempDir.deleteRecursively()
         }

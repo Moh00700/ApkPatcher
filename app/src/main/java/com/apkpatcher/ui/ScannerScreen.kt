@@ -77,6 +77,7 @@ fun ScannerScreen(
     autoSelectAll: Boolean = true,
     saveHistory: Boolean = true,
     appVersion: String = "",
+    scanKey: Long = 0,
     isHistoryView: Boolean = false,
     canReloadHistory: Boolean = false,
     onPickApk: () -> Unit,
@@ -109,7 +110,7 @@ fun ScannerScreen(
                 onOpenSettings = { showSettings = true }
             )
 
-            if (results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty()) {
+            if (results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty() && errorMessage == null) {
                 EmptyState(onPickApk)
             } else {
                 ResultsContent(
@@ -126,6 +127,7 @@ fun ScannerScreen(
                     appInfo = appInfo,
                     tamperRisks = tamperRisks,
                     autoSelectAll = autoSelectAll,
+                    scanKey = scanKey,
                     isHistoryView = isHistoryView,
                     canReloadHistory = canReloadHistory,
                     onReloadHistory = onReloadHistory,
@@ -304,6 +306,7 @@ private fun ResultsContent(
     appInfo: AppInfo?,
     tamperRisks: List<TamperRisk>,
     autoSelectAll: Boolean,
+    scanKey: Long,
     isHistoryView: Boolean,
     canReloadHistory: Boolean,
     onReloadHistory: () -> Unit,
@@ -313,10 +316,10 @@ private fun ResultsContent(
     onReset: () -> Unit,
     onDismissError: () -> Unit
 ) {
-    val selected = remember(targetName) { mutableStateMapOf<String, Boolean>() }
-    var query by remember(targetName) { mutableStateOf("") }
-    var typeFilter by remember(targetName) { mutableStateOf<AnalysisResult.Type?>(null) }
-    var pendingPatch by remember(targetName) { mutableStateOf<List<AnalysisResult>?>(null) }
+    val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
+    var query by remember(scanKey) { mutableStateOf("") }
+    var typeFilter by remember(scanKey) { mutableStateOf<AnalysisResult.Type?>(null) }
+    var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
     val highRiskTamper = tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }
 
     fun isSelected(r: AnalysisResult): Boolean =
@@ -651,7 +654,7 @@ private fun ErrorCard(message: String, onDismiss: () -> Unit) {
         colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("PATCH FAILED", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("ERROR", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Text(message, color = TextMain, fontSize = 12.sp)
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {

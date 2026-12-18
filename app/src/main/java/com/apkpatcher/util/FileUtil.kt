@@ -9,15 +9,15 @@ import java.io.FileOutputStream
 object FileUtil {
     fun copyUriToCache(uri: Uri, context: Context): File? {
         return try {
-            val inputStream = context.contentResolver.openInputStream(uri) ?: return null
             val dir = File(context.cacheDir, "picks/${System.currentTimeMillis()}")
             dir.mkdirs()
             val name = safeName(displayName(uri, context))
             val cacheFile = File(dir, name)
-            FileOutputStream(cacheFile).use { output ->
-                inputStream.use { input -> input.copyTo(output) }
-            }
-            cacheFile
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(cacheFile).use { output -> input.copyTo(output) }
+                true
+            } ?: false
+            if (copied) cacheFile else null
         } catch (e: Exception) {
             e.printStackTrace()
             null
@@ -89,7 +89,11 @@ object FileUtil {
         val cleaned = (raw ?: "").trim()
             .replace(Regex("[^A-Za-z0-9._ ()\\-]"), "_")
             .trim('.', ' ')
-            .take(80)
-        return cleaned.ifBlank { "picked.apk" }
+        if (cleaned.isBlank()) return "picked.apk"
+        if (cleaned.length <= 80) return cleaned
+        val dot = cleaned.lastIndexOf('.')
+        val ext = if (dot > 0 && cleaned.length - dot in 2..9) cleaned.substring(dot) else ""
+        val base = cleaned.take(80 - ext.length).trimEnd('.', ' ')
+        return (base.ifBlank { "picked" } + ext)
     }
 }

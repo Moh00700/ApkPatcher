@@ -19,4 +19,10 @@ interface ScanHistoryDao {
 
     @Query("DELETE FROM scan_history WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query(
+        "DELETE FROM scan_history WHERE id NOT IN " +
+            "(SELECT id FROM scan_history ORDER BY scannedAt DESC LIMIT 50)"
+    )
+    suspend fun trim()
 }
