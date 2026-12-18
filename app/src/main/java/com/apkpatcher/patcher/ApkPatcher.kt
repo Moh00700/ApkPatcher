@@ -2,20 +2,27 @@ package com.apkpatcher.patcher
 
 import android.content.Context
 import com.android.apksig.ApkSigner
+import com.android.apksig.ApkVerifier
 import com.apkpatcher.analyzer.AnalysisResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
+import org.jf.dexlib2.builder.Label
+import org.jf.dexlib2.builder.MutableMethodImplementation
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
+import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
+import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
 import org.jf.dexlib2.dexbacked.DexBackedDexFile
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
+import org.jf.dexlib2.iface.MethodImplementation
+import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.immutable.ImmutableClassDef
 import org.jf.dexlib2.immutable.ImmutableMethod
-import org.jf.dexlib2.immutable.ImmutableMethodImplementation
-import org.jf.dexlib2.immutable.instruction.ImmutableInstruction11n
-import org.jf.dexlib2.immutable.instruction.ImmutableInstruction11x
 import org.jf.dexlib2.writer.pool.DexPool
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -32,15 +39,19 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /**
- * Experimental auto-patcher.
+ * Surgical APK patcher.
  *
- * For every finding flagged as `patchable` (boolean-returning gate methods), the method
- * body is replaced with `const/4 v0, 0x1` + `return v0`. The dex files are rebuilt,
- * the APK is repacked (resources.arsc and .so kept uncompressed + aligned) and signed
- * with the bundled test key.
+ * Instead of replacing whole method bodies (which drops side effects, caching and
+ * initialisation), each finding gets the smallest change that flips the outcome:
  *
- * The patched APK has a different signature than the original, so the original app must
- * be uninstalled before installing the patched build.
+ *  - CONST_FLIP      `const/4 vX, 0x0` before `return vX` becomes `0x1`
+ *  - RETURN_OVERRIDE every `return vX` is redirected to an appended
+ *                    `const/16 vX, 0x1` + `return vX` epilogue
+ *
+ * Rewriting goes through `MutableMethodImplementation`, which converts branch
+ * offsets to labels, so inserted instructions never corrupt control flow.
+ * Every rewritten dex is re-parsed and checked before the APK is packed, and the
+ * signed output is verified with apksig.
  */
 object ApkPatcher {
     private const val KEYSTORE_ASSET = "apkpatcher.p12"
@@ -48,42 +59,123 @@ object ApkPatcher {
     private const val KEY_ALIAS = "apkpatcher"
     private const val MIN_SDK = 26
 
+    enum class Strategy { CONST_FLIP, RETURN_OVERRIDE, SKIP }
+
+    data class PlannedPatch(
+        val signature: String,
+        val className: String,
+        val methodName: String,
+        val returnType: String,
+        val strategy: Strategy,
+        val applicable: Boolean,
+        val detail: String
+    )
+
+    data class PatchReport(
+        val applied: List<String>,
+        val skipped: List<String>,
+        val verification: List<String>,
+        val output: String
+    )
+
+    private data class Target(
+        val method: Method,
+        val signature: String,
+        val strategy: Strategy,
+        val detail: String
+    )
+
+    /** Describes what would happen without touching the APK. */
+    suspend fun plan(
+        context: Context,
+        inputApk: File,
+        findings: List<AnalysisResult>
+    ): List<PlannedPatch> = withContext(Dispatchers.IO) {
+        val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
+        if (wanted.isEmpty()) return@withContext emptyList()
+
+        val tempDir = File(context.cacheDir, "plan_${System.currentTimeMillis()}")
+        tempDir.mkdirs()
+        val out = ArrayList<PlannedPatch>()
+        try {
+            eachDex(inputApk, tempDir) { dex, _ ->
+                for (t in inspectDex(dex, wanted)) {
+                    out.add(
+                        PlannedPatch(
+                            signature = t.signature,
+                            className = t.signature.substringBefore("->")
+                                .removePrefix("L").removeSuffix(";").replace('/', '.'),
+                            methodName = t.method.name,
+                            returnType = t.method.returnType,
+                            strategy = t.strategy,
+                            applicable = t.strategy != Strategy.SKIP,
+                            detail = t.detail
+                        )
+                    )
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+        out
+    }
+
     suspend fun patch(
         context: Context,
         inputApk: File,
         outputApk: File,
         findings: List<AnalysisResult>,
         onProgress: (String) -> Unit
-    ) = withContext(Dispatchers.IO) {
-        val patchable = findings.filter { it.patchable }
-        if (patchable.isEmpty()) {
-            throw IllegalStateException("No auto-patchable findings (boolean gates only)")
+    ): PatchReport = withContext(Dispatchers.IO) {
+        val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
+        if (wanted.isEmpty()) {
+            throw IllegalStateException("No auto-patchable findings (boolean or int gates)")
         }
 
-        val signatures = patchable.map { it.methodSignature }.toHashSet()
         val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
         tempDir.mkdirs()
         val unsigned = File(tempDir, "unsigned.apk")
 
-        try {
-            onProgress("Rewriting dex files…")
-            val patchedDex = HashMap<String, ByteArray>()
+        val applied = ArrayList<String>()
+        val skipped = ArrayList<String>()
+        val verification = ArrayList<String>()
+        val patchedDex = HashMap<String, ByteArray>()
+        val found = HashSet<String>()
 
-            ZipFile(inputApk).use { zip ->
-                val dexEntries = zip.entries().asSequence().filter { it.name.endsWith(".dex") }.toList()
-                for (entry in dexEntries) {
-                    val tmp = File(tempDir, entry.name.replace('/', '_'))
-                    zip.getInputStream(entry).use { input ->
-                        FileOutputStream(tmp).use { output -> input.copyTo(output) }
-                    }
-                    try {
-                        val dex = DexFileFactory.loadDexFile(tmp, Opcodes.getDefault())
-                        val bytes = patchDex(dex, signatures)
-                        if (bytes != null) patchedDex[entry.name] = bytes
-                    } finally {
-                        tmp.delete()
+        try {
+            onProgress("Planning surgical patches…")
+
+            eachDex(inputApk, tempDir) { dex, entryName ->
+                val targets = inspectDex(dex, wanted)
+                if (targets.isEmpty()) return@eachDex
+
+                for (t in targets) {
+                    found.add(t.signature)
+                    if (t.strategy == Strategy.SKIP) {
+                        skipped.add("${t.signature} — ${t.detail}")
                     }
                 }
+
+                val applicable = targets.filter { it.strategy != Strategy.SKIP }
+                if (applicable.isEmpty()) return@eachDex
+
+                onProgress("Rewriting $entryName (${applicable.size} method(s))…")
+                val bytes = patchDex(dex, applicable, applied, skipped) ?: return@eachDex
+                patchedDex[entryName] = bytes
+
+                val check = verifyDex(entryName, bytes, applicable, tempDir)
+                verification.addAll(check)
+                if (check.any { it.contains("FAILED") }) {
+                    throw IllegalStateException("Patched dex failed verification: $entryName")
+                }
+            }
+
+            for (sig in wanted.keys) {
+                if (sig !in found) skipped.add("$sig — not found in any dex file")
+            }
+
+            if (patchedDex.isEmpty()) {
+                throw IllegalStateException("Nothing could be patched:\n" + skipped.take(8).joinToString("\n"))
             }
 
             onProgress("Repacking APK…")
@@ -92,38 +184,114 @@ object ApkPatcher {
             onProgress("Signing APK…")
             outputApk.parentFile?.mkdirs()
             signApk(context, unsigned, outputApk)
-            onProgress("Patched and signed")
+
+            onProgress("Verifying signature…")
+            verifyApk(outputApk, verification)
+
+            onProgress("Patched, verified and signed")
+            PatchReport(applied, skipped, verification, outputApk.absolutePath)
         } finally {
             tempDir.deleteRecursively()
         }
     }
 
     // ---------------------------------------------------------------------
-    // Dex rewriting
+    // Dex scanning + surgical rewriting
     // ---------------------------------------------------------------------
 
-    private fun patchDex(dexFile: DexBackedDexFile, signatures: Set<String>): ByteArray? {
-        val typesToPatch = HashSet<String>()
-        for (cls in dexFile.classes) {
-            for (method in cls.methods) {
-                if (method.returnType == "Z" && method.implementation != null &&
-                    signatureOf(cls.type, method) in signatures
-                ) {
-                    typesToPatch.add(cls.type)
-                    break
+    private inline fun eachDex(apk: File, tempDir: File, block: (DexBackedDexFile, String) -> Unit) {
+        ZipFile(apk).use { zip ->
+            val entries = zip.entries().asSequence().filter { it.name.endsWith(".dex") }.toList()
+            for (entry in entries) {
+                val tmp = File(tempDir, "src_${entry.name.replace('/', '_')}")
+                zip.getInputStream(entry).use { input ->
+                    FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                }
+                try {
+                    val dex = DexFileFactory.loadDexFile(tmp, Opcodes.getDefault())
+                    block(dex, entry.name)
+                } finally {
+                    tmp.delete()
                 }
             }
         }
-        if (typesToPatch.isEmpty()) return null
+    }
 
-        val pool = DexPool(dexFile.opcodes)
-        for (cls in dexFile.classes) {
-            if (cls.type in typesToPatch) {
-                pool.internClass(rebuildClass(cls, signatures))
-            } else {
-                pool.internClass(cls)
+    private fun inspectDex(
+        dex: DexBackedDexFile,
+        wanted: Map<String, AnalysisResult>
+    ): List<Target> {
+        val out = ArrayList<Target>()
+        val seen = HashSet<String>()
+        for (cls in dex.classes) {
+            for (method in cls.methods) {
+                val sig = signatureOf(cls.type, method)
+                if (sig !in wanted || !seen.add(sig)) continue
+                val (strategy, detail) = chooseStrategy(method)
+                out.add(Target(method, sig, strategy, detail))
             }
         }
+        return out
+    }
+
+    private fun chooseStrategy(method: Method): Pair<Strategy, String> {
+        val impl = method.implementation
+            ?: return Strategy.SKIP to "no implementation (abstract or native)"
+        if (method.returnType != "Z" && method.returnType != "I") {
+            return Strategy.SKIP to "return type ${method.returnType} is not auto-patchable"
+        }
+
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return Strategy.SKIP to "unreadable instruction stream"
+        }
+        if (instructions.isEmpty()) return Strategy.SKIP to "empty body"
+
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is NarrowLiteralInstruction || ins !is OneRegisterInstruction) continue
+            if (ins.narrowLiteral != 0) continue
+            if (ins.opcode != Opcode.CONST_4 && ins.opcode != Opcode.CONST_16) continue
+            val next = instructions.getOrNull(i + 1) ?: continue
+            if (next.opcode == Opcode.RETURN && next is OneRegisterInstruction &&
+                next.registerA == ins.registerA
+            ) {
+                return Strategy.CONST_FLIP to
+                    "const ${if (ins.opcode == Opcode.CONST_4) "/4" else "/16"} v${ins.registerA}, 0x0 → 0x1"
+            }
+        }
+
+        val returns = instructions.count { it.opcode == Opcode.RETURN }
+        if (returns == 0) return Strategy.SKIP to "no return instruction to redirect"
+
+        return Strategy.RETURN_OVERRIDE to "redirect $returns return site(s) to 0x1"
+    }
+
+    private fun patchDex(
+        dex: DexBackedDexFile,
+        targets: List<Target>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>
+    ): ByteArray? {
+        val byClass = HashMap<String, MutableList<Target>>()
+        for (t in targets) {
+            byClass.getOrPut(t.method.definingClass) { ArrayList() }.add(t)
+        }
+
+        val pool = DexPool(dex.opcodes)
+        var changed = false
+        for (cls in dex.classes) {
+            val list = byClass[cls.type]
+            if (list == null) {
+                pool.internClass(cls)
+                continue
+            }
+            val rebuilt = rebuildClass(cls, list, applied, skipped)
+            if (rebuilt != null) changed = true
+            pool.internClass(rebuilt ?: cls)
+        }
+        if (!changed) return null
 
         val temp = File.createTempFile("patched", ".dex")
         try {
@@ -139,42 +307,52 @@ object ApkPatcher {
         }
     }
 
-    private fun rebuildClass(cls: ClassDef, signatures: Set<String>): ClassDef {
-        val newMethods = ArrayList<Method>()
+    private fun rebuildClass(
+        cls: ClassDef,
+        targets: List<Target>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>
+    ): ClassDef? {
+        val bySig = targets.associateBy { it.signature }
+        val newMethods = ArrayList<Method>(cls.methods.size)
+        var changed = false
 
         for (method in cls.methods) {
-            val shouldPatch = method.returnType == "Z" &&
-                method.implementation != null &&
-                signatureOf(cls.type, method) in signatures
-
-            if (shouldPatch) {
-                val original = method.implementation!!
-                val registerCount = maxOf(original.registerCount, 1)
-                val newImpl = ImmutableMethodImplementation(
-                    registerCount,
-                    listOf(
-                        ImmutableInstruction11n(Opcode.CONST_4, 0, 1),
-                        ImmutableInstruction11x(Opcode.RETURN, 0)
-                    ),
-                    emptyList(),
-                    emptyList()
-                )
-                newMethods.add(
-                    ImmutableMethod(
-                        method.definingClass,
-                        method.name,
-                        method.parameters,
-                        method.returnType,
-                        method.accessFlags,
-                        method.annotations,
-                        method.hiddenApiRestrictions,
-                        newImpl
-                    )
-                )
-            } else {
+            val target = bySig[signatureOf(cls.type, method)]
+            if (target == null) {
                 newMethods.add(method)
+                continue
             }
+
+            val impl = try {
+                applyStrategy(method, target.strategy)
+            } catch (t: Throwable) {
+                null
+            }
+
+            if (impl == null) {
+                skipped.add("${target.signature} — rewrite failed (${target.strategy})")
+                newMethods.add(method)
+                continue
+            }
+
+            changed = true
+            applied.add("${target.signature} — ${target.strategy} · ${target.detail}")
+            newMethods.add(
+                ImmutableMethod(
+                    method.definingClass,
+                    method.name,
+                    method.parameters,
+                    method.returnType,
+                    method.accessFlags,
+                    method.annotations,
+                    method.hiddenApiRestrictions,
+                    impl
+                )
+            )
         }
+
+        if (!changed) return null
 
         return ImmutableClassDef(
             cls.type,
@@ -188,9 +366,167 @@ object ApkPatcher {
         )
     }
 
-    private fun signatureOf(classType: String, method: Method): String {
-        val params = method.parameterTypes.joinToString("") { it.toString() }
-        return "$classType->${method.name}($params)${method.returnType}"
+    private fun applyStrategy(method: Method, strategy: Strategy): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        return when (strategy) {
+            Strategy.CONST_FLIP -> flipConst(impl)
+            Strategy.RETURN_OVERRIDE -> overrideReturns(impl)
+            Strategy.SKIP -> null
+        }
+    }
+
+    /** Same-size replacement, so no branch offsets move. */
+    private fun flipConst(impl: MethodImplementation): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is NarrowLiteralInstruction || ins !is OneRegisterInstruction) continue
+            if (ins.narrowLiteral != 0) continue
+            if (ins.opcode != Opcode.CONST_4 && ins.opcode != Opcode.CONST_16) continue
+
+            val next = instructions.getOrNull(i + 1) ?: continue
+            if (next.opcode != Opcode.RETURN || next !is OneRegisterInstruction) continue
+            if (next.registerA != ins.registerA) continue
+
+            val replacement = if (ins.opcode == Opcode.CONST_4) {
+                BuilderInstruction11n(Opcode.CONST_4, ins.registerA, 1)
+            } else {
+                BuilderInstruction21s(Opcode.CONST_16, ins.registerA, 1)
+            }
+            mutable.replaceInstruction(i, replacement)
+            return mutable
+        }
+        return null
+    }
+
+    /**
+     * Every `return vX` becomes `goto epilogue`; the epilogue holds
+     * `const/16 vX, 0x1` + `return vX`. Labels keep branches valid.
+     */
+    private fun overrideReturns(impl: MethodImplementation): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+
+        val returnIndices = ArrayList<Int>()
+        val registers = LinkedHashSet<Int>()
+        instructions.forEachIndexed { index, ins ->
+            if (ins.opcode == Opcode.RETURN && ins is OneRegisterInstruction) {
+                returnIndices.add(index)
+                registers.add(ins.registerA)
+            }
+        }
+        if (returnIndices.isEmpty()) return null
+        if (registers.any { it > 255 }) return null
+
+        val epilogues = HashMap<Int, Label>()
+        for (r in registers) {
+            epilogues[r] = mutable.newLabelForIndex(mutable.instructions.size)
+        }
+
+        // Redirect returns first (replacement keeps indices stable).
+        for (index in returnIndices.sortedDescending()) {
+            val ins = mutable.instructions.getOrNull(index) ?: continue
+            if (ins.opcode != Opcode.RETURN || ins !is OneRegisterInstruction) continue
+            val label = epilogues[ins.registerA] ?: continue
+            mutable.replaceInstruction(index, BuilderInstruction10t(Opcode.GOTO, label))
+        }
+
+        // Append the success epilogues.
+        for (r in registers) {
+            mutable.addInstruction(BuilderInstruction21s(Opcode.CONST_16, r, 1))
+            mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN, r))
+        }
+
+        return mutable
+    }
+
+    // ---------------------------------------------------------------------
+    // Verification
+    // ---------------------------------------------------------------------
+
+    private fun verifyDex(
+        entryName: String,
+        bytes: ByteArray,
+        targets: List<Target>,
+        tempDir: File
+    ): List<String> {
+        val tmp = File(tempDir, "verify_${entryName.replace('/', '_')}")
+        val results = ArrayList<String>()
+        try {
+            tmp.writeBytes(bytes)
+            val reloaded = try {
+                DexFileFactory.loadDexFile(tmp, Opcodes.getDefault())
+            } catch (t: Throwable) {
+                return listOf("$entryName FAILED: rebuilt dex does not parse (${t.message})")
+            }
+
+            val patched = HashMap<String, Boolean>()
+            for (cls in reloaded.classes) {
+                for (method in cls.methods) {
+                    val sig = signatureOf(cls.type, method)
+                    if (targets.none { it.signature == sig }) continue
+                    patched[sig] = forcedTrue(method)
+                }
+            }
+
+            for (t in targets) {
+                val ok = patched[t.signature]
+                if (ok == null) {
+                    results.add("$entryName FAILED: ${t.signature} missing after rebuild")
+                } else if (!ok) {
+                    results.add("$entryName FAILED: ${t.signature} still returns the old value")
+                }
+            }
+            if (results.isEmpty()) {
+                results.add("$entryName ok: ${targets.size} method(s) rewritten and re-parsed")
+            }
+        } finally {
+            tmp.delete()
+        }
+        return results
+    }
+
+    private fun forcedTrue(method: Method): Boolean {
+        val impl = method.implementation ?: return false
+        var hasOne = false
+        var hasReturn = false
+        for (ins in impl.instructions) {
+            if (ins is NarrowLiteralInstruction && ins.narrowLiteral == 1 &&
+                (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
+            ) {
+                hasOne = true
+            }
+            if (ins.opcode == Opcode.RETURN) hasReturn = true
+        }
+        return hasOne && hasReturn
+    }
+
+    private fun verifyApk(apk: File, verification: MutableList<String>) {
+        val result = try {
+            ApkVerifier.Builder(apk).build().verify()
+        } catch (t: Throwable) {
+            throw IllegalStateException("Could not verify the signed APK: ${t.message}")
+        }
+        if (!result.isVerified) {
+            val errors = result.errors.take(3).joinToString("; ")
+            throw IllegalStateException("APK signature verification failed: $errors")
+        }
+
+        val entries = try {
+            ZipFile(apk).use { it.size() }
+        } catch (t: Throwable) {
+            throw IllegalStateException("Signed APK is not a readable zip: ${t.message}")
+        }
+
+        val schemes = buildList {
+            if (result.isVerifiedUsingV1Scheme) add("v1")
+            if (result.isVerifiedUsingV2Scheme) add("v2")
+            if (result.isVerifiedUsingV3Scheme) add("v3")
+        }.ifEmpty { listOf("unknown") }
+
+        verification.add("signature verified (${schemes.joinToString("+")}), $entries zip entries")
     }
 
     // ---------------------------------------------------------------------
@@ -423,5 +759,10 @@ object ApkPatcher {
             .setMinSdkVersion(MIN_SDK)
             .build()
             .sign()
+    }
+
+    private fun signatureOf(classType: String, method: Method): String {
+        val params = method.parameterTypes.joinToString("") { it.toString() }
+        return "$classType->${method.name}($params)${method.returnType}"
     }
 }

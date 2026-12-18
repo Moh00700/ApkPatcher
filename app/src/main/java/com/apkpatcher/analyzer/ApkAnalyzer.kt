@@ -715,7 +715,8 @@ object ApkAnalyzer {
         }
 
         val steps = buildSteps(candidate, type, body, callers)
-        val patchable = candidate.returnType == "Z" && candidate.hasImplementation
+        val patchable = (candidate.returnType == "Z" || candidate.returnType == "I") &&
+            candidate.hasImplementation
 
         return AnalysisResult(
             type = type,
