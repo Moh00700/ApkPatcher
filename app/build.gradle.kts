@@ -46,6 +46,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.room.runtime)
+    implementation("androidx.room:room-ktx:2.6.1")   // <-- ADD THIS
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
