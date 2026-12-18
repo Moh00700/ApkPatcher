@@ -911,6 +911,8 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.COROUTINE_GATE -> "COROUTINES / FLOW"
     AnalysisResult.Type.ENCRYPTED_CONFIG -> "ENCRYPTED CONFIG"
     AnalysisResult.Type.WEB_GATE -> "WEB / JS GATE"
+    AnalysisResult.Type.NATIVE_GATE -> "NATIVE GATE"
+    AnalysisResult.Type.RESOURCE_GATE -> "PAYWALL COPY"
 }
 
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
@@ -926,4 +928,6 @@ private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.COROUTINE_GATE -> Teal
     AnalysisResult.Type.ENCRYPTED_CONFIG -> Orange
     AnalysisResult.Type.WEB_GATE -> Pink
+    AnalysisResult.Type.NATIVE_GATE -> Purple
+    AnalysisResult.Type.RESOURCE_GATE -> Gold
 }

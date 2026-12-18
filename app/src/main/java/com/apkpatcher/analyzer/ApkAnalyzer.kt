@@ -49,7 +49,9 @@ data class AnalysisResult(
         LICENSE_GATE,
         COROUTINE_GATE,
         ENCRYPTED_CONFIG,
-        WEB_GATE
+        WEB_GATE,
+        NATIVE_GATE,
+        RESOURCE_GATE
     }
 }
 
@@ -927,6 +929,10 @@ object ApkAnalyzer {
                 "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
             AnalysisResult.Type.WEB_GATE ->
                 "Web/JS gate (handled by the asset scanner). $callerTrace. Edit the JavaScript asset manually."
+            AnalysisResult.Type.NATIVE_GATE ->
+                "Native code gate (reported by the native/resource scanner). $callerTrace. Patch the native library manually in Ghidra/IDA."
+            AnalysisResult.Type.RESOURCE_GATE ->
+                "Resource string clue (reported by the native/resource scanner). $callerTrace. Trace the gate that controls this paywall copy."
         }
 
         val hint = when (type) {
@@ -1069,6 +1075,10 @@ object ApkAnalyzer {
                         callers.distinct().take(2).joinToString(", ") { it.replace('/', '.') }
                 }
             }
+            AnalysisResult.Type.NATIVE_GATE ->
+                steps += "This gate lives in native code, not dex. Open the library in Ghidra/IDA, locate the referenced function and patch its branch, then re-sign."
+            AnalysisResult.Type.RESOURCE_GATE ->
+                steps += "This is paywall copy from resources.arsc. Decode with apktool/jadx and trace the gate method that controls this screen."
         }
 
         steps += "Rebuild the APK and sign it with your own key (or use the AUTO-PATCH button in this app)."

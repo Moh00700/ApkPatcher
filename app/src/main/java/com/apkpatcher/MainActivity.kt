@@ -25,6 +25,7 @@ import com.apkpatcher.analyzer.AppInfoReader
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.AppProfiler
 import com.apkpatcher.analyzer.AssetGateScanner
+import com.apkpatcher.analyzer.NativeResourceScanner
 import com.apkpatcher.analyzer.TamperDetector
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanHistoryDao
@@ -195,6 +196,7 @@ class MainActivity : ComponentActivity() {
                     analyze(split, thisJob)
                 }
                 analyzeAssets(bundle.base, thisJob)
+                analyzeNativeResources(bundle.allApks, thisJob)
 
                 val snapshot = withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) results.toList() else emptyList()
@@ -279,6 +281,21 @@ class MainActivity : ComponentActivity() {
             throw t
         } catch (_: Throwable) {
             // Asset scanning is best-effort; never fail the dex scan.
+        }
+    }
+
+    private suspend fun analyzeNativeResources(apks: List<File>, job: Job?) {
+        try {
+            val findings = NativeResourceScanner.scan(apks)
+            if (findings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) results.addAll(findings)
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            // Native/resource scanning is best-effort; never fail the dex scan.
         }
     }
 
