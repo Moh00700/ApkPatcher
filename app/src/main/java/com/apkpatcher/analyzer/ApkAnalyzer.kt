@@ -34,7 +34,7 @@ object ApkAnalyzer {
     )
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
-        // loadDexFile returns single DexBackedDexFile for entire APK
+        // CORRECT API: loadDexFile returns single DexBackedDexFile
         val dexFile = DexFileFactory.loadDexFile(apkFile, null, false)
         if (dexFile == null) return@withContext
 
