@@ -1,8 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    // NO Compose plugin line needed
-    id("com.google.devtools.ksp") version "1.9.23-1.0.13"
+    // KAPT is bundled with the Kotlin plugin — apply via ID
+    id("org.jetbrains.kotlin.kapt") version "1.9.23"
     id("com.google.dagger.hilt.android") version "2.48"
 }
 
@@ -50,6 +50,7 @@ dependencies {
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
-    ksp("com.google.dagger:hilt-compiler:2.48")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // Annotation processors via KAPT (no extra plugin)
+    kapt("com.google.dagger:hilt-compiler:2.48")
+    kapt("androidx.room:room-compiler:2.6.1")
 }
