@@ -25,12 +25,13 @@ jobs:
           cache: gradle
 
       - name: Build with Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.6'
-          arguments: assembleDebug --no-daemon
-          cache-read-only: false
-          cache-write-only: false
+  uses: gradle/actions/setup-gradle@v4
+  with:
+    gradle-version: '8.6'
+    # REMOVE 'arguments' parameter
+
+       - name: Run Gradle Build
+  run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
