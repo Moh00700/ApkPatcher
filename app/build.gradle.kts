@@ -1,9 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    // Explicit Compose compiler plugin (bypasses catalog resolution bug)
-    id("org.jetbrains.kotlin.plugin.compose") version "1.9.23"
-    // KSP & Hilt
+    // NO Compose plugin line needed
     id("com.google.devtools.ksp") version "1.9.23-1.0.13"
     id("com.google.dagger.hilt.android") version "2.48"
 }
@@ -52,7 +50,6 @@ dependencies {
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
-    // Annotation processors via KSP
     ksp("com.google.dagger:hilt-compiler:2.48")
     ksp("androidx.room:room-compiler:2.6.1")
 }
