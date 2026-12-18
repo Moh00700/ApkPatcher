@@ -78,6 +78,7 @@ fun ScannerScreen(
     saveHistory: Boolean = true,
     appVersion: String = "",
     isHistoryView: Boolean = false,
+    canReloadHistory: Boolean = false,
     onPickApk: () -> Unit,
     onCancelScan: () -> Unit,
     onAutoPatch: (List<AnalysisResult>) -> Unit,
@@ -85,6 +86,8 @@ fun ScannerScreen(
     onReset: () -> Unit,
     onDismissError: () -> Unit,
     onOpenHistoryRecord: (ScanRecord) -> Unit = {},
+    onRescanHistoryRecord: (ScanRecord) -> Unit = {},
+    onReloadHistory: () -> Unit = {},
     onDeleteHistory: (Long) -> Unit = {},
     onClearHistory: () -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit = {},
@@ -124,6 +127,8 @@ fun ScannerScreen(
                     tamperRisks = tamperRisks,
                     autoSelectAll = autoSelectAll,
                     isHistoryView = isHistoryView,
+                    canReloadHistory = canReloadHistory,
+                    onReloadHistory = onReloadHistory,
                     onCancelScan = onCancelScan,
                     onAutoPatch = onAutoPatch,
                     onInstall = onInstall,
@@ -140,6 +145,10 @@ fun ScannerScreen(
             onOpen = { rec ->
                 showHistory = false
                 onOpenHistoryRecord(rec)
+            },
+            onRescan = { rec ->
+                showHistory = false
+                onRescanHistoryRecord(rec)
             },
             onDelete = onDeleteHistory,
             onClear = onClearHistory,
@@ -244,7 +253,7 @@ private fun EmptyState(onPickApk: () -> Unit) {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "Select an APK to trace premium, VIP and Pro gates through the call graph.",
+            "Select an APK, .apks or .xapk to trace premium, VIP and Pro gates.",
             color = TextMuted,
             fontSize = 13.sp,
             textAlign = TextAlign.Center
@@ -261,7 +270,7 @@ private fun EmptyState(onPickApk: () -> Unit) {
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF00141A))
         ) {
-            Text("SELECT TARGET APK", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+            Text("SELECT TARGET APK / BUNDLE", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
         }
         Spacer(Modifier.height(12.dp))
         Text("Everything stays on your device", color = TextMuted, fontSize = 11.sp)
@@ -296,6 +305,8 @@ private fun ResultsContent(
     tamperRisks: List<TamperRisk>,
     autoSelectAll: Boolean,
     isHistoryView: Boolean,
+    canReloadHistory: Boolean,
+    onReloadHistory: () -> Unit,
     onCancelScan: () -> Unit,
     onAutoPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
@@ -326,7 +337,7 @@ private fun ResultsContent(
         AppInfoCard(appInfo, targetName, results, isScanning)
         if (isHistoryView) {
             Spacer(Modifier.height(10.dp))
-            HistoryNotice()
+            HistoryNotice(canReloadHistory, onReloadHistory)
         }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             Spacer(Modifier.height(10.dp))
@@ -499,18 +510,39 @@ private fun FilterChipBox(label: String, color: Color, active: Boolean, onClick:
 }
 
 @Composable
-private fun HistoryNotice() {
+private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Orange.copy(alpha = 0.10f))
     ) {
-        Text(
-            "HISTORY VIEW · The original APK is not loaded. Tap NEW, then select the APK again to auto-patch.",
-            color = Orange,
-            fontSize = 11.5.sp,
-            modifier = Modifier.fillMaxWidth().padding(12.dp)
-        )
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text(
+                "HISTORY VIEW · The APK is not loaded. Reload it to auto-patch, or tap NEW and select a file.",
+                color = Orange,
+                fontSize = 11.5.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            if (canReload) {
+                Button(
+                    onClick = onReload,
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Orange,
+                        contentColor = Color(0xFF1A0E00)
+                    )
+                ) {
+                    Text("RELOAD APK & SCAN", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            } else {
+                Text(
+                    "No saved file link for this scan — tap NEW and select it again.",
+                    color = TextMuted,
+                    fontSize = 10.5.sp
+                )
+            }
+        }
     }
 }
 

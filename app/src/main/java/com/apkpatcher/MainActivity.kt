@@ -74,6 +74,8 @@ class MainActivity : ComponentActivity() {
     private val autoSelectAll = mutableStateOf(true)
     private val saveHistory = mutableStateOf(true)
     private val historyView = mutableStateOf(false)
+    private val canReloadHistory = mutableStateOf(false)
+    private val currentHistoryUri = mutableStateOf<String?>(null)
 
     private val prefs by lazy {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -102,10 +104,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val pickApk = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+    private val pickApk = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) {
             isScanning.value = false
             return@registerForActivityResult
+        }
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         processUri(uri)
     }
@@ -121,9 +126,12 @@ class MainActivity : ComponentActivity() {
         appInfoState.value = null
         tamperRisks.value = emptyList()
         historyView.value = false
+        canReloadHistory.value = false
+        currentHistoryUri.value = null
         activeBundle = null
         patchStatus.value = null
         currentJob?.cancel()
+        val sourceUri = uri.toString()
 
         val file = FileUtil.copyUriToCache(uri, this)
         if (file == null) {
@@ -188,7 +196,8 @@ class MainActivity : ComponentActivity() {
                         appInfoJson = gson.toJson(appInfo),
                         profileJson = gson.toJson(profile),
                         findingsJson = gson.toJson(snapshot),
-                        tamperJson = gson.toJson(risks)
+                        tamperJson = gson.toJson(risks),
+                        sourceUri = sourceUri
                     )
                     try {
                         historyDao.insert(record)
@@ -353,7 +362,30 @@ class MainActivity : ComponentActivity() {
         isScanning.value = false
         isPatching.value = false
         historyView.value = true
+        canReloadHistory.value = !record.sourceUri.isNullOrBlank()
+        currentHistoryUri.value = record.sourceUri
     }
+
+    private fun rescanUri(raw: String?) {
+        if (raw.isNullOrBlank()) {
+            errorMessage.value = "No saved source URI for this history entry. Tap NEW and select the file again."
+            return
+        }
+        val uri = Uri.parse(raw)
+        val readable = runCatching {
+            contentResolver.openInputStream(uri)?.use { true } ?: false
+        }.getOrDefault(false)
+        if (!readable) {
+            errorMessage.value = "The saved file can no longer be opened. Tap NEW and select it again."
+            return
+        }
+        currentJob?.cancel()
+        processUri(uri)
+    }
+
+    private fun rescanHistoryRecord(record: ScanRecord) = rescanUri(record.sourceUri)
+
+    private fun reloadCurrentHistory() = rescanUri(currentHistoryUri.value)
 
     private fun installPatched() {
         val apks = pendingInstall
@@ -418,6 +450,8 @@ class MainActivity : ComponentActivity() {
         appInfoState.value = null
         tamperRisks.value = emptyList()
         historyView.value = false
+        canReloadHistory.value = false
+        currentHistoryUri.value = null
         activeBundle = null
         targetName.value = null
         isScanning.value = false
@@ -480,9 +514,10 @@ class MainActivity : ComponentActivity() {
                     saveHistory = saveHistory.value,
                     appVersion = selfVersion,
                     isHistoryView = historyView.value,
+                    canReloadHistory = canReloadHistory.value,
                     onPickApk = {
                         isScanning.value = true
-                        pickApk.launch("application/vnd.android.package-archive")
+                        pickApk.launch(arrayOf("*/*"))
                     },
                     onCancelScan = {
                         currentJob?.cancel()
@@ -493,6 +528,8 @@ class MainActivity : ComponentActivity() {
                     onReset = ::reset,
                     onDismissError = { errorMessage.value = null },
                     onOpenHistoryRecord = ::openHistoryRecord,
+                    onRescanHistoryRecord = ::rescanHistoryRecord,
+                    onReloadHistory = ::reloadCurrentHistory,
                     onDeleteHistory = { id ->
                         scope.launch(Dispatchers.IO) {
                             runCatching { historyDao.deleteById(id) }

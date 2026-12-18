@@ -22,5 +22,7 @@ data class ScanRecord(
     val appInfoJson: String,
     val profileJson: String? = null,
     val findingsJson: String,
-    val tamperJson: String? = null
+    val tamperJson: String? = null,
+    /** Persisted content:// URI of the picked APK / bundle, used to reload from history. */
+    val sourceUri: String? = null
 )

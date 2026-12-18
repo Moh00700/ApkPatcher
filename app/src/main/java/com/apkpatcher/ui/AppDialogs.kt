@@ -46,6 +46,7 @@ import java.util.Locale
 fun HistoryDialog(
     records: List<ScanRecord>,
     onOpen: (ScanRecord) -> Unit,
+    onRescan: (ScanRecord) -> Unit = {},
     onDelete: (Long) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit
@@ -70,7 +71,7 @@ fun HistoryDialog(
                             letterSpacing = 0.5.sp
                         )
                         Text(
-                            "${records.size} saved · tap to load findings",
+                            "${records.size} saved · tap to load · ↻ rescans the file",
                             color = TextMuted,
                             fontSize = 11.sp,
                             maxLines = 1,
@@ -114,6 +115,7 @@ fun HistoryDialog(
                             HistoryRow(
                                 rec = rec,
                                 onOpen = { onOpen(rec) },
+                                onRescan = { onRescan(rec) },
                                 onDelete = { onDelete(rec.id) }
                             )
                         }
@@ -129,7 +131,12 @@ fun HistoryDialog(
 }
 
 @Composable
-private fun HistoryRow(rec: ScanRecord, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryRow(
+    rec: ScanRecord,
+    onOpen: () -> Unit,
+    onRescan: () -> Unit,
+    onDelete: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
         shape = RoundedCornerShape(12.dp),
@@ -188,6 +195,11 @@ private fun HistoryRow(rec: ScanRecord, onOpen: () -> Unit, onDelete: () -> Unit
                 )
             }
             Spacer(Modifier.width(4.dp))
+            if (!rec.sourceUri.isNullOrBlank()) {
+                TextButton(onClick = onRescan) {
+                    Text("↻", color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             TextButton(onClick = onDelete) {
                 Text("✕", color = Red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
