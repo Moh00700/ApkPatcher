@@ -118,6 +118,7 @@ private fun ScanResultCard(r: AnalysisResult) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val typeColor = when (r.type) {
+                    AnalysisResult.Type.ROOT_GATE -> Color(0xFFFFD600)
                     AnalysisResult.Type.NETWORK_VERIFY -> Color(0xFFFF1744)
                     AnalysisResult.Type.OBSCURED_LOGIC -> Color(0xFFFF9100)
                     AnalysisResult.Type.FLAG_TOGGLE -> Color(0xFF00E676)
