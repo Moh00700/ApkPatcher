@@ -1,9 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    // KAPT bundled with Kotlin plugin — no version
-    id("org.jetbrains.kotlin.kapt")
-    id("com.google.dagger.hilt.android") version "2.48"
+    alias(libs.plugins.kotlin.kapt)
+    alias(libs.plugins.hilt)
 }
 
 android {
@@ -37,6 +36,8 @@ android {
         kotlinCompilerExtensionVersion = "1.5.11"
     }
 }
+
+kapt { correctErrorTypes = true }
 
 dependencies {
     val composeBom = platform(libs.androidx.compose.bom)

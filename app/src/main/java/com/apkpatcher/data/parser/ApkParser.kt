@@ -3,21 +3,20 @@ package com.apkpatcher.data.parser
 import com.apkpatcher.data.model.AnalysisResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okio.Path
-import okio.source
-import okio.buffer
 import org.jf.dexlib2.DexFileFactory
+import org.jf.dexlib2.Opcodes
+import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.reference.StringReference
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
 import java.io.File
 
-class ApkParser {
+class ApkParser @javax.inject.Inject constructor() {
 
     suspend fun parseApk(file: File): AnalysisResult = withContext(Dispatchers.IO) {
-        val apkPath = file.toPath()
-        // Skip manifest parsing - use defaults
+                // Skip manifest parsing - use defaults
         val manifestData = ManifestData()
-        val dexData = parseDex(apkPath)
+        val dexData = parseDex(file)
 
         AnalysisResult(
             fileName = file.name,
@@ -56,16 +55,15 @@ class ApkParser {
         val methodCount: Int
     )
 
-    private fun parseDex(apkPath: Path): DexData {
+    private fun parseDex(apkFile: File): DexData {
         val libs = mutableSetOf<String>()
         val strings = mutableSetOf<String>()
         var methodCount = 0
 
         try {
             // loadDexFile returns single DexBackedDexFile
-            val dexFile = DexFileFactory.loadDexFile(apkPath.toFile(), null, false)
-            if (dexFile == null) return DexData(emptyList(), emptyList(), 0)
-
+            val dexFile = DexFileFactory.loadDexFile(apkFile, Opcodes.getDefault())
+            
             for (cls: ClassDef in dexFile.classes) {
                 val className = cls.type
                 
@@ -74,15 +72,14 @@ class ApkParser {
                     || className.contains("firebase") || className.contains("billing")
                     || className.contains("stripe") || className.contains("playcore")) {
                     val parts = className.split('/')
-                    if (parts.size > 2) libs.add(parts[1..2].joinToString("/"))
+                    if (parts.size > 2) libs.add(parts.subList(1, 3).joinToString("/"))
                 }
 
                 for (method: Method in cls.methods) {
                     methodCount++
-                    method.instructions?.forEach { instr ->
-                        instr.referencedStrings?.forEach { s ->
-                            if (isInterestingString(s)) strings.add(s)
-                        }
+                    method.implementation?.instructions?.forEach { instr ->
+                        val ref = (instr as? ReferenceInstruction)?.reference
+                        if (ref is StringReference && isInterestingString(ref.string)) strings.add(ref.string)
                     }
                 }
             }

@@ -17,13 +17,18 @@ fun ApkPatcherTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) dynamicDarkColorScheme(LocalContext.current) else dynamicLightColorScheme(LocalContext.current)
+    val context = LocalContext.current
+    val colorScheme = if (android.os.Build.VERSION.SDK_INT >= 31) {
+        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        if (darkTheme) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()
+    }
     val view = LocalView.current
     val activity = (view.context as? android.app.Activity)
 
     SideEffect {
         activity?.window?.apply {
-            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.setDecorFitsSystemWindows(this, false)
             statusBarColor = Color.Transparent.toArgb()
             navigationBarColor = Color.Transparent.toArgb()
         }
