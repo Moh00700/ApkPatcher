@@ -53,7 +53,9 @@ data class AnalysisResult(
         NATIVE_GATE,
         RESOURCE_GATE,
         UNITY_METADATA,
-        FLUTTER_SNAPSHOT
+        FLUTTER_SNAPSHOT,
+        XAMARIN_ASSEMBLY,
+        GODOT_SCRIPT
     }
 }
 
@@ -939,6 +941,10 @@ object ApkAnalyzer {
                 "Unity IL2CPP metadata clue (reported by the engine scanner). $callerTrace. Dump with Il2CppDumper and patch libil2cpp.so."
             AnalysisResult.Type.FLUTTER_SNAPSHOT ->
                 "Flutter Dart kernel clue (reported by the engine scanner). $callerTrace. Recover symbols with blutter and patch libapp.so."
+            AnalysisResult.Type.XAMARIN_ASSEMBLY ->
+                "Xamarin/.NET managed-code clue (reported by the engine scanner). $callerTrace. Patch the DLL in dnSpy/ILSpy or unpack the assembly store with pyxamstore."
+            AnalysisResult.Type.GODOT_SCRIPT ->
+                "Godot PCK clue (reported by the engine scanner). $callerTrace. Recover the GDScript with GDRE Tools and patch the purchase gate."
         }
 
         val hint = when (type) {
@@ -981,6 +987,10 @@ object ApkAnalyzer {
                 }
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Inspect in smali and patch the final return path."
+            AnalysisResult.Type.XAMARIN_ASSEMBLY ->
+                "Open the managed DLL in dnSpy/ILSpy (or unpack the assembly store with pyxamstore) and force the gate method/flag to true."
+            AnalysisResult.Type.GODOT_SCRIPT ->
+                "Recover the project with GDRE Tools, patch the GDScript gate, repack the PCK and re-sign the APK."
             else ->
                 "Force the method result to the expected success value."
         }
@@ -1089,6 +1099,10 @@ object ApkAnalyzer {
                 steps += "Run Il2CppDumper on libil2cpp.so + global-metadata.dat, find the premium method in dump.cs, then patch libil2cpp.so."
             AnalysisResult.Type.FLUTTER_SNAPSHOT ->
                 steps += "Use blutter against lib/arm64-v8a/libapp.so to locate the Dart gate, then patch libapp.so and re-sign."
+            AnalysisResult.Type.XAMARIN_ASSEMBLY ->
+                steps += "Extract the assemblies, open them in dnSpy/ILSpy (unpack assemblies.blob with pyxamstore when needed), patch the gate method to return true, then repack the store/APK and re-sign."
+            AnalysisResult.Type.GODOT_SCRIPT ->
+                steps += "Recover the project with GDRE Tools, patch the purchase gate in the recovered GDScript, repack the PCK and re-sign the APK."
         }
 
         steps += "Rebuild the APK and sign it with your own key (or use the AUTO-PATCH button in this app)."

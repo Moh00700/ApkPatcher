@@ -3,6 +3,7 @@ package com.apkpatcher.analyzer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.zip.ZipFile
 
 data class EngineWorkflow(
@@ -76,11 +77,17 @@ object AppProfiler {
     private fun isRelevantEntry(name: String): Boolean =
         name.startsWith("lib/") ||
             name.startsWith("assemblies/") ||
+            name.startsWith("assets/assemblies/") ||
             name.startsWith("assets/bin/Data/Managed/") ||
             name.startsWith("assets/flutter_assets/") ||
             name.startsWith("assets/www/") ||
             name == "assets/index.android.bundle" ||
-            name == "assets/project.binary"
+            name == "assets/project.binary" ||
+            isGodotPackName(name)
+
+    private fun isGodotPackName(name: String): Boolean =
+        name.endsWith(".pck", ignoreCase = true) &&
+            (name.startsWith("assets/") || !name.contains('/'))
 
     private fun detect(apks: List<File>): AppProfile {
         val entries = collectEntries(apks)
@@ -157,24 +164,33 @@ object AppProfiler {
                     ),
                     dexPatchable = true
                 )
-            hasLib("/libmonodroid.so") || hasLib("/libmonosgen-2.0.so") || hasPrefix("assemblies/") ->
-                AppProfile(
-                    AppProfile.Engine.XAMARIN,
-                    "Xamarin / .NET",
-                    "Managed code ships as .NET assemblies.",
-                    listOf(
-                        "Dex findings are only the Mono runtime bootstrap.",
-                        "Patch the .NET assemblies with a managed-code editor on a copy you own, then re-sign."
-                    ),
-                    dexPatchable = false
-                )
-            hasLib("/libgodot_android.so") || hasExact("assets/project.binary") ->
+            hasLib("/libgodot_android.so") || hasExact("assets/project.binary") ||
+                entries.any { isGodotPackName(it.name) } ->
                 AppProfile(
                     AppProfile.Engine.GODOT,
                     "Godot",
-                    "Scripts and scenes ship in the PCK data archive, not in dex.",
-                    listOf("Patch the PCK archive (assets/project.binary or *.pck) on a copy you own."),
-                    dexPatchable = false
+                    "Scripts and scenes ship in the PCK data archive (assets/project.binary or *.pck), not in dex.",
+                    listOf(
+                        "Patch the PCK archive on a copy you own, then re-sign the APK.",
+                        "GDRE Tools recovers GDScript and scenes from Godot 2.x/3.x/4.x packs."
+                    ),
+                    dexPatchable = false,
+                    workflow = godotWorkflow(entries)
+                )
+            hasLib("/libmonodroid.so") || hasLib("/libmonosgen-2.0.so") ||
+                hasLib("/libmono-android.debug.so") || hasLib("/libmono-android.release.so") ||
+                hasLib("/libassembly-store.so") || hasLib(".blob.so") ||
+                hasPrefix("assemblies/") || hasPrefix("assets/assemblies/") ->
+                AppProfile(
+                    AppProfile.Engine.XAMARIN,
+                    "Xamarin / .NET",
+                    "Managed code ships as .NET assemblies (DLLs or an assembly store).",
+                    listOf(
+                        "Dex findings are only the Mono runtime bootstrap.",
+                        "Patch the .NET assemblies with a managed-code editor (dnSpy/ILSpy) or unpack the assembly store with pyxamstore, then re-sign."
+                    ),
+                    dexPatchable = false,
+                    workflow = xamarinWorkflow(entries)
                 )
             else -> android()
         }
@@ -328,6 +344,180 @@ object AppProfiler {
         return EngineWorkflow(files = files, commands = commands, steps = steps)
     }
 
+    private fun xamarinWorkflow(entries: List<EntryInfo>): EngineWorkflow {
+        val managed = entries.filter {
+            it.name.startsWith("assemblies/") || it.name.startsWith("assets/assemblies/")
+        }
+        val dlls = managed
+            .filter { it.name.lowercase(Locale.US).endsWith(".dll") }
+            .sortedWith(
+                compareBy<EntryInfo> { if (isFrameworkManagedAssembly(it.name)) 1 else 0 }
+                    .thenByDescending { it.size }
+            )
+        val blobs = managed
+            .filter { it.name.lowercase(Locale.US).endsWith(".blob") }
+            .sortedWith(
+                compareBy<EntryInfo> { if (it.name.substringAfterLast('/').lowercase(Locale.US) == "assemblies.blob") 0 else 1 }
+                    .thenByDescending { it.size }
+            )
+        val manifests = managed.filter { it.name.lowercase(Locale.US).endsWith(".manifest") }
+        val libStores = entries
+            .filter {
+                if (!it.name.startsWith("lib/")) return@filter false
+                val base = it.name.substringAfterLast('/').lowercase(Locale.US)
+                base == "libassembly-store.so" ||
+                    (base.startsWith("libassemblies.") && base.endsWith(".blob.so"))
+            }
+            .sortedWith(compareBy<EntryInfo> { abiPriority(it.name) }.thenByDescending { it.size })
+
+        val files = ArrayList<EngineWorkflow.EngineFile>()
+        for (dll in dlls.take(4)) {
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "Managed assembly",
+                    path = dll.name,
+                    sizeBytes = dll.size,
+                    detail = if (isFrameworkManagedAssembly(dll.name)) "dependency" else "app logic"
+                )
+            )
+        }
+        blobs.firstOrNull()?.let { blob ->
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "Assembly store",
+                    path = blob.name,
+                    sizeBytes = blob.size,
+                    detail = "packed DLLs (pyxamstore)"
+                )
+            )
+        }
+        manifests.firstOrNull()?.let { manifest ->
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "Assembly manifest",
+                    path = manifest.name,
+                    sizeBytes = manifest.size,
+                    detail = "store index"
+                )
+            )
+        }
+        libStores.firstOrNull()?.let { store ->
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "Assembly store (ELF)",
+                    path = store.name,
+                    sizeBytes = store.size,
+                    detail = "${abiName(store.name)} · MAUI 8+/9+"
+                )
+            )
+        }
+
+        val appDll = dlls.firstOrNull()?.name
+        val blob = blobs.firstOrNull()
+        val libStore = libStores.firstOrNull()
+        val commands = ArrayList<String>()
+        if (appDll != null) {
+            val dir = appDll.substringBeforeLast('/', "assemblies")
+            commands.add("unzip app.apk '$dir/*' -d extracted")
+            commands.add("ilspycmd 'extracted/$appDll' -o decompiled")
+        } else if (blob != null) {
+            val dir = blob.name.substringBeforeLast('/', "assemblies")
+            commands.add("unzip app.apk '$dir/*' -d extracted")
+            commands.add("pyxamstore unpack -d 'extracted/$dir/'")
+            commands.add("ilspycmd 'out/<your-app>.dll' -o decompiled")
+        } else if (libStore != null) {
+            commands.add("unzip app.apk '${libStore.name}' -d extracted")
+            commands.add("pyxamstore 'extracted/${libStore.name}' -u -o dlls")
+            commands.add("ilspycmd 'dlls/<your-app>.dll' -o decompiled")
+        } else {
+            commands.add("unzip app.apk 'assemblies/*' -d extracted")
+            commands.add("ilspycmd 'extracted/assemblies/<your-app>.dll' -o decompiled")
+        }
+
+        val steps = ArrayList<String>()
+        steps.add("Extract the managed assemblies listed below (plain 'assemblies/*.dll', or an assembly store 'assemblies.blob' + 'assemblies.manifest').")
+        if (blob != null && appDll == null) {
+            steps.add("Unpack the store with pyxamstore: place assemblies.blob and assemblies.manifest together and run `pyxamstore unpack` (LZ4/XALZ entries are decompressed automatically).")
+        } else if (libStore != null && appDll == null) {
+            steps.add("For MAUI 8+/9+ assembly-store ELF files, run `pyxamstore '${libStore.name}' -u -o dlls` (or use mauidll / xamarin-decompress) to extract the DLLs.")
+        } else {
+            steps.add("Open the app DLL (${appDll ?: "assemblies/<your-app>.dll"}) in dnSpy, ILSpy or `ilspycmd`.")
+        }
+        steps.add("Search for premium/VIP/subscription/license identifiers and the method or boolean flag that decides access.")
+        steps.add("Patch the gate method to return true (or set the premium flag) in dnSpy and save the module.")
+        if (appDll == null && (blob != null || libStore != null)) {
+            steps.add("Repack the modified DLLs with `pyxamstore pack` from the assemblies.json directory (newer fork: `pyxamstore <blob> <dll_dir> -p -o <out>`), then replace the original blob/manifest or libassemblies blob keeping the exact file names.")
+        } else {
+            steps.add("Replace the modified DLL inside a copy of the APK, preserving the original entry path.")
+        }
+        steps.add("If lib/<abi>/libaot-*.so Mono AOT libraries are present, IL edits may be bypassed by AOT code; test with AOT disabled, patch the AOT code, or hook Mono on a device you own.")
+        steps.add("Zipalign and re-sign the APK, uninstall the original app (signatures differ), install the patched copy and verify the premium feature.")
+        if (managed.isEmpty() && libStores.isEmpty()) {
+            steps.add("No assemblies were found in this APK (debug/fast-deployment builds can keep DLLs outside the APK). Use a release build or deploy the assemblies first.")
+        }
+        return EngineWorkflow(files = files.take(6), commands = commands, steps = steps)
+    }
+
+    private fun godotWorkflow(entries: List<EntryInfo>): EngineWorkflow {
+        val packs = entries
+            .filter { it.name == "assets/project.binary" || isGodotPackName(it.name) }
+            .sortedWith(
+                compareBy<EntryInfo> { if (it.name == "assets/project.binary") 0 else 1 }
+                    .thenByDescending { it.size }
+            )
+        val engines = entries
+            .filter { it.name.startsWith("lib/") && it.name.substringAfterLast('/') == "libgodot_android.so" }
+            .sortedWith(compareBy<EntryInfo> { abiPriority(it.name) }.thenByDescending { it.size })
+
+        val files = ArrayList<EngineWorkflow.EngineFile>()
+        for (pack in packs.take(2)) {
+            val embedded = pack.name == "assets/project.binary"
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = if (embedded) "Godot 4 project pack" else "Godot PCK archive",
+                    path = pack.name,
+                    sizeBytes = pack.size,
+                    detail = if (embedded) "embedded PCK (project.binary)" else "PCK archive"
+                )
+            )
+        }
+        engines.firstOrNull()?.let { lib ->
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "Godot engine library",
+                    path = lib.name,
+                    sizeBytes = lib.size,
+                    detail = abiName(lib.name)
+                )
+            )
+        }
+
+        val packPath = packs.firstOrNull()?.name ?: "assets/project.binary"
+        val commands = listOf(
+            "gdre_tools --headless --list-files=app.apk",
+            "gdre_tools --headless --recover=app.apk --output=godot_project",
+            "gdre_tools --headless --pck-patch='extracted/$packPath' --patch-file='godot_project/<script>.gd=res://<script>.gd' --output=patched.pck"
+        )
+
+        val steps = ArrayList<String>()
+        steps.add("Inspect the pack contents with `gdre_tools --headless --list-files=app.apk` (or on '$packPath' after unzipping).")
+        steps.add("Recover scripts/scenes with GDRE Tools: `gdre_tools --headless --recover=app.apk --output=godot_project` (add `--scripts-only` for a quick script dump). It supports Godot 2.x/3.x/4.x compiled GDScript.")
+        steps.add("If the PCK is encrypted, add `--key=<64-hex>` to GDRE; recover the key first with gore/key-recovery tooling if it is not embedded.")
+        steps.add("Search godot_project/**/*.gd for the premium/license identifiers and locate the purchase/entitlement gate (functions, signals or boolean flags).")
+        steps.add("Patch the gate in the recovered GDScript (return true / grant access) and test it.")
+        if (packPath == "assets/project.binary") {
+            steps.add("Repack: open godot_project in the Godot editor version reported by GDRE and export a PCK, or use GDRE `--pck-patch` with the extracted assets/project.binary; keep the output path as assets/project.binary.")
+        } else {
+            steps.add("Repack: export a PCK from the matching Godot editor, or use GDRE `--pck-patch` on the extracted $packPath, then replace the same entry in the APK copy.")
+        }
+        steps.add("Keep the original entry path and file name, zipalign and re-sign the APK, uninstall the original app, install the patched copy and verify the feature.")
+        steps.add("If the game validates purchases or assets on a server, patching the local GDScript may be re-checked.")
+        if (packs.isEmpty()) {
+            steps.add("No project.binary or .pck entry was found in the scanned APKs; the pack may be downloaded after first launch or stored in an unselected split.")
+        }
+        return EngineWorkflow(files = files, commands = commands, steps = steps)
+    }
+
     private fun abiPriority(entryName: String): Int =
         when (entryName.split('/').getOrNull(1) ?: "") {
             "arm64-v8a" -> 0
@@ -386,4 +576,17 @@ object AppProfiler {
         emptyList(),
         dexPatchable = true
     )
+}
+
+/** Framework/runtime assemblies that carry no app gate logic (System.*, Mono.*, Xamarin.*, ...). */
+internal fun isFrameworkManagedAssembly(entryName: String): Boolean {
+    val base = entryName.substringAfterLast('/').lowercase(Locale.US)
+    if (!base.endsWith(".dll")) return false
+    val prefixes = listOf(
+        "system.", "mono.", "xamarin.", "java.", "javax.", "android.", "androidx.",
+        "google.", "kotlin.", "microsoft.", "newtonsoft.", "squareup.", "okhttp",
+        "skia", "sqlite", "reactive", "rx.", "com.google", "com.android",
+        "fsharp.", "netstandard", "mscorlib", "facades", "windows."
+    )
+    return prefixes.any { base.startsWith(it) }
 }

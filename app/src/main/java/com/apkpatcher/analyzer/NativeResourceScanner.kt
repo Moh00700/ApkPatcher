@@ -52,7 +52,7 @@ object NativeResourceScanner {
             "okhttp|retrofit|sqlite|realm|segment|braze|mixpanel|amplitude|" +
             "clevertap|agora|ijk|ffmpeg|vlc|webrtc|tensorflow|mlkit|opencv|" +
             "zxing|opus|vpx|skia|c\\+\\+_shared|jnigraphics|flutter|hermes|reactnative|react|fbjni|jsc|" +
-            "monochrome|unity|mono|monodroid|xamarin|godot_android|cocos|expo" +
+            "monochrome|unity|mono|monodroid|xamarin|assembly-store|assemblies|godot_android|cocos|expo" +
             ")"
     )
 

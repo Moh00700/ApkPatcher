@@ -14,22 +14,33 @@ import java.util.zip.ZipFile
  * Engine-specific scan reports for logic that ships outside dex and plain JS:
  *  - Unity IL2CPP: premium identifiers inside `global-metadata.dat`
  *  - Flutter: premium identifiers inside debug `kernel_blob.bin`
+ *  - Xamarin/.NET: premium identifiers inside managed DLLs / assembly stores
+ *  - Godot: premium identifiers inside PCK archives / `project.binary`
  *
  * Release Flutter `libapp.so` and Unity `libil2cpp.so` string hits are reported
  * by NativeResourceScanner with engine-specific patch steps; this scanner adds
- * the metadata / kernel evidence and tool workflow. All findings are manual-only.
+ * the metadata / kernel / managed assembly / PCK evidence and tool workflow.
+ * All findings are manual-only.
  */
 object EngineWorkflowScanner {
-    private const val MAX_ZIP_ENTRIES = 6000
+    private const val MAX_ZIP_ENTRIES = 20000
     private const val MAX_METADATA_BYTES = 64L * 1024 * 1024
     private const val MAX_KERNEL_BYTES = 24L * 1024 * 1024
+    private const val MAX_ASSEMBLY_FILE_BYTES = 48L * 1024 * 1024
+    private const val MAX_ASSEMBLY_TOTAL_BYTES = 96L * 1024 * 1024
+    private const val MAX_PCK_BYTES = 64L * 1024 * 1024
     private const val MAX_STRING_CHARS = 160
     private const val MAX_TOKEN_MATCHES = 24
     private const val MAX_TOKENS_EVIDENCE = 5
+    private const val MAX_SCRIPT_PATHS = 4
+    private const val MAX_XAMARIN_ENTRIES = 1024
+    private const val MAX_XAMARIN_TARGETS = 3
+    private const val MAX_GODOT_PACKS = 2
     private const val MAX_FINDINGS = 4
 
     private const val UNITY_METADATA_PATH = "assets/bin/Data/Managed/Metadata/global-metadata.dat"
     private const val FLUTTER_KERNEL_PATH = "assets/flutter_assets/kernel_blob.bin"
+    private const val GODOT_PROJECT_PATH = "assets/project.binary"
 
     private val ENGINE_TOKEN = Regex(
         "(?i)(premium|isvip|vipuser|\\bvip\\b|subscri|licen[cs]e|entitlement|" +
@@ -38,10 +49,23 @@ object EngineWorkflowScanner {
             "pro_?user|prouser|subscriber)"
     )
 
+    /** Managed .NET assemblies: avoid bare "license" (System.ComponentModel.LicenseManager etc.). */
+    private val MANAGED_TOKEN = Regex(
+        "(?i)(premium|is_?vip|vip_?user|\\bvip\\b|subscri|entitlement|paywall|" +
+            "purchase|purchas|in[-_]?app|\\biap\\b|remove[_ ]?ads|ad[-_]?free|" +
+            "is_?pro|has_?pro|pro[_]?version|pro[_]?unlock|pro[_]?user|prouser|" +
+            "subscriber|check_?licen[cs]e|verify_?licen[cs]e|licen[cs]e_?key|billing)"
+    )
+
     private data class FoundEntry(
         val apk: File,
         val name: String,
         val size: Long
+    )
+
+    private data class GodotEvidence(
+        val tokens: LinkedHashMap<String, String>,
+        val scripts: LinkedHashSet<String>
     )
 
     private data class MetadataHeader(
@@ -58,6 +82,8 @@ object EngineWorkflowScanner {
             when (engine) {
                 AppProfile.Engine.UNITY_IL2CPP -> findings.addAll(scanUnityMetadata(apks))
                 AppProfile.Engine.FLUTTER -> findings.addAll(scanFlutterKernel(apks))
+                AppProfile.Engine.XAMARIN -> findings.addAll(scanXamarinAssemblies(apks))
+                AppProfile.Engine.GODOT -> findings.addAll(scanGodotPacks(apks))
                 else -> Unit
             }
         } catch (t: CancellationException) {
@@ -179,6 +205,192 @@ object EngineWorkflowScanner {
     }
 
     // ---------------------------------------------------------------------
+    // Xamarin / .NET managed assemblies
+    // ---------------------------------------------------------------------
+
+    private suspend fun scanXamarinAssemblies(apks: List<File>): List<AnalysisResult> {
+        val entries = collectEntries(apks, MAX_XAMARIN_ENTRIES) { name ->
+            val lower = name.lowercase(Locale.US)
+            val base = name.substringAfterLast('/').lowercase(Locale.US)
+            ((name.startsWith("assemblies/") || name.startsWith("assets/assemblies/")) &&
+                (lower.endsWith(".dll") || lower.endsWith(".blob"))) ||
+                (name.startsWith("lib/") &&
+                    (base == "libassembly-store.so" ||
+                        (base.startsWith("libassemblies.") && base.endsWith(".blob.so"))))
+        }
+        if (entries.isEmpty()) return emptyList()
+
+        val appDlls = entries
+            .filter {
+                it.name.lowercase(Locale.US).endsWith(".dll") &&
+                    !isFrameworkManagedAssembly(it.name)
+            }
+            .sortedByDescending { it.size }
+        val stores = entries
+            .filter { !it.name.lowercase(Locale.US).endsWith(".dll") }
+            .sortedWith(compareBy<FoundEntry> { storeRank(it.name) }.thenByDescending { it.size })
+
+        // Prefer plain app DLLs when present; the store would only duplicate their contents.
+        val targets = if (appDlls.isNotEmpty()) {
+            appDlls.take(MAX_XAMARIN_TARGETS)
+        } else {
+            stores.take(MAX_XAMARIN_TARGETS)
+        }
+        if (targets.isEmpty()) return emptyList()
+
+        val findings = ArrayList<AnalysisResult>()
+        var budget = MAX_ASSEMBLY_TOTAL_BYTES
+        for (target in targets) {
+            if (budget <= 0) break
+            currentCoroutineContext().ensureActive()
+            if (target.size <= 0 || target.size > MAX_ASSEMBLY_FILE_BYTES) continue
+            val limit = minOf(target.size, MAX_ASSEMBLY_FILE_BYTES, budget)
+            val tokens = readTokens(target, limit, MANAGED_TOKEN) ?: continue
+            budget -= limit
+            if (tokens.isEmpty()) continue
+
+            val selected = selectTokens(tokens)
+            if (selected.isEmpty()) continue
+            val quoted = selected.joinToString(", ") { "\"${it.take(60)}\"" }
+            val isStore = !target.name.lowercase(Locale.US).endsWith(".dll")
+            val kind = if (isStore) "assembly store" else "managed assembly"
+            val confidence = minOf(if (isStore) 76 else 82, (if (isStore) 50 else 58) + selected.size * 4)
+
+            val evidence = ArrayList<String>()
+            evidence.add("file: ${target.name} (${target.size} bytes)")
+            evidence.add("kind: $kind")
+            if (isStore) {
+                evidence.add("contains: packed .NET DLLs")
+            } else {
+                evidence.add("assembly: ${target.name.substringAfterLast('/')}")
+            }
+            for (token in selected) evidence.add("identifier: \"${token.take(100)}\"")
+
+            val steps = ArrayList<String>()
+            steps.add("Extract the assemblies from the APK: `unzip app.apk 'assemblies/*' -d extracted` (or `apktool d app.apk -o decoded`).")
+            if (isStore) {
+                steps.add("Unpack the store with pyxamstore: place assemblies.blob and assemblies.manifest together and run `pyxamstore unpack` (LZ4/XALZ entries are decompressed automatically). For MAUI 8+/9+ run `pyxamstore '${target.name}' -u -o dlls`.")
+                steps.add("Open the app DLL (skip System.*/Mono.*/Xamarin.* dependencies) in dnSpy, ILSpy or `ilspycmd`.")
+            } else {
+                steps.add("Open ${target.name} in dnSpy, ILSpy or `ilspycmd`.")
+            }
+            steps.add("Search for the identifiers in Evidence ($quoted) to locate the premium/entitlement method or boolean flag.")
+            steps.add("Patch the gate method to return true (or set the premium flag) in dnSpy and save the modified module.")
+            if (isStore) {
+                steps.add("Repack the store with `pyxamstore pack` from the assemblies.json directory (newer fork: `-p -o <out>`), then replace the original blob/manifest or libassemblies blob preserving exact file names.")
+            } else {
+                steps.add("Replace the modified DLL inside a copy of the APK, keeping the original entry path.")
+            }
+            steps.add("If lib/<abi>/libaot-*.so Mono AOT libraries are present, patching IL alone may not change execution; test with AOT disabled, patch the AOT code, or hook Mono (frida-mono-api) on a device you own.")
+            steps.add("Repack, zipalign and re-sign the APK, uninstall the original app (signatures differ), install the patched copy and verify the premium feature.")
+
+            findings.add(
+                AnalysisResult(
+                    type = AnalysisResult.Type.XAMARIN_ASSEMBLY,
+                    location = target.name,
+                    method = if (isStore) "Assembly store" else "Managed assembly",
+                    confidence = confidence,
+                    description = "Xamarin/.NET $kind contains premium/license identifiers ($quoted). Managed code is not in dex; patch the DLL with dnSpy/ILSpy or unpack the store with pyxamstore.",
+                    patchHint = if (isStore) {
+                        "Unpack the assembly store with pyxamstore, patch the app DLL, repack the store, repack and re-sign the APK."
+                    } else {
+                        "Open the DLL in dnSpy/ILSpy, force the gate method/flag to true, repack and re-sign the APK."
+                    },
+                    className = "Xamarin .NET",
+                    classType = "",
+                    methodSignature = "engine:xamarin:assembly",
+                    returnType = "",
+                    steps = steps,
+                    patchable = false,
+                    evidence = evidence
+                )
+            )
+        }
+        return findings
+    }
+
+    // ---------------------------------------------------------------------
+    // Godot PCK / project.binary
+    // ---------------------------------------------------------------------
+
+    private suspend fun scanGodotPacks(apks: List<File>): List<AnalysisResult> {
+        val entries = collectEntries(apks, MAX_GODOT_PACKS + 2) { name ->
+            name == GODOT_PROJECT_PATH || isGodotPackName(name)
+        }
+        if (entries.isEmpty()) return emptyList()
+        val packs = entries
+            .sortedWith(
+                compareBy<FoundEntry> { if (it.name == GODOT_PROJECT_PATH) 0 else 1 }
+                    .thenByDescending { it.size }
+            )
+            .take(MAX_GODOT_PACKS)
+
+        val findings = ArrayList<AnalysisResult>()
+        for (pack in packs) {
+            currentCoroutineContext().ensureActive()
+            if (pack.size <= 0) continue
+            val limit = minOf(pack.size, MAX_PCK_BYTES)
+            val result = readGodotEvidence(pack, limit) ?: continue
+            if (result.tokens.isEmpty()) continue
+            val selected = selectTokens(result.tokens)
+            if (selected.isEmpty()) continue
+
+            val quoted = selected.joinToString(", ") { "\"${it.take(60)}\"" }
+            val confidence = minOf(
+                80,
+                54 + selected.size * 4 + if (result.scripts.isNotEmpty()) 4 else 0
+            )
+
+            val evidence = ArrayList<String>()
+            evidence.add("file: ${pack.name} (${pack.size} bytes)")
+            evidence.add(
+                "kind: " + if (pack.name == GODOT_PROJECT_PATH) {
+                    "embedded Godot project pack (project.binary)"
+                } else {
+                    "Godot PCK archive"
+                }
+            )
+            if (pack.size > limit) {
+                evidence.add("scanned: first ${limit / (1024 * 1024)} MB")
+            }
+            for (token in selected) evidence.add("identifier: \"${token.take(100)}\"")
+            for (script in result.scripts) evidence.add("script: \"${script.take(100)}\"")
+
+            val steps = ArrayList<String>()
+            steps.add("Inspect the pack contents: `gdre_tools --headless --list-files=app.apk` (or on an extracted '${pack.name}').")
+            steps.add("Recover the project with GDRE Tools: `gdre_tools --headless --recover=app.apk --output=godot_project` (add `--scripts-only` for scripts only). It supports Godot 2.x/3.x/4.x.")
+            steps.add("If the PCK is encrypted, add `--key=<64-hex>` to GDRE; recover the key first with gore/key-recovery tooling if needed.")
+            if (pack.size > limit) {
+                steps.add("Only the first ${limit / (1024 * 1024)} MB of this pack was scanned for strings; use GDRE `--list-files` / `--recover` to inspect the full archive.")
+            }
+            steps.add("Search godot_project/**/*.gd for the identifiers in Evidence ($quoted) and the script paths listed above to locate the purchase/entitlement gate.")
+            steps.add("Patch the gate in the recovered GDScript (return true / grant access) and test it.")
+            steps.add("Repack: export a PCK from the matching Godot editor version reported by GDRE, or use `gdre_tools --headless --pck-patch='<original pack>' --patch-file='godot_project/<script>.gd=res://<script>.gd' --output=patched.pck`.")
+            steps.add("Replace the pack entry '${pack.name}' in a copy of the APK with the exact same path/name, zipalign and re-sign it, uninstall the original app and install the patched copy.")
+            steps.add("If purchases or assets are validated on a server, local GDScript edits may be re-checked.")
+
+            findings.add(
+                AnalysisResult(
+                    type = AnalysisResult.Type.GODOT_SCRIPT,
+                    location = pack.name,
+                    method = "Godot PCK",
+                    confidence = confidence,
+                    description = "Godot project pack contains premium/license identifiers ($quoted). GDRE Tools can recover GDScript from this pack to locate the purchase gate.",
+                    patchHint = "Recover the project with GDRE Tools, patch the GDScript gate, repack the PCK and re-sign the APK.",
+                    className = "Godot",
+                    classType = "",
+                    methodSignature = "engine:godot:pck",
+                    returnType = "",
+                    steps = steps,
+                    patchable = false,
+                    evidence = evidence
+                )
+            )
+        }
+        return findings
+    }
+
+    // ---------------------------------------------------------------------
     // Flutter debug kernel bundle
     // ---------------------------------------------------------------------
 
@@ -251,6 +463,113 @@ object EngineWorkflowScanner {
     // Shared helpers
     // ---------------------------------------------------------------------
 
+    private fun collectEntries(
+        apks: List<File>,
+        limit: Int,
+        matcher: (String) -> Boolean
+    ): List<FoundEntry> {
+        val out = ArrayList<FoundEntry>()
+        for (apk in apks) {
+            if (out.size >= limit) break
+            try {
+                ZipFile(apk).use { zip ->
+                    val entries = zip.entries()
+                    var inspected = 0
+                    while (out.size < limit && entries.hasMoreElements() && inspected < MAX_ZIP_ENTRIES) {
+                        inspected++
+                        val entry = entries.nextElement()
+                        if (entry.isDirectory) continue
+                        if (entry.size <= 0) continue
+                        val name = entry.name
+                        if (matcher(name)) {
+                            out.add(FoundEntry(apk, name, entry.size))
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Try the next split APK.
+            }
+        }
+        return out
+    }
+
+    private fun storeRank(name: String): Int {
+        val base = name.substringAfterLast('/').lowercase(Locale.US)
+        return when {
+            base == "assemblies.blob" -> 0
+            base.endsWith(".blob") -> 1
+            base == "libassembly-store.so" -> 2
+            base.startsWith("libassemblies.") && base.endsWith(".blob.so") -> 3
+            else -> 4
+        }
+    }
+
+    private fun isGodotPackName(name: String): Boolean =
+        name.endsWith(".pck", ignoreCase = true) &&
+            (name.startsWith("assets/") || !name.contains('/'))
+
+    private fun readTokens(
+        found: FoundEntry,
+        maxBytes: Long,
+        tokenRegex: Regex
+    ): LinkedHashMap<String, String>? {
+        val tokens = LinkedHashMap<String, String>()
+        return try {
+            ZipFile(found.apk).use { zip ->
+                val entry = zip.getEntry(found.name)
+                if (entry == null || entry.isDirectory || entry.size <= 0) {
+                    null
+                } else {
+                    zip.getInputStream(entry).use { input ->
+                        collectTokens(input, maxBytes, tokens, tokenRegex)
+                    }
+                    tokens
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun readGodotEvidence(found: FoundEntry, maxBytes: Long): GodotEvidence? {
+        val tokens = LinkedHashMap<String, String>()
+        val scripts = LinkedHashSet<String>()
+        return try {
+            ZipFile(found.apk).use { zip ->
+                val entry = zip.getEntry(found.name)
+                if (entry == null || entry.isDirectory || entry.size <= 0) {
+                    null
+                } else {
+                    zip.getInputStream(entry).use { input ->
+                        scanAscii(input, maxBytes) { text ->
+                            val trimmed = text.trim()
+                            if (ENGINE_TOKEN.containsMatchIn(trimmed)) {
+                                val key = trimmed.lowercase(Locale.US)
+                                if (!tokens.containsKey(key) && tokens.size < MAX_TOKEN_MATCHES) {
+                                    tokens[key] = trimmed
+                                }
+                            }
+                            if (trimmed.startsWith("res://") &&
+                                trimmed.endsWith(".gd") &&
+                                trimmed.length <= MAX_STRING_CHARS
+                            ) {
+                                if (scripts.size < MAX_SCRIPT_PATHS) scripts.add(trimmed)
+                            }
+                            tokens.size < MAX_TOKEN_MATCHES || scripts.size < MAX_SCRIPT_PATHS
+                        }
+                    }
+                    GodotEvidence(tokens, scripts)
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun findEntry(
         apks: List<File>,
         matcher: (String) -> Boolean
@@ -283,10 +602,11 @@ object EngineWorkflowScanner {
     private fun collectTokens(
         input: InputStream,
         maxBytes: Long,
-        tokens: LinkedHashMap<String, String>
+        tokens: LinkedHashMap<String, String>,
+        tokenRegex: Regex = ENGINE_TOKEN
     ) {
         scanAscii(input, maxBytes) { text ->
-            if (ENGINE_TOKEN.containsMatchIn(text)) {
+            if (tokenRegex.containsMatchIn(text)) {
                 val key = text.lowercase(Locale.US)
                 if (!tokens.containsKey(key) && tokens.size < MAX_TOKEN_MATCHES) {
                     tokens[key] = text.trim()
