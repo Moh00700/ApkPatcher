@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 @TypeConverters(Converters::class)
-interface AnalysisDao {
+public interface AnalysisDao {  // <-- ADD public
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(result: AnalysisResult)
 
