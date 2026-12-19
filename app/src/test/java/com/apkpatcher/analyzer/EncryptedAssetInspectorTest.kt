@@ -22,7 +22,7 @@ class EncryptedAssetInspectorTest {
     @Test
     fun detectsSingleByteXorKey() {
         val target = ByteArray(256) { (0x41 + (it % 26)).toByte() }
-        val sample = ByteArray(256) { target[it].toInt() xor 0x5A }
+        val sample = ByteArray(256) { (target[it].toInt() xor 0x5A).toByte() }
         val inspection = EncryptedAssetInspector.inspect(sample, "secrets/premium.dat")
         assertEquals(0x5A, inspection.xorKey)
         assertTrue(inspection.notes.any { it.contains("single-byte XOR") })
@@ -32,7 +32,7 @@ class EncryptedAssetInspectorTest {
     fun detectsSaltedHeader() {
         val bytes = ByteArray(32) { 0 }
         val header = "Salted__".toByteArray()
-        bytes.copyInto(header)
+        header.copyInto(bytes)
         val inspection = EncryptedAssetInspector.inspect(bytes, "secrets/locked.bin")
         assertTrue(inspection.notes.any { it.contains("Salted__") })
     }
