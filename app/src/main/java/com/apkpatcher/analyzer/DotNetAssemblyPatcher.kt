@@ -1,0 +1,642 @@
+package com.apkpatcher.analyzer
+
+import java.util.Locale
+
+/**
+ * Minimal, dependency-free inspector and IL patcher for managed .NET / Mono
+ * assemblies (Unity Mono `Assembly-CSharp.dll` and plain Xamarin app DLLs).
+ *
+ * Only boolean-returning gate methods are considered. A method qualifies when
+ * its name looks like a premium/entitlement gate, or when its IL body loads a
+ * string literal that mentions premium/license/purchase wording. Patching
+ * replaces the method body header at its original RVA with a tiny header that
+ * executes:
+ *
+ *     ldc.i4.1   // push true
+ *     ret        // return the boolean
+ *
+ * The rewritten bytes are the same length or shorter than the original body,
+ * so no metadata offsets change. Assembly stores (.blob / libassemblies*.so)
+ * are not modified here and stay manual-only.
+ */
+object DotNetAssemblyPatcher {
+    const val PATCH_ENGINE = "dotnet"
+
+    private const val MAX_METHODS = 12_000
+    private const val MAX_BODY_BYTES = 512 * 1024
+    private const val MAX_CANDIDATES = 24
+    private const val MAX_STRING_CHARS = 256
+
+    private const val TABLE_MODULE = 0
+    private const val TABLE_TYPEREF = 1
+    private const val TABLE_TYPEDEF = 2
+    private const val TABLE_FIELDPTR = 3
+    private const val TABLE_FIELD = 4
+    private const val TABLE_METHODPTR = 5
+    private const val TABLE_METHODDEF = 6
+    private const val TABLE_PARAM = 8
+    private const val TABLE_MODULEREF = 26
+    private const val TABLE_TYPESPEC = 27
+    private const val TABLE_ASSEMBLYREF = 35
+
+    private val PREMIUM_NAME = Regex(
+        "(?i)(premium|\\bvip\\b|subscri|licen[cs]|purchas|entitle|paywall|unlock|" +
+            "trial|adfree|no_?ads|ispro\\b|haspro\\b|" +
+            "pro(?:user|member|version|mode|feature|unlock|access|plan|status|active|upgrade)|" +
+            "prounlock|proversion)"
+    )
+
+    private val PREMIUM_LITERAL = Regex(
+        "(?i)(premium|\\bvip\\b|subscri|licen[cs]|purchas|entitle|paywall|unlock|" +
+            "in-?app|\\btrial\\b|upgrade|billing|\\bsku\\b)"
+    )
+
+    data class Candidate(
+        val token: Int,
+        val name: String,
+        val declaringType: String,
+        val rva: Int,
+        val fileOffset: Int,
+        val reason: String,
+        val matchedLiteral: String? = null
+    ) {
+        val label: String
+            get() = if (declaringType.isNotBlank()) "$declaringType.$name" else name
+    }
+
+    data class Inspection(
+        val valid: Boolean,
+        val candidates: List<Candidate>,
+        val methodCount: Int,
+        val detail: String
+    )
+
+    data class PatchResult(
+        val bytes: ByteArray,
+        val patched: List<Candidate>,
+        val failed: List<String>
+    )
+
+    fun inspect(bytes: ByteArray, maxCandidates: Int = MAX_CANDIDATES): Inspection {
+        val image = try {
+            Image.parse(bytes)
+        } catch (_: Throwable) {
+            null
+        } ?: return Inspection(false, emptyList(), 0, "not a readable .NET assembly")
+
+        return try {
+            inspect(image, maxCandidates)
+        } catch (_: Throwable) {
+            Inspection(false, emptyList(), 0, "metadata parse failed")
+        }
+    }
+
+    fun patch(bytes: ByteArray, tokens: Set<Int>? = null): PatchResult {
+        val out = bytes.copyOf()
+        val inspection = inspect(out, MAX_CANDIDATES)
+        if (!inspection.valid) {
+            return PatchResult(out, emptyList(), listOf(inspection.detail))
+        }
+        val patched = ArrayList<Candidate>()
+        val failed = ArrayList<String>()
+        for (c in inspection.candidates) {
+            if (tokens != null && c.token !in tokens) continue
+            if (c.fileOffset < 0 || c.fileOffset + 3 > out.size) {
+                failed.add("${c.label}: body out of bounds")
+                continue
+            }
+            // Tiny method header: code size 2, then ldc.i4.1 + ret.
+            out[c.fileOffset] = 0x0A
+            out[c.fileOffset + 1] = 0x17
+            out[c.fileOffset + 2] = 0x2A
+            patched.add(c)
+        }
+        return PatchResult(out, patched, failed)
+    }
+
+    private fun inspect(image: Image, maxCandidates: Int): Inspection {
+        val typeByMethod = image.typeNamesByMethod()
+        val candidates = ArrayList<Candidate>()
+        var methods = 0
+        val total = minOf(image.rows[TABLE_METHODDEF], MAX_METHODS)
+        for (i in 0 until total) {
+            val row = image.methodDefRow(i) ?: continue
+            methods++
+            val name = image.stringAt(row.nameIndex)
+            if (name.isBlank()) continue
+            if (name == ".ctor" || name == ".cctor") continue
+            if ((row.flags and 0x0400) != 0) continue // abstract
+            if ((row.implFlags and 0x0003) != 0) continue // native/runtime code
+            if (row.rva == 0 || image.rvaToOffset(row.rva) == null) continue
+
+            val signature = image.blobAt(row.signatureIndex) ?: continue
+            if (!returnsBoolean(signature)) continue
+
+            val declaringType = typeByMethod[i + 1].orEmpty()
+            val nameMatch = PREMIUM_NAME.containsMatchIn(name) ||
+                PREMIUM_NAME.containsMatchIn(declaringType)
+            val body = image.bodyInfo(row.rva)
+            val literal = body?.let { image.premiumLiteral(it) }
+            if (!nameMatch && literal == null) continue
+
+            val reason = when {
+                nameMatch && literal != null -> "name match + literal \"${literal.take(60)}\""
+                nameMatch -> "gate-like method name"
+                else -> "premium literal \"${(literal ?: "").take(60)}\""
+            }
+            candidates.add(
+                Candidate(
+                    token = 0x06000000 or (i + 1),
+                    name = name,
+                    declaringType = declaringType,
+                    rva = row.rva,
+                    fileOffset = image.rvaToOffset(row.rva) ?: continue,
+                    reason = reason,
+                    matchedLiteral = literal
+                )
+            )
+        }
+        val ranked = candidates.sortedWith(
+            compareByDescending<Candidate> { c ->
+                (if (c.matchedLiteral != null) 2 else 0) + (if (c.declaringType.isNotBlank()) 1 else 0)
+            }.thenBy { it.token }
+        ).take(maxCandidates.coerceAtLeast(1))
+        val detail = if (ranked.isEmpty()) {
+            "$methods method(s) inspected; no boolean gate candidate"
+        } else {
+            "$methods method(s) inspected; ${ranked.size} boolean gate candidate(s)"
+        }
+        return Inspection(true, ranked, methods, detail)
+    }
+
+    private fun returnsBoolean(blob: ByteArray): Boolean {
+        if (blob.isEmpty()) return false
+        var p = 0
+        val cc = blob[p++].toInt() and 0xFF
+        if ((cc and 0x10) != 0) {
+            p = skipCompressedUInt(blob, p) ?: return false
+        }
+        p = skipCompressedUInt(blob, p) ?: return false
+        if (p >= blob.size) return false
+        return (blob[p].toInt() and 0xFF) == 0x02
+    }
+
+    private fun skipCompressedUInt(buf: ByteArray, start: Int): Int? {
+        if (start < 0 || start >= buf.size) return null
+        val b0 = buf[start].toInt() and 0xFF
+        return when {
+            (b0 and 0x80) == 0 -> start + 1
+            (b0 and 0xC0) == 0x80 -> if (start + 2 <= buf.size) start + 2 else null
+            else -> if (start + 4 <= buf.size) start + 4 else null
+        }
+    }
+
+    private data class MethodRow(
+        val rva: Int,
+        val implFlags: Int,
+        val flags: Int,
+        val nameIndex: Int,
+        val signatureIndex: Int
+    )
+
+    private data class BodyInfo(
+        val headerOffset: Int,
+        val codeOffset: Int,
+        val codeSize: Int
+    )
+
+    private class Section(
+        val virtualAddress: Int,
+        val virtualSize: Int,
+        val rawPointer: Int,
+        val rawSize: Int
+    )
+
+    private class Image(
+        val bytes: ByteArray,
+        private val sections: List<Section>,
+        private val streams: Map<String, Pair<Int, Int>>,
+        private val metaOffset: Int,
+        val heapSizes: Int,
+        val rows: IntArray,
+        private val tablesStart: Int,
+        private val stringsIndexSize: Int,
+        private val blobIndexSize: Int,
+        private val rowSizes: IntArray,
+        private val tableOffsets: IntArray,
+        private val stringsBase: Int,
+        private val stringsEnd: Int,
+        private val usBase: Int,
+        private val usEnd: Int,
+        private val blobBase: Int,
+        private val blobEnd: Int
+    ) {
+        companion object {
+            fun parse(bytes: ByteArray): Image? {
+                if (bytes.size < 0x40) return null
+                if (u16(bytes, 0) != 0x5A4D) return null // MZ
+                val pe = u32(bytes, 0x3C)
+                if (pe < 0 || pe + 24 > bytes.size.toLong()) return null
+                if (u32(bytes, pe.toInt()) != 0x00004550L) return null // PE\0\0
+                val coff = pe.toInt() + 4
+                val numSections = u16(bytes, coff + 2)
+                val optSize = u16(bytes, coff + 16)
+                if (numSections <= 0 || numSections > 64) return null
+                val opt = coff + 20
+                if (opt + optSize > bytes.size) return null
+                val magic = u16(bytes, opt)
+                if (magic != 0x10B && magic != 0x20B) return null
+                val pe32 = magic == 0x10B
+                val dirBase = opt + if (pe32) 96 else 112
+                val sectionBase = opt + optSize
+                if (sectionBase + numSections * 40 > bytes.size) return null
+                val sections = ArrayList<Section>(numSections)
+                for (i in 0 until numSections) {
+                    val p = sectionBase + i * 40
+                    val vsize = u32(bytes, p + 8).toInt()
+                    val va = u32(bytes, p + 12).toInt()
+                    val rawSize = u32(bytes, p + 16).toInt()
+                    val rawPtr = u32(bytes, p + 20).toInt()
+                    sections.add(Section(va, vsize, rawPtr, rawSize))
+                }
+
+                fun rvaToOffset(rva: Int): Int? {
+                    if (rva <= 0) return null
+                    for (s in sections) {
+                        val span = maxOf(s.virtualSize, s.rawSize)
+                        if (span <= 0) continue
+                        if (rva >= s.virtualAddress && rva.toLong() < s.virtualAddress.toLong() + span) {
+                            val off = s.rawPointer.toLong() + (rva.toLong() - s.virtualAddress)
+                            if (off < 0 || off >= bytes.size.toLong()) return null
+                            return off.toInt()
+                        }
+                    }
+                    return null
+                }
+
+                val cliDir = dirBase + 14 * 8
+                if (cliDir + 8 > bytes.size) return null
+                val cliRva = u32(bytes, cliDir).toInt()
+                if (cliRva <= 0) return null
+                val cliOff = rvaToOffset(cliRva) ?: return null
+                if (cliOff + 72 > bytes.size) return null
+                val metaRva = u32(bytes, cliOff + 8).toInt()
+                val metaSize = u32(bytes, cliOff + 12).toInt()
+                if (metaRva <= 0 || metaSize <= 0) return null
+                val metaOff = rvaToOffset(metaRva) ?: return null
+                if (metaOff + metaSize > bytes.size) return null
+                if (u32(bytes, metaOff) != 0x424A5342L) return null // BSJB
+
+                val versionLen = u32(bytes, metaOff + 12).toInt()
+                if (versionLen < 0 || versionLen > 512) return null
+                var pos = metaOff + 16 + ((versionLen + 3) and 3.inv())
+                if (pos + 4 > bytes.size) return null
+                val streamCount = u16(bytes, pos + 2)
+                if (streamCount <= 0 || streamCount > 32) return null
+                pos += 4
+                val streams = HashMap<String, Pair<Int, Int>>()
+                for (i in 0 until streamCount) {
+                    if (pos + 8 > bytes.size) return null
+                    val offset = u32(bytes, pos).toInt()
+                    val size = u32(bytes, pos + 4).toInt()
+                    if (offset < 0 || size < 0) return null
+                    val nameStart = pos + 8
+                    var end = nameStart
+                    while (end < bytes.size && end - nameStart < 32 && bytes[end].toInt() != 0) end++
+                    if (end >= bytes.size) return null
+                    val name = String(bytes, nameStart, end - nameStart, Charsets.UTF_8)
+                    val padded = ((end - nameStart + 1 + 3) and 3.inv())
+                    pos = nameStart + padded
+                    if (pos > bytes.size) return null
+                    if (metaOff + offset < bytes.size) {
+                        streams[name] = offset to size
+                    }
+                }
+
+                val tablesEntry = streams["#~"] ?: streams["#-"] ?: return null
+                val stringsEntry = streams["#Strings"] ?: return null
+                val usEntry = streams["#US"] ?: return null
+                val blobEntry = streams["#Blob"] ?: return null
+                val tablesBase = metaOff + tablesEntry.first
+                if (tablesBase + 24 > bytes.size) return null
+                val heapSizes = bytes[tablesBase + 6].toInt() and 0xFF
+                val valid = u64(bytes, tablesBase + 8)
+                var p = tablesBase + 24
+                val rows = IntArray(64)
+                for (i in 0 until 64) {
+                    if (((valid ushr i) and 1L) != 0L) {
+                        if (p + 4 > bytes.size) return null
+                        val count = u32(bytes, p)
+                        if (count < 0 || count > 2_000_000L) return null
+                        rows[i] = count.toInt()
+                        p += 4
+                    }
+                }
+                val tablesStart = p
+
+                val stringsIndexSize = if ((heapSizes and 0x01) != 0) 4 else 2
+                val guidIndexSize = if ((heapSizes and 0x02) != 0) 4 else 2
+                val blobIndexSize = if ((heapSizes and 0x04) != 0) 4 else 2
+
+                fun tableIndexSize(rowCount: Int) = if (rowCount > 0xFFFF) 4 else 2
+
+                fun codedIndexSize(tagBits: Int, vararg tables: Int): Int {
+                    var maxRows = 0
+                    for (t in tables) {
+                        if (t in 0..63 && rows[t] > maxRows) maxRows = rows[t]
+                    }
+                    val limit = (1 shl (16 - tagBits)) - 1
+                    return if (maxRows <= limit) 2 else 4
+                }
+
+                val typeDefOrRef = codedIndexSize(2, TABLE_TYPEDEF, TABLE_TYPEREF, TABLE_TYPESPEC)
+                val resolutionScope = codedIndexSize(
+                    2, TABLE_MODULE, TABLE_MODULEREF, TABLE_ASSEMBLYREF, TABLE_TYPEREF
+                )
+                val fieldIndex = tableIndexSize(rows[TABLE_FIELD])
+                val methodIndex = tableIndexSize(rows[TABLE_METHODDEF])
+                val paramIndex = tableIndexSize(rows[TABLE_PARAM])
+
+                val rowSizes = IntArray(7)
+                rowSizes[TABLE_MODULE] = 2 + stringsIndexSize + 3 * guidIndexSize
+                rowSizes[TABLE_TYPEREF] = resolutionScope + stringsIndexSize * 2
+                rowSizes[TABLE_TYPEDEF] =
+                    4 + stringsIndexSize * 2 + typeDefOrRef + fieldIndex + methodIndex
+                rowSizes[TABLE_FIELDPTR] = fieldIndex
+                rowSizes[TABLE_FIELD] = 2 + stringsIndexSize + blobIndexSize
+                rowSizes[TABLE_METHODPTR] = methodIndex
+                rowSizes[TABLE_METHODDEF] =
+                    4 + 2 + 2 + stringsIndexSize + blobIndexSize + paramIndex
+
+                val tableOffsets = IntArray(7)
+                var cursor = tablesStart.toLong()
+                for (t in 0..TABLE_METHODDEF) {
+                    tableOffsets[t] = cursor.toInt()
+                    cursor += rows[t].toLong() * rowSizes[t].toLong()
+                    if (cursor > bytes.size.toLong()) return null
+                }
+
+                val stringsBase = metaOff + stringsEntry.first
+                val stringsEnd = minOf(bytes.size.toLong(), stringsBase.toLong() + stringsEntry.second)
+                    .coerceAtLeast(stringsBase.toLong()).toInt()
+                val usBase = metaOff + usEntry.first
+                val usEnd = minOf(bytes.size.toLong(), usBase.toLong() + usEntry.second)
+                    .coerceAtLeast(usBase.toLong()).toInt()
+                val blobBase = metaOff + blobEntry.first
+                val blobEnd = minOf(bytes.size.toLong(), blobBase.toLong() + blobEntry.second)
+                    .coerceAtLeast(blobBase.toLong()).toInt()
+
+                return Image(
+                    bytes = bytes,
+                    sections = sections,
+                    streams = streams,
+                    metaOffset = metaOff,
+                    heapSizes = heapSizes,
+                    rows = rows,
+                    tablesStart = tablesStart,
+                    stringsIndexSize = stringsIndexSize,
+                    blobIndexSize = blobIndexSize,
+                    rowSizes = rowSizes,
+                    tableOffsets = tableOffsets,
+                    stringsBase = stringsBase,
+                    stringsEnd = stringsEnd,
+                    usBase = usBase,
+                    usEnd = usEnd,
+                    blobBase = blobBase,
+                    blobEnd = blobEnd
+                )
+            }
+
+            private fun u16(buf: ByteArray, offset: Int): Int {
+                if (offset < 0 || offset + 2 > buf.size) return -1
+                return (buf[offset].toInt() and 0xFF) or
+                    ((buf[offset + 1].toInt() and 0xFF) shl 8)
+            }
+
+            private fun u32(buf: ByteArray, offset: Int): Long {
+                if (offset < 0 || offset + 4 > buf.size) return -1L
+                return (buf[offset].toLong() and 0xFFL) or
+                    ((buf[offset + 1].toLong() and 0xFFL) shl 8) or
+                    ((buf[offset + 2].toLong() and 0xFFL) shl 16) or
+                    ((buf[offset + 3].toLong() and 0xFFL) shl 24)
+            }
+
+            private fun u64(buf: ByteArray, offset: Int): Long {
+                if (offset < 0 || offset + 8 > buf.size) return 0L
+                var value = 0L
+                for (i in 0 until 8) {
+                    value = value or ((buf[offset + i].toLong() and 0xFFL) shl (8 * i))
+                }
+                return value
+            }
+        }
+
+        fun rvaToOffset(rva: Int): Int? {
+            if (rva <= 0) return null
+            for (s in sections) {
+                val span = maxOf(s.virtualSize, s.rawSize)
+                if (span <= 0) continue
+                if (rva >= s.virtualAddress && rva.toLong() < s.virtualAddress.toLong() + span) {
+                    val off = s.rawPointer.toLong() + (rva.toLong() - s.virtualAddress)
+                    if (off < 0 || off >= bytes.size.toLong()) return null
+                    return off.toInt()
+                }
+            }
+            return null
+        }
+
+        private fun readIndex(offset: Int, size: Int): Int {
+            if (offset < 0 || offset + size > bytes.size) return -1
+            return if (size == 4) {
+                val v = (bytes[offset].toInt() and 0xFF) or
+                    ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+                    ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+                    ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+                v
+            } else {
+                (bytes[offset].toInt() and 0xFF) or
+                    ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+            }
+        }
+
+        private fun u16(offset: Int): Int {
+            if (offset < 0 || offset + 2 > bytes.size) return -1
+            return (bytes[offset].toInt() and 0xFF) or
+                ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+        }
+
+        private fun u32(offset: Int): Long {
+            if (offset < 0 || offset + 4 > bytes.size) return -1L
+            return (bytes[offset].toLong() and 0xFFL) or
+                ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+                ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+                ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+        }
+
+        fun stringAt(index: Int): String {
+            if (index < 0) return ""
+            val start = stringsBase + index
+            if (start < stringsBase || start >= stringsEnd) return ""
+            var end = start
+            while (end < stringsEnd && bytes[end].toInt() != 0 && end - start < MAX_STRING_CHARS * 4) end++
+            return String(bytes, start, end - start, Charsets.UTF_8)
+        }
+
+        fun blobAt(index: Int): ByteArray? {
+            if (index < 0) return null
+            val start = blobBase + index
+            if (start < blobBase || start >= blobEnd) return null
+            val lengthAndPos = compressedUInt(start, blobEnd) ?: return null
+            val length = lengthAndPos.first
+            val dataStart = lengthAndPos.second
+            if (length < 0 || dataStart + length > blobEnd) return null
+            return bytes.copyOfRange(dataStart, dataStart + length)
+        }
+
+        private fun compressedUInt(start: Int, limit: Int): Pair<Int, Int>? {
+            if (start < 0 || start >= limit) return null
+            val b0 = bytes[start].toInt() and 0xFF
+            return when {
+                (b0 and 0x80) == 0 -> b0 to (start + 1)
+                (b0 and 0xC0) == 0x80 -> {
+                    if (start + 2 > limit) null
+                    else (((b0 and 0x3F) shl 8) or (bytes[start + 1].toInt() and 0xFF)) to (start + 2)
+                }
+                else -> {
+                    if (start + 4 > limit) null
+                    else {
+                        val value = ((b0 and 0x1F) shl 24) or
+                            ((bytes[start + 1].toInt() and 0xFF) shl 16) or
+                            ((bytes[start + 2].toInt() and 0xFF) shl 8) or
+                            (bytes[start + 3].toInt() and 0xFF)
+                        value to (start + 4)
+                    }
+                }
+            }
+        }
+
+        private fun userStringAt(offset: Int): String? {
+            if (offset <= 0) return null
+            val start = usBase + offset
+            if (start < usBase || start >= usEnd) return null
+            val lengthAndPos = compressedUInt(start, usEnd) ?: return null
+            val length = lengthAndPos.first
+            val dataStart = lengthAndPos.second
+            if (length <= 0) return ""
+            val byteLen = minOf(length, usEnd - dataStart)
+            if (byteLen <= 0) return ""
+            val charCount = minOf(byteLen / 2, MAX_STRING_CHARS)
+            val chars = CharArray(charCount)
+            var count = 0
+            for (i in 0 until charCount) {
+                val p = dataStart + i * 2
+                val lo = bytes[p].toInt() and 0xFF
+                val hi = bytes[p + 1].toInt() and 0xFF
+                val ch = ((hi shl 8) or lo).toChar()
+                if (ch == '\u0000' && i == charCount - 1) continue
+                chars[count++] = ch
+            }
+            return String(chars, 0, count)
+        }
+
+        fun methodDefRow(index: Int): MethodRow? {
+            if (index < 0 || index >= rows[TABLE_METHODDEF]) return null
+            val size = rowSizes[TABLE_METHODDEF]
+            val off = tableOffsets[TABLE_METHODDEF].toLong() + index.toLong() * size.toLong()
+            if (off < 0 || off + size > bytes.size.toLong()) return null
+            val p = off.toInt()
+            val rva = u32(p).toInt()
+            if (rva <= 0) return null
+            val implFlags = u16(p + 4)
+            val flags = u16(p + 6)
+            val nameIndex = readIndex(p + 8, stringsIndexSize)
+            val sigIndex = readIndex(p + 8 + stringsIndexSize, blobIndexSize)
+            if (nameIndex < 0 || sigIndex < 0) return null
+            return MethodRow(rva, implFlags, flags, nameIndex, sigIndex)
+        }
+
+        /** Maps a 1-based MethodDef row index to its declaring type's full name. */
+        fun typeNamesByMethod(): Array<String?> {
+            val result = arrayOfNulls<String>(rows[TABLE_METHODDEF] + 1)
+            val typeCount = minOf(rows[TABLE_TYPEDEF], 4096)
+            if (typeCount <= 0) return result
+            val size = rowSizes[TABLE_TYPEDEF]
+            val methodIndexSize = if (rows[TABLE_METHODDEF] > 0xFFFF) 4 else 2
+            val fieldIndexSize = if (rows[TABLE_FIELD] > 0xFFFF) 4 else 2
+            val typeDefOrRef = if (maxOf(rows[TABLE_TYPEDEF], rows[TABLE_TYPEREF], rows[TABLE_TYPESPEC]) <= 16383) 2 else 4
+            val starts = ArrayList<Pair<Int, String>>()
+            for (i in 0 until typeCount) {
+                val off = tableOffsets[TABLE_TYPEDEF].toLong() + i.toLong() * size.toLong()
+                if (off < 0 || off + size > bytes.size.toLong()) break
+                val p = off.toInt()
+                val nameIndex = readIndex(p + 4, stringsIndexSize)
+                val nsIndex = readIndex(p + 4 + stringsIndexSize, stringsIndexSize)
+                val methodListOffset = p + 4 + 2 * stringsIndexSize + typeDefOrRef + fieldIndexSize
+                val methodList = readIndex(methodListOffset, methodIndexSize)
+                if (nameIndex < 0 || methodList < 0) continue
+                val name = stringAt(nameIndex)
+                val ns = if (nsIndex >= 0) stringAt(nsIndex) else ""
+                val full = if (ns.isNotBlank()) "$ns.$name" else name
+                starts.add(maxOf(1, methodList) to full)
+            }
+            if (starts.isEmpty()) return result
+            starts.sortBy { it.first }
+            var s = 0
+            for (m in 1 until result.size) {
+                while (s + 1 < starts.size && starts[s + 1].first <= m) s++
+                if (starts[s].first <= m) result[m] = starts[s].second
+            }
+            return result
+        }
+
+        fun bodyInfo(rva: Int): BodyInfo? {
+            val off = rvaToOffset(rva) ?: return null
+            if (off < 0 || off + 1 > bytes.size) return null
+            val b0 = bytes[off].toInt() and 0xFF
+            return when {
+                (b0 and 0x03) == 0x02 -> {
+                    val codeSize = b0 ushr 2
+                    if (codeSize <= 0) return null
+                    if (off + 1 + codeSize > bytes.size) return null
+                    BodyInfo(off, off + 1, codeSize)
+                }
+                (b0 and 0x03) == 0x03 -> {
+                    if (off + 12 > bytes.size) return null
+                    val flags = b0 or ((bytes[off + 1].toInt() and 0xFF) shl 8)
+                    val headerSize = (flags ushr 12) * 4
+                    if (headerSize < 12 || off + headerSize > bytes.size) return null
+                    val codeSizeLong = u32(off + 4)
+                    if (codeSizeLong <= 0 || codeSizeLong > MAX_BODY_BYTES.toLong()) return null
+                    val codeSize = codeSizeLong.toInt()
+                    if (off + headerSize + codeSize > bytes.size) return null
+                    BodyInfo(off, off + headerSize, codeSize)
+                }
+                else -> null
+            }
+        }
+
+        fun premiumLiteral(body: BodyInfo): String? {
+            val end = body.codeOffset + body.codeSize
+            if (body.codeOffset < 0 || end > bytes.size) return null
+            var p = body.codeOffset
+            while (p + 5 <= end) {
+                if ((bytes[p].toInt() and 0xFF) == 0x72) { // ldstr
+                    val token = (bytes[p + 1].toInt() and 0xFF) or
+                        ((bytes[p + 2].toInt() and 0xFF) shl 8) or
+                        ((bytes[p + 3].toInt() and 0xFF) shl 16) or
+                        ((bytes[p + 4].toInt() and 0xFF) shl 24)
+                    if ((token ushr 24) == 0x70) {
+                        val text = userStringAt(token and 0x00FFFFFF)
+                        if (!text.isNullOrBlank() && PREMIUM_LITERAL.containsMatchIn(text)) {
+                            return text.take(120)
+                        }
+                    }
+                    p += 5
+                } else {
+                    p++
+                }
+            }
+            return null
+        }
+    }
+}

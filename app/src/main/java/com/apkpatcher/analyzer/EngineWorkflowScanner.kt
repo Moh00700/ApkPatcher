@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
@@ -14,14 +15,18 @@ import java.util.zip.ZipFile
  * Engine-specific scan reports for logic that ships outside dex and plain JS:
  *  - Unity IL2CPP: premium identifiers inside `global-metadata.dat`
  *  - Flutter: premium identifiers inside debug `kernel_blob.bin`
- *  - Xamarin/.NET: premium identifiers inside managed DLLs / assembly stores
+ *  - Unity Mono: boolean premium gate methods inside plain managed DLLs
+ *    (AUTO-PATCH rewrites the IL body to return true)
+ *  - Xamarin/.NET: boolean premium gate methods inside plain app DLLs
+ *    (AUTO-PATCH rewrites the IL body to return true) plus identifier
+ *    evidence for assembly stores, which stay manual-only
  *  - Godot: premium identifiers inside PCK archives / `project.binary`
  *  - Unreal: cooked-data .pak / IoStore (.utoc/.ucas) archives
  *
  * Release Flutter `libapp.so` and Unity `libil2cpp.so` string hits are reported
  * by NativeResourceScanner with engine-specific patch steps; this scanner adds
  * the metadata / kernel / managed assembly / PCK evidence and tool workflow.
- * All findings are manual-only.
+ * Non-plain-.NET findings are manual-only.
  */
 object EngineWorkflowScanner {
     private const val MAX_ZIP_ENTRIES = 20000
@@ -83,6 +88,14 @@ object EngineWorkflowScanner {
         try {
             when (engine) {
                 AppProfile.Engine.UNITY_IL2CPP -> findings.addAll(scanUnityMetadata(apks))
+                AppProfile.Engine.UNITY_MONO -> findings.addAll(
+                    scanManagedAssemblies(
+                        apks = apks,
+                        prefix = "assets/bin/Data/Managed/",
+                        engineLabel = "Unity Mono",
+                        signaturePrefix = "engine:unity:mono:"
+                    )
+                )
                 AppProfile.Engine.FLUTTER -> findings.addAll(scanFlutterKernel(apks))
                 AppProfile.Engine.XAMARIN -> findings.addAll(scanXamarinAssemblies(apks))
                 AppProfile.Engine.GODOT -> findings.addAll(scanGodotPacks(apks))
@@ -248,6 +261,25 @@ object EngineWorkflowScanner {
             currentCoroutineContext().ensureActive()
             if (target.size <= 0 || target.size > MAX_ASSEMBLY_FILE_BYTES) continue
             val limit = minOf(target.size, MAX_ASSEMBLY_FILE_BYTES, budget)
+            val isStore = !target.name.lowercase(Locale.US).endsWith(".dll")
+            if (!isStore) {
+                val raw = readEntryBytes(target, limit)
+                if (raw != null) {
+                    val inspection = DotNetAssemblyPatcher.inspect(raw)
+                    if (inspection.valid && inspection.candidates.isNotEmpty()) {
+                        budget -= limit
+                        findings.add(
+                            managedAssemblyFinding(
+                                found = target,
+                                inspection = inspection,
+                                engineLabel = "Xamarin .NET",
+                                signature = "engine:xamarin:assembly:${target.name}"
+                            )
+                        )
+                        continue
+                    }
+                }
+            }
             val tokens = readTokens(target, limit, MANAGED_TOKEN) ?: continue
             budget -= limit
             if (tokens.isEmpty()) continue
@@ -255,7 +287,6 @@ object EngineWorkflowScanner {
             val selected = selectTokens(tokens)
             if (selected.isEmpty()) continue
             val quoted = selected.joinToString(", ") { "\"${it.take(60)}\"" }
-            val isStore = !target.name.lowercase(Locale.US).endsWith(".dll")
             val kind = if (isStore) "assembly store" else "managed assembly"
             val confidence = minOf(if (isStore) 76 else 82, (if (isStore) 50 else 58) + selected.size * 4)
 
@@ -301,7 +332,7 @@ object EngineWorkflowScanner {
                     },
                     className = "Xamarin .NET",
                     classType = "",
-                    methodSignature = "engine:xamarin:assembly",
+                    methodSignature = "engine:xamarin:assembly:${target.name}",
                     returnType = "",
                     steps = steps,
                     patchable = false,
@@ -310,6 +341,131 @@ object EngineWorkflowScanner {
             )
         }
         return findings
+    }
+
+    // ---------------------------------------------------------------------
+    // Unity Mono / plain managed assemblies
+    // ---------------------------------------------------------------------
+
+    private suspend fun scanManagedAssemblies(
+        apks: List<File>,
+        prefix: String,
+        engineLabel: String,
+        signaturePrefix: String
+    ): List<AnalysisResult> {
+        val entries = collectEntries(apks, 512) { name ->
+            name.startsWith(prefix) &&
+                name.lowercase(Locale.US).endsWith(".dll") &&
+                !isFrameworkManagedAssembly(name)
+        }
+        if (entries.isEmpty()) return emptyList()
+        val targets = entries
+            .sortedWith(
+                compareBy<FoundEntry> { e ->
+                    val base = e.name.substringAfterLast('/')
+                    val inPlugins = e.name.contains("/Plugins/", ignoreCase = true)
+                    when {
+                        base.equals("Assembly-CSharp.dll", ignoreCase = true) ||
+                            base.startsWith("Assembly-CSharp", ignoreCase = true) -> 0
+                        !inPlugins -> 1
+                        else -> 2
+                    }
+                }.thenByDescending { it.size }
+            )
+            .take(MAX_XAMARIN_TARGETS)
+
+        val findings = ArrayList<AnalysisResult>()
+        var budget = MAX_ASSEMBLY_TOTAL_BYTES
+        for (target in targets) {
+            if (budget <= 0) break
+            currentCoroutineContext().ensureActive()
+            if (target.size <= 0 || target.size > MAX_ASSEMBLY_FILE_BYTES) continue
+            val limit = minOf(target.size, MAX_ASSEMBLY_FILE_BYTES, budget)
+            val raw = readEntryBytes(target, limit) ?: continue
+            budget -= limit
+            val inspection = DotNetAssemblyPatcher.inspect(raw)
+            if (!inspection.valid || inspection.candidates.isEmpty()) continue
+            findings.add(
+                managedAssemblyFinding(
+                    found = target,
+                    inspection = inspection,
+                    engineLabel = engineLabel,
+                    signature = "$signaturePrefix${target.name}"
+                )
+            )
+        }
+        return findings
+    }
+
+    private fun managedAssemblyFinding(
+        found: FoundEntry,
+        inspection: DotNetAssemblyPatcher.Inspection,
+        engineLabel: String,
+        signature: String
+    ): AnalysisResult {
+        val candidates = inspection.candidates
+        val shown = candidates.take(8)
+        val names = shown.joinToString(", ") { "${it.label}()" }
+        val more = if (candidates.size > shown.size) " (+${candidates.size - shown.size} more)" else ""
+        val confidence = minOf(88, 66 + candidates.size * 4)
+
+        val evidence = ArrayList<String>()
+        evidence.add("file: ${found.name} (${found.size} bytes)")
+        evidence.add("kind: managed .NET assembly")
+        evidence.add("methods: ${inspection.detail}")
+        for (c in shown) evidence.add("gate: ${c.label}() — ${c.reason}")
+
+        val steps = ArrayList<String>()
+        steps.add("AUTO-PATCH rewrites the candidate boolean method(s) in ${found.name} to return true at the IL level (ldc.i4.1; ret) without changing metadata offsets.")
+        steps.add("Review $names$more in dnSpy, ILSpy or ilspycmd first; confirm they guard the premium/VIP feature you want to unlock.")
+        steps.add("Select this finding in the Patch tab and tap Patch app. The patched DLL is written back at the same entry path, then the APK is re-signed and verified.")
+        steps.add("If the gate is not a simple boolean method, or the app ships Mono AOT libraries, patch the DLL manually in dnSpy/ILSpy, replace it at the same path and re-sign.")
+        steps.add("Uninstall the original app (signatures differ), install the patched APK and verify the premium feature.")
+
+        return AnalysisResult(
+            type = AnalysisResult.Type.XAMARIN_ASSEMBLY,
+            location = found.name,
+            method = "Managed assembly",
+            confidence = confidence,
+            description = "$engineLabel assembly ${found.name.substringAfterLast('/')} exposes ${candidates.size} boolean premium gate method(s): $names$more. These can be forced to return true directly in IL.",
+            patchHint = "Force $names$more to return true in ${found.name} (AUTO-PATCH rewrites the IL body), repack and re-sign the APK.",
+            className = engineLabel,
+            classType = "",
+            methodSignature = signature,
+            returnType = "bool",
+            steps = steps,
+            patchable = true,
+            evidence = evidence,
+            assetPath = found.name,
+            assetToken = candidates.joinToString(",") { it.name },
+            patchEngine = DotNetAssemblyPatcher.PATCH_ENGINE
+        )
+    }
+
+    private fun readEntryBytes(found: FoundEntry, limit: Long): ByteArray? {
+        return try {
+            ZipFile(found.apk).use { zip ->
+                val entry = zip.getEntry(found.name) ?: return null
+                if (entry.isDirectory || entry.size <= 0) return null
+                zip.getInputStream(entry).use { input ->
+                    val out = ByteArrayOutputStream(minOf(entry.size, limit).coerceIn(0L, 8L * 1024 * 1024).toInt())
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (total < limit) {
+                        val want = minOf(buf.size.toLong(), limit - total).toInt()
+                        val n = input.read(buf, 0, want)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                    out.toByteArray()
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     // ---------------------------------------------------------------------

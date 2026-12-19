@@ -136,7 +136,7 @@ object AppProfiler {
                     "C# assemblies ship as DLLs in assets/bin/Data/Managed/.",
                     listOf(
                         "The gate lives in Assembly-CSharp.dll — dex matches are usually the UnityPlayer wrapper.",
-                        "Patch the managed DLL with a .NET editor on a copy you own, then re-sign the APK."
+                        "Plain managed DLLs can be auto-patched when the engine scanner finds boolean premium gate methods; other cases still need a .NET editor on a copy you own."
                     ),
                     dexPatchable = false,
                     workflow = unityMonoWorkflow(entries)
@@ -219,7 +219,7 @@ object AppProfiler {
                     "Managed code ships as .NET assemblies (DLLs or an assembly store).",
                     listOf(
                         "Dex findings are only the Mono runtime bootstrap.",
-                        "Patch the .NET assemblies with a managed-code editor (dnSpy/ILSpy) or unpack the assembly store with pyxamstore, then re-sign."
+                        "Plain app DLLs with simple boolean gate methods can be auto-patched; assembly stores and complex gates still need dnSpy/ILSpy or pyxamstore."
                     ),
                     dexPatchable = false,
                     workflow = xamarinWorkflow(entries)
@@ -534,9 +534,9 @@ object AppProfiler {
         val steps = ArrayList<String>()
         steps.add("Extract the managed DLLs (files listed below); game logic is usually in Assembly-CSharp.dll.")
         steps.add("Open the DLL in dnSpy or ILSpy (or run ilspycmd) and search for premium/VIP/license methods and the flags that gate features.")
-        steps.add("Patch the method to return true (or set the premium flag) in dnSpy, then save the modified module.")
-        steps.add("Replace the DLL inside the APK, re-sign the APK, uninstall the original app and install the patched copy, then verify the premium feature.")
-        steps.add("Dex findings are separate and auto-patchable; managed DLL edits are manual and only for copies you own.")
+        steps.add("Simple boolean premium gate methods in plain DLLs (for example Assembly-CSharp.dll) are auto-patched by the engine scanner to return true; review the candidate methods in dnSpy first and leave the finding unselected if they are not the right gates.")
+        steps.add("For complex gates (non-boolean, property getters with side effects, obfuscated state machines) patch the method manually in dnSpy, save the module, replace the DLL inside the APK, re-sign, uninstall the original app and install the patched copy.")
+        steps.add("Plain managed DLL edits are only for copies you own; engine findings marked manual need an external .NET editor.")
         if (!managed.any { it.name.endsWith("Assembly-CSharp.dll") }) {
             steps.add("Assembly-CSharp.dll was not found by exact name; check other assembly names for the game logic (for example an obfuscated or renamed assembly).")
         }
@@ -696,7 +696,8 @@ object AppProfiler {
             steps.add("Open the app DLL (${appDll ?: "assemblies/<your-app>.dll"}) in dnSpy, ILSpy or `ilspycmd`.")
         }
         steps.add("Search for premium/VIP/subscription/license identifiers and the method or boolean flag that decides access.")
-        steps.add("Patch the gate method to return true (or set the premium flag) in dnSpy and save the module.")
+        steps.add("Plain app DLLs with simple boolean premium gate methods are auto-patched by the engine scanner (the method body is rewritten to return true); review the candidate methods in dnSpy/ILSpy first.")
+        steps.add("For gates that are not simple boolean methods, patch the gate method to return true (or set the premium flag) in dnSpy and save the module.")
         if (appDll == null && (blob != null || libStore != null)) {
             steps.add("Repack the modified DLLs with `pyxamstore pack` from the assemblies.json directory (newer fork: `pyxamstore <blob> <dll_dir> -p -o <out>`), then replace the original blob/manifest or libassemblies blob keeping the exact file names.")
         } else {
@@ -838,7 +839,8 @@ internal fun isFrameworkManagedAssembly(entryName: String): Boolean {
         "system.", "mono.", "xamarin.", "java.", "javax.", "android.", "androidx.",
         "google.", "kotlin.", "microsoft.", "newtonsoft.", "squareup.", "okhttp",
         "skia", "sqlite", "reactive", "rx.", "com.google", "com.android",
-        "fsharp.", "netstandard", "mscorlib", "facades", "windows."
+        "fsharp.", "netstandard", "mscorlib", "facades", "windows.",
+        "unityengine", "unity."
     )
     return prefixes.any { base.startsWith(it) }
 }

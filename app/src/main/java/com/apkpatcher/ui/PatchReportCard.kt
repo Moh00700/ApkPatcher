@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,7 +41,11 @@ import androidx.compose.ui.unit.sp
 import com.apkpatcher.patcher.ApkPatcher
 
 @Composable
-fun PatchReportCard(report: ApkPatcher.PatchReport) {
+fun PatchReportCard(
+    report: ApkPatcher.PatchReport,
+    onShare: () -> Unit = {},
+    onExport: () -> Unit = {}
+) {
     var expanded by remember(report.output) { mutableStateOf(true) }
     val clipboard = LocalClipboardManager.current
 
@@ -95,15 +100,37 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
                     emptyText = "No verification lines."
                 )
                 Spacer(Modifier.height(2.dp))
-                TextButton(
-                    onClick = { clipboard.setText(AnnotatedString(reportText(report))) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "Copy report",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp
-                    )
+                    TextButton(
+                        onClick = { clipboard.setText(AnnotatedString(report.toText())) }
+                    ) {
+                        Text(
+                            "Copy report",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    TextButton(onClick = onShare) {
+                        Text(
+                            "Share",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    TextButton(onClick = onExport) {
+                        Text(
+                            "Export",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
                 }
             }
         }
@@ -150,21 +177,4 @@ private fun ReportSection(
             }
         }
     }
-}
-
-private fun reportText(report: ApkPatcher.PatchReport): String = buildString {
-    appendLine("Patch report")
-    appendLine("Output: ${report.output}")
-    appendLine()
-    appendLine("Applied (${report.applied.size}):")
-    if (report.applied.isEmpty()) appendLine("- none")
-    report.applied.forEach { appendLine("- $it") }
-    appendLine()
-    appendLine("Skipped (${report.skipped.size}):")
-    if (report.skipped.isEmpty()) appendLine("- none")
-    report.skipped.forEach { appendLine("- $it") }
-    appendLine()
-    appendLine("Verification (${report.verification.size}):")
-    if (report.verification.isEmpty()) appendLine("- none")
-    report.verification.forEach { appendLine("- $it") }
 }

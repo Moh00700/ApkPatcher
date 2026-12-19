@@ -2,6 +2,7 @@ package com.apkpatcher
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,6 +57,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.lang.reflect.Type
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -99,8 +104,54 @@ class MainActivity : ComponentActivity() {
     private var activeBundle: ApkBundle? = null
     private var activeSourceUri: String? = null
     private var pendingInstall: List<File> = emptyList()
+    private var pendingReportExport: String? = null
+    private var pendingApkExport: File? = null
     private var currentJob: Job? = null
     private var patchJob: Job? = null
+
+    private val exportReportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        val text = pendingReportExport
+        pendingReportExport = null
+        if (uri == null || text == null) return@registerForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                } ?: error("Could not open the selected file")
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    Toast.makeText(this@MainActivity, "Patch report exported", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                }
+            }
+        }
+    }
+
+    private val exportApkLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        val file = pendingApkExport
+        pendingApkExport = null
+        if (uri == null || file == null) return@registerForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    file.inputStream().use { input -> input.copyTo(out) }
+                } ?: error("Could not open the selected file")
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    Toast.makeText(this@MainActivity, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                }
+            }
+        }
+    }
 
     private val installReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -311,7 +362,9 @@ class MainActivity : ComponentActivity() {
                         versionName = appInfo.versionName,
                         versionCode = appInfo.versionCode,
                         findingCount = snapshot.size,
-                        patchableCount = snapshot.count { it.patchable },
+                        patchableCount = snapshot.count {
+                            it.patchable && (it.patchEngine != null || (profile?.dexPatchable ?: true))
+                        },
                         rootCount = snapshot.count { it.type == AnalysisResult.Type.ROOT_GATE },
                         appInfoJson = gson.toJson(appInfo),
                         profileJson = gson.toJson(profile),
@@ -478,7 +531,7 @@ class MainActivity : ComponentActivity() {
                         if (patchJob === thisJob) {
                             pendingInstall = report.apks
                             patchedApk.value = report.archive
-                            patchReport.value = report.report
+                            patchReport.value = enrichReport(report.report)
                             patchStatus.value = null
                         }
                     }
@@ -500,7 +553,7 @@ class MainActivity : ComponentActivity() {
                         if (patchJob === thisJob) {
                             pendingInstall = listOf(out)
                             patchedApk.value = out
-                            patchReport.value = report
+                            patchReport.value = enrichReport(report)
                             patchStatus.value = null
                         }
                     }
@@ -520,6 +573,119 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun enrichReport(report: ApkPatcher.PatchReport): ApkPatcher.PatchReport {
+        val info = appInfoState.value
+        val profile = profileState.value
+        return report.copy(
+            appLabel = info?.label.orEmpty(),
+            packageName = info?.packageName.orEmpty(),
+            versionName = info?.versionName.orEmpty(),
+            engine = profile?.label.orEmpty(),
+            sourceName = targetName.value.orEmpty(),
+            createdAt = System.currentTimeMillis()
+        )
+    }
+
+    private fun safeFileStem(): String {
+        val info = appInfoState.value
+        val raw = info?.packageName?.takeIf { it.isNotBlank() }
+            ?: info?.label?.takeIf { it.isNotBlank() }
+            ?: targetName.value?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            ?: "app"
+        return raw.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-', '.', '_').ifBlank { "app" }
+    }
+
+    private fun reportFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return "patch-report-${safeFileStem()}-$stamp.txt"
+    }
+
+    private fun exportPatchReport() {
+        val report = patchReport.value
+        if (report == null) {
+            errorMessage.value = "Patch the app first to create a report."
+            return
+        }
+        pendingReportExport = report.toText()
+        runCatching { exportReportLauncher.launch(reportFileName()) }
+            .onFailure {
+                pendingReportExport = null
+                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+            }
+    }
+
+    private fun sharePatchReport() {
+        val report = patchReport.value
+        if (report == null) {
+            errorMessage.value = "Patch the app first to create a report."
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val dir = File(cacheDir, "reports").apply { mkdirs() }
+                val file = File(dir, reportFileName())
+                file.writeText(report.toText(), Charsets.UTF_8)
+                FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { uri ->
+                    val text = report.toText()
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "ApkPatcher patch report")
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        clipData = ClipData.newRawUri("patch-report.txt", uri)
+                    }
+                    runCatching { startActivity(Intent.createChooser(send, "Share patch report")) }
+                        .onFailure { errorMessage.value = "Share failed: ${it.message ?: it.toString()}" }
+                }.onFailure {
+                    errorMessage.value = "Share failed: ${it.message ?: it.toString()}"
+                }
+            }
+        }
+    }
+
+    private fun sharePatchedApk() {
+        val file = patchedApk.value
+        if (file == null || !file.isFile) {
+            errorMessage.value = "Patched output is missing. Patch the app again."
+            return
+        }
+        val mime = when {
+            file.name.endsWith(".apk", ignoreCase = true) -> "application/vnd.android.package-archive"
+            file.name.endsWith(".apks", ignoreCase = true) -> "application/zip"
+            else -> "application/octet-stream"
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri(file.name, uri)
+            }
+            startActivity(Intent.createChooser(send, "Share patched APK"))
+        }.onFailure {
+            errorMessage.value = "Share failed: ${it.message ?: it.toString()}"
+        }
+    }
+
+    private fun exportPatchedApk() {
+        val file = patchedApk.value
+        if (file == null || !file.isFile) {
+            errorMessage.value = "Patched output is missing. Patch the app again."
+            return
+        }
+        pendingApkExport = file
+        runCatching { exportApkLauncher.launch(file.name) }
+            .onFailure {
+                pendingApkExport = null
+                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+            }
     }
 
     private fun canInstallPackages(): Boolean =
@@ -789,6 +955,10 @@ class MainActivity : ComponentActivity() {
                     onRenameLabelChange = { renameLabel.value = it },
                     onAutoPatch = { selected, newName -> autoPatch(selected, newName) },
                     onInstall = ::installPatched,
+                    onShareReport = ::sharePatchReport,
+                    onExportReport = ::exportPatchReport,
+                    onShareApk = ::sharePatchedApk,
+                    onExportApk = ::exportPatchedApk,
                     onReset = ::reset,
                     onDismissError = { errorMessage.value = null },
                     onOpenHistoryRecord = ::openHistoryRecord,

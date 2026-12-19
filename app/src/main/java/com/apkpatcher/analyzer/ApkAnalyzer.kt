@@ -35,7 +35,9 @@ data class AnalysisResult(
     val evidence: List<String> = emptyList(),
     /** Set for findings inside a plain JS asset (React Native / Cordova / Ionic). */
     val assetPath: String? = null,
-    val assetToken: String? = null
+    val assetToken: String? = null,
+    /** Non-null when an engine-specific binary patcher rewrites this finding: "dotnet". */
+    val patchEngine: String? = null
 ) {
     enum class Type {
         ROOT_GATE,

@@ -75,6 +75,10 @@ import com.apkpatcher.patcher.ApkPatcher
 import java.util.Locale
 import kotlinx.coroutines.flow.first
 
+/** True when this finding has an auto-patcher that can run for the detected engine. */
+private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
+    r.patchable && (r.patchEngine != null || (profile?.dexPatchable ?: true))
+
 @Composable
 fun ScannerScreen(
     targetName: String?,
@@ -110,6 +114,10 @@ fun ScannerScreen(
     onRenameLabelChange: (String) -> Unit = {},
     onAutoPatch: (List<AnalysisResult>, String?) -> Unit,
     onInstall: () -> Unit,
+    onShareReport: () -> Unit = {},
+    onExportReport: () -> Unit = {},
+    onShareApk: () -> Unit = {},
+    onExportApk: () -> Unit = {},
     onReset: () -> Unit,
     onDismissError: () -> Unit,
     onOpenHistoryRecord: (ScanRecord) -> Unit = {},
@@ -133,7 +141,7 @@ fun ScannerScreen(
     val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
 
     fun isChosen(r: AnalysisResult): Boolean =
-        r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
+        isAutoPatchable(r, profile) && (selected[r.methodSignature] ?: autoSelectAll)
 
     val requestPatch: (List<AnalysisResult>) -> Unit = { chosen ->
         val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
@@ -292,11 +300,15 @@ fun ScannerScreen(
                             onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                             onSelectAll = { include ->
                                 results.forEach { r ->
-                                    if (r.patchable) selected[r.methodSignature] = include
+                                    if (isAutoPatchable(r, profile)) selected[r.methodSignature] = include
                                 }
                             },
                             onRequestPatch = requestPatch,
                             onInstall = onInstall,
+                            onShareReport = onShareReport,
+                            onExportReport = onExportReport,
+                            onShareApk = onShareApk,
+                            onExportApk = onExportApk,
                             onCancelScan = onCancelScan,
                             onReset = resetToStart,
                             onDismissError = onDismissError,
@@ -830,7 +842,7 @@ private fun LoadedAppInfoCard(
     val splitText = if (showCurrent && splitCount > 0) "$splitCount splits" else null
     val metaParts = listOfNotNull(versionText, apiText, splitText).joinToString(" · ")
     val findingCount = if (hasCurrent) results.size else 0
-    val patchableCount = if (hasCurrent) results.count { it.patchable } else 0
+    val patchableCount = if (hasCurrent) results.count { isAutoPatchable(it, profile) } else 0
     val statsText = when {
         isImporting -> "Loading app info\u2026"
         isScanning -> "Scanning\u2026 $findingCount findings so far"
@@ -1097,6 +1109,7 @@ private fun ScanActionCard(
     hasScanned: Boolean,
     isHistoryView: Boolean,
     results: List<AnalysisResult>,
+    profile: AppProfile?,
     onPickApk: () -> Unit,
     onScan: () -> Unit,
     onCancelScan: () -> Unit
@@ -1107,7 +1120,7 @@ private fun ScanActionCard(
         !hasApp -> "No app loaded yet. Pick an APK or bundle to load its info, then scan it."
         isScanning -> "Scanning the app for possible premium, billing, root and anti-tamper gates\u2026"
         isHistoryView -> "Saved scan opened from history. Reload the APK below to scan it again."
-        hasScanned -> "Scan complete \u00b7 ${results.size} finding(s) \u00b7 ${results.count { it.patchable }} patchable"
+        hasScanned -> "Scan complete \u00b7 ${results.size} finding(s) \u00b7 ${results.count { isAutoPatchable(it, profile) }} patchable"
         else -> "App info is loaded. Tap Scan & analyze to look for possible findings."
     }
     OutlinedCard(
@@ -1233,16 +1246,18 @@ private fun ResultsContent(
     var findingsOffset by remember(scanKey) { mutableStateOf(0) }
 
     fun isSelected(r: AnalysisResult): Boolean =
-        r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
+        isAutoPatchable(r, profile) && (selected[r.methodSignature] ?: autoSelectAll)
 
     val canPatch = !isHistoryView
-    val selectedCount = if (canPatch) results.count { isSelected(it) } else 0
+    val selectedFindings = if (canPatch) results.filter { isSelected(it) } else emptyList()
+    val selectedCount = selectedFindings.size
+    val selectedRunnable = selectedFindings.isNotEmpty() && selectedFindings.all { isAutoPatchable(it, profile) }
     val types = results.map { it.type }.distinct()
     val quickMatched = results.filter { r ->
         when (quickFilter) {
             QuickFilter.ALL -> true
-            QuickFilter.PATCHABLE -> r.patchable
-            QuickFilter.MANUAL -> !r.patchable
+            QuickFilter.PATCHABLE -> isAutoPatchable(r, profile)
+            QuickFilter.MANUAL -> !isAutoPatchable(r, profile)
             QuickFilter.ROOT -> r.type == AnalysisResult.Type.ROOT_GATE
         }
     }
@@ -1287,6 +1302,7 @@ private fun ResultsContent(
             hasScanned = hasScanned,
             isHistoryView = isHistoryView,
             results = results,
+            profile = profile,
             onPickApk = onPickApk,
             onScan = onScan,
             onCancelScan = onCancelScan
@@ -1327,7 +1343,7 @@ private fun ResultsContent(
                 }
             }
         } else if (hasApp) {
-            AppInfoCard(appInfo, targetName, results, isScanning, hasScanned)
+            AppInfoCard(appInfo, targetName, results, isScanning, hasScanned, profile)
         }
         if (errorMessage != null) {
             Spacer(Modifier.height(10.dp))
@@ -1357,8 +1373,7 @@ private fun ResultsContent(
                 Row(Modifier.fillMaxWidth()) {
                     Button(
                         onClick = onOpenPatch,
-                        enabled = canPatch && !isScanning && selectedCount > 0 &&
-                            (profile?.dexPatchable ?: true),
+                        enabled = canPatch && !isScanning && selectedRunnable,
                         modifier = Modifier.weight(1f).height(50.dp),
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
@@ -1366,6 +1381,7 @@ private fun ResultsContent(
                         Text(
                             when {
                                 isHistoryView -> "History view"
+                                selectedCount > 0 && !selectedRunnable -> "$selectedCount selected · manual patch"
                                 selectedCount > 0 -> "Review & patch ($selectedCount)"
                                 else -> "Select findings to patch"
                             },
@@ -1477,7 +1493,8 @@ private fun ResultsContent(
                         r = r,
                         plan = plan[r.methodSignature],
                         selected = isSelected(r),
-                        onToggleSelect = if (r.patchable && canPatch) {
+                        autoPatchable = isAutoPatchable(r, profile),
+                        onToggleSelect = if (isAutoPatchable(r, profile) && canPatch) {
                             { onToggleSelect(r) }
                         } else {
                             null
@@ -1552,24 +1569,28 @@ private fun PatchContent(
     onSelectAll: (Boolean) -> Unit,
     onRequestPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
+    onShareReport: () -> Unit,
+    onExportReport: () -> Unit,
+    onShareApk: () -> Unit,
+    onExportApk: () -> Unit,
     onCancelScan: () -> Unit,
     onReset: () -> Unit,
     onDismissError: () -> Unit,
     onOpenScan: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val patchable = results.filter { it.patchable }
+    val patchable = results.filter { isAutoPatchable(it, profile) }
     val manual = results.size - patchable.size
     fun isSelected(r: AnalysisResult): Boolean =
-        r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
+        isAutoPatchable(r, profile) && (selected[r.methodSignature] ?: autoSelectAll)
     val chosen = patchable.filter { isSelected(it) }
-    val dexReady = profile?.dexPatchable ?: true
+    val chosenRunnable = chosen.isNotEmpty() && chosen.all { isAutoPatchable(it, profile) }
     val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
     val trimmedRename = renameLabel.trim()
     val renameActive = trimmedRename.isNotEmpty() && trimmedRename != currentLabel
     val canEdit = !isHistoryView && appInfo != null && !isImporting && !isScanning && !isPatching
     val canPatchNow = canEdit && (
-        (chosen.isNotEmpty() && dexReady) ||
+        chosenRunnable ||
             (chosen.isEmpty() && renameActive)
         )
 
@@ -1586,10 +1607,18 @@ private fun PatchContent(
             PatchProgress(patchStatus ?: "Patching…")
             if (patchReport != null) {
                 Spacer(Modifier.height(8.dp))
-                PatchReportCard(patchReport)
+                PatchReportCard(
+                    report = patchReport,
+                    onShare = onShareReport,
+                    onExport = onExportReport
+                )
             }
         } else if (patchReport != null) {
-            PatchReportCard(patchReport)
+            PatchReportCard(
+                report = patchReport,
+                onShare = onShareReport,
+                onExport = onExportReport
+            )
         } else {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -1620,7 +1649,7 @@ private fun PatchContent(
         }
         if (patchedApkPath != null) {
             Spacer(Modifier.height(10.dp))
-            PatchedCard(patchedApkPath, onInstall)
+            PatchedCard(patchedApkPath, onInstall, onShareApk, onExportApk)
         }
 
         Spacer(Modifier.height(18.dp))
@@ -1897,7 +1926,7 @@ private fun PatchContent(
                 )
             }
         }
-        if (profile != null && !profile.dexPatchable) {
+        if (profile != null && !profile.dexPatchable && !chosenRunnable) {
             Spacer(Modifier.height(10.dp))
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -1906,7 +1935,7 @@ private fun PatchContent(
                 colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.08f))
             ) {
                 Text(
-                    "${profile.label}: dex auto-patching is not available for ${profile.engine.name.lowercase().replace('_', ' ')} apps.",
+                    "${profile.label}: dex auto-patching does not apply to this app. Engine-patchable findings (such as managed .NET gate methods) and app rename can still be applied; other findings need the manual steps from the Scan tab.",
                     color = Orange,
                     fontSize = 11.5.sp,
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
@@ -2192,7 +2221,12 @@ private fun PatchProgress(status: String?) {
 }
 
 @Composable
-private fun PatchedCard(path: String, onInstall: () -> Unit) {
+private fun PatchedCard(
+    path: String,
+    onInstall: () -> Unit,
+    onShareApk: () -> Unit,
+    onExportApk: () -> Unit
+) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -2225,6 +2259,36 @@ private fun PatchedCard(path: String, onInstall: () -> Unit) {
             ) {
                 Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onShareApk,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        "Share APK",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+                OutlinedButton(
+                    onClick = onExportApk,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        "Export APK",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
             Spacer(Modifier.height(6.dp))
             Text("Uninstall the original app first (different signature).", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
@@ -2255,6 +2319,7 @@ private fun ResultCard(
     r: AnalysisResult,
     plan: ApkPatcher.PlannedPatch? = null,
     selected: Boolean = true,
+    autoPatchable: Boolean = r.patchable,
     onToggleSelect: (() -> Unit)? = null
 ) {
     var expanded by remember(r.methodSignature) { mutableStateOf(false) }
@@ -2274,7 +2339,7 @@ private fun ResultCard(
                 Text("${r.confidence}%", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
 
-            if (r.patchable && onToggleSelect != null) {
+            if (autoPatchable && onToggleSelect != null) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -2337,7 +2402,7 @@ private fun ResultCard(
                 Text(
                     when {
                         expanded -> "Hide patch steps"
-                        r.patchable -> "How to patch"
+                        autoPatchable -> "How to patch"
                         else -> "Manual patch steps"
                     },
                     color = MaterialTheme.colorScheme.primary,

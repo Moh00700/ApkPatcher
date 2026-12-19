@@ -4,6 +4,7 @@ import android.content.Context
 import com.android.apksig.ApkSigner
 import com.android.apksig.ApkVerifier
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.DotNetAssemblyPatcher
 import com.apkpatcher.analyzer.JsGatePatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,6 +39,8 @@ import java.io.RandomAccessFile
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.zip.CRC32
 import java.util.zip.Deflater
@@ -72,7 +75,10 @@ object ApkPatcher {
     private const val MIN_SDK = 26
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
 
-    enum class Strategy { CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, FIELD_TRUE, ASSET_REWRITE, SKIP }
+    enum class Strategy {
+        CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, FIELD_TRUE,
+        ASSET_REWRITE, DOTNET_TRUE, SKIP
+    }
 
     data class PlannedPatch(
         val signature: String,
@@ -88,8 +94,39 @@ object ApkPatcher {
         val applied: List<String>,
         val skipped: List<String>,
         val verification: List<String>,
-        val output: String
-    )
+        val output: String,
+        val appLabel: String = "",
+        val packageName: String = "",
+        val versionName: String = "",
+        val engine: String = "",
+        val sourceName: String = "",
+        val createdAt: Long = System.currentTimeMillis()
+    ) {
+        /** Plain-text report used by copy, file export and the share sheet. */
+        fun toText(): String = buildString {
+            appendLine("ApkPatcher patch report")
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(createdAt))
+            appendLine("Generated: $stamp")
+            if (appLabel.isNotBlank()) appendLine("App: $appLabel")
+            if (packageName.isNotBlank()) appendLine("Package: $packageName")
+            if (versionName.isNotBlank()) appendLine("Version: $versionName")
+            if (engine.isNotBlank()) appendLine("Engine: $engine")
+            if (sourceName.isNotBlank()) appendLine("Source: $sourceName")
+            appendLine("Output: $output")
+            appendLine()
+            appendLine("Applied (${applied.size}):")
+            if (applied.isEmpty()) appendLine("- none")
+            applied.forEach { appendLine("- $it") }
+            appendLine()
+            appendLine("Skipped (${skipped.size}):")
+            if (skipped.isEmpty()) appendLine("- none")
+            skipped.forEach { appendLine("- $it") }
+            appendLine()
+            appendLine("Verification (${verification.size}):")
+            if (verification.isEmpty()) appendLine("- none")
+            verification.forEach { appendLine("- $it") }
+        }
+    }
 
     data class BundleReport(
         val apks: List<File>,
@@ -112,8 +149,11 @@ object ApkPatcher {
     ): List<PlannedPatch> = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         if (wanted.isEmpty()) return@withContext emptyList()
-        val dexWanted = wanted.filterValues { it.assetPath.isNullOrEmpty() }
-        val assetWanted = wanted.values.filter { !it.assetPath.isNullOrEmpty() }
+        val hasNestedAsset = { f: AnalysisResult ->
+            !f.assetPath.isNullOrEmpty() || f.patchEngine != null
+        }
+        val dexWanted = wanted.filterValues { !hasNestedAsset(it) }
+        val assetWanted = wanted.values.filter { hasNestedAsset(it) }
 
         val tempDir = File(context.cacheDir, "plan_${System.currentTimeMillis()}")
         tempDir.mkdirs()
@@ -233,8 +273,11 @@ object ApkPatcher {
         val patchedDex = HashMap<String, ByteArray>()
         val patchedAssets = HashMap<String, ByteArray>()
         val found = HashSet<String>()
-        val dexWanted = wanted.filterValues { it.assetPath.isNullOrEmpty() }
-        val assetWanted = wanted.values.filter { !it.assetPath.isNullOrEmpty() }
+        val hasNestedAsset = { f: AnalysisResult ->
+            !f.assetPath.isNullOrEmpty() || f.patchEngine != null
+        }
+        val dexWanted = wanted.filterValues { !hasNestedAsset(it) }
+        val assetWanted = wanted.values.filter { hasNestedAsset(it) }
 
         try {
             onProgress("Planning surgical patches…")
@@ -271,8 +314,8 @@ object ApkPatcher {
             }
 
             if (assetWanted.isNotEmpty()) {
-                onProgress("Rewriting JS assets (${assetWanted.size} finding(s))…")
-                patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped))
+                onProgress("Rewriting embedded assets (${assetWanted.size} finding(s))…")
+                patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped, verification))
             }
 
             if (newLabel != null) {
@@ -326,7 +369,7 @@ object ApkPatcher {
     }
 
     // ---------------------------------------------------------------------
-    // Plain-JS asset rewrites (React Native / Cordova / Ionic)
+    // Embedded asset / managed DLL rewrites (JS + .NET IL)
     // ---------------------------------------------------------------------
 
     private fun planAssets(inputApk: File, targets: List<AnalysisResult>): List<PlannedPatch> {
@@ -349,6 +392,38 @@ object ApkPatcher {
                         }
                         continue
                     }
+
+                    if (findings.firstOrNull()?.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE) {
+                        val inspection = DotNetAssemblyPatcher.inspect(bytes)
+                        for (f in findings) {
+                            if (inspection.valid && inspection.candidates.isNotEmpty()) {
+                                val names = inspection.candidates.take(4)
+                                    .joinToString(", ") { "${it.label}()" }
+                                val more = if (inspection.candidates.size > 4) {
+                                    " (+${inspection.candidates.size - 4} more)"
+                                } else {
+                                    ""
+                                }
+                                out.add(
+                                    assetPlan(
+                                        f,
+                                        Strategy.DOTNET_TRUE,
+                                        "force $names$more to return true (ldc.i4.1; ret)"
+                                    )
+                                )
+                            } else {
+                                out.add(
+                                    assetPlan(
+                                        f,
+                                        Strategy.SKIP,
+                                        inspection.detail.ifBlank { "no IL boolean gate candidate" }
+                                    )
+                                )
+                            }
+                        }
+                        continue
+                    }
+
                     val result = JsGatePatcher.rewrite(
                         String(bytes, Charsets.UTF_8),
                         findings.map { it.assetToken.orEmpty() }
@@ -382,22 +457,25 @@ object ApkPatcher {
         return out
     }
 
-    private fun assetPlan(f: AnalysisResult, strategy: Strategy, detail: String): PlannedPatch =
-        PlannedPatch(
+    private fun assetPlan(f: AnalysisResult, strategy: Strategy, detail: String): PlannedPatch {
+        val dotnet = f.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE
+        return PlannedPatch(
             signature = f.methodSignature,
-            className = "JavaScript",
+            className = if (dotnet) ".NET IL" else "JavaScript",
             methodName = f.assetToken.orEmpty(),
-            returnType = "JS",
+            returnType = if (dotnet) "bool" else "JS",
             strategy = strategy,
             applicable = strategy != Strategy.SKIP,
             detail = detail
         )
+    }
 
     private fun patchAssets(
         inputApk: File,
         targets: List<AnalysisResult>,
         applied: MutableList<String>,
-        skipped: MutableList<String>
+        skipped: MutableList<String>,
+        verification: MutableList<String>
     ): Map<String, ByteArray> {
         val out = HashMap<String, ByteArray>()
         ZipFile(inputApk).use { zip ->
@@ -417,6 +495,32 @@ object ApkPatcher {
                     }
                     continue
                 }
+
+                if (findings.firstOrNull()?.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE) {
+                    val result = DotNetAssemblyPatcher.patch(bytes)
+                    for (c in result.patched) {
+                        applied.add(
+                            "$path — ${c.label}(): IL forced to return true (ldc.i4.1; ret)"
+                        )
+                    }
+                    for (failure in result.failed) {
+                        skipped.add("$path — $failure")
+                    }
+                    if (result.patched.isEmpty()) {
+                        val reason = result.failed.joinToString("; ")
+                            .ifBlank { "no boolean gate candidate found" }
+                        for (f in findings) {
+                            skipped.add("${f.methodSignature} — $reason")
+                        }
+                    } else {
+                        out[path] = result.bytes
+                        verification.add(
+                            "$path ok: ${result.patched.size} managed method(s) rewritten to return true"
+                        )
+                    }
+                    continue
+                }
+
                 val result = JsGatePatcher.rewrite(
                     String(bytes, Charsets.UTF_8),
                     findings.map { it.assetToken.orEmpty() }
@@ -693,7 +797,7 @@ object ApkPatcher {
             Strategy.RETURN_OVERRIDE -> overrideReturns(impl)
             Strategy.BOXED_TRUE -> overrideBoxedTrue(impl)
             Strategy.FIELD_TRUE -> flipFieldConst(impl)
-            Strategy.ASSET_REWRITE, Strategy.SKIP -> null
+            Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
 
@@ -876,7 +980,7 @@ object ApkPatcher {
             Strategy.CONST_FLIP, Strategy.RETURN_OVERRIDE -> hasConstOneReturn(impl)
             Strategy.BOXED_TRUE -> hasBoxedTrueReturn(impl)
             Strategy.FIELD_TRUE -> hasConstOneFieldWrite(impl)
-            Strategy.ASSET_REWRITE, Strategy.SKIP -> false
+            Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }
 

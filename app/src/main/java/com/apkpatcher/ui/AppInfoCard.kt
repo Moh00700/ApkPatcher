@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
+import com.apkpatcher.analyzer.AppProfile
 import java.util.Locale
 
 @Composable
@@ -39,9 +40,12 @@ fun AppInfoCard(
     targetName: String?,
     results: List<AnalysisResult>,
     isScanning: Boolean,
-    hasScanned: Boolean = true
+    hasScanned: Boolean = true,
+    profile: AppProfile? = null
 ) {
-    val patchable = results.count { it.patchable }
+    val patchable = results.count {
+        it.patchable && (it.patchEngine != null || (profile?.dexPatchable ?: true))
+    }
     val root = results.count { it.type == AnalysisResult.Type.ROOT_GATE }
     val title = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName ?: "Target APK"
     val pkg = appInfo?.packageName
