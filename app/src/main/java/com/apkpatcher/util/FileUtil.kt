@@ -6,20 +6,72 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
 
+/** Largest picked file we copy into cache before analysing. */
+private const val MAX_PICK_BYTES = 2L * 1024 * 1024 * 1024
+
 object FileUtil {
-    fun copyUriToCache(uri: Uri, context: Context): File? {
+    private val SUPPORTED_EXTENSIONS = setOf("apk", "apks", "xapk", "apkm", "zip")
+
+    /**
+     * Friendly reason to reject an obviously unsupported pick before copying it.
+     * Returns null when the name is unknown or the extension is supported.
+     */
+    fun rejectReason(uri: Uri, context: Context): String? {
+        val name = displayName(uri, context) ?: return null
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty() || ext in SUPPORTED_EXTENSIONS) return null
+        return "Unsupported file .$ext \u2014 pick an .apk, .apks, .xapk or .apkm file."
+    }
+
+    /**
+     * Copies the picked content URI into cache. Throws [IllegalStateException] with a
+     * user-facing message when the file is too large or there is not enough free
+     * space before copying; returns null on ordinary I/O failure.
+     */
+    fun copyUriToCache(uri: Uri, context: Context, maxBytes: Long = MAX_PICK_BYTES): File? {
+        val dir = File(context.cacheDir, "picks/${System.currentTimeMillis()}")
         return try {
-            val dir = File(context.cacheDir, "picks/${System.currentTimeMillis()}")
             dir.mkdirs()
             val name = safeName(displayName(uri, context))
             val cacheFile = File(dir, name)
-            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(cacheFile).use { output -> input.copyTo(output) }
-                true
-            } ?: false
-            if (copied) cacheFile else null
+            val declaredSize = sizeOf(uri, context)
+            if (declaredSize != null) {
+                if (declaredSize > maxBytes) {
+                    throw IllegalStateException(
+                        "File is too large (${formatMb(declaredSize)}). Maximum supported size is ${formatMb(maxBytes)}."
+                    )
+                }
+                if (dir.usableSpace < declaredSize + 32L * 1024 * 1024) {
+                    throw IllegalStateException(
+                        "Not enough free storage to copy this file (${formatMb(declaredSize)} needed)."
+                    )
+                }
+            }
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Could not open the selected file.")
+            input.use { ins ->
+                FileOutputStream(cacheFile).use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        copied += n
+                        if (copied > maxBytes) {
+                            throw IllegalStateException(
+                                "File is too large. Maximum supported size is ${formatMb(maxBytes)}."
+                            )
+                        }
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            cacheFile
+        } catch (e: IllegalStateException) {
+            dir.deleteRecursively()
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
+            dir.deleteRecursively()
             null
         }
     }
@@ -84,6 +136,26 @@ object FileUtil {
             null
         }
     }
+
+    private fun sizeOf(uri: Uri, context: Context): Long? {
+        return try {
+            context.contentResolver
+                .query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else null
+                    } else {
+                        null
+                    }
+                }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun formatMb(bytes: Long): String =
+        String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 
     private fun safeName(raw: String?): String {
         val cleaned = (raw ?: "").trim()

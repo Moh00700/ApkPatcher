@@ -24,5 +24,7 @@ data class ScanRecord(
     val findingsJson: String,
     val tamperJson: String? = null,
     /** Persisted content:// URI of the picked APK / bundle, used to reload from history. */
-    val sourceUri: String? = null
+    val sourceUri: String? = null,
+    /** Base64-encoded PNG of the app icon (small), shown in history and loaded-file cards. */
+    val iconPng: String? = null
 )

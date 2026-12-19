@@ -38,16 +38,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -64,8 +70,10 @@ import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
 import com.apkpatcher.analyzer.TamperRisk
+import com.apkpatcher.analyzer.decodeAppIcon
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun ScannerScreen(
@@ -111,6 +119,29 @@ fun ScannerScreen(
     var quickFilter by remember { mutableStateOf(QuickFilter.ALL) }
 
     var patchTab by remember { mutableStateOf(false) }
+    var findSignal by remember { mutableStateOf(0) }
+    var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
+    val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
+
+    fun isChosen(r: AnalysisResult): Boolean =
+        r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
+
+    val requestPatch: (List<AnalysisResult>) -> Unit = { chosen ->
+        if (chosen.isNotEmpty()) {
+            if (tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }) {
+                pendingPatch = chosen
+            } else {
+                onAutoPatch(chosen)
+            }
+        }
+    }
+
+    val onStartPage = targetName == null && results.isEmpty() && !isScanning &&
+        !isHistoryView && tamperRisks.isEmpty() && errorMessage == null
+
+    LaunchedEffect(onStartPage) {
+        if (onStartPage) patchTab = false
+    }
 
     BackHandler(
         enabled = showSettings || showHistory ||
@@ -127,9 +158,9 @@ fun ScannerScreen(
     val selectedTab = when {
         showSettings -> BottomTab.SETTINGS
         showHistory -> BottomTab.FIND
-        isHistoryView -> BottomTab.FIND
-        results.isNotEmpty() || isScanning -> if (patchTab) BottomTab.PATCH else BottomTab.FIND
-        else -> BottomTab.START
+        onStartPage -> BottomTab.START
+        patchTab -> BottomTab.PATCH
+        else -> BottomTab.FIND
     }
 
     Scaffold(
@@ -147,13 +178,12 @@ fun ScannerScreen(
                     patchTab = false
                     showHistory = false
                     showSettings = false
-                    if (isHistoryView) onReset()
+                    if (!onStartPage) findSignal++
                 },
                 onPatch = {
                     patchTab = true
                     showHistory = false
                     showSettings = false
-                    if (isHistoryView) onReset()
                 },
                 onSettings = { showSettings = true }
             )
@@ -186,20 +216,46 @@ fun ScannerScreen(
                     onSaveHistoryChange = onSaveHistoryChange,
                     onOpenInstallSettings = onOpenInstallSettings
                 )
-            } else if (targetName == null && results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty() && errorMessage == null) {
+            } else if (onStartPage) {
                 EmptyState(
                     onPickApk = onPickApk,
                     history = history,
                     onOpenHistoryRecord = onOpenHistoryRecord
                 )
-            } else {
-                ResultsContent(
-                    targetName = targetName,
+            } else if (patchTab) {
+                PatchContent(
+                    results = results,
+                    plan = plan,
+                    selected = selected,
+                    autoSelectAll = autoSelectAll,
+                    profile = profile,
                     isScanning = isScanning,
                     isPatching = isPatching,
                     patchStatus = patchStatus,
                     patchedApkPath = patchedApkPath,
                     patchReport = patchReport,
+                    errorMessage = errorMessage,
+                    isHistoryView = isHistoryView,
+                    onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
+                    onSelectAll = { include ->
+                        results.forEach { r ->
+                            if (r.patchable) selected[r.methodSignature] = include
+                        }
+                    },
+                    onRequestPatch = requestPatch,
+                    onInstall = onInstall,
+                    onCancelScan = onCancelScan,
+                    onReset = onReset,
+                    onDismissError = onDismissError,
+                    onOpenFind = {
+                        patchTab = false
+                        findSignal++
+                    }
+                )
+            } else {
+                ResultsContent(
+                    targetName = targetName,
+                    isScanning = isScanning,
                     errorMessage = errorMessage,
                     results = results,
                     profile = profile,
@@ -207,17 +263,19 @@ fun ScannerScreen(
                     appInfo = appInfo,
                     tamperRisks = tamperRisks,
                     autoSelectAll = autoSelectAll,
+                    selected = selected,
                     sortMode = sortMode,
                     quickFilter = quickFilter,
                     onCycleSort = { sortMode = sortMode.next() },
                     onCycleFilter = { quickFilter = quickFilter.next() },
                     scanKey = scanKey,
+                    findSignal = findSignal,
                     isHistoryView = isHistoryView,
                     canReloadHistory = canReloadHistory,
                     onReloadHistory = onReloadHistory,
                     onCancelScan = onCancelScan,
-                    onAutoPatch = onAutoPatch,
-                    onInstall = onInstall,
+                    onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
+                    onOpenPatch = { patchTab = true },
                     onReset = onReset,
                     onDismissError = onDismissError
                 )
@@ -243,6 +301,16 @@ fun ScannerScreen(
         )
     }
 
+    pendingPatch?.let { chosen ->
+        TamperWarningDialog(
+            risks = tamperRisks,
+            onConfirm = {
+                pendingPatch = null
+                onAutoPatch(chosen)
+            },
+            onDismiss = { pendingPatch = null }
+        )
+    }
 }
 
 private enum class SortMode { CONFIDENCE, NAME, TYPE }
@@ -549,6 +617,7 @@ private fun ImportCard(onPickApk: () -> Unit) {
 private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val title = record?.appLabel?.takeIf { it.isNotBlank() } ?: record?.fileName ?: "No APK imported yet."
+    val iconBitmap = remember(record?.iconPng) { decodeAppIcon(record?.iconPng)?.asImageBitmap() }
     val metaLine = if (record == null) {
         "Import an APK above to see its info here."
     } else {
@@ -593,22 +662,33 @@ private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (record != null) {
-                        Text(
-                            title.take(1).uppercase(),
-                            color = scheme.primary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp
-                        )
-                    } else {
-                        ShieldIcon(color = scheme.primary, ok = true, modifier = Modifier.size(26.dp))
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(16.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(scheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (record != null) {
+                            Text(
+                                title.take(1).uppercase(),
+                                color = scheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp
+                            )
+                        } else {
+                            ShieldIcon(color = scheme.primary, ok = true, modifier = Modifier.size(26.dp))
+                        }
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -733,10 +813,6 @@ private fun CapabilityRow(
 private fun ResultsContent(
     targetName: String?,
     isScanning: Boolean,
-    isPatching: Boolean,
-    patchStatus: String?,
-    patchedApkPath: String?,
-    patchReport: ApkPatcher.PatchReport?,
     errorMessage: String?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
@@ -744,25 +820,26 @@ private fun ResultsContent(
     appInfo: AppInfo?,
     tamperRisks: List<TamperRisk>,
     autoSelectAll: Boolean,
+    selected: Map<String, Boolean>,
     sortMode: SortMode = SortMode.CONFIDENCE,
     quickFilter: QuickFilter = QuickFilter.ALL,
     onCycleSort: () -> Unit = {},
     onCycleFilter: () -> Unit = {},
     scanKey: Long,
+    findSignal: Int,
     isHistoryView: Boolean,
     canReloadHistory: Boolean,
     onReloadHistory: () -> Unit,
     onCancelScan: () -> Unit,
-    onAutoPatch: (List<AnalysisResult>) -> Unit,
-    onInstall: () -> Unit,
+    onToggleSelect: (AnalysisResult) -> Unit,
+    onOpenPatch: () -> Unit,
     onReset: () -> Unit,
     onDismissError: () -> Unit
 ) {
-    val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
     var query by remember(scanKey) { mutableStateOf("") }
     var typeFilter by remember(scanKey) { mutableStateOf<AnalysisResult.Type?>(null) }
-    var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
-    val highRiskTamper = tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }
+    val scrollState = rememberScrollState()
+    var findingsOffset by remember(scanKey) { mutableStateOf(0) }
 
     fun isSelected(r: AnalysisResult): Boolean =
         r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
@@ -794,10 +871,21 @@ private fun ResultsContent(
         }
     }
 
+    LaunchedEffect(findSignal) {
+        if (findSignal > 0) {
+            val target = if (findingsOffset > 0) {
+                findingsOffset
+            } else {
+                snapshotFlow { findingsOffset }.first { it > 0 }
+            }
+            scrollState.animateScrollTo(target)
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
     ) {
         AppInfoCard(appInfo, targetName, results, isScanning)
@@ -822,11 +910,8 @@ private fun ResultsContent(
 
         Row(Modifier.fillMaxWidth()) {
             Button(
-                onClick = {
-                    val chosen = results.filter { isSelected(it) }
-                    if (highRiskTamper) pendingPatch = chosen else onAutoPatch(chosen)
-                },
-                enabled = canPatch && !isPatching && !isScanning && selectedCount > 0 &&
+                onClick = onOpenPatch,
+                enabled = canPatch && !isScanning && selectedCount > 0 &&
                     (profile?.dexPatchable ?: true),
                 modifier = Modifier.weight(1f).height(50.dp),
                 shape = RoundedCornerShape(24.dp),
@@ -834,9 +919,9 @@ private fun ResultsContent(
             ) {
                 Text(
                     when {
-                        isPatching -> "Patching…"
                         isHistoryView -> "History view"
-                        else -> "Auto-patch & sign ($selectedCount)"
+                        selectedCount > 0 -> "Review & patch ($selectedCount)"
+                        else -> "Select findings to patch"
                     },
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp
@@ -852,18 +937,6 @@ private fun ResultsContent(
             }
         }
 
-        if (isPatching) {
-            Spacer(Modifier.height(10.dp))
-            PatchProgress(patchStatus)
-        }
-        if (patchedApkPath != null) {
-            Spacer(Modifier.height(10.dp))
-            PatchedCard(patchedApkPath, onInstall)
-        }
-        if (patchReport != null) {
-            Spacer(Modifier.height(10.dp))
-            PatchReportCard(patchReport)
-        }
         if (errorMessage != null) {
             Spacer(Modifier.height(10.dp))
             ErrorCard(errorMessage, onDismissError)
@@ -921,7 +994,11 @@ private fun ResultsContent(
 
         Spacer(Modifier.height(12.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    findingsOffset = coords.positionInParent().y.toInt()
+                },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
@@ -959,7 +1036,7 @@ private fun ResultsContent(
                     plan = plan[r.methodSignature],
                     selected = isSelected(r),
                     onToggleSelect = if (r.patchable && canPatch) {
-                        { selected[r.methodSignature] = !isSelected(r) }
+                        { onToggleSelect(r) }
                     } else {
                         null
                     }
@@ -981,16 +1058,270 @@ private fun ResultsContent(
             Spacer(Modifier.height(16.dp))
         }
     }
+}
 
-    pendingPatch?.let { chosen ->
-        TamperWarningDialog(
-            risks = tamperRisks,
-            onConfirm = {
-                pendingPatch = null
-                onAutoPatch(chosen)
-            },
-            onDismiss = { pendingPatch = null }
+@Composable
+private fun PatchContent(
+    results: List<AnalysisResult>,
+    plan: Map<String, ApkPatcher.PlannedPatch>,
+    selected: Map<String, Boolean>,
+    autoSelectAll: Boolean,
+    profile: AppProfile?,
+    isScanning: Boolean,
+    isPatching: Boolean,
+    patchStatus: String?,
+    patchedApkPath: String?,
+    patchReport: ApkPatcher.PatchReport?,
+    errorMessage: String?,
+    isHistoryView: Boolean,
+    onToggleSelect: (AnalysisResult) -> Unit,
+    onSelectAll: (Boolean) -> Unit,
+    onRequestPatch: (List<AnalysisResult>) -> Unit,
+    onInstall: () -> Unit,
+    onCancelScan: () -> Unit,
+    onReset: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenFind: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val patchable = results.filter { it.patchable }
+    val manual = results.size - patchable.size
+    fun isSelected(r: AnalysisResult): Boolean =
+        r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
+    val chosen = patchable.filter { isSelected(it) }
+    val dexReady = profile?.dexPatchable ?: true
+    val canEdit = !isHistoryView && !isScanning && !isPatching
+    val canPatchNow = canEdit && dexReady && chosen.isNotEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+    ) {
+        SectionLabel("Patch plan")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Pick the patchable findings to rewrite. The APK is re-signed with the test key, so uninstall the original app before installing the patched build.",
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp
         )
+        Spacer(Modifier.height(12.dp))
+
+        if (isScanning) {
+            PatchProgress(patchStatus ?: "Scanning APK…")
+        } else if (patchable.isEmpty()) {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        "Nothing to auto-patch",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (results.isEmpty()) {
+                            "No premium gate findings were detected in this scan."
+                        } else {
+                            "This scan has $manual finding(s), but none can be rewritten automatically. Follow the manual steps in the Find tab."
+                        },
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${patchable.size} patchable finding(s)",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { onSelectAll(true) }, enabled = canEdit) {
+                    Text("Select all", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                }
+                TextButton(onClick = { onSelectAll(false) }, enabled = canEdit) {
+                    Text("Clear", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                patchable.forEach { r ->
+                    val planned = plan[r.methodSignature]
+                    val checked = isSelected(r)
+                    val color = typeColor(r.type)
+                    OutlinedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = canEdit) { onToggleSelect(r) },
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (checked) color.copy(alpha = 0.55f) else scheme.outline.copy(alpha = 0.40f)
+                        ),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = if (checked) color.copy(alpha = 0.08f) else scheme.surface
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = if (canEdit) {
+                                    { _: Boolean -> onToggleSelect(r) }
+                                } else {
+                                    null
+                                },
+                                enabled = canEdit,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = color,
+                                    checkmarkColor = Color(0xFF06131A),
+                                    uncheckedColor = scheme.outline
+                                )
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    r.description,
+                                    color = scheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                val planLine = when {
+                                    planned == null -> r.location
+                                    planned.applicable -> "Will rewrite: ${planned.detail}"
+                                    else -> "Needs manual edit: ${planned.detail}"
+                                }
+                                Text(
+                                    planLine,
+                                    color = if (planned != null && !planned.applicable) Orange else scheme.onSurfaceVariant,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (manual > 0) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "$manual finding(s) need manual steps — see the Find tab.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp
+                )
+            }
+        }
+
+        if (isHistoryView) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.10f))
+            ) {
+                Text(
+                    "HISTORY VIEW · The APK is not loaded. Rescan it from Find before patching.",
+                    color = Orange,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp)
+                )
+            }
+        }
+        if (profile != null && !profile.dexPatchable) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.08f))
+            ) {
+                Text(
+                    "${profile.label}: dex auto-patching is not available for ${profile.engine.name.lowercase().replace('_', ' ')} apps.",
+                    color = Orange,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Button(
+            onClick = { onRequestPatch(chosen) },
+            enabled = canPatchNow,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(26.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
+        ) {
+            Text(
+                when {
+                    isPatching -> "Patching…"
+                    isHistoryView -> "History view"
+                    chosen.isEmpty() -> "Select findings to patch"
+                    else -> "Auto-patch & sign (${chosen.size})"
+                },
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onOpenFind) {
+                Text("← Back to findings", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+            TextButton(
+                onClick = if (isScanning) onCancelScan else onReset,
+                enabled = !isPatching
+            ) {
+                Text(
+                    if (isScanning) "Stop scan" else "New scan",
+                    color = scheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        if (isPatching) {
+            Spacer(Modifier.height(10.dp))
+            PatchProgress(patchStatus)
+        }
+        if (patchedApkPath != null) {
+            Spacer(Modifier.height(10.dp))
+            PatchedCard(patchedApkPath, onInstall)
+        }
+        if (patchReport != null) {
+            Spacer(Modifier.height(10.dp))
+            PatchReportCard(patchReport)
+        }
+        if (errorMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            ErrorCard(errorMessage, onDismissError)
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 

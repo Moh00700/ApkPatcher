@@ -29,6 +29,8 @@ import com.apkpatcher.analyzer.EngineWorkflowScanner
 import com.apkpatcher.analyzer.NativeResourceScanner
 import com.apkpatcher.analyzer.TamperDetector
 import com.apkpatcher.analyzer.TamperRisk
+import com.apkpatcher.analyzer.decodeAppIcon
+import com.apkpatcher.analyzer.encodeAppIconBase64
 import com.apkpatcher.data.local.ScanHistoryDao
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
@@ -114,6 +116,12 @@ class MainActivity : ComponentActivity() {
 
     private val pickApk = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) {
+            isScanning.value = false
+            return@registerForActivityResult
+        }
+        val reject = FileUtil.rejectReason(uri, this)
+        if (reject != null) {
+            errorMessage.value = reject
             isScanning.value = false
             return@registerForActivityResult
         }
@@ -234,7 +242,8 @@ class MainActivity : ComponentActivity() {
                         profileJson = gson.toJson(profile),
                         findingsJson = gson.toJson(snapshot),
                         tamperJson = gson.toJson(risks),
-                        sourceUri = sourceUri
+                        sourceUri = sourceUri,
+                        iconPng = encodeAppIconBase64(appInfo.icon)
                     )
                     try {
                         historyDao.insert(record)
@@ -461,7 +470,13 @@ class MainActivity : ComponentActivity() {
         results.clear()
         results.addAll(findings)
         targetName.value = record.fileName
-        appInfoState.value = appInfo
+        val infoWithIcon = (appInfo ?: AppInfo(
+            label = record.appLabel,
+            packageName = record.packageName,
+            versionName = record.versionName,
+            versionCode = record.versionCode
+        )).copy(icon = decodeAppIcon(record.iconPng))
+        appInfoState.value = infoWithIcon
         profileState.value = profile
         tamperRisks.value = risks
         plans.value = emptyMap()

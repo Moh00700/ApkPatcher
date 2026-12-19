@@ -3,9 +3,12 @@ package com.apkpatcher.analyzer
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 data class AppInfo(
@@ -76,5 +79,28 @@ object AppInfoReader {
         drawable.setBounds(0, 0, size, size)
         drawable.draw(canvas)
         return bitmap
+    }
+}
+
+/** Encodes an app icon as a small base64 PNG for local scan history. */
+fun encodeAppIconBase64(bitmap: Bitmap?): String? {
+    if (bitmap == null) return null
+    return try {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** Decodes an icon saved by [encodeAppIconBase64]; returns null when missing or corrupt. */
+fun decodeAppIcon(raw: String?): Bitmap? {
+    if (raw.isNullOrBlank()) return null
+    return try {
+        val bytes = Base64.decode(raw, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Throwable) {
+        null
     }
 }

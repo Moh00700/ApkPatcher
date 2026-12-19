@@ -3,14 +3,13 @@ package com.apkpatcher
 import android.app.Application
 import androidx.room.Room
 import com.apkpatcher.data.local.AnalysisDatabase
-import com.apkpatcher.data.local.AnalysisDao
 import com.apkpatcher.data.local.ScanHistoryDao
-import dagger.hilt.android.HiltAndroidApp
-import javax.inject.Singleton
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.HiltAndroidApp
 import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
 
 @HiltAndroidApp
 class ApkPatcherApp : Application()
@@ -22,13 +21,10 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@dagger.hilt.android.qualifiers.ApplicationContext app: android.content.Context): AnalysisDatabase {
         return Room.databaseBuilder(app, AnalysisDatabase::class.java, "analysis.db")
+            .addMigrations(AnalysisDatabase.MIGRATION_4_5)
             .fallbackToDestructiveMigration()
             .build()
     }
-
-    @Provides
-    @Singleton
-    fun provideDao(db: AnalysisDatabase): AnalysisDao = db.analysisDao()
 
     @Provides
     @Singleton
