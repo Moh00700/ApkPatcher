@@ -231,13 +231,7 @@ fun ScannerScreen(
                     .fillMaxSize()
                     .background(Color.Transparent)
             ) {
-                BrandingHeader(
-                    tamperRisks = tamperRisks,
-                    onOpenTamper = {
-                        showSettings = false
-                        currentTab = BottomTab.SCAN
-                    }
-                )
+                BrandingHeader()
                 when {
                     showSettings -> SettingsContent(
                         autoSelectAll = autoSelectAll,
@@ -262,7 +256,6 @@ fun ScannerScreen(
                         appInfo = appInfo,
                         results = results,
                         profile = profile,
-                        tamperRisks = tamperRisks,
                         isHistoryView = isHistoryView,
                         onPickApk = onPickApk,
                         onDismissError = onDismissError,
@@ -422,12 +415,8 @@ private fun QuickFilter.label(): String = when (this) {
 }
 
 @Composable
-private fun BrandingHeader(
-    tamperRisks: List<TamperRisk>,
-    onOpenTamper: () -> Unit
-) {
+private fun BrandingHeader() {
     val scheme = MaterialTheme.colorScheme
-    val highRisk = tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -465,40 +454,6 @@ private fun BrandingHeader(
             color = scheme.onSurfaceVariant,
             fontSize = 13.5.sp
         )
-        if (tamperRisks.isNotEmpty()) {
-            val color = if (highRisk) scheme.error else Orange
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(color.copy(alpha = 0.12f))
-                    .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenTamper)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ShieldIcon(color = color, ok = false, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(9.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (highRisk) "Tamper risk detected" else "Anti-tamper checks found",
-                        color = color,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "${tamperRisks.size} check(s) may block the patched app · tap for details",
-                        color = scheme.onSurfaceVariant,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -542,7 +497,6 @@ private fun BottomNav(
     onHistory: () -> Unit,
     onSettings: () -> Unit
 ) {
-    val scheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -552,10 +506,6 @@ private fun BottomNav(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(10.dp, RoundedCornerShape(36.dp))
-                .clip(RoundedCornerShape(36.dp))
-                .background(scheme.surfaceVariant)
-                .border(1.dp, scheme.outline.copy(alpha = 0.55f), RoundedCornerShape(36.dp))
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -646,7 +596,6 @@ private fun StartContent(
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
-    tamperRisks: List<TamperRisk>,
     isHistoryView: Boolean,
     onPickApk: () -> Unit,
     onDismissError: () -> Unit,
@@ -674,7 +623,6 @@ private fun StartContent(
             appInfo = appInfo,
             results = results,
             profile = profile,
-            tamperRisks = tamperRisks,
             isHistoryView = isHistoryView,
             hasCurrent = hasCurrent,
             onOpenCurrent = onOpenCurrent
@@ -807,7 +755,6 @@ private fun LoadedAppInfoCard(
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
-    tamperRisks: List<TamperRisk>,
     isHistoryView: Boolean,
     hasCurrent: Boolean,
     onOpenCurrent: () -> Unit
@@ -965,15 +912,6 @@ private fun LoadedAppInfoCard(
                             fontSize = 10.5.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (hasCurrent && tamperRisks.isNotEmpty()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "Anti-tamper: ${tamperRisks.size} check(s)",
-                            color = Orange,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.5.sp
                         )
                     }
                     if (!fileName.isNullOrBlank() && fileName != title) {
@@ -1353,6 +1291,10 @@ private fun ResultsContent(
             Spacer(Modifier.height(10.dp))
             HistoryNotice(canReloadHistory, onReloadHistory)
         }
+        if (tamperRisks.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            TamperCard(tamperRisks)
+        }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             Spacer(Modifier.height(10.dp))
             ProfileBanner(profile)
@@ -1361,10 +1303,6 @@ private fun ResultsContent(
                 Spacer(Modifier.height(10.dp))
                 EngineWorkflowCard(workflow)
             }
-        }
-        if (tamperRisks.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            TamperCard(tamperRisks)
         }
 
         if (showFindings) {

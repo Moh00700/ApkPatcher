@@ -57,11 +57,15 @@ fun TamperCard(risks: List<TamperRisk>) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Anti-tamper",
+                    if (highest.severity == TamperRisk.Severity.HIGH) {
+                        "Tamper risk detected"
+                    } else {
+                        "Anti-tamper checks found"
+                    },
                     color = color,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.sp
+                    fontSize = 11.sp,
+                    letterSpacing = 0.5.sp
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
