@@ -151,13 +151,15 @@ object ApkPatcher {
         inputApk: File,
         outputApk: File,
         findings: List<AnalysisResult>,
+        renameTo: String? = null,
         onProgress: (String) -> Unit
     ): PatchReport {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
-        if (wanted.isEmpty()) {
-            throw IllegalStateException("No auto-patchable findings selected (boolean/boxed-boolean/int/field or plain-JS gates)")
+        val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
+        if (wanted.isEmpty() && newLabel == null) {
+            throw IllegalStateException("Select a patchable finding or enter a new app name.")
         }
-        return patchSingle(context, inputApk, outputApk, wanted, onProgress)
+        return patchSingle(context, inputApk, outputApk, wanted, newLabel, onProgress)
     }
 
     /**
@@ -170,11 +172,13 @@ object ApkPatcher {
         splits: List<File>,
         outputDir: File,
         findings: List<AnalysisResult>,
+        renameTo: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
-        if (wanted.isEmpty()) {
-            throw IllegalStateException("No auto-patchable findings selected (boolean/boxed-boolean/int/field or plain-JS gates)")
+        val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
+        if (wanted.isEmpty() && newLabel == null) {
+            throw IllegalStateException("Select a patchable finding or enter a new app name.")
         }
 
         outputDir.mkdirs()
@@ -185,7 +189,7 @@ object ApkPatcher {
         try {
             onProgress("Patching base APK…")
             val baseOut = File(outputDir, "base-$stamp.apk")
-            val report = patchSingle(context, baseApk, baseOut, wanted, onProgress)
+            val report = patchSingle(context, baseApk, baseOut, wanted, newLabel, onProgress)
             apks.add(baseOut)
             created.add(baseOut)
 
@@ -216,6 +220,7 @@ object ApkPatcher {
         inputApk: File,
         outputApk: File,
         wanted: Map<String, AnalysisResult>,
+        newLabel: String?,
         onProgress: (String) -> Unit
     ): PatchReport = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
@@ -270,6 +275,12 @@ object ApkPatcher {
                 patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped))
             }
 
+            if (newLabel != null) {
+                onProgress("Renaming app to \"$newLabel\"…")
+                patchedAssets["AndroidManifest.xml"] = renameManifest(inputApk, newLabel)
+                applied.add("App name → \"$newLabel\" (AndroidManifest.xml)")
+            }
+
             if (patchedDex.isEmpty() && patchedAssets.isEmpty()) {
                 throw IllegalStateException("Nothing could be patched:\n" + skipped.take(8).joinToString("\n"))
             }
@@ -294,6 +305,23 @@ object ApkPatcher {
             throw t
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    private fun renameManifest(inputApk: File, newLabel: String): ByteArray {
+        val raw = try {
+            ZipFile(inputApk).use { zip ->
+                val entry = zip.getEntry("AndroidManifest.xml")
+                    ?: throw IllegalStateException("APK has no AndroidManifest.xml")
+                zip.getInputStream(entry).use { it.readBytes() }
+            }
+        } catch (t: Throwable) {
+            throw IllegalStateException("Could not read AndroidManifest.xml: ${t.message}")
+        }
+        return try {
+            ManifestRenamer.rename(raw, newLabel)
+        } catch (t: Throwable) {
+            throw IllegalStateException("Could not rename app: ${t.message}")
         }
     }
 
@@ -427,7 +455,7 @@ object ApkPatcher {
                 if (!actual.contentEquals(expected)) {
                     throw IllegalStateException("Patched asset did not persist after signing: $path")
                 }
-                verification.add("$path ok: JS gate rewrite persisted (${actual.size} bytes)")
+                verification.add("$path ok: patched entry persisted (${actual.size} bytes)")
             }
         }
     }

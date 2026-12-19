@@ -38,7 +38,8 @@ fun AppInfoCard(
     appInfo: AppInfo?,
     targetName: String?,
     results: List<AnalysisResult>,
-    isScanning: Boolean
+    isScanning: Boolean,
+    hasScanned: Boolean = true
 ) {
     val patchable = results.count { it.patchable }
     val root = results.count { it.type == AnalysisResult.Type.ROOT_GATE }
@@ -124,7 +125,7 @@ fun AppInfoCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "${results.size} findings",
+                        if (hasScanned || results.isNotEmpty()) "${results.size} findings" else "Not scanned",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
@@ -137,7 +138,11 @@ fun AppInfoCard(
             Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.surfaceVariant))
             Spacer(Modifier.height(10.dp))
             Text(
-                if (isScanning) "Scanning…" else "$patchable patchable · $root root gates",
+                when {
+                    isScanning -> "Scanning…"
+                    !hasScanned -> "Info loaded · tap Scan & analyze to find gates"
+                    else -> "$patchable patchable · $root root gates"
+                },
                 color = if (root > 0) Gold else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )

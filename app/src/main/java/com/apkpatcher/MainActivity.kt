@@ -66,7 +66,10 @@ class MainActivity : ComponentActivity() {
     private val tamperListType: Type = object : TypeToken<List<TamperRisk>>() {}.type
 
     private val results = mutableStateListOf<AnalysisResult>()
+    private val isImporting = mutableStateOf(false)
     private val isScanning = mutableStateOf(false)
+    private val hasScanned = mutableStateOf(false)
+    private val renameLabel = mutableStateOf("")
     private val isPatching = mutableStateOf(false)
     private val patchStatus = mutableStateOf<String?>(null)
     private val patchedApk = mutableStateOf<File?>(null)
@@ -91,6 +94,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var activeBundle: ApkBundle? = null
+    private var activeSourceUri: String? = null
     private var pendingInstall: List<File> = emptyList()
     private var currentJob: Job? = null
     private var patchJob: Job? = null
@@ -115,14 +119,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private val pickApk = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) {
-            isScanning.value = false
-            return@registerForActivityResult
-        }
+        if (uri == null) return@registerForActivityResult
         val reject = FileUtil.rejectReason(uri, this)
         if (reject != null) {
             errorMessage.value = reject
-            isScanning.value = false
             return@registerForActivityResult
         }
         runCatching {
@@ -133,8 +133,13 @@ class MainActivity : ComponentActivity() {
 
     private fun processUri(
         uri: Uri,
-        unreadableMessage: String = "Could not read the selected file"
+        unreadableMessage: String = "Could not read the selected file",
+        autoScan: Boolean = false
     ) {
+        currentJob?.cancel()
+        currentJob = null
+        patchJob?.cancel()
+        patchJob = null
         results.clear()
         patchedApk.value = null
         patchReport.value = null
@@ -148,33 +153,26 @@ class MainActivity : ComponentActivity() {
         canReloadHistory.value = false
         currentHistoryUri.value = null
         activeBundle = null
+        activeSourceUri = null
         patchStatus.value = null
         targetName.value = null
-        currentJob?.cancel()
-        currentJob = null
-        patchJob?.cancel()
-        patchJob = null
+        isImporting.value = false
+        isScanning.value = false
         isPatching.value = false
+        hasScanned.value = false
+        renameLabel.value = ""
         scanKey.value++
 
         val sourceUri = uri.toString()
         val shouldSaveHistory = saveHistory.value
-        isScanning.value = true
+        isImporting.value = true
 
-        currentJob = scope.launch(Dispatchers.IO) {
+        val importJob = scope.launch(Dispatchers.IO) {
             val thisJob = coroutineContext[Job]
             try {
                 FileUtil.cleanStaleCache(cacheDir)
                 val file = FileUtil.copyUriToCache(uri, this@MainActivity)
-                if (file == null) {
-                    withContext(Dispatchers.Main) {
-                        if (currentJob === thisJob) {
-                            isScanning.value = false
-                            errorMessage.value = unreadableMessage
-                        }
-                    }
-                    return@launch
-                }
+                    ?: throw IllegalStateException(unreadableMessage)
                 withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) targetName.value = file.name
                 }
@@ -188,20 +186,89 @@ class MainActivity : ComponentActivity() {
                     bundle.splits.size
                 )
                 val risks = detectTamper(listOf(bundle.base) + bundle.splits)
+                Log.d(
+                    "ApkPatcher",
+                    "Imported ${bundle.base.name} (+${bundle.splits.size} splits), engine=${profile.engine}"
+                )
                 withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) {
                         activeBundle = bundle
+                        activeSourceUri = sourceUri
                         profileState.value = profile
                         appInfoState.value = appInfo
                         tamperRisks.value = risks
+                        isImporting.value = false
+                        hasScanned.value = false
+                        if (autoScan) {
+                            beginScan(cancelPrevious = false, shouldSaveHistory = shouldSaveHistory)
+                        }
                     }
                 }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        activeBundle = null
+                        activeSourceUri = null
+                        targetName.value = null
+                        isImporting.value = false
+                        errorMessage.value = t.message ?: t.toString()
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        isImporting.value = false
+                    }
+                }
+            }
+        }
+        currentJob = importJob
+    }
 
+    private fun startScan() {
+        beginScan(cancelPrevious = true, shouldSaveHistory = saveHistory.value)
+    }
+
+    private fun beginScan(cancelPrevious: Boolean, shouldSaveHistory: Boolean) {
+        val bundle = activeBundle
+        if (bundle == null) {
+            errorMessage.value = "Import an APK first, then tap Scan & analyze."
+            return
+        }
+        if (isImporting.value || isScanning.value) return
+        if (cancelPrevious) {
+            currentJob?.cancel()
+            currentJob = null
+        }
+        patchJob?.cancel()
+        patchJob = null
+        isPatching.value = false
+        results.clear()
+        plans.value = emptyMap()
+        patchedApk.value = null
+        patchReport.value = null
+        pendingInstall = emptyList()
+        patchStatus.value = null
+        errorMessage.value = null
+        isScanning.value = true
+        hasScanned.value = false
+        scanKey.value++
+
+        val appInfo = appInfoState.value
+        val profile = profileState.value
+        val risks = tamperRisks.value
+        val sourceUri = activeSourceUri
+        val engine = profile?.engine ?: AppProfile.Engine.ANDROID
+
+        val scanJob = scope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
+            try {
                 Log.d(
                     "ApkPatcher",
-                    "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=${profile.engine}"
+                    "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=$engine"
                 )
-
                 analyze(bundle.base, thisJob)
                 for (split in bundle.splits) {
                     analyze(split, thisJob)
@@ -210,11 +277,13 @@ class MainActivity : ComponentActivity() {
                     analyzeAssets(apk, thisJob)
                 }
                 analyzeNativeResources(bundle.allApks, thisJob)
-                analyzeEngine(bundle.allApks, profile.engine, thisJob)
+                analyzeEngine(bundle.allApks, engine, thisJob)
+                if (currentJob !== thisJob || thisJob?.isActive != true) return@launch
 
                 val snapshot = withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) results.toList() else emptyList()
                 }
+                if (currentJob !== thisJob) return@launch
                 val planned = try {
                     ApkPatcher.plan(this@MainActivity, bundle.base, snapshot)
                 } catch (t: CancellationException) {
@@ -225,10 +294,13 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) {
                         plans.value = planned.associateBy { it.signature }
+                        hasScanned.value = true
                     }
                 }
 
-                if (shouldSaveHistory && currentJob === thisJob && thisJob?.isActive == true) {
+                if (shouldSaveHistory && currentJob === thisJob &&
+                    thisJob?.isActive == true && appInfo != null
+                ) {
                     val record = ScanRecord(
                         fileName = bundle.source.name,
                         appLabel = appInfo.label,
@@ -266,6 +338,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        currentJob = scanJob
+    }
+
+    private fun cancelScan() {
+        if (!isScanning.value) return
+        currentJob?.cancel()
+        currentJob = null
+        isScanning.value = false
+        hasScanned.value = false
+        results.clear()
+        plans.value = emptyMap()
+        scanKey.value++
     }
 
     private suspend fun detectTamper(apks: List<File>): List<TamperRisk> {
@@ -354,10 +438,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun autoPatch(selected: List<AnalysisResult>) {
+    private fun autoPatch(selected: List<AnalysisResult>, renameTo: String?) {
         val bundle = activeBundle ?: return
         if (isPatching.value) return
-        if (selected.isEmpty()) return
+        val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
+        if (selected.isEmpty() && newLabel == null) return
 
         val findings = selected
         isPatching.value = true
@@ -378,7 +463,8 @@ class MainActivity : ComponentActivity() {
                         bundle.base,
                         bundle.splits,
                         outDir,
-                        findings
+                        findings,
+                        newLabel
                     ) { msg ->
                         scope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) patchStatus.value = msg
@@ -395,7 +481,13 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     val out = File(outDir, "patched-${System.currentTimeMillis()}.apk")
-                    val report = ApkPatcher.patch(this@MainActivity, bundle.base, out, findings) { msg ->
+                    val report = ApkPatcher.patch(
+                        this@MainActivity,
+                        bundle.base,
+                        out,
+                        findings,
+                        newLabel
+                    ) { msg ->
                         scope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) patchStatus.value = msg
                         }
@@ -486,8 +578,12 @@ class MainActivity : ComponentActivity() {
         pendingInstall = emptyList()
         patchStatus.value = null
         errorMessage.value = null
+        isImporting.value = false
         isScanning.value = false
         isPatching.value = false
+        hasScanned.value = true
+        renameLabel.value = ""
+        activeSourceUri = null
         historyView.value = true
         canReloadHistory.value = !record.sourceUri.isNullOrBlank()
         currentHistoryUri.value = record.sourceUri
@@ -501,7 +597,8 @@ class MainActivity : ComponentActivity() {
         }
         processUri(
             Uri.parse(raw),
-            unreadableMessage = "The saved file can no longer be opened. Tap NEW and select it again."
+            unreadableMessage = "The saved file can no longer be opened. Tap NEW and select it again.",
+            autoScan = true
         )
     }
 
@@ -586,9 +683,13 @@ class MainActivity : ComponentActivity() {
         canReloadHistory.value = false
         currentHistoryUri.value = null
         activeBundle = null
+        activeSourceUri = null
         targetName.value = null
+        isImporting.value = false
         isScanning.value = false
         isPatching.value = false
+        hasScanned.value = false
+        renameLabel.value = ""
         scanKey.value++
     }
 
@@ -639,7 +740,10 @@ class MainActivity : ComponentActivity() {
             ApkPatcherTheme(mode = themeModeState.value) {
                 ScannerScreen(
                     targetName = targetName.value,
+                    isImporting = isImporting.value,
                     isScanning = isScanning.value,
+                    hasScanned = hasScanned.value,
+                    renameLabel = renameLabel.value,
                     isPatching = isPatching.value,
                     patchStatus = patchStatus.value,
                     patchedApkPath = patchedApk.value?.absolutePath,
@@ -663,12 +767,10 @@ class MainActivity : ComponentActivity() {
                         prefs.edit().putString(KEY_THEME, mode.name).apply()
                     },
                     onPickApk = { pickApk.launch(arrayOf("*/*")) },
-                    onCancelScan = {
-                        currentJob?.cancel()
-                        currentJob = null
-                        isScanning.value = false
-                    },
-                    onAutoPatch = { selected -> autoPatch(selected) },
+                    onScan = ::startScan,
+                    onCancelScan = ::cancelScan,
+                    onRenameLabelChange = { renameLabel.value = it },
+                    onAutoPatch = { selected, newName -> autoPatch(selected, newName) },
                     onInstall = ::installPatched,
                     onReset = ::reset,
                     onDismissError = { errorMessage.value = null },

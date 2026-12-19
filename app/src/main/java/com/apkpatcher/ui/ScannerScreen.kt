@@ -82,7 +82,10 @@ import kotlinx.coroutines.flow.first
 @Composable
 fun ScannerScreen(
     targetName: String?,
+    isImporting: Boolean = false,
     isScanning: Boolean,
+    hasScanned: Boolean = false,
+    renameLabel: String = "",
     isPatching: Boolean,
     patchStatus: String?,
     patchedApkPath: String?,
@@ -103,8 +106,10 @@ fun ScannerScreen(
     themeMode: ThemeMode = ThemeMode.CYBER,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onPickApk: () -> Unit,
+    onScan: () -> Unit = {},
     onCancelScan: () -> Unit,
-    onAutoPatch: (List<AnalysisResult>) -> Unit,
+    onRenameLabelChange: (String) -> Unit = {},
+    onAutoPatch: (List<AnalysisResult>, String?) -> Unit,
     onInstall: () -> Unit,
     onReset: () -> Unit,
     onDismissError: () -> Unit,
@@ -125,36 +130,40 @@ fun ScannerScreen(
     var currentTab by remember { mutableStateOf(BottomTab.START) }
     var findSignal by remember { mutableStateOf(0) }
     var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
+    var pendingRename by remember(scanKey) { mutableStateOf<String?>(null) }
     val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
 
     fun isChosen(r: AnalysisResult): Boolean =
         r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
 
     val requestPatch: (List<AnalysisResult>) -> Unit = { chosen ->
-        if (chosen.isNotEmpty()) {
+        val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
+        val newName = renameLabel.trim().takeIf { it.isNotEmpty() && it != currentLabel }
+        if (chosen.isNotEmpty() || newName != null) {
             if (tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }) {
                 pendingPatch = chosen
+                pendingRename = newName
             } else {
-                onAutoPatch(chosen)
+                onAutoPatch(chosen, newName)
             }
         }
     }
 
-    val hasScan = targetName != null || results.isNotEmpty() || isScanning || isHistoryView ||
-        appInfo != null || profile != null || tamperRisks.isNotEmpty() ||
-        errorMessage != null || patchReport != null || patchedApkPath != null
-    val noScan = !hasScan
+    val hasLoaded = targetName != null || results.isNotEmpty() || isScanning || isImporting ||
+        isHistoryView || appInfo != null || profile != null || tamperRisks.isNotEmpty() ||
+        patchReport != null || patchedApkPath != null
+    val noScan = !hasLoaded
 
     LaunchedEffect(isScanning) {
         if (isScanning) {
-            currentTab = BottomTab.FIND
+            currentTab = BottomTab.SCAN
             showSettings = false
             showHistory = false
         }
     }
     LaunchedEffect(isHistoryView) {
         if (isHistoryView) {
-            currentTab = BottomTab.FIND
+            currentTab = BottomTab.SCAN
             showSettings = false
             showHistory = false
         }
@@ -189,10 +198,10 @@ fun ScannerScreen(
                     showSettings = false
                     currentTab = BottomTab.START
                 },
-                onFind = {
+                onScanTab = {
                     showHistory = false
                     showSettings = false
-                    currentTab = BottomTab.FIND
+                    currentTab = BottomTab.SCAN
                     findSignal++
                 },
                 onPatch = {
@@ -236,7 +245,9 @@ fun ScannerScreen(
                     )
                     currentTab == BottomTab.START -> StartContent(
                         targetName = targetName,
+                        isImporting = isImporting,
                         isScanning = isScanning,
+                        hasScanned = hasScanned,
                         errorMessage = errorMessage,
                         appInfo = appInfo,
                         results = results,
@@ -246,16 +257,18 @@ fun ScannerScreen(
                         history = history,
                         onPickApk = onPickApk,
                         onDismissError = onDismissError,
-                        onOpenCurrent = { currentTab = BottomTab.FIND },
+                        onOpenCurrent = { currentTab = BottomTab.SCAN },
                         onOpenHistoryRecord = onOpenHistoryRecord,
                         onOpenHistoryList = { showHistory = true }
                     )
                     currentTab == BottomTab.PATCH -> if (noScan) {
                         NoScanContent(
                             title = "Nothing to patch yet",
-                            message = "Import and scan an APK first, then choose which findings to rewrite.",
+                            message = "Import an APK first, then scan it and choose which findings to rewrite.",
                             onPickApk = onPickApk,
-                            onOpenStart = { currentTab = BottomTab.START }
+                            onOpenStart = { currentTab = BottomTab.START },
+                            errorMessage = errorMessage,
+                            onDismissError = onDismissError
                         )
                     } else {
                         PatchContent(
@@ -264,13 +277,19 @@ fun ScannerScreen(
                             selected = selected,
                             autoSelectAll = autoSelectAll,
                             profile = profile,
+                            appInfo = appInfo,
+                            targetName = targetName,
+                            isImporting = isImporting,
                             isScanning = isScanning,
+                            hasScanned = hasScanned,
+                            renameLabel = renameLabel,
                             isPatching = isPatching,
                             patchStatus = patchStatus,
                             patchedApkPath = patchedApkPath,
                             patchReport = patchReport,
                             errorMessage = errorMessage,
                             isHistoryView = isHistoryView,
+                            onRenameLabelChange = onRenameLabelChange,
                             onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                             onSelectAll = { include ->
                                 results.forEach { r ->
@@ -282,21 +301,26 @@ fun ScannerScreen(
                             onCancelScan = onCancelScan,
                             onReset = resetToStart,
                             onDismissError = onDismissError,
-                            onOpenFind = {
-                                currentTab = BottomTab.FIND
+                            onOpenScan = {
+                                currentTab = BottomTab.SCAN
                                 findSignal++
                             }
                         )
                     }
                     noScan -> NoScanContent(
-                        title = "No scan loaded",
-                        message = "Import an APK or bundle to see premium gate findings and manual patch steps.",
+                        title = "No app loaded",
+                        message = "Import an APK or bundle to load its info, then scan for premium gate findings.",
                         onPickApk = onPickApk,
-                        onOpenStart = { currentTab = BottomTab.START }
+                        onOpenStart = { currentTab = BottomTab.START },
+                        errorMessage = errorMessage,
+                        onDismissError = onDismissError
                     )
                     else -> ResultsContent(
                         targetName = targetName,
+                        hasApp = hasLoaded,
+                        isImporting = isImporting,
                         isScanning = isScanning,
+                        hasScanned = hasScanned,
                         errorMessage = errorMessage,
                         results = results,
                         profile = profile,
@@ -314,6 +338,8 @@ fun ScannerScreen(
                         isHistoryView = isHistoryView,
                         canReloadHistory = canReloadHistory,
                         onReloadHistory = onReloadHistory,
+                        onPickApk = onPickApk,
+                        onScan = onScan,
                         onCancelScan = onCancelScan,
                         onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                         onOpenPatch = { currentTab = BottomTab.PATCH },
@@ -347,9 +373,13 @@ fun ScannerScreen(
             risks = tamperRisks,
             onConfirm = {
                 pendingPatch = null
-                onAutoPatch(chosen)
+                onAutoPatch(chosen, pendingRename)
+                pendingRename = null
             },
-            onDismiss = { pendingPatch = null }
+            onDismiss = {
+                pendingPatch = null
+                pendingRename = null
+            }
         )
     }
 }
@@ -491,13 +521,13 @@ private fun CircleIconButton(
     }
 }
 
-private enum class BottomTab { START, FIND, PATCH, SETTINGS }
+private enum class BottomTab { START, SCAN, PATCH, SETTINGS }
 
 @Composable
 private fun BottomNav(
     selected: BottomTab,
     onStart: () -> Unit,
-    onFind: () -> Unit,
+    onScanTab: () -> Unit,
     onPatch: () -> Unit,
     onSettings: () -> Unit
 ) {
@@ -527,10 +557,10 @@ private fun BottomNav(
             ) { color -> HomeIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
-                tab = BottomTab.FIND,
+                tab = BottomTab.SCAN,
                 selectedTab = selected,
-                label = "Find",
-                onClick = onFind
+                label = "Scan",
+                onClick = onScanTab
             ) { color -> SearchIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
@@ -590,7 +620,9 @@ private fun BottomNavItem(
 @Composable
 private fun StartContent(
     targetName: String?,
+    isImporting: Boolean,
     isScanning: Boolean,
+    hasScanned: Boolean,
     errorMessage: String?,
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
@@ -605,7 +637,7 @@ private fun StartContent(
     onOpenHistoryList: () -> Unit
 ) {
     val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
-        isScanning || isHistoryView
+        isImporting || isScanning || isHistoryView
     val latest = history.firstOrNull()
     Column(
         modifier = Modifier
@@ -627,7 +659,9 @@ private fun StartContent(
         Spacer(Modifier.height(14.dp))
         LoadedAppInfoCard(
             targetName = targetName,
+            isImporting = isImporting,
             isScanning = isScanning,
+            hasScanned = hasScanned,
             appInfo = appInfo,
             results = results,
             profile = profile,
@@ -651,7 +685,9 @@ private fun NoScanContent(
     title: String,
     message: String,
     onPickApk: () -> Unit,
-    onOpenStart: () -> Unit
+    onOpenStart: () -> Unit,
+    errorMessage: String? = null,
+    onDismissError: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -705,6 +741,10 @@ private fun NoScanContent(
                         fontSize = 12.5.sp
                     )
                 }
+                if (errorMessage != null) {
+                    Spacer(Modifier.height(12.dp))
+                    ErrorCard(errorMessage, onDismissError)
+                }
             }
         }
     }
@@ -728,7 +768,7 @@ private fun ImportCard(onPickApk: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Pick the app's .apk, .apks, .xapk or .apkm. Premium gates are found automatically.",
+                "Pick the app's .apk, .apks, .xapk or .apkm. Its app info loads first; then scan it for premium gates.",
                 color = scheme.onSurfaceVariant,
                 fontSize = 13.5.sp,
                 lineHeight = 19.sp
@@ -788,7 +828,7 @@ private fun LoadedFilesCard(
             if (history.isEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Saved scans will appear here after you import an APK.",
+                    "Saved scans will appear here after you scan an APK.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
@@ -896,7 +936,9 @@ private fun LoadedFileRow(rec: ScanRecord, onOpen: () -> Unit) {
 @Composable
 private fun LoadedAppInfoCard(
     targetName: String?,
+    isImporting: Boolean,
     isScanning: Boolean,
+    hasScanned: Boolean,
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
@@ -908,44 +950,48 @@ private fun LoadedAppInfoCard(
     onOpenHistory: (ScanRecord) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val record = if (hasCurrent) null else latest
+    val showCurrent = hasCurrent || isImporting
+    val record = if (showCurrent) null else latest
     val title = when {
+        isImporting -> targetName?.takeIf { it.isNotBlank() } ?: "Loading APK info\u2026"
         hasCurrent -> appInfo?.label?.takeIf { it.isNotBlank() }
             ?: targetName
             ?: if (isScanning) "Scanning APK\u2026" else "Loaded APK"
         record != null -> record.appLabel?.takeIf { it.isNotBlank() } ?: record.fileName
         else -> "No app loaded yet"
     }
-    val iconBitmap = remember(hasCurrent, appInfo?.icon, record?.iconPng) {
-        (if (hasCurrent) appInfo?.icon else decodeAppIcon(record?.iconPng))?.asImageBitmap()
+    val iconBitmap = remember(showCurrent, appInfo?.icon, record?.iconPng) {
+        (if (showCurrent) appInfo?.icon else decodeAppIcon(record?.iconPng))?.asImageBitmap()
     }
-    val canOpen = hasCurrent || record != null
-    val packageName = if (hasCurrent) appInfo?.packageName else record?.packageName
-    val versionName = if (hasCurrent) appInfo?.versionName else record?.versionName
-    val versionCode = if (hasCurrent) appInfo?.versionCode else record?.versionCode
+    val canOpen = !isImporting && (hasCurrent || record != null)
+    val packageName = if (showCurrent) appInfo?.packageName else record?.packageName
+    val versionName = if (showCurrent) appInfo?.versionName else record?.versionName
+    val versionCode = if (showCurrent) appInfo?.versionCode else record?.versionCode
     val versionText = versionName?.let { v ->
         versionCode?.let { c -> "v$v ($c)" } ?: "v$v"
     }
     val minSdk = appInfo?.minSdk?.toString() ?: "?"
     val targetSdk = appInfo?.targetSdk?.toString() ?: "?"
-    val apiText = if (hasCurrent && (appInfo?.minSdk != null || appInfo?.targetSdk != null)) {
+    val apiText = if (showCurrent && (appInfo?.minSdk != null || appInfo?.targetSdk != null)) {
         "SDK $minSdk\u2192$targetSdk"
     } else {
         null
     }
     val splitCount = appInfo?.splitCount ?: 0
-    val splitText = if (hasCurrent && splitCount > 0) "$splitCount splits" else null
+    val splitText = if (showCurrent && splitCount > 0) "$splitCount splits" else null
     val metaParts = listOfNotNull(versionText, apiText, splitText).joinToString(" · ")
-    val findingCount = if (hasCurrent) results.size else record?.findingCount ?: 0
-    val patchableCount = if (hasCurrent) results.count { it.patchable } else record?.patchableCount ?: 0
+    val findingCount = if (hasCurrent) results.size else if (isImporting) 0 else record?.findingCount ?: 0
+    val patchableCount = if (hasCurrent) results.count { it.patchable } else if (isImporting) 0 else record?.patchableCount ?: 0
     val statsText = when {
+        isImporting -> "Loading app info\u2026"
         isScanning -> "Scanning\u2026 $findingCount findings so far"
         hasCurrent && isHistoryView -> "$findingCount findings · $patchableCount patchable · history view"
+        hasCurrent && !hasScanned -> "Info loaded · scan to find gates"
         hasCurrent -> "$findingCount findings · $patchableCount patchable"
         record != null -> "$findingCount findings · $patchableCount patchable"
         else -> "Import an APK above to see its info here."
     }
-    val fileName = if (hasCurrent) targetName else record?.fileName
+    val fileName = if (showCurrent) targetName else record?.fileName
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -963,7 +1009,7 @@ private fun LoadedAppInfoCard(
                     letterSpacing = 1.sp,
                     modifier = Modifier.weight(1f)
                 )
-                if (isScanning) {
+                if (isImporting || isScanning) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
@@ -971,7 +1017,7 @@ private fun LoadedAppInfoCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "SCANNING",
+                        if (isImporting) "LOADING" else "SCANNING",
                         color = scheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -1083,7 +1129,7 @@ private fun LoadedAppInfoCard(
                     }
                 }
             }
-            if (isScanning) {
+            if (isScanning || isImporting) {
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     modifier = Modifier
@@ -1138,7 +1184,7 @@ private fun CapabilitiesCard() {
                 ListIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Patch \u00b7 Sign \u00b7 Install", "Auto-patch dex and JS, verify, then install") {
+            CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patch dex/JS, rename, sign, verify, install") {
                 WrenchIcon(color = it, modifier = Modifier.size(22.dp))
             }
         }
@@ -1201,9 +1247,118 @@ private fun CapabilityRow(
 }
 
 @Composable
+private fun ScanActionCard(
+    hasApp: Boolean,
+    isImporting: Boolean,
+    isScanning: Boolean,
+    hasScanned: Boolean,
+    isHistoryView: Boolean,
+    results: List<AnalysisResult>,
+    onPickApk: () -> Unit,
+    onScan: () -> Unit,
+    onCancelScan: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val statusText = when {
+        isImporting -> "Loading app info from the picked file\u2026"
+        !hasApp -> "No app loaded yet. Pick an APK or bundle to load its info, then scan it."
+        isScanning -> "Scanning the app for possible premium, billing, root and anti-tamper gates\u2026"
+        isHistoryView -> "Saved scan opened from history. Reload the APK below to scan it again."
+        hasScanned -> "Scan complete \u00b7 ${results.size} finding(s) \u00b7 ${results.count { it.patchable }} patchable"
+        else -> "App info is loaded. Tap Scan & analyze to look for possible findings."
+    }
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(
+                "SCAN & ANALYZE",
+                color = scheme.primary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.5.sp,
+                letterSpacing = 1.1.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                statusText,
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp
+            )
+            if (!isHistoryView) {
+                Spacer(Modifier.height(12.dp))
+                when {
+                    isImporting -> Button(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(25.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary
+                        )
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Loading app info\u2026", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    !hasApp -> Button(
+                        onClick = onPickApk,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(25.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary
+                        )
+                    ) {
+                        Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    isScanning -> Button(
+                        onClick = onCancelScan,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.error,
+                            contentColor = scheme.onError
+                        )
+                    ) {
+                        Text("Stop scan", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    }
+                    else -> Button(
+                        onClick = onScan,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(25.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary
+                        )
+                    ) {
+                        Text(
+                            if (hasScanned) "Scan & analyze again" else "Scan & analyze",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ResultsContent(
     targetName: String?,
+    hasApp: Boolean,
+    isImporting: Boolean,
     isScanning: Boolean,
+    hasScanned: Boolean,
     errorMessage: String?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
@@ -1221,6 +1376,8 @@ private fun ResultsContent(
     isHistoryView: Boolean,
     canReloadHistory: Boolean,
     onReloadHistory: () -> Unit,
+    onPickApk: () -> Unit,
+    onScan: () -> Unit,
     onCancelScan: () -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onOpenPatch: () -> Unit,
@@ -1261,9 +1418,10 @@ private fun ResultsContent(
             )
         }
     }
+    val showFindings = hasScanned || isScanning || isHistoryView
 
     LaunchedEffect(findSignal) {
-        if (findSignal > 0) {
+        if (findSignal > 0 && showFindings) {
             val target = if (findingsOffset > 0) {
                 findingsOffset
             } else {
@@ -1279,7 +1437,59 @@ private fun ResultsContent(
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
     ) {
-        AppInfoCard(appInfo, targetName, results, isScanning)
+        ScanActionCard(
+            hasApp = hasApp,
+            isImporting = isImporting,
+            isScanning = isScanning,
+            hasScanned = hasScanned,
+            isHistoryView = isHistoryView,
+            results = results,
+            onPickApk = onPickApk,
+            onScan = onScan,
+            onCancelScan = onCancelScan
+        )
+        Spacer(Modifier.height(12.dp))
+        if (isImporting) {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Loading app info\u2026",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            targetName ?: "Reading package metadata and icon",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        } else if (hasApp) {
+            AppInfoCard(appInfo, targetName, results, isScanning, hasScanned)
+        }
+        if (errorMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            ErrorCard(errorMessage, onDismissError)
+        }
         if (isHistoryView) {
             Spacer(Modifier.height(10.dp))
             HistoryNotice(canReloadHistory, onReloadHistory)
@@ -1297,154 +1507,178 @@ private fun ResultsContent(
             Spacer(Modifier.height(10.dp))
             TamperCard(tamperRisks)
         }
-        Spacer(Modifier.height(12.dp))
 
-        Row(Modifier.fillMaxWidth()) {
-            Button(
-                onClick = onOpenPatch,
-                enabled = canPatch && !isScanning && selectedCount > 0 &&
-                    (profile?.dexPatchable ?: true),
-                modifier = Modifier.weight(1f).height(50.dp),
-                shape = RoundedCornerShape(24.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
-            ) {
-                Text(
-                    when {
-                        isHistoryView -> "History view"
-                        selectedCount > 0 -> "Review & patch ($selectedCount)"
-                        else -> "Select findings to patch"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.5.sp
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(
-                onClick = if (isScanning) onCancelScan else onReset,
-                modifier = Modifier.height(50.dp),
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Text(if (isScanning) "Stop" else "New", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            }
-        }
-
-        if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
-            ErrorCard(errorMessage, onDismissError)
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Search class, method, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(20.dp),
-                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
-                    cursorColor = MaterialTheme.colorScheme.primary,
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent
-                )
-            )
-            Spacer(Modifier.width(8.dp))
-            CircleIconButton(onClick = onCycleSort) {
-                SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(8.dp))
-            FilterChipBox(
-                label = "Show " + quickFilter.label().lowercase(),
-                color = MaterialTheme.colorScheme.primary,
-                active = quickFilter != QuickFilter.ALL,
-                onClick = onCycleFilter
-            )
-        }
-
-        if (types.size > 1) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChipBox("ALL", MaterialTheme.colorScheme.primary, typeFilter == null) { typeFilter = null }
-                types.forEach { t ->
-                    Spacer(Modifier.width(6.dp))
-                    FilterChipBox(typeLabel(t), typeColor(t), typeFilter == t) {
-                        typeFilter = if (typeFilter == t) null else t
+        if (showFindings) {
+            if (hasScanned || isHistoryView) {
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onOpenPatch,
+                        enabled = canPatch && !isScanning && selectedCount > 0 &&
+                            (profile?.dexPatchable ?: true),
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+                    ) {
+                        Text(
+                            when {
+                                isHistoryView -> "History view"
+                                selectedCount > 0 -> "Review & patch ($selectedCount)"
+                                else -> "Select findings to patch"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onReset,
+                        modifier = Modifier.height(50.dp),
+                        shape = RoundedCornerShape(24.dp)
+                    ) {
+                        Text("New", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
                 }
             }
-        }
 
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onGloballyPositioned { coords ->
-                    findingsOffset = coords.positionInParent().y.toInt()
-                },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Findings",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Search class, method, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                        cursorColor = MaterialTheme.colorScheme.primary,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent
+                    )
                 )
-                Text(
-                    if (isScanning) {
-                        "Tracing call graph · ${results.size} found · sorted by ${sortMode.label()}"
-                    } else {
-                        "${filtered.size} of ${results.size} · showing ${quickFilter.label().lowercase()} · sorted by ${sortMode.label()}"
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-            }
-            TextButton(onClick = if (isScanning) onCancelScan else onReset) {
-                Text(
-                    if (isScanning) "+ Stop scan" else "+ New scan",
+                Spacer(Modifier.width(8.dp))
+                CircleIconButton(onClick = onCycleSort) {
+                    SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                FilterChipBox(
+                    label = "Show " + quickFilter.label().lowercase(),
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    active = quickFilter != QuickFilter.ALL,
+                    onClick = onCycleFilter
                 )
             }
-        }
-        Spacer(Modifier.height(8.dp))
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            filtered.forEach { r ->
-                ResultCard(
-                    r = r,
-                    plan = plan[r.methodSignature],
-                    selected = isSelected(r),
-                    onToggleSelect = if (r.patchable && canPatch) {
-                        { onToggleSelect(r) }
-                    } else {
-                        null
+            if (types.size > 1) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChipBox("ALL", MaterialTheme.colorScheme.primary, typeFilter == null) { typeFilter = null }
+                    types.forEach { t ->
+                        Spacer(Modifier.width(6.dp))
+                        FilterChipBox(typeLabel(t), typeColor(t), typeFilter == t) {
+                            typeFilter = if (typeFilter == t) null else t
+                        }
                     }
-                )
+                }
             }
-            if (filtered.isEmpty()) {
-                Text(
-                    when {
-                        isScanning -> "Tracing call graph…"
-                        results.isEmpty() -> "No premium gate findings were detected in this scan."
-                        else -> "No findings match the current search or filter."
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        findingsOffset = coords.positionInParent().y.toInt()
                     },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
-                    textAlign = TextAlign.Center
-                )
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Findings",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp
+                    )
+                    Text(
+                        if (isScanning) {
+                            "Tracing call graph \u00b7 ${results.size} found \u00b7 sorted by ${sortMode.label()}"
+                        } else {
+                            "${filtered.size} of ${results.size} \u00b7 showing ${quickFilter.label().lowercase()} \u00b7 sorted by ${sortMode.label()}"
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                TextButton(onClick = if (isScanning) onCancelScan else onReset) {
+                    Text(
+                        if (isScanning) "+ Stop scan" else "+ New scan",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                filtered.forEach { r ->
+                    ResultCard(
+                        r = r,
+                        plan = plan[r.methodSignature],
+                        selected = isSelected(r),
+                        onToggleSelect = if (r.patchable && canPatch) {
+                            { onToggleSelect(r) }
+                        } else {
+                            null
+                        }
+                    )
+                }
+                if (filtered.isEmpty()) {
+                    Text(
+                        when {
+                            isScanning -> "Tracing call graph…"
+                            results.isEmpty() -> "No premium gate findings were detected in this scan."
+                            else -> "No findings match the current search or filter."
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        } else if (!isImporting && hasApp) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text(
+                        "Info loaded",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "No findings yet. Tap Scan & analyze at the top to scan this app for possible premium, billing, root and anti-tamper gates.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    )
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -1458,13 +1692,19 @@ private fun PatchContent(
     selected: Map<String, Boolean>,
     autoSelectAll: Boolean,
     profile: AppProfile?,
+    appInfo: AppInfo?,
+    targetName: String?,
+    isImporting: Boolean,
     isScanning: Boolean,
+    hasScanned: Boolean,
+    renameLabel: String,
     isPatching: Boolean,
     patchStatus: String?,
     patchedApkPath: String?,
     patchReport: ApkPatcher.PatchReport?,
     errorMessage: String?,
     isHistoryView: Boolean,
+    onRenameLabelChange: (String) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onSelectAll: (Boolean) -> Unit,
     onRequestPatch: (List<AnalysisResult>) -> Unit,
@@ -1472,7 +1712,7 @@ private fun PatchContent(
     onCancelScan: () -> Unit,
     onReset: () -> Unit,
     onDismissError: () -> Unit,
-    onOpenFind: () -> Unit
+    onOpenScan: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val patchable = results.filter { it.patchable }
@@ -1481,8 +1721,14 @@ private fun PatchContent(
         r.patchable && (selected[r.methodSignature] ?: autoSelectAll)
     val chosen = patchable.filter { isSelected(it) }
     val dexReady = profile?.dexPatchable ?: true
-    val canEdit = !isHistoryView && !isScanning && !isPatching
-    val canPatchNow = canEdit && dexReady && chosen.isNotEmpty()
+    val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
+    val trimmedRename = renameLabel.trim()
+    val renameActive = trimmedRename.isNotEmpty() && trimmedRename != currentLabel
+    val canEdit = !isHistoryView && appInfo != null && !isImporting && !isScanning && !isPatching
+    val canPatchNow = canEdit && (
+        (chosen.isNotEmpty() && dexReady) ||
+            (chosen.isEmpty() && renameActive)
+        )
 
     Column(
         modifier = Modifier
@@ -1490,7 +1736,140 @@ private fun PatchContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
-        SectionLabel("Patch plan")
+        Spacer(Modifier.height(8.dp))
+        SectionLabel("Applied patches")
+        Spacer(Modifier.height(8.dp))
+        if (isPatching) {
+            PatchProgress(patchStatus ?: "Patching…")
+            if (patchReport != null) {
+                Spacer(Modifier.height(8.dp))
+                PatchReportCard(patchReport)
+            }
+        } else if (patchReport != null) {
+            PatchReportCard(patchReport)
+        } else {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        "No patches applied yet",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (isHistoryView) {
+                            "History view only shows the saved scan, not applied patches."
+                        } else {
+                            "Choose findings below and tap Patch app. Applied rewrites and the patched APK will appear here."
+                        },
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        }
+        if (patchedApkPath != null) {
+            Spacer(Modifier.height(10.dp))
+            PatchedCard(patchedApkPath, onInstall)
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Rename app")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Optional · writes a new launcher display name into AndroidManifest.xml when you patch.",
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                Text(
+                    "New app name",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Current name: ${currentLabel ?: "unknown"}",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = renameLabel,
+                    onValueChange = onRenameLabelChange,
+                    enabled = canEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            currentLabel ?: "New app name",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.5.sp
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    textStyle = TextStyle(color = scheme.onSurface, fontSize = 13.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                        disabledBorderColor = scheme.outline.copy(alpha = 0.35f),
+                        cursorColor = scheme.primary,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent
+                    )
+                )
+                if (isHistoryView) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "History view · reload the APK to rename it.",
+                        color = Orange,
+                        fontSize = 11.sp
+                    )
+                } else if (appInfo == null && !isImporting) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Import an APK first to rename it.",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                if (trimmedRename.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (renameActive) {
+                            "Will rename to \"$trimmedRename\" when you tap the patch button."
+                        } else {
+                            "Same as the current name."
+                        },
+                        color = if (renameActive) scheme.primary else scheme.onSurfaceVariant,
+                        fontWeight = if (renameActive) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Patch app")
         Spacer(Modifier.height(6.dp))
         Text(
             "Pick the patchable findings to rewrite. The APK is re-signed with the test key, so uninstall the original app before installing the patched build.",
@@ -1500,8 +1879,45 @@ private fun PatchContent(
         )
         Spacer(Modifier.height(12.dp))
 
-        if (isScanning) {
+        if (isImporting) {
+            PatchProgress("Loading app info…")
+        } else if (isScanning) {
             PatchProgress(patchStatus ?: "Scanning APK…")
+        } else if (!hasScanned && !isHistoryView) {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        "App not scanned yet",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Run Scan & analyze first. Findings will appear here so you can choose what to patch.",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenScan,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary
+                        )
+                    ) {
+                        Text("Go to Scan", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
         } else if (patchable.isEmpty()) {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -1518,10 +1934,10 @@ private fun PatchContent(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        if (results.isEmpty()) {
-                            "No premium gate findings were detected in this scan."
-                        } else {
-                            "This scan has $manual finding(s), but none can be rewritten automatically. Follow the manual steps in the Find tab."
+                        when {
+                            isHistoryView -> "History view is read-only. Reload the APK from Scan to patch or rename it."
+                            results.isEmpty() -> "No premium gate findings were detected in this scan. You can still rename the app above and tap the button below."
+                            else -> "This scan has $manual finding(s), but none can be rewritten automatically. Follow the manual steps in the Scan tab."
                         },
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
@@ -1615,7 +2031,7 @@ private fun PatchContent(
             if (manual > 0) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "$manual finding(s) need manual steps — see the Find tab.",
+                    "$manual finding(s) need manual steps — see the Scan tab.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp
                 )
@@ -1631,7 +2047,7 @@ private fun PatchContent(
                 colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.10f))
             ) {
                 Text(
-                    "HISTORY VIEW · The APK is not loaded. Rescan it from Find before patching.",
+                    "HISTORY VIEW · The APK is not loaded. Reload or rescan it from Scan before patching.",
                     color = Orange,
                     fontSize = 11.5.sp,
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
@@ -1667,8 +2083,10 @@ private fun PatchContent(
                 when {
                     isPatching -> "Patching…"
                     isHistoryView -> "History view"
-                    chosen.isEmpty() -> "Select findings to patch"
-                    else -> "Auto-patch & sign (${chosen.size})"
+                    chosen.isNotEmpty() && renameActive -> "Patch app (${chosen.size}) + rename"
+                    chosen.isNotEmpty() -> "Patch app (${chosen.size})"
+                    renameActive -> "Rename app"
+                    else -> "Patch app"
                 },
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.5.sp
@@ -1680,8 +2098,8 @@ private fun PatchContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onOpenFind) {
-                Text("← Back to findings", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            TextButton(onClick = onOpenScan) {
+                Text("← Back to Scan", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
             TextButton(
                 onClick = if (isScanning) onCancelScan else onReset,
@@ -1694,19 +2112,6 @@ private fun PatchContent(
                     fontSize = 12.sp
                 )
             }
-        }
-
-        if (isPatching) {
-            Spacer(Modifier.height(10.dp))
-            PatchProgress(patchStatus)
-        }
-        if (patchedApkPath != null) {
-            Spacer(Modifier.height(10.dp))
-            PatchedCard(patchedApkPath, onInstall)
-        }
-        if (patchReport != null) {
-            Spacer(Modifier.height(10.dp))
-            PatchReportCard(patchReport)
         }
         if (errorMessage != null) {
             Spacer(Modifier.height(10.dp))
