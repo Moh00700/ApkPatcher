@@ -929,7 +929,7 @@ object ApkPatcher {
             if (directReturnLiteral(instructions, i) != 0) continue
             val prev = instructions[i - 1]
             val register = (prev as? OneRegisterInstruction)?.registerA ?: continue
-            val prevOpcode: Opcode = (prev as BuilderInstruction).opcode
+            val prevOpcode: Opcode = (prev as Instruction).opcode
             val replacement = if (prevOpcode == Opcode.CONST_4) {
                 BuilderInstruction11n(Opcode.CONST_4, register, 1)
             } else {

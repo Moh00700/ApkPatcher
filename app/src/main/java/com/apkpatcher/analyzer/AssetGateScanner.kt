@@ -435,7 +435,8 @@ object AssetGateScanner {
         for (b in bytes) {
             val c = b.toInt() and 0xFF
             if (c in 0x30..0x39 || c in 0x41..0x5A || c in 0x61..0x7A ||
-                c == '+' || c == '/' || c == '=' || c == '\n' || c == '\r' || c == '\t' || c == ' '
+                c == '+'.code || c == '/'.code || c == '='.code ||
+                c == '\n'.code || c == '\r'.code || c == '\t'.code || c == ' '.code
             ) {
                 base64ish++
             }
