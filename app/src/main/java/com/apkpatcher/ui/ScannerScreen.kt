@@ -72,12 +72,13 @@ import com.apkpatcher.analyzer.EngineWorkflow
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
+import com.apkpatcher.patcher.ManifestRenamer
 import java.util.Locale
 import kotlinx.coroutines.flow.first
 
 /** True when this finding has an auto-patcher that can run for the detected engine. */
 private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
-    r.patchable && (r.patchEngine != null || (profile?.dexPatchable ?: true))
+    r.patchable && !r.thirdParty && (r.patchEngine != null || (profile?.dexPatchable ?: true))
 
 @Composable
 fun ScannerScreen(
@@ -86,6 +87,8 @@ fun ScannerScreen(
     isScanning: Boolean,
     hasScanned: Boolean = false,
     renameLabel: String = "",
+    packageId: String = "",
+    includeThirdParty: Boolean = false,
     isPatching: Boolean,
     patchStatus: String?,
     patchedApkPath: String?,
@@ -112,7 +115,8 @@ fun ScannerScreen(
     onScan: () -> Unit = {},
     onCancelScan: () -> Unit,
     onRenameLabelChange: (String) -> Unit = {},
-    onAutoPatch: (List<AnalysisResult>, String?) -> Unit,
+    onPackageIdChange: (String) -> Unit = {},
+    onAutoPatch: (List<AnalysisResult>, String?, String?) -> Unit,
     onInstall: () -> Unit,
     onShareReport: () -> Unit = {},
     onExportReport: () -> Unit = {},
@@ -128,6 +132,7 @@ fun ScannerScreen(
     onAutoSelectAllChange: (Boolean) -> Unit = {},
     onSaveHistoryChange: (Boolean) -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
+    onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit = {}
 ) {
     var showSettings by remember { mutableStateOf(false) }
@@ -138,6 +143,7 @@ fun ScannerScreen(
     var findSignal by remember { mutableStateOf(0) }
     var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
     var pendingRename by remember(scanKey) { mutableStateOf<String?>(null) }
+    var pendingPackage by remember(scanKey) { mutableStateOf<String?>(null) }
     val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
 
     fun isChosen(r: AnalysisResult): Boolean =
@@ -146,12 +152,14 @@ fun ScannerScreen(
     val requestPatch: (List<AnalysisResult>) -> Unit = { chosen ->
         val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
         val newName = renameLabel.trim().takeIf { it.isNotEmpty() && it != currentLabel }
-        if (chosen.isNotEmpty() || newName != null) {
+        val newPkg = packageId.trim().takeIf { it.isNotEmpty() && it != appInfo?.packageName }
+        if (chosen.isNotEmpty() || newName != null || newPkg != null) {
             if (tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }) {
                 pendingPatch = chosen
                 pendingRename = newName
+                pendingPackage = newPkg
             } else {
-                onAutoPatch(chosen, newName)
+                onAutoPatch(chosen, newName, newPkg)
             }
         }
     }
@@ -237,6 +245,7 @@ fun ScannerScreen(
                         autoSelectAll = autoSelectAll,
                         saveHistory = saveHistory,
                         confettiEnabled = confettiEnabled,
+                        includeThirdParty = includeThirdParty,
                         appVersion = appVersion,
                         themeMode = themeMode,
                         themeStyle = themeStyle,
@@ -245,6 +254,7 @@ fun ScannerScreen(
                         onAutoSelectAllChange = onAutoSelectAllChange,
                         onSaveHistoryChange = onSaveHistoryChange,
                         onConfettiChange = onConfettiChange,
+                        onIncludeThirdPartyChange = onIncludeThirdPartyChange,
                         onOpenInstallSettings = onOpenInstallSettings
                     )
                     currentTab == BottomTab.START -> StartContent(
@@ -284,6 +294,7 @@ fun ScannerScreen(
                             isScanning = isScanning,
                             hasScanned = hasScanned,
                             renameLabel = renameLabel,
+                            packageId = packageId,
                             isPatching = isPatching,
                             patchStatus = patchStatus,
                             patchedApkPath = patchedApkPath,
@@ -291,6 +302,7 @@ fun ScannerScreen(
                             errorMessage = errorMessage,
                             isHistoryView = isHistoryView,
                             onRenameLabelChange = onRenameLabelChange,
+                            onPackageIdChange = onPackageIdChange,
                             onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                             onSelectAll = { include ->
                                 results.forEach { r ->
@@ -374,12 +386,14 @@ fun ScannerScreen(
             risks = tamperRisks,
             onConfirm = {
                 pendingPatch = null
-                onAutoPatch(chosen, pendingRename)
+                onAutoPatch(chosen, pendingRename, pendingPackage)
                 pendingRename = null
+                pendingPackage = null
             },
             onDismiss = {
                 pendingPatch = null
                 pendingRename = null
+                pendingPackage = null
             }
         )
     }
@@ -634,6 +648,17 @@ private fun StartContent(
         SectionLabel("What it does")
         Spacer(Modifier.height(10.dp))
         CapabilitiesCard()
+        Spacer(Modifier.height(22.dp))
+        SectionLabel("Engine capability matrix")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Auto-patching is limited to app-owned code. Engines marked manual-only get evidence and exact steps in the Scan tab; they are never rewritten automatically.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        Spacer(Modifier.height(10.dp))
+        CapabilityMatrixCard()
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -798,7 +823,7 @@ private fun LoadedAppInfoCard(
         isImporting -> "Loading app info\u2026"
         isScanning -> "Scanning\u2026 $findingCount findings so far"
         hasCurrent && isHistoryView -> "$findingCount findings · $patchableCount patchable · history view"
-        hasCurrent && !hasScanned -> "Info loaded · scan to find gates"
+        hasCurrent && !hasScanned -> "Info loaded · scan to look for gates"
         hasCurrent -> "$findingCount findings · $patchableCount patchable"
         else -> "Import an APK above to see its info here."
     }
@@ -992,6 +1017,137 @@ private fun CapabilitiesCard() {
             CapabilityDivider()
             CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patch dex/JS, rename, sign, verify, install") {
                 WrenchIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+private data class CapabilityRowData(
+    val engine: String,
+    val auto: String,
+    val manual: String
+)
+
+private val CAPABILITY_MATRIX = listOf(
+    CapabilityRowData(
+        "Native Android (dex)",
+        "Boolean gate methods, int flags and field writes in app-owned classes",
+        "Native .so gates, encrypted assets, anti-tamper and third-party SDK classes"
+    ),
+    CapabilityRowData(
+        "React Native",
+        "Plain JS gate functions in assets/index.android.bundle",
+        "Hermes bytecode (HASM review only), native modules and SDK code"
+    ),
+    CapabilityRowData(
+        "Cordova / Ionic / Capacitor",
+        "Plain JS gates in assets/www",
+        "Native plugins, encrypted payloads and remote config"
+    ),
+    CapabilityRowData(
+        "Unity",
+        "Mono: simple boolean gates in plain app DLLs (Assembly-CSharp.dll)",
+        "IL2CPP libil2cpp.so, encrypted global-metadata.dat, server entitlement bypass"
+    ),
+    CapabilityRowData(
+        "Flutter",
+        "—",
+        "Dart AOT code in lib/…/libapp.so via blutter and ARM64/ARM32 edits"
+    ),
+    CapabilityRowData(
+        "Xamarin / .NET",
+        "Plain app DLL boolean gate methods",
+        "Complex methods, obfuscation, native AOT and SDK assemblies"
+    ),
+    CapabilityRowData(
+        "Godot",
+        "—",
+        "PCK assets, GDScript recovery and native modules"
+    ),
+    CapabilityRowData(
+        "Unreal",
+        "—",
+        "Pak/uasset/Blueprint edits, libUE4.so/libUnreal.so and pak signing"
+    ),
+    CapabilityRowData(
+        "Every engine",
+        "Rename app label · change package ID · repack + sign + install",
+        "Third-party analysis (opt-in); no fake purchases, server entitlement bypass or guaranteed tamper bypass"
+    )
+)
+
+@Composable
+private fun CapabilityMatrixCard() {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "ENGINE",
+                    color = scheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.width(110.dp)
+                )
+                Text(
+                    "AUTO-PATCHABLE",
+                    color = Green,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "MANUAL ONLY",
+                    color = Orange,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            CapabilityDivider()
+            CAPABILITY_MATRIX.forEachIndexed { index, row ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        row.engine,
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(
+                            row.auto,
+                            color = if (row.auto == "—") scheme.onSurfaceVariant else Green,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            row.manual,
+                            color = Orange,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (index != CAPABILITY_MATRIX.lastIndex) CapabilityDivider()
             }
         }
     }
@@ -1509,6 +1665,7 @@ private fun PatchContent(
     isScanning: Boolean,
     hasScanned: Boolean,
     renameLabel: String,
+    packageId: String,
     isPatching: Boolean,
     patchStatus: String?,
     patchedApkPath: String?,
@@ -1516,6 +1673,7 @@ private fun PatchContent(
     errorMessage: String?,
     isHistoryView: Boolean,
     onRenameLabelChange: (String) -> Unit,
+    onPackageIdChange: (String) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onSelectAll: (Boolean) -> Unit,
     onRequestPatch: (List<AnalysisResult>) -> Unit,
@@ -1539,10 +1697,14 @@ private fun PatchContent(
     val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
     val trimmedRename = renameLabel.trim()
     val renameActive = trimmedRename.isNotEmpty() && trimmedRename != currentLabel
+    val currentPackage = appInfo?.packageName
+    val trimmedPackage = packageId.trim()
+    val packageActive = trimmedPackage.isNotEmpty() && trimmedPackage != currentPackage
+    val packageError = if (trimmedPackage.isEmpty()) null else ManifestRenamer.packageNameError(trimmedPackage)
     val canEdit = !isHistoryView && appInfo != null && !isImporting && !isScanning && !isPatching
-    val canPatchNow = canEdit && (
+    val canPatchNow = canEdit && packageError == null && (
         chosenRunnable ||
-            (chosen.isEmpty() && renameActive)
+            (chosen.isEmpty() && (renameActive || packageActive))
         )
 
     Column(
@@ -1685,6 +1847,100 @@ private fun PatchContent(
                         color = if (renameActive) scheme.primary else scheme.onSurfaceVariant,
                         fontWeight = if (renameActive) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Change package ID")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Optional · rewrites the package attribute in AndroidManifest.xml on the base APK and every split, then re-signs. Data stays under the new ID, so the app installs alongside the original and starts with fresh app data. The old name is not migrated, and code, shortcuts, deep links, backup rules or license checks that hardcode the old ID can break.",
+            color = Orange,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                Text(
+                    "New package ID",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Current package: ${currentPackage ?: "unknown"}",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = packageId,
+                    onValueChange = onPackageIdChange,
+                    enabled = canEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            "com.example.yourname.app",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.5.sp
+                        )
+                    },
+                    singleLine = true,
+                    isError = packageError != null,
+                    shape = RoundedCornerShape(16.dp),
+                    textStyle = TextStyle(color = scheme.onSurface, fontSize = 13.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                        disabledBorderColor = scheme.outline.copy(alpha = 0.35f),
+                        errorBorderColor = Red,
+                        cursorColor = scheme.primary,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent
+                    )
+                )
+                if (isHistoryView) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "History view · reload the APK to change the package ID.",
+                        color = Orange,
+                        fontSize = 11.sp
+                    )
+                } else if (appInfo == null && !isImporting) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Import an APK first to change its package ID.",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                if (packageError != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(packageError, color = Red, fontSize = 11.sp)
+                } else if (trimmedPackage.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (packageActive) {
+                            "Will rewrite the manifest package to $trimmedPackage on the base APK and all splits. If a split targetSdk/namespace depends on the old ID, installation may fail; verify with apksigner/aapt2 first."
+                        } else {
+                            "Same as the current package ID."
+                        },
+                        color = if (packageActive) Orange else scheme.onSurfaceVariant,
+                        fontWeight = if (packageActive) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
                     )
                 }
             }
@@ -1905,9 +2161,13 @@ private fun PatchContent(
                 when {
                     isPatching -> "Patching…"
                     isHistoryView -> "History view"
+                    chosen.isNotEmpty() && renameActive && packageActive -> "Patch app (${chosen.size}) + rename + new ID"
                     chosen.isNotEmpty() && renameActive -> "Patch app (${chosen.size}) + rename"
+                    chosen.isNotEmpty() && packageActive -> "Patch app (${chosen.size}) + new ID"
                     chosen.isNotEmpty() -> "Patch app (${chosen.size})"
+                    renameActive && packageActive -> "Rename + change package ID"
                     renameActive -> "Rename app"
+                    packageActive -> "Change package ID"
                     else -> "Patch app"
                 },
                 fontWeight = FontWeight.Bold,
@@ -2285,6 +2545,23 @@ private fun ResultCard(
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TypeBadge(r.type, color)
+                if (r.thirdParty) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Orange.copy(alpha = 0.18f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            "THIRD-PARTY · MANUAL",
+                            color = Orange,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 8.5.sp,
+                            letterSpacing = 0.4.sp
+                        )
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 Text("${r.confidence}%", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
@@ -2435,6 +2712,7 @@ private fun ResultCard(
                 }
 
                 r.steps.forEachIndexed { index, step ->
+                    val hasCommand = step.contains('`')
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                         Text(
                             "${index + 1}.",
@@ -2443,7 +2721,23 @@ private fun ResultCard(
                             fontSize = 11.5.sp,
                             modifier = Modifier.width(22.dp)
                         )
-                        Text(step, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        Text(
+                            step,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            modifier = if (hasCommand) Modifier.weight(1f) else Modifier
+                        )
+                        if (hasCommand) {
+                            Spacer(Modifier.width(6.dp))
+                            TextButton(onClick = { clipboard.setText(AnnotatedString(step)) }) {
+                                Text(
+                                    "Copy",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                        }
                     }
                 }
                 if (r.patchHint.isNotBlank()) {

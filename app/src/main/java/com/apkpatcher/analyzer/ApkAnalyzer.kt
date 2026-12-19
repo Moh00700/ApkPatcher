@@ -37,7 +37,9 @@ data class AnalysisResult(
     val assetPath: String? = null,
     val assetToken: String? = null,
     /** Non-null when an engine-specific binary patcher rewrites this finding: "dotnet". */
-    val patchEngine: String? = null
+    val patchEngine: String? = null,
+    /** True when the opt-in third-party scan included a library/SDK class. Always manual-only. */
+    val thirdParty: Boolean = false
 ) {
     enum class Type {
         ROOT_GATE,
@@ -203,7 +205,11 @@ object ApkAnalyzer {
         val tier: Int
     )
 
-    suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun scan(
+        apkFile: File,
+        includeThirdParty: Boolean = false,
+        onResult: (AnalysisResult) -> Unit
+    ) = withContext(Dispatchers.IO) {
         val container = try {
             DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
         } catch (_: Exception) {
@@ -414,8 +420,17 @@ object ApkAnalyzer {
 
         // ---- App-own filtering ----
         val appRoots = detectAppRoots(apkFile, allClassTypes)
-        val appCandidates = candidates.values.filter { isAppOwn(it.classType, appRoots) }
+        val appCandidates = candidates.values.filter {
+            includeThirdParty || isAppOwn(it.classType, appRoots)
+        }
         if (appCandidates.isEmpty()) return@withContext
+        val thirdPartySignatures = if (includeThirdParty) {
+            appCandidates.filter { !isAppOwn(it.classType, appRoots) }
+                .map { it.signature }
+                .toHashSet()
+        } else {
+            emptySet()
+        }
 
         val appSignatures = appCandidates.map { it.signature }.toHashSet()
 
@@ -451,7 +466,7 @@ object ApkAnalyzer {
                             continue
                         }
 
-                        if (!isAppOwn(ref.definingClass, appRoots)) continue
+                        if (!includeThirdParty && !isAppOwn(ref.definingClass, appRoots)) continue
                         val mk = memberKey(
                             ref.name,
                             ref.parameterTypes.joinToString("") { it.toString() },
@@ -541,6 +556,7 @@ object ApkAnalyzer {
             .filter { it.confidence >= MIN_CONFIDENCE }
             .sortedWith(
                 compareBy<Scored> { it.tier }
+                    .thenBy { it.candidate.signature in thirdPartySignatures }
                     .thenByDescending { it.confidence }
                     .thenByDescending { it.callers.size }
             )
@@ -566,13 +582,16 @@ object ApkAnalyzer {
 
         val rootSig = top.firstOrNull {
             it.tier == 0 &&
+                it.candidate.signature !in thirdPartySignatures &&
                 it.callers.size >= ROOT_GATE_MIN_CALLERS &&
                 it.candidate.hasImplementation &&
                 it.candidate.fieldWrite == null &&
                 isBooleanReturn(it.candidate.returnType)
         }?.candidate?.signature
             ?: top.firstOrNull {
-                it.tier == 0 && it.candidate.hasImplementation &&
+                it.tier == 0 &&
+                    it.candidate.signature !in thirdPartySignatures &&
+                    it.candidate.hasImplementation &&
                     it.candidate.fieldWrite == null &&
                     isBooleanReturn(it.candidate.returnType)
             }?.candidate?.signature
@@ -583,7 +602,8 @@ object ApkAnalyzer {
                     candidate = s.candidate,
                     callers = s.callers,
                     confidence = s.confidence,
-                    isRoot = s.candidate.signature == rootSig
+                    isRoot = s.candidate.signature == rootSig,
+                    thirdParty = s.candidate.signature in thirdPartySignatures
                 )
             )
         }
@@ -878,7 +898,8 @@ object ApkAnalyzer {
         candidate: CandidateInfo,
         callers: List<String>,
         confidence: Int,
-        isRoot: Boolean
+        isRoot: Boolean,
+        thirdParty: Boolean = false
     ): AnalysisResult {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
@@ -1012,12 +1033,22 @@ object ApkAnalyzer {
         val steps = buildSteps(candidate, type, body, callers)
         val fieldPatch = writtenField != null &&
             isPremiumFieldName(writtenField.fieldName, candidate.classContext)
-        val patchable = candidate.hasImplementation && (
+        val patchable = !thirdParty && candidate.hasImplementation && (
             fieldPatch ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
             )
+        val scopeNote = if (thirdParty) {
+            "Third-party library/SDK class (manual-only; not app-owned). "
+        } else {
+            ""
+        }
+        val evidence = if (thirdParty) {
+            candidate.evidence + "scope: third-party library class (analysis only)"
+        } else {
+            candidate.evidence
+        }
 
         return AnalysisResult(
             type = type,
@@ -1026,8 +1057,8 @@ object ApkAnalyzer {
             line = writtenField?.constIndex
                 ?: body.constLine.takeIf { body.hasConstTrue || body.hasConstFalse },
             confidence = confidence,
-            description = description,
-            patchHint = hint,
+            description = scopeNote + description,
+            patchHint = if (thirdParty) "Manual-only SDK finding: $hint" else hint,
             className = candidate.dottedClass,
             classType = candidate.classType,
             methodSignature = candidate.signature,
@@ -1035,7 +1066,8 @@ object ApkAnalyzer {
             steps = steps,
             patchable = patchable,
             callerCount = callers.size,
-            evidence = candidate.evidence
+            evidence = evidence,
+            thirdParty = thirdParty
         )
     }
 

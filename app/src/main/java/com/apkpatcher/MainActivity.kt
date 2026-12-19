@@ -36,6 +36,7 @@ import com.apkpatcher.analyzer.encodeAppIconBase64
 import com.apkpatcher.data.local.ScanHistoryDao
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
+import com.apkpatcher.patcher.ManifestRenamer
 import com.apkpatcher.ui.ApkPatcherTheme
 import com.apkpatcher.ui.ScannerScreen
 import com.apkpatcher.ui.ThemeMode
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
     private val isScanning = mutableStateOf(false)
     private val hasScanned = mutableStateOf(false)
     private val renameLabel = mutableStateOf("")
+    private val packageId = mutableStateOf("")
     private val isPatching = mutableStateOf(false)
     private val patchStatus = mutableStateOf<String?>(null)
     private val patchedApk = mutableStateOf<File?>(null)
@@ -92,6 +94,7 @@ class MainActivity : ComponentActivity() {
     private val themeStyleState = mutableStateOf(ThemeStyle.DARK)
     private val saveHistory = mutableStateOf(true)
     private val confettiEnabled = mutableStateOf(true)
+    private val includeThirdParty = mutableStateOf(false)
     private val historyView = mutableStateOf(false)
     private val canReloadHistory = mutableStateOf(false)
     private val currentHistoryUri = mutableStateOf<String?>(null)
@@ -215,6 +218,7 @@ class MainActivity : ComponentActivity() {
         isPatching.value = false
         hasScanned.value = false
         renameLabel.value = ""
+        packageId.value = ""
         scanKey.value++
 
         val sourceUri = uri.toString()
@@ -478,7 +482,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun analyze(apk: File, job: Job?) {
         try {
-            ApkAnalyzer.scan(apk) { result ->
+            ApkAnalyzer.scan(apk, includeThirdParty.value) { result ->
                 scope.launch(Dispatchers.Main) {
                     if (currentJob === job) results.add(result)
                 }
@@ -494,11 +498,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun autoPatch(selected: List<AnalysisResult>, renameTo: String?) {
+    private fun autoPatch(selected: List<AnalysisResult>, renameTo: String?, newPackage: String?) {
         val bundle = activeBundle ?: return
         if (isPatching.value) return
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
-        if (selected.isEmpty() && newLabel == null) return
+        val currentPackage = appInfoState.value?.packageName
+        val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() && it != currentPackage }
+        if (pkg != null) {
+            val reason = ManifestRenamer.packageNameError(pkg)
+            if (reason != null) {
+                errorMessage.value = reason
+                return
+            }
+        }
+        if (selected.isEmpty() && newLabel == null && pkg == null) return
 
         val findings = selected
         isPatching.value = true
@@ -520,7 +533,8 @@ class MainActivity : ComponentActivity() {
                         bundle.splits,
                         outDir,
                         findings,
-                        newLabel
+                        newLabel,
+                        pkg
                     ) { msg ->
                         scope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) patchStatus.value = msg
@@ -542,7 +556,8 @@ class MainActivity : ComponentActivity() {
                         bundle.base,
                         out,
                         findings,
-                        newLabel
+                        newLabel,
+                        pkg
                     ) { msg ->
                         scope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) patchStatus.value = msg
@@ -752,6 +767,7 @@ class MainActivity : ComponentActivity() {
         isPatching.value = false
         hasScanned.value = true
         renameLabel.value = ""
+        packageId.value = ""
         activeSourceUri = null
         historyView.value = true
         canReloadHistory.value = !record.sourceUri.isNullOrBlank()
@@ -859,6 +875,7 @@ class MainActivity : ComponentActivity() {
         isPatching.value = false
         hasScanned.value = false
         renameLabel.value = ""
+        packageId.value = ""
         scanKey.value++
     }
 
@@ -887,6 +904,7 @@ class MainActivity : ComponentActivity() {
         autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
         confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
+        includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
         themeModeState.value = try {
             ThemeMode.valueOf(
                 prefs.getString(KEY_THEME, ThemeMode.CYBER.name) ?: ThemeMode.CYBER.name
@@ -921,6 +939,8 @@ class MainActivity : ComponentActivity() {
                     isScanning = isScanning.value,
                     hasScanned = hasScanned.value,
                     renameLabel = renameLabel.value,
+                    packageId = packageId.value,
+                    includeThirdParty = includeThirdParty.value,
                     isPatching = isPatching.value,
                     patchStatus = patchStatus.value,
                     patchedApkPath = patchedApk.value?.absolutePath,
@@ -953,7 +973,8 @@ class MainActivity : ComponentActivity() {
                     onScan = ::startScan,
                     onCancelScan = ::cancelScan,
                     onRenameLabelChange = { renameLabel.value = it },
-                    onAutoPatch = { selected, newName -> autoPatch(selected, newName) },
+                    onPackageIdChange = { packageId.value = it },
+                    onAutoPatch = { selected, newName, newPkg -> autoPatch(selected, newName, newPkg) },
                     onInstall = ::installPatched,
                     onShareReport = ::sharePatchReport,
                     onExportReport = ::exportPatchReport,
@@ -986,6 +1007,10 @@ class MainActivity : ComponentActivity() {
                         confettiEnabled.value = enabled
                         prefs.edit().putBoolean(KEY_CONFETTI, enabled).apply()
                     },
+                    onIncludeThirdPartyChange = { enabled ->
+                        includeThirdParty.value = enabled
+                        prefs.edit().putBoolean(KEY_INCLUDE_THIRD_PARTY, enabled).apply()
+                    },
                     onOpenInstallSettings = ::requestInstallPermission
                 )
             }
@@ -1006,5 +1031,6 @@ class MainActivity : ComponentActivity() {
         private const val KEY_THEME = "theme_mode"
         private const val KEY_THEME_STYLE = "theme_style"
         private const val KEY_CONFETTI = "confetti_enabled"
+        private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
     }
 }

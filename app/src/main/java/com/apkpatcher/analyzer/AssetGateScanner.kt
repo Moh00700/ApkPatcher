@@ -30,6 +30,7 @@ object AssetGateScanner {
     private const val MAX_TOKEN_MATCHES = 120
     private const val MAX_ENCRYPTED_ASSETS = 3
     private const val MAX_ENCRYPTED_BYTES = 2L * 1024 * 1024
+    private const val MAX_ENCRYPTED_INSPECT_BYTES = 64 * 1024
 
     private val ENCRYPTED_PREMIUM_NAME = Regex(
         "(?i)(premium|vip|subscri|licen[cs]|entitle|purchas|paywall|iap|\\bpro\\b|pro[-_.])"
@@ -103,7 +104,9 @@ object AssetGateScanner {
         /** Ranked candidate functions containing this string id as a 32-bit operand. */
         val candidateFunctions: List<Int> = emptyList(),
         /** Labels like "#12 isPremiumChecker" (name resolved when available). */
-        val candidateLabels: List<String> = emptyList()
+        val candidateLabels: List<String> = emptyList(),
+        /** Labels with bytecode offset and hit count, e.g. "#12 foo @0x1a2b0 (2 hits)". */
+        val candidateDetails: List<String> = emptyList()
     )
 
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
@@ -277,7 +280,7 @@ object AssetGateScanner {
 
         val stringIds = selected.mapNotNull { it.hermesInfo?.stringId }.toSet()
         if (stringIds.isEmpty()) return selected
-        val xrefs = HermesBytecode.findStringXrefs(bytes, bundle, stringIds)
+        val xrefs = HermesBytecode.findStringXrefDetails(bytes, bundle, stringIds)
         if (xrefs.isEmpty()) return selected
         val nameByStringId = HashMap<Int, String>()
         for (entry in bundle.strings) nameByStringId[entry.id] = entry.value
@@ -295,8 +298,14 @@ object AssetGateScanner {
             } else {
                 hit.copy(
                     hermesInfo = info.copy(
-                        candidateFunctions = candidates,
-                        candidateLabels = candidates.map { label(it) }
+                        candidateFunctions = candidates.map { it.functionIndex },
+                        candidateLabels = candidates.map { label(it.functionIndex) },
+                        candidateDetails = candidates.map { x ->
+                            val suffix = if (x.hitCount == 1) "hit" else "hits"
+                            "${label(x.functionIndex)} @0x${x.functionOffset.toString(16)} " +
+                                "size 0x${x.functionSize.toString(16)}, " +
+                                "(${x.hitCount} $suffix, first operand @0x${x.firstHitOffset.toString(16)})"
+                        }
                     )
                 )
             }
@@ -395,9 +404,9 @@ object AssetGateScanner {
                 if (!ENCRYPTED_PREMIUM_NAME.containsMatchIn(lower)) continue
                 if (entry.size <= 0 || entry.size > MAX_ENCRYPTED_BYTES) continue
 
-                val head = try {
+                val probe = try {
                     zip.getInputStream(entry).use { input ->
-                        val buf = ByteArray(minOf(entry.size, 256L).toInt())
+                        val buf = ByteArray(minOf(entry.size, MAX_ENCRYPTED_INSPECT_BYTES.toLong()).toInt())
                         var off = 0
                         while (off < buf.size) {
                             val n = input.read(buf, off, buf.size - off)
@@ -409,13 +418,29 @@ object AssetGateScanner {
                 } catch (_: Throwable) {
                     continue
                 }
-                if (!looksEncrypted(head, lower)) continue
-                out.add(encryptedAssetResult(name, entry.size, head))
+                if (!looksEncrypted(probe.copyOf(minOf(probe.size, 256)), lower) &&
+                    !looksBase64Payload(probe)
+                ) continue
+                out.add(encryptedAssetResult(name, entry.size, probe))
             }
         } catch (_: Throwable) {
             // Encrypted-asset detection is best-effort.
         }
         return out
+    }
+
+    private fun looksBase64Payload(bytes: ByteArray): Boolean {
+        if (bytes.size < 16) return false
+        var base64ish = 0
+        for (b in bytes) {
+            val c = b.toInt() and 0xFF
+            if (c in 0x30..0x39 || c in 0x41..0x5A || c in 0x61..0x7A ||
+                c == '+' || c == '/' || c == '=' || c == '\n' || c == '\r' || c == '\t' || c == ' '
+            ) {
+                base64ish++
+            }
+        }
+        return base64ish * 10 >= bytes.size * 9
     }
 
     private fun looksEncrypted(head: ByteArray, lowerName: String): Boolean {
@@ -431,31 +456,63 @@ object AssetGateScanner {
         return printable * 10 < head.size * 7
     }
 
-    private fun encryptedAssetResult(path: String, size: Long, head: ByteArray): AnalysisResult {
+    private fun encryptedAssetResult(path: String, size: Long, bytes: ByteArray): AnalysisResult {
         val file = path.substringAfterLast('/')
-        val hex = head.take(12).joinToString(" ") {
+        val head = bytes.copyOf(minOf(bytes.size, 12))
+        val hex = head.joinToString(" ") {
             ((it.toInt() and 0xFF) + 0x100).toString(16).substring(1)
         }
-        val steps = listOf(
-            "Extract the APK and copy $path to your working folder.",
-            "This file looks encrypted/binary ($size bytes). It may store premium entitlements or a remote-config cache.",
-            "Find the reader: search the dex for the file name \"$file\" and for javax.crypto/Cipher, SecretKeySpec, MessageDigest or Base64.",
-            "Decrypt the payload offline using the embedded key/IV, or hook the reader method so the parsed premium boolean is forced true.",
-            "If the app verifies a signature/checksum over this file, update or bypass that verification too.",
-            "Repack and re-sign, uninstall the original, then install and verify the premium feature."
-        )
+        val inspection = EncryptedAssetInspector.inspect(bytes, path, size)
+        val steps = ArrayList<String>()
+        steps.add("Extract the APK and copy $path to your working folder.")
+        steps.add("This file looks encrypted/binary ($size bytes). Inspector: ${inspection.summary}.")
+        when {
+            inspection.base64 -> steps.add(
+                "The payload is Base64 text. Decode it with `base64 -d $file > $file.decoded` " +
+                    "(or CyberChef From_Base64), then inspect the decoded bytes."
+            )
+            inspection.xorKey != null -> {
+                val key = inspection.xorKey!!
+                steps.add(
+                    "The header decodes with single-byte XOR key 0x${key.toString(16).padStart(2, '0')}. " +
+                        "Test: `python3 -c \"import pathlib; d=pathlib.Path('$file').read_bytes(); " +
+                        "print(bytes(b^$key for b in d)[:200])\"`."
+                )
+            }
+            inspection.blockCipher -> steps.add(
+                "The payload is $size bytes (a multiple of 16), so it may be AES-CBC/ECB. " +
+                    "Locate the key/IV or password in dex/native code, decrypt with CyberChef or OpenSSL, " +
+                    "then replace the asset at the same path."
+            )
+            else -> steps.add(
+                "Decrypt the payload offline using the embedded key/IV, or hook the reader method so the " +
+                    "parsed premium boolean is forced true."
+            )
+        }
+        steps.add("Find the reader: search the dex for the file name \"$file\" and for javax.crypto/Cipher, SecretKeySpec, MessageDigest or Base64.")
+        steps.add("If the app verifies a signature/checksum over this file, update or bypass that verification too.")
+        steps.add("Repack and re-sign, uninstall the original, then install and verify the premium feature.")
+
+        val evidence = ArrayList<String>()
+        evidence.add("asset: $path ($size bytes)")
+        evidence.add("inspector: ${inspection.summary}")
+        evidence.add("header: $hex")
+        inspection.notes.forEach { evidence.add("inspector: $it") }
+
         return AnalysisResult(
             type = AnalysisResult.Type.ENCRYPTED_CONFIG,
             location = path,
             method = file,
             confidence = 58,
-            description = "Asset \"$path\" has an encrypted/binary entitlement-style name and payload. It is data, not code, so the dex auto-patcher cannot rewrite it; decrypt it or hook the reader.",
+            description = "Asset \"$path\" has an encrypted/binary entitlement-style name and payload. " +
+                "Inspector: ${inspection.summary}. It is data, not code, so the dex auto-patcher cannot " +
+                "rewrite it; decrypt it or hook the reader.",
             patchHint = "Decrypt \"$path\" with the app key, or hook the method that parses it and force the premium boolean true.",
             className = "Asset",
             methodSignature = "asset:encrypted:$path",
             steps = steps,
             patchable = false,
-            evidence = listOf("asset: $path ($size bytes)", "header: $hex")
+            evidence = evidence
         )
     }
 
@@ -665,7 +722,7 @@ object AssetGateScanner {
 
         val description = when {
             hit.sdk ->
-                "JavaScript includes an in-app purchase SDK (${hit.token}). The SDK entitlement flow is manual-only; find the premium flag it sets and force it true."
+                "JavaScript includes an in-app purchase SDK (${hit.token}). The SDK entitlement flow is manual-only; force the premium flag it sets to true."
             hit.type == AnalysisResult.Type.BILLING_GATE ->
                 "JavaScript bundle reads a Play/App Store purchase state near \"${hit.token}\". The gate lives in the JS asset: local boolean guards/assignments can be auto-rewritten, otherwise edit manually."
             hit.type == AnalysisResult.Type.PREF_GATE ->
@@ -746,14 +803,14 @@ object AssetGateScanner {
                 "${info.functionCount} functions · debug info ${if (info.hasDebugInfo) "present" else "absent"}"
         )
         if (info.candidateFunctions.isNotEmpty()) {
-            val labels = if (info.candidateLabels.isNotEmpty()) {
-                info.candidateLabels
-            } else {
-                info.candidateFunctions.map { "#$it" }
+            val labels = when {
+                info.candidateDetails.isNotEmpty() -> info.candidateDetails
+                info.candidateLabels.isNotEmpty() -> info.candidateLabels
+                else -> info.candidateFunctions.map { "#$it" }
             }
             evidence.add(
                 "candidate functions (32-bit operand scan): " +
-                    labels.joinToString(", ") +
+                    labels.joinToString("; ") +
                     " — verify in disassembly"
             )
         }
@@ -822,17 +879,22 @@ object AssetGateScanner {
                 "and locate $subtype."
         )
         if (info.candidateFunctions.isNotEmpty()) {
-            val labels = if (info.candidateLabels.isNotEmpty()) {
-                info.candidateLabels
-            } else {
-                info.candidateFunctions.map { "#$it" }
+            val labels = when {
+                info.candidateDetails.isNotEmpty() -> info.candidateDetails
+                info.candidateLabels.isNotEmpty() -> info.candidateLabels
+                else -> info.candidateFunctions.map { "#$it" }
             }
             steps.add(
-                "Byte-scan candidates: functions " +
-                    labels.joinToString(", ") +
-                    " contain this string id as a 32-bit operand. Start the HASM review there " +
-                    "(hermes-decomp emit-hasm --function N, or the matching hbctool function section). " +
+                "Byte-scan candidates: " +
+                    labels.joinToString("; ") +
+                    ". These functions contain this string id as a 32-bit operand; start the HASM review there. " +
                     "16-bit operand forms are not detected by the scan, so also grep the full disassembly."
+            )
+            val first = info.candidateFunctions.first()
+            steps.add(
+                "Emit editable HASM for the top candidate: hermes-decomp emit-hasm '${hit.path}' " +
+                    "--function $first -o func_$first.hasm " +
+                    "(or use the matching function section in hbctool)."
             )
         }
         if (info.version <= 98) {
@@ -842,9 +904,11 @@ object AssetGateScanner {
                     "(for HBC 97/98 you can also use hermes-decomp asm/patch-function)."
             )
         } else {
+            val targetFunction = info.candidateFunctions.firstOrNull() ?: 0
             steps.add(
-                "Edit func.hasm to force the gate: replace the conditional branch or make the gate function return true. " +
-                    "Reassemble: hermes-decomp asm '${hit.path}' func.hasm --function 0 -o '${hit.path}.patched' " +
+                "Edit the emitted HASM to force the gate: replace the conditional branch or make the gate function " +
+                    "return true (LoadConstTrue; Ret). Reassemble: hermes-decomp asm '${hit.path}' " +
+                    "func_$targetFunction.hasm --function $targetFunction -o '${hit.path}.patched' " +
                     "(or hermes-decomp patch-function), then verify with hermes-decomp asm-check."
             )
         }

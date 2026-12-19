@@ -238,6 +238,7 @@ fun SettingsContent(
     autoSelectAll: Boolean,
     saveHistory: Boolean,
     confettiEnabled: Boolean = true,
+    includeThirdParty: Boolean = false,
     appVersion: String,
     themeMode: ThemeMode = ThemeMode.CYBER,
     themeStyle: ThemeStyle = ThemeStyle.DARK,
@@ -246,6 +247,7 @@ fun SettingsContent(
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
     onConfettiChange: (Boolean) -> Unit = {},
+    onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -349,6 +351,13 @@ fun SettingsContent(
                     checked = confettiEnabled,
                     onChange = onConfettiChange
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceRow(
+                    title = "Include third-party classes",
+                    subtitle = "Off by default. Shows SDK/library findings for analysis only; they are never auto-patched. Rescan to include them.",
+                    checked = includeThirdParty,
+                    onChange = onIncludeThirdPartyChange
+                ) { SearchIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     title = "Auto-select patchable findings",

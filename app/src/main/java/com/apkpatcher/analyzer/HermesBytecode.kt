@@ -79,6 +79,15 @@ object HermesBytecode {
         val functions: List<FunctionInfo> = emptyList()
     )
 
+    /** A function whose bytecode contains a string id operand, with its range and hit count. */
+    data class StringXref(
+        val functionIndex: Int,
+        val functionOffset: Int,
+        val functionSize: Int,
+        val firstHitOffset: Int,
+        val hitCount: Int
+    )
+
     private data class Layout(
         val name: String,
         val functionHeaderSize: Int,
@@ -352,40 +361,65 @@ object HermesBytecode {
         bundle: Bundle,
         stringIds: Set<Int>,
         maxResults: Int = 5
-    ): Map<Int, List<Int>> {
+    ): Map<Int, List<Int>> =
+        findStringXrefDetails(bytes, bundle, stringIds, maxResults)
+            .mapValues { entry -> entry.value.map { it.functionIndex } }
+
+    /**
+     * Same byte-pattern scan as [findStringXrefs], but keeps the function
+     * bytecode range and the first operand offset so the evidence can point at
+     * the exact location in a HASM disassembly. Operand width/instruction
+     * boundaries are still not decoded here; verify in the disassembler.
+     */
+    fun findStringXrefDetails(
+        bytes: ByteArray,
+        bundle: Bundle,
+        stringIds: Set<Int>,
+        maxResults: Int = 5
+    ): Map<Int, List<StringXref>> {
         if (stringIds.isEmpty() || bundle.functions.isEmpty() || maxResults <= 0) {
             return emptyMap()
         }
-        val counts = HashMap<Int, HashMap<Int, Int>>()
+        val counts = HashMap<Int, HashMap<Int, StringXref>>()
         val total = bytes.size
         for (fn in bundle.functions) {
             val start = fn.bytecodeOffset
             val end = minOf(total.toLong(), start.toLong() + fn.bytecodeSize.toLong()).toInt()
             if (start < 0 || end - start < 4) continue
-            var hits: HashMap<Int, Int>? = null
+            var local: HashMap<Int, StringXref>? = null
             var p = start
             while (p + 4 <= end) {
                 val value = u32(bytes, p).toInt()
                 if (value in stringIds) {
-                    if (hits == null) hits = HashMap()
-                    hits[value] = (hits[value] ?: 0) + 1
+                    if (local == null) local = HashMap()
+                    val previous = local[value]
+                    local[value] = if (previous == null) {
+                        StringXref(
+                            functionIndex = fn.index,
+                            functionOffset = fn.bytecodeOffset,
+                            functionSize = fn.bytecodeSize,
+                            firstHitOffset = p,
+                            hitCount = 1
+                        )
+                    } else {
+                        previous.copy(hitCount = previous.hitCount + 1)
+                    }
                 }
                 p++
             }
-            val local = hits ?: continue
-            for ((stringId, count) in local) {
-                val perFunction = counts.getOrPut(stringId) { HashMap() }
-                perFunction[fn.index] = (perFunction[fn.index] ?: 0) + count
+            val found = local ?: continue
+            for ((stringId, xref) in found) {
+                counts.getOrPut(stringId) { HashMap() }[fn.index] = xref
             }
         }
-        val result = HashMap<Int, List<Int>>()
+        val result = HashMap<Int, List<StringXref>>()
         for ((stringId, perFunction) in counts) {
-            val ranked = perFunction.entries
+            val ranked = perFunction.values
                 .sortedWith(
-                    compareByDescending<Map.Entry<Int, Int>> { it.value }.thenBy { it.key }
+                    compareByDescending<StringXref> { it.hitCount }
+                        .thenBy { it.functionIndex }
                 )
                 .take(maxResults)
-                .map { it.key }
             if (ranked.isNotEmpty()) result[stringId] = ranked
         }
         return result

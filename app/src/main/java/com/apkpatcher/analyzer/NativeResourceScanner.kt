@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /**
@@ -81,6 +82,35 @@ object NativeResourceScanner {
         val entryName: String,
         val size: Long
     )
+
+    private data class NativeToken(
+        val text: String,
+        val offset: Long
+    )
+
+    private data class ElfProgramHeader(
+        val offset: Long,
+        val vaddr: Long,
+        val fileSize: Long
+    )
+
+    private data class ElfInfo(
+        val label: String,
+        val loads: List<ElfProgramHeader>,
+        val imageBase: Long = loads.minOfOrNull { it.vaddr } ?: 0L
+    ) {
+        fun vaOf(fileOffset: Long): Long? {
+            for (load in loads) {
+                if (fileOffset >= load.offset && fileOffset < load.offset + load.fileSize) {
+                    return load.vaddr + (fileOffset - load.offset)
+                }
+            }
+            return null
+        }
+
+        /** Relative virtual address (VA minus the lowest PT_LOAD vaddr). */
+        fun rvaOf(fileOffset: Long): Long? = vaOf(fileOffset)?.let { it - imageBase }
+    }
 
     suspend fun scan(apk: File): List<AnalysisResult> = scan(listOf(apk))
 
@@ -173,7 +203,7 @@ object NativeResourceScanner {
         candidate: NativeCandidate,
         abis: List<String>
     ): AnalysisResult? {
-        val tokens = LinkedHashMap<String, String>()
+        val tokens = LinkedHashMap<String, NativeToken>()
         var actualSize = candidate.size
         try {
             ZipFile(candidate.apk).use { zip ->
@@ -183,11 +213,11 @@ object NativeResourceScanner {
                 ) {
                     actualSize = entry.size
                     zip.getInputStream(entry).use { input ->
-                        scanAsciiStream(input, MAX_NATIVE_FILE_BYTES) { text ->
+                        scanAsciiStream(input, MAX_NATIVE_FILE_BYTES) { text, offset ->
                             if (NATIVE_TOKEN.containsMatchIn(text)) {
                                 val key = text.lowercase(Locale.US)
                                 if (!tokens.containsKey(key) && tokens.size < MAX_NATIVE_TOKENS) {
-                                    tokens[key] = text.trim()
+                                    tokens[key] = NativeToken(text.trim(), offset)
                                 }
                             }
                             tokens.size < MAX_NATIVE_TOKENS
@@ -201,14 +231,25 @@ object NativeResourceScanner {
         if (tokens.isEmpty()) return null
 
         val top = tokens.values.take(MAX_NATIVE_TOKENS_EVIDENCE)
-        val quoted = top.joinToString(", ") { "\"${it.take(80)}\"" }
+        val quoted = top.joinToString(", ") { "\"${it.text.take(80)}\"" }
         val confidence = minOf(80, 60 + tokens.size * 3)
         val baseName = candidate.entryName.substringAfterLast('/')
+        val elf = readElfInfo(candidate.apk, candidate.entryName)
 
         val evidence = ArrayList<String>()
         evidence.add("library: ${candidate.entryName} ($actualSize bytes)")
         if (abis.isNotEmpty()) evidence.add("ABIs: ${abis.joinToString(", ")}")
-        for (token in top) evidence.add("string: \"${token.take(100)}\"")
+        if (elf != null) evidence.add("elf: ${elf.label}")
+        for (token in top) {
+            val va = elf?.vaOf(token.offset)
+            val rva = elf?.rvaOf(token.offset)
+            val where = if (va != null && rva != null) {
+                "file 0x${token.offset.toString(16)} · RVA 0x${rva.toString(16)} · VA 0x${va.toString(16)}"
+            } else {
+                "file 0x${token.offset.toString(16)}"
+            }
+            evidence.add("string: \"${token.text.take(100)}\" @ $where")
+        }
 
         val steps = ArrayList<String>()
         when (baseName) {
@@ -232,6 +273,20 @@ object NativeResourceScanner {
                 steps.add("Repack the APK, keep 4 KB alignment for .so files, re-sign it, uninstall the original app and install the patched copy.")
             }
         }
+        if (top.isNotEmpty()) {
+            val locations = top.joinToString("; ") { token ->
+                val va = elf?.vaOf(token.offset)
+                val rva = elf?.rvaOf(token.offset)
+                if (va != null && rva != null) {
+                    "\"${token.text.take(40)}\" @ RVA 0x${rva.toString(16)} / VA 0x${va.toString(16)} (file 0x${token.offset.toString(16)})"
+                } else {
+                    "\"${token.text.take(40)}\" @ file 0x${token.offset.toString(16)}"
+                }
+            }
+            steps.add(
+                "Start from the matched string addresses: $locations. Use RVA as the offset in Ghidra/IDA (image base ${elf?.let { "0x${it.imageBase.toString(16)}" } ?: "unknown"}), VA when the loader report shows that base, and file offsets for hex or radare2 analysis."
+            )
+        }
         steps.add("Dex findings are still auto-patchable separately; this native gate is manual.")
 
         return AnalysisResult(
@@ -239,7 +294,7 @@ object NativeResourceScanner {
             location = candidate.entryName,
             method = "native strings",
             confidence = confidence,
-            description = "Native library contains premium/license strings ($quoted). The gate is compiled native code, so the dex auto-patcher cannot change it.",
+            description = "Native library contains premium/license strings ($quoted). The gate is compiled native code, so the dex auto-patcher cannot change it.${if (elf != null) " Detected ${elf.label}." else ""}",
             patchHint = "Locate the functions referencing these strings in Ghidra/IDA/radare2 and patch the branch or return value, then re-sign.",
             className = "Native",
             classType = "",
@@ -249,6 +304,125 @@ object NativeResourceScanner {
             patchable = false,
             evidence = evidence
         )
+    }
+
+    private fun readElfInfo(apk: File, entryName: String): ElfInfo? {
+        return try {
+            ZipFile(apk).use { zip ->
+                val entry = zip.getEntry(entryName) ?: return null
+                if (entry.size < 52 || entry.size > MAX_NATIVE_FILE_BYTES) return null
+                val headerLen = minOf(entry.size, 64L).toInt()
+                val header = readEntryRange(zip, entry, 0, headerLen) ?: return null
+                if (header.size < 52) return null
+                if (header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte() ||
+                    header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte()
+                ) return null
+                val cls = header[4].toInt() and 0xFF
+                val data = header[5].toInt() and 0xFF
+                if (cls != 1 && cls != 2) return null
+                if (data != 1 && data != 2) return null
+                val is64 = cls == 2
+                val le = data == 1
+                if (is64 && header.size < 64) return null
+                val machine = u16At(header, 18, le)
+                val phoff = if (is64) u64At(header, 32, le) else u32At(header, 28, le)
+                val phentsize = if (is64) u16At(header, 54, le) else u16At(header, 42, le)
+                val phnum = if (is64) u16At(header, 56, le) else u16At(header, 44, le)
+                val minEnt = if (is64) 56 else 32
+                if (phnum !in 0..256 || phentsize !in minEnt..128) return null
+                val tableBytes = phnum.toLong() * phentsize.toLong()
+                if (phoff < 0 || tableBytes > 1024L * 1024 || phoff + tableBytes > entry.size) return null
+                val table = readEntryRange(zip, entry, phoff, tableBytes.toInt()) ?: ByteArray(0)
+                val loads = ArrayList<ElfProgramHeader>()
+                for (i in 0 until phnum) {
+                    val p = i * phentsize
+                    if (p + minEnt > table.size) break
+                    if (u32At(table, p, le) != 1L) continue
+                    val pOffset: Long
+                    val pVaddr: Long
+                    val pFilesz: Long
+                    if (is64) {
+                        pOffset = u64At(table, p + 8, le)
+                        pVaddr = u64At(table, p + 16, le)
+                        pFilesz = u64At(table, p + 32, le)
+                    } else {
+                        pOffset = u32At(table, p + 4, le)
+                        pVaddr = u32At(table, p + 8, le)
+                        pFilesz = u32At(table, p + 16, le)
+                    }
+                    if (pOffset >= 0 && pFilesz > 0 && pOffset < entry.size) {
+                        loads.add(
+                            ElfProgramHeader(
+                                offset = pOffset,
+                                vaddr = pVaddr,
+                                fileSize = minOf(pFilesz, entry.size - pOffset)
+                            )
+                        )
+                    }
+                }
+                val arch = when (machine) {
+                    0x28 -> "ARM"
+                    0xB7 -> "AArch64"
+                    0x3E -> "x86-64"
+                    0x03 -> "x86"
+                    0xF3 -> "RISC-V"
+                    else -> "machine 0x${machine.toString(16)}"
+                }
+                val label = "$arch ${if (is64) "64-bit" else "32-bit"} " +
+                    "${if (le) "little-endian" else "big-endian"} · " +
+                    (if (loads.isEmpty()) "no PT_LOAD segments" else "${loads.size} PT_LOAD segment(s)")
+                ElfInfo(label, loads)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun readEntryRange(zip: ZipFile, entry: ZipEntry, offset: Long, length: Int): ByteArray? {
+        if (offset < 0 || length < 0 || offset + length > entry.size) return null
+        zip.getInputStream(entry).use { input ->
+            var skipped = 0L
+            while (skipped < offset) {
+                val n = input.skip(offset - skipped)
+                if (n <= 0) return null
+                skipped += n
+            }
+            val out = ByteArray(length)
+            var read = 0
+            while (read < length) {
+                val n = input.read(out, read, length - read)
+                if (n < 0) break
+                read += n
+            }
+            return if (read == length) out else out.copyOf(read)
+        }
+    }
+
+    private fun u16At(data: ByteArray, offset: Int, le: Boolean): Int {
+        if (offset < 0 || offset + 2 > data.size) return 0
+        val a = data[offset].toInt() and 0xFF
+        val b = data[offset + 1].toInt() and 0xFF
+        return if (le) a or (b shl 8) else (a shl 8) or b
+    }
+
+    private fun u32At(data: ByteArray, offset: Int, le: Boolean): Long {
+        if (offset < 0 || offset + 4 > data.size) return 0L
+        val b0 = (data[offset].toLong() and 0xFFL)
+        val b1 = (data[offset + 1].toLong() and 0xFFL)
+        val b2 = (data[offset + 2].toLong() and 0xFFL)
+        val b3 = (data[offset + 3].toLong() and 0xFFL)
+        return if (le) b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
+        else (b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3
+    }
+
+    private fun u64At(data: ByteArray, offset: Int, le: Boolean): Long {
+        if (offset < 0 || offset + 8 > data.size) return 0L
+        var value = 0L
+        for (i in 0 until 8) {
+            val b = data[offset + (if (le) i else 7 - i)].toLong() and 0xFFL
+            value = value or (b shl (8 * i))
+        }
+        return value
     }
 
     private fun libNamePriority(base: String): Int {
@@ -270,11 +444,12 @@ object NativeResourceScanner {
     private fun scanAsciiStream(
         input: InputStream,
         maxBytes: Long,
-        onString: (String) -> Boolean
+        onString: (String, Long) -> Boolean
     ) {
         val buf = ByteArray(64 * 1024)
         val sb = StringBuilder()
         var total = 0L
+        var stringStart = -1L
         while (total < maxBytes) {
             val want = minOf(buf.size.toLong(), maxBytes - total).toInt()
             val n = try {
@@ -286,17 +461,19 @@ object NativeResourceScanner {
             for (i in 0 until n) {
                 val b = buf[i].toInt() and 0xFF
                 if (b in 0x20..0x7E) {
+                    if (sb.isEmpty()) stringStart = total + i
                     if (sb.length < MAX_NATIVE_STRING_CHARS) sb.append(b.toChar())
                 } else {
                     if (sb.length >= 4) {
-                        if (!onString(sb.toString())) return
+                        if (!onString(sb.toString(), stringStart)) return
                     }
                     sb.setLength(0)
+                    stringStart = -1L
                 }
             }
             total += n
         }
-        if (sb.length >= 4) onString(sb.toString())
+        if (sb.length >= 4 && stringStart >= 0) onString(sb.toString(), stringStart)
     }
 
     // ---------------------------------------------------------------------

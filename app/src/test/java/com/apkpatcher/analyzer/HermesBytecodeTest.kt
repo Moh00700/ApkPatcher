@@ -220,6 +220,29 @@ class HermesBytecodeTest {
     }
 
     @Test
+    fun xrefDetailsKeepFunctionIndexAndOffsets() {
+        val bytes = v94Fixture()
+        val bundle = HermesBytecode.parse(bytes)
+        assertNotNull(bundle)
+        val b = bundle!!
+        val stringIds = setOf(0, 3)
+        val details = HermesBytecode.findStringXrefDetails(bytes, b, stringIds)
+        assertTrue(details.containsKey(0))
+        assertTrue(details.containsKey(3))
+        val id0 = details[0]!!.map { it.functionIndex }
+        assertEquals(listOf(0, 2), id0)
+        assertEquals(2, details[0]!![0].hitCount)
+        for (entry in details[0]!!) {
+            assertTrue(entry.functionOffset >= 0)
+            assertTrue(entry.functionSize > 0)
+            assertTrue(entry.firstHitOffset >= 0)
+            assertTrue(entry.hitCount > 0)
+        }
+        val id3 = details[3]!!.map { it.functionIndex }
+        assertEquals(listOf(2), id3)
+    }
+
+    @Test
     fun detectsDeltaMagicButDoesNotParseIt() {
         val bytes = v94Fixture().copyOf()
         setU64(bytes, 0, HermesBytecode.DELTA_MAGIC)

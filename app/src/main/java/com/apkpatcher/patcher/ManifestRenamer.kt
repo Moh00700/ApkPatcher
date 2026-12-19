@@ -23,6 +23,7 @@ object ManifestRenamer {
     private const val TYPE_STRING = 0x03
     private const val ATTR_LABEL_ID = 0x01010001
     private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+    private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
     private const val UTF8_FLAG = 0x100
     private const val SORTED_FLAG = 0x1
     private const val NO_INDEX = -1
@@ -175,6 +176,105 @@ object ManifestRenamer {
         return out
     }
 
+    /**
+     * Validates an Android package/application ID. Returns null when valid,
+     * otherwise a user-facing reason. The rewrite changes only the manifest's
+     * package attribute; code that hardcodes the old package or checks its
+     * signing certificate can still reject the result.
+     */
+    fun packageNameError(value: String): String? {
+        val pkg = value.trim()
+        if (pkg.isEmpty()) return "Package ID is empty"
+        if (pkg.length > 200) return "Package ID is too long"
+        if (!PACKAGE_NAME.matches(pkg)) {
+            return "Use a Java-style package name like com.example.app (at least two segments, each starting with a letter)."
+        }
+        return null
+    }
+
+    /**
+     * Rewrites the `package` attribute of the <manifest> element. This changes
+     * the application ID Android uses for installation and `getPackageName()`;
+     * it does not rewrite references to the old ID inside code or resources.
+     */
+    fun renamePackage(manifest: ByteArray, newPackage: String): ByteArray {
+        val pkg = newPackage.trim()
+        packageNameError(pkg)?.let { throw IllegalStateException(it) }
+        if (manifest.size < 8 || u16(manifest, 0) != 0x0003) {
+            throw IllegalStateException("AndroidManifest.xml is not binary XML")
+        }
+        val xmlHeaderSize = u16(manifest, 2)
+        if (xmlHeaderSize < 8 || xmlHeaderSize > manifest.size) {
+            throw IllegalStateException("Invalid AndroidManifest.xml header")
+        }
+        val chunks = ArrayList<Chunk>()
+        var offset = xmlHeaderSize
+        while (offset + 8 <= manifest.size) {
+            val type = u16(manifest, offset)
+            val headerSize = u16(manifest, offset + 2)
+            val size = u32(manifest, offset + 4)
+            if (headerSize < 8 || size < 8 || offset + size > manifest.size) {
+                throw IllegalStateException("Invalid AndroidManifest.xml chunk")
+            }
+            chunks.add(Chunk(type, offset, size))
+            offset += size
+        }
+
+        val poolIndex = chunks.indexOfFirst { it.type == CHUNK_STRING_POOL }
+        if (poolIndex < 0) throw IllegalStateException("AndroidManifest.xml has no string pool")
+        val poolChunk = manifest.copyOfRange(
+            chunks[poolIndex].start,
+            chunks[poolIndex].start + chunks[poolIndex].size
+        )
+        val strings = decodeStrings(poolChunk)
+
+        fun elementNameAt(index: Int): String? {
+            val chunk = chunks[index]
+            if (chunk.type != CHUNK_START_ELEMENT) return null
+            return strings.getOrNull(elementName(manifest, chunk))
+        }
+
+        val manifestIndex = chunks.indices.firstOrNull { elementNameAt(it) == "manifest" }
+            ?: throw IllegalStateException("AndroidManifest.xml has no <manifest> element")
+        val manifestChunk = manifest.copyOfRange(
+            chunks[manifestIndex].start,
+            chunks[manifestIndex].start + chunks[manifestIndex].size
+        )
+        // Split APKs usually have no package attribute; leave such manifests
+        // untouched (only the base manifest carries the application ID).
+        val attrOffset = findPackageAttribute(manifestChunk, strings)
+            ?: return manifest
+
+        val existing = strings.indexOf(pkg)
+        val added = if (existing >= 0) emptyList() else listOf(pkg)
+        val valueIndex = if (existing >= 0) existing else strings.size
+        val newPool = if (added.isEmpty()) poolChunk else appendStrings(poolChunk, added)
+        val newManifestChunk = setStringAttribute(manifestChunk, attrOffset, valueIndex)
+
+        val header = manifest.copyOfRange(0, xmlHeaderSize)
+        val pieces = ArrayList<ByteArray>(chunks.size + 1)
+        pieces.add(header)
+        for ((index, chunk) in chunks.withIndex()) {
+            val bytes = when {
+                index == poolIndex -> newPool
+                index == manifestIndex -> newManifestChunk
+                else -> manifest.copyOfRange(chunk.start, chunk.start + chunk.size)
+            }
+            pieces.add(bytes)
+        }
+        val total = pieces.sumOf { it.size }
+        val headerOut = header.copyOf()
+        putU32(headerOut, 4, total)
+        pieces[0] = headerOut
+        val out = ByteArray(total)
+        var pos = 0
+        for (piece in pieces) {
+            piece.copyInto(out, pos)
+            pos += piece.size
+        }
+        return out
+    }
+
     // ---------------------------------------------------------------------
     // Manifest element / attribute editing
     // ---------------------------------------------------------------------
@@ -257,6 +357,35 @@ object ManifestRenamer {
         if (tailLen > 0) chunk.copyInto(out, insertAt + attrSize, insertAt, chunk.size)
         putU16(out, ext + 12, attrCount + 1)
         putU32(out, 4, out.size)
+        return out
+    }
+
+    private fun findPackageAttribute(chunk: ByteArray, strings: List<String>): Int? {
+        val ext = chunkAttrExtOffset(chunk)
+        val attrStartRel = u16(chunk, ext + 8)
+        val attrSize = attributeSize(chunk, ext)
+        val attrCount = u16(chunk, ext + 12)
+        val attrsBase = ext + attrStartRel
+        if (attrsBase < ext || attrCount < 0) return null
+        for (i in 0 until attrCount) {
+            val p = attrsBase + i * attrSize
+            if (p + 20 > chunk.size) break
+            val nsIndex = u32(chunk, p)
+            val nameIndex = u32(chunk, p + 4)
+            val name = strings.getOrNull(nameIndex).orEmpty()
+            val ns = strings.getOrNull(nsIndex).orEmpty()
+            if (name == "package" && ns.isEmpty()) return p
+        }
+        return null
+    }
+
+    private fun setStringAttribute(chunk: ByteArray, attrOffset: Int, valueIndex: Int): ByteArray {
+        val out = chunk.copyOf()
+        putU32(out, attrOffset + 8, valueIndex)
+        putU16(out, attrOffset + 12, 8)
+        out[attrOffset + 14] = 0
+        out[attrOffset + 15] = TYPE_STRING.toByte()
+        putU32(out, attrOffset + 16, valueIndex)
         return out
     }
 

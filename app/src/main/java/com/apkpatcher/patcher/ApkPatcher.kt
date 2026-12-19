@@ -196,14 +196,17 @@ object ApkPatcher {
         outputApk: File,
         findings: List<AnalysisResult>,
         renameTo: String? = null,
+        newPackage: String? = null,
         onProgress: (String) -> Unit
     ): PatchReport {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
-        if (wanted.isEmpty() && newLabel == null) {
-            throw IllegalStateException("Select a patchable finding or enter a new app name.")
+        val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
+        pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
+        if (wanted.isEmpty() && newLabel == null && pkg == null) {
+            throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
-        return patchSingle(context, inputApk, outputApk, wanted, newLabel, onProgress)
+        return patchSingle(context, inputApk, outputApk, wanted, newLabel, pkg, onProgress)
     }
 
     /**
@@ -217,12 +220,15 @@ object ApkPatcher {
         outputDir: File,
         findings: List<AnalysisResult>,
         renameTo: String? = null,
+        newPackage: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
-        if (wanted.isEmpty() && newLabel == null) {
-            throw IllegalStateException("Select a patchable finding or enter a new app name.")
+        val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
+        pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
+        if (wanted.isEmpty() && newLabel == null && pkg == null) {
+            throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
 
         outputDir.mkdirs()
@@ -233,14 +239,14 @@ object ApkPatcher {
         try {
             onProgress("Patching base APK…")
             val baseOut = File(outputDir, "base-$stamp.apk")
-            val report = patchSingle(context, baseApk, baseOut, wanted, newLabel, onProgress)
+            val report = patchSingle(context, baseApk, baseOut, wanted, newLabel, pkg, onProgress)
             apks.add(baseOut)
             created.add(baseOut)
 
             splits.forEachIndexed { index, split ->
                 onProgress("Re-signing split ${index + 1}/${splits.size}…")
                 val out = File(outputDir, "split-${index + 1}-$stamp.apk")
-                resign(context, split, out)
+                resign(context, split, out, pkg)
                 val check = ArrayList<String>()
                 verifyApk(out, check)
                 apks.add(out)
@@ -265,6 +271,7 @@ object ApkPatcher {
         outputApk: File,
         wanted: Map<String, AnalysisResult>,
         newLabel: String?,
+        newPackage: String?,
         onProgress: (String) -> Unit
     ): PatchReport = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
@@ -324,10 +331,12 @@ object ApkPatcher {
                 patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped, verification))
             }
 
-            if (newLabel != null) {
-                onProgress("Renaming app to \"$newLabel\"…")
-                patchedAssets["AndroidManifest.xml"] = renameManifest(inputApk, newLabel)
-                applied.add("App name → \"$newLabel\" (AndroidManifest.xml)")
+            if (newLabel != null || newPackage != null) {
+                if (newLabel != null) onProgress("Renaming app to \"$newLabel\"…")
+                if (newPackage != null) onProgress("Changing package ID to $newPackage…")
+                patchedAssets["AndroidManifest.xml"] = rewriteManifest(inputApk, newLabel, newPackage)
+                if (newLabel != null) applied.add("App name → \"$newLabel\" (AndroidManifest.xml)")
+                if (newPackage != null) applied.add("Package ID → $newPackage (AndroidManifest.xml)")
             }
 
             if (patchedDex.isEmpty() && patchedAssets.isEmpty()) {
@@ -357,7 +366,7 @@ object ApkPatcher {
         }
     }
 
-    private fun renameManifest(inputApk: File, newLabel: String): ByteArray {
+    private fun rewriteManifest(inputApk: File, newLabel: String?, newPackage: String?): ByteArray {
         val raw = try {
             ZipFile(inputApk).use { zip ->
                 val entry = zip.getEntry("AndroidManifest.xml")
@@ -368,9 +377,12 @@ object ApkPatcher {
             throw IllegalStateException("Could not read AndroidManifest.xml: ${t.message}")
         }
         return try {
-            ManifestRenamer.rename(raw, newLabel)
+            var out = raw
+            if (newLabel != null) out = ManifestRenamer.rename(out, newLabel)
+            if (newPackage != null) out = ManifestRenamer.renamePackage(out, newPackage)
+            out
         } catch (t: Throwable) {
-            throw IllegalStateException("Could not rename app: ${t.message}")
+            throw IllegalStateException("Could not rewrite app manifest: ${t.message}")
         }
     }
 
@@ -917,7 +929,8 @@ object ApkPatcher {
             if (directReturnLiteral(instructions, i) != 0) continue
             val prev = instructions[i - 1]
             val register = (prev as? OneRegisterInstruction)?.registerA ?: continue
-            val replacement = if (prev.opcode == Opcode.CONST_4) {
+            val prevOpcode: Opcode = (prev as BuilderInstruction).opcode
+            val replacement = if (prevOpcode == Opcode.CONST_4) {
                 BuilderInstruction11n(Opcode.CONST_4, register, 1)
             } else {
                 BuilderInstruction21s(Opcode.CONST_16, register, 1)
@@ -1155,13 +1168,18 @@ object ApkPatcher {
         }
     }
 
-    /** Re-packs and signs an untouched APK (a split) with the bundled key. */
-    private fun resign(context: Context, input: File, output: File) {
+    /** Re-packs and signs a split with the bundled key, optionally changing its package ID. */
+    private fun resign(context: Context, input: File, output: File, newPackage: String? = null) {
         val tempDir = File(context.cacheDir, "resign_${System.currentTimeMillis()}_${input.name.hashCode()}")
         tempDir.mkdirs()
         try {
             val unsigned = File(tempDir, "unsigned.apk")
-            repack(input, unsigned, emptyMap(), emptyMap(), tempDir)
+            val assets = if (newPackage != null) {
+                mapOf("AndroidManifest.xml" to rewriteManifest(input, null, newPackage))
+            } else {
+                emptyMap()
+            }
+            repack(input, unsigned, emptyMap(), assets, tempDir)
             output.parentFile?.mkdirs()
             try {
                 signApk(context, unsigned, output)
