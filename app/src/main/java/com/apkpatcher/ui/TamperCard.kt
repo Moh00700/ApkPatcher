@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import androidx.compose.material3.MaterialTheme
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +46,7 @@ fun TamperCard(risks: List<TamperRisk>) {
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.10f))
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -73,7 +75,7 @@ fun TamperCard(risks: List<TamperRisk>) {
             Spacer(Modifier.height(6.dp))
             Text(
                 "This APK verifies its own signature or environment. The patched APK is re-signed, so these checks may fail.",
-                color = TextMain,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 12.sp
             )
             if (expanded) {
@@ -93,7 +95,7 @@ private fun RiskRow(risk: TamperRisk) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(SurfaceAlt)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +116,7 @@ private fun RiskRow(risk: TamperRisk) {
             Spacer(Modifier.padding(horizontal = 3.dp))
             Text(
                 risk.title,
-                color = TextMain,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.5.sp,
                 maxLines = 1,
@@ -124,14 +126,14 @@ private fun RiskRow(risk: TamperRisk) {
         Spacer(Modifier.height(3.dp))
         Text(
             risk.location,
-            color = TextMuted,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontFamily = FontFamily.Monospace,
             fontSize = 9.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(4.dp))
-        Text(risk.description, color = TextMuted, fontSize = 10.5.sp)
+        Text(risk.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.5.sp)
         if (risk.evidence.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -146,7 +148,7 @@ private fun RiskRow(risk: TamperRisk) {
         Spacer(Modifier.height(4.dp))
         Text(
             "→ ${risk.recommendation}",
-            color = TextMain,
+            color = MaterialTheme.colorScheme.onSurface,
             fontSize = 10.5.sp
         )
     }
@@ -164,8 +166,8 @@ fun TamperWarningDialog(
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(0.92f),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = Surface)
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
@@ -178,7 +180,7 @@ fun TamperWarningDialog(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "${risks.size} high-risk check(s) may block or re-lock the patched APK. The patcher will re-sign it with a different key.",
-                    color = TextMain,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 12.sp
                 )
                 Spacer(Modifier.height(10.dp))
@@ -189,13 +191,13 @@ fun TamperWarningDialog(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 risk.title,
-                                color = TextMain,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp
                             )
                             Text(
                                 risk.location,
-                                color = TextMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.5.sp,
                                 maxLines = 1,
@@ -207,7 +209,7 @@ fun TamperWarningDialog(
                 if (risks.size > 4) {
                     Text(
                         "+${risks.size - 4} more risk(s) in the findings card.",
-                        color = TextMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 10.5.sp
                     )
                 }
@@ -218,7 +220,7 @@ fun TamperWarningDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("CANCEL", color = TextMuted, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text("CANCEL", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Button(

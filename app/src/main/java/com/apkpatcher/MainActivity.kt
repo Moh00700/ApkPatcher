@@ -34,6 +34,7 @@ import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.ui.ApkPatcherTheme
 import com.apkpatcher.ui.ScannerScreen
+import com.apkpatcher.ui.ThemeMode
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
     private val tamperRisks = mutableStateOf<List<TamperRisk>>(emptyList())
     private val historyState = mutableStateListOf<ScanRecord>()
     private val autoSelectAll = mutableStateOf(true)
+    private val themeModeState = mutableStateOf(ThemeMode.AURORA)
     private val saveHistory = mutableStateOf(true)
     private val historyView = mutableStateOf(false)
     private val canReloadHistory = mutableStateOf(false)
@@ -599,6 +601,13 @@ class MainActivity : ComponentActivity() {
 
         autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
+        themeModeState.value = try {
+            ThemeMode.valueOf(
+                prefs.getString(KEY_THEME, ThemeMode.AURORA.name) ?: ThemeMode.AURORA.name
+            )
+        } catch (_: Throwable) {
+            ThemeMode.AURORA
+        }
 
         scope.launch {
             historyDao.observeRecent().collect { records ->
@@ -612,7 +621,7 @@ class MainActivity : ComponentActivity() {
         val selfVersion = selfVersionString()
 
         setContent {
-            ApkPatcherTheme {
+            ApkPatcherTheme(mode = themeModeState.value) {
                 ScannerScreen(
                     targetName = targetName.value,
                     isScanning = isScanning.value,
@@ -633,6 +642,11 @@ class MainActivity : ComponentActivity() {
                     scanKey = scanKey.value,
                     isHistoryView = historyView.value,
                     canReloadHistory = canReloadHistory.value,
+                    themeMode = themeModeState.value,
+                    onThemeModeChange = { mode ->
+                        themeModeState.value = mode
+                        prefs.edit().putString(KEY_THEME, mode.name).apply()
+                    },
                     onPickApk = { pickApk.launch(arrayOf("*/*")) },
                     onCancelScan = {
                         currentJob?.cancel()
@@ -681,5 +695,6 @@ class MainActivity : ComponentActivity() {
         private const val PREFS_NAME = "apkpatcher_settings"
         private const val KEY_AUTO_SELECT = "auto_select_all"
         private const val KEY_SAVE_HISTORY = "save_history"
+        private const val KEY_THEME = "theme_mode"
     }
 }

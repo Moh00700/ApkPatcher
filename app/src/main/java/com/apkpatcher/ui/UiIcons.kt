@@ -1,0 +1,202 @@
+package com.apkpatcher.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Small hand-drawn stroke icons (no icon-font dependency). Coordinates are
+ * fractions of the canvas size so they scale cleanly.
+ */
+
+private fun DrawScope.stroke(color: Color, widthFraction: Float = 0.09f): Stroke =
+    Stroke(
+        width = size.minDimension * widthFraction,
+        cap = StrokeCap.Round,
+        join = StrokeJoin.Round
+    )
+
+private fun DrawScope.fx(fraction: Float) = size.width * fraction
+private fun DrawScope.fy(fraction: Float) = size.height * fraction
+
+@Composable
+fun SortIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val line = Path().apply {
+            moveTo(fx(0.32f), fy(0.84f))
+            lineTo(fx(0.32f), fy(0.24f))
+            moveTo(fx(0.15f), fy(0.40f))
+            lineTo(fx(0.32f), fy(0.21f))
+            lineTo(fx(0.49f), fy(0.40f))
+        }
+        drawPath(line, color, style = stroke(color))
+        val down = Path().apply {
+            moveTo(fx(0.68f), fy(0.16f))
+            lineTo(fx(0.68f), fy(0.76f))
+            moveTo(fx(0.51f), fy(0.60f))
+            lineTo(fx(0.68f), fy(0.79f))
+            lineTo(fx(0.85f), fy(0.60f))
+        }
+        drawPath(down, color, style = stroke(color))
+    }
+}
+
+@Composable
+fun HeartIcon(color: Color, modifier: Modifier = Modifier, filled: Boolean = false) {
+    Canvas(modifier.size(22.dp)) {
+        val heart = Path().apply {
+            moveTo(fx(0.50f), fy(0.88f))
+            cubicTo(fx(0.10f), fy(0.62f), fx(0.04f), fy(0.44f), fx(0.04f), fy(0.31f))
+            cubicTo(fx(0.04f), fy(0.17f), fx(0.15f), fy(0.07f), fx(0.28f), fy(0.07f))
+            cubicTo(fx(0.39f), fy(0.07f), fx(0.47f), fy(0.13f), fx(0.50f), fy(0.21f))
+            cubicTo(fx(0.53f), fy(0.13f), fx(0.61f), fy(0.07f), fx(0.72f), fy(0.07f))
+            cubicTo(fx(0.85f), fy(0.07f), fx(0.96f), fy(0.17f), fx(0.96f), fy(0.31f))
+            cubicTo(fx(0.96f), fy(0.44f), fx(0.90f), fy(0.62f), fx(0.50f), fy(0.88f))
+            close()
+        }
+        if (filled) {
+            drawPath(heart, color)
+        } else {
+            drawPath(heart, color, style = stroke(color))
+        }
+    }
+}
+
+@Composable
+fun HomeIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val path = Path().apply {
+            moveTo(fx(0.16f), fy(0.46f))
+            lineTo(fx(0.50f), fy(0.15f))
+            lineTo(fx(0.84f), fy(0.46f))
+            moveTo(fx(0.27f), fy(0.38f))
+            lineTo(fx(0.27f), fy(0.85f))
+            lineTo(fx(0.73f), fy(0.85f))
+            lineTo(fx(0.73f), fy(0.38f))
+            moveTo(fx(0.43f), fy(0.85f))
+            lineTo(fx(0.43f), fy(0.62f))
+            lineTo(fx(0.57f), fy(0.62f))
+            lineTo(fx(0.57f), fy(0.85f))
+        }
+        drawPath(path, color, style = stroke(color))
+    }
+}
+
+@Composable
+fun GearIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val cx = fx(0.50f)
+        val cy = fy(0.50f)
+        val rOut = size.minDimension * 0.34f
+        val rIn = size.minDimension * 0.22f
+        for (i in 0 until 6) {
+            val angle = i * PI / 3.0 + PI / 6.0
+            drawLine(
+                color = color,
+                start = Offset(cx + (cos(angle) * rIn).toFloat(), cy + (sin(angle) * rIn).toFloat()),
+                end = Offset(cx + (cos(angle) * rOut).toFloat(), cy + (sin(angle) * rOut).toFloat()),
+                strokeWidth = size.minDimension * 0.13f,
+                cap = StrokeCap.Round
+            )
+        }
+        drawCircle(
+            color = color,
+            radius = rIn,
+            center = Offset(cx, cy),
+            style = stroke(color, 0.08f)
+        )
+        drawCircle(color = color, radius = size.minDimension * 0.055f, center = Offset(cx, cy))
+    }
+}
+
+@Composable
+fun ShieldIcon(color: Color, modifier: Modifier = Modifier, ok: Boolean = true) {
+    Canvas(modifier.size(22.dp)) {
+        val shield = Path().apply {
+            moveTo(fx(0.50f), fy(0.06f))
+            lineTo(fx(0.82f), fy(0.18f))
+            lineTo(fx(0.82f), fy(0.48f))
+            cubicTo(fx(0.82f), fy(0.72f), fx(0.68f), fy(0.86f), fx(0.50f), fy(0.95f))
+            cubicTo(fx(0.32f), fy(0.86f), fx(0.18f), fy(0.72f), fx(0.18f), fy(0.48f))
+            lineTo(fx(0.18f), fy(0.18f))
+            close()
+        }
+        drawPath(shield, color, style = stroke(color))
+        if (ok) {
+            val check = Path().apply {
+                moveTo(fx(0.36f), fy(0.52f))
+                lineTo(fx(0.47f), fy(0.65f))
+                lineTo(fx(0.66f), fy(0.38f))
+            }
+            drawPath(check, color, style = stroke(color, 0.10f))
+        } else {
+            drawLine(color, Offset(fx(0.39f), fy(0.41f)), Offset(fx(0.61f), fy(0.63f)),
+                strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+            drawLine(color, Offset(fx(0.61f), fy(0.41f)), Offset(fx(0.39f), fy(0.63f)),
+                strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun SearchIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.26f,
+            center = Offset(fx(0.42f), fy(0.42f)),
+            style = stroke(color)
+        )
+        drawLine(
+            color = color,
+            start = Offset(fx(0.61f), fy(0.61f)),
+            end = Offset(fx(0.85f), fy(0.85f)),
+            strokeWidth = size.minDimension * 0.10f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+fun ListIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        for (row in listOf(0.28f, 0.50f, 0.72f)) {
+            drawCircle(color = color, radius = size.minDimension * 0.05f, center = Offset(fx(0.18f), fy(row)))
+            drawLine(
+                color = color,
+                start = Offset(fx(0.36f), fy(row)),
+                end = Offset(fx(0.88f), fy(row)),
+                strokeWidth = size.minDimension * 0.09f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.36f,
+            center = Offset(fx(0.50f), fy(0.50f)),
+            style = stroke(color)
+        )
+        drawLine(color, Offset(fx(0.50f), fy(0.50f)), Offset(fx(0.50f), fy(0.29f)),
+            strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+        drawLine(color, Offset(fx(0.50f), fy(0.50f)), Offset(fx(0.66f), fy(0.59f)),
+            strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+    }
+}

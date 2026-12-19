@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import androidx.compose.material3.MaterialTheme
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -46,8 +48,8 @@ fun AppInfoCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Surface)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(
@@ -67,12 +69,12 @@ fun AppInfoCard(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceAlt),
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             title.take(1).uppercase(Locale.getDefault()),
-                            color = Accent,
+                            color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp
                         )
@@ -83,7 +85,7 @@ fun AppInfoCard(
                 Column(Modifier.weight(1f)) {
                     Text(
                         title,
-                        color = TextMain,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         maxLines = 1,
@@ -93,7 +95,7 @@ fun AppInfoCard(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             pkg,
-                            color = TextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -104,7 +106,7 @@ fun AppInfoCard(
                         Spacer(Modifier.height(3.dp))
                         Text(
                             meta,
-                            color = TextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.5.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -117,12 +119,12 @@ fun AppInfoCard(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SurfaceAlt),
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         "${results.size}",
-                        color = Accent,
+                        color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
@@ -130,11 +132,11 @@ fun AppInfoCard(
             }
 
             Spacer(Modifier.height(10.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(SurfaceAlt))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.surfaceVariant))
             Spacer(Modifier.height(10.dp))
             Text(
                 if (isScanning) "Scanning…" else "$patchable auto-patchable · $root root gate(s)",
-                color = if (root > 0) Gold else TextMuted,
+                color = if (root > 0) Gold else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )
         }

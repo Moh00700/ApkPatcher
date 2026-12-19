@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import androidx.compose.material3.MaterialTheme
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -40,8 +42,8 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Surface)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(
@@ -58,7 +60,7 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
                 Spacer(Modifier.weight(1f))
                 Text(
                     "${report.applied.size} applied · ${report.skipped.size} skipped",
-                    color = TextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.sp
                 )
                 Spacer(Modifier.width(6.dp))
@@ -83,7 +85,7 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
                 Spacer(Modifier.height(9.dp))
                 ReportSection(
                     title = "VERIFICATION",
-                    color = Accent,
+                    color = MaterialTheme.colorScheme.primary,
                     lines = report.verification,
                     emptyText = "No verification lines."
                 )
@@ -93,7 +95,7 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
                 ) {
                     Text(
                         "COPY REPORT",
-                        color = Accent,
+                        color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
                     )
@@ -119,7 +121,7 @@ private fun ReportSection(
     )
     Spacer(Modifier.height(5.dp))
     if (lines.isEmpty()) {
-        Text(emptyText, color = TextMuted, fontSize = 10.5.sp)
+        Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.5.sp)
     } else {
         Column {
             lines.forEach { line ->
@@ -133,7 +135,7 @@ private fun ReportSection(
                 ) {
                     Text(
                         line,
-                        color = TextMain,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         maxLines = 2,

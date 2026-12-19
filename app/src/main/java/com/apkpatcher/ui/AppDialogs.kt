@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import androidx.compose.material3.MaterialTheme
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,29 +59,29 @@ fun HistoryDialog(
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.78f),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = Surface)
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             "SCAN HISTORY",
-                            color = TextMain,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                             letterSpacing = 0.5.sp
                         )
                         Text(
                             "${records.size} saved · tap to load · ↻ rescans the file",
-                            color = TextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     TextButton(onClick = onDismiss) {
-                        Text("CLOSE", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text("CLOSE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -90,18 +92,18 @@ fun HistoryDialog(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("◷", color = TextMuted, fontSize = 36.sp)
+                        Text("◷", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 36.sp)
                         Spacer(Modifier.height(10.dp))
                         Text(
                             "No saved scans yet",
-                            color = TextMain,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Scan an APK and it will appear here.",
-                            color = TextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
                             textAlign = TextAlign.Center
                         )
@@ -139,8 +141,8 @@ private fun HistoryRow(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -150,12 +152,12 @@ private fun HistoryRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Accent.copy(alpha = 0.12f)),
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     (rec.appLabel ?: rec.fileName).take(1).uppercase(Locale.getDefault()),
-                    color = Accent,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
@@ -164,7 +166,7 @@ private fun HistoryRow(
             Column(Modifier.weight(1f)) {
                 Text(
                     rec.appLabel ?: rec.fileName,
-                    color = TextMain,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp,
                     maxLines = 1,
@@ -178,7 +180,7 @@ private fun HistoryRow(
                 if (pkgLine.isNotBlank()) {
                     Text(
                         pkgLine,
-                        color = TextMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         maxLines = 1,
@@ -188,7 +190,7 @@ private fun HistoryRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     "${rec.findingCount} findings · ${rec.patchableCount} patchable · ${formatTimestamp(rec.scannedAt)}",
-                    color = TextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -197,7 +199,7 @@ private fun HistoryRow(
             Spacer(Modifier.width(4.dp))
             if (!rec.sourceUri.isNullOrBlank()) {
                 TextButton(onClick = onRescan) {
-                    Text("↻", color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
             TextButton(onClick = onDelete) {
@@ -212,6 +214,8 @@ fun SettingsDialog(
     autoSelectAll: Boolean,
     saveHistory: Boolean,
     appVersion: String,
+    themeMode: ThemeMode = ThemeMode.AURORA,
+    onThemeModeChange: (ThemeMode) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
     onOpenInstallSettings: () -> Unit,
@@ -223,8 +227,8 @@ fun SettingsDialog(
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(0.92f),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = Surface)
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
                 modifier = Modifier
@@ -235,18 +239,51 @@ fun SettingsDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "SETTINGS",
-                        color = TextMain,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         letterSpacing = 0.5.sp,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onDismiss) {
-                        Text("CLOSE", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text("CLOSE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
 
+                Text(
+                    "THEME",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                ThemeOptionRow(
+                    title = "Aurora Light",
+                    subtitle = "Soft pastel light theme",
+                    dotColor = Color(0xFF4F46E5),
+                    selected = themeMode == ThemeMode.AURORA,
+                    onClick = { onThemeModeChange(ThemeMode.AURORA) }
+                )
+                Spacer(Modifier.height(8.dp))
+                ThemeOptionRow(
+                    title = "Cyber Dark",
+                    subtitle = "Original dark cyan theme",
+                    dotColor = Color(0xFF00E5FF),
+                    selected = themeMode == ThemeMode.CYBER,
+                    onClick = { onThemeModeChange(ThemeMode.CYBER) }
+                )
+                Spacer(Modifier.height(8.dp))
+                ThemeOptionRow(
+                    title = "Ocean Dark",
+                    subtitle = "Deep-sea teal dark theme",
+                    dotColor = Color(0xFF2DD4BF),
+                    selected = themeMode == ThemeMode.OCEAN,
+                    onClick = { onThemeModeChange(ThemeMode.OCEAN) }
+                )
+
+                Spacer(Modifier.height(16.dp))
                 SettingsToggle(
                     title = "Auto-select patchable findings",
                     subtitle = "Pre-check every gate the patcher can rewrite.",
@@ -264,13 +301,13 @@ fun SettingsDialog(
                 Spacer(Modifier.height(12.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceAlt)
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(
                             "INSTALL PERMISSION",
-                            color = TextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
                             letterSpacing = 1.sp
@@ -278,13 +315,13 @@ fun SettingsDialog(
                         Spacer(Modifier.height(3.dp))
                         Text(
                             "Allow ApkPatcher to install patched APKs. This opens the system setting.",
-                            color = TextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.5.sp
                         )
                         TextButton(onClick = onOpenInstallSettings) {
                             Text(
                                 "OPEN INSTALL SETTINGS",
-                                color = Accent,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp
                             )
@@ -293,13 +330,49 @@ fun SettingsDialog(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Text("ApkPatcher $appVersion", color = TextMuted, fontSize = 11.sp)
+                Text("ApkPatcher $appVersion", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                 Text(
                     "Local-only analyzer & patcher. History stays on this device.",
-                    color = TextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.5.sp
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ThemeOptionRow(
+    title: String,
+    subtitle: String,
+    dotColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(50.dp))
+            .background(if (selected) scheme.primaryContainer else scheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(18.dp)
+                .clip(RoundedCornerShape(50.dp))
+                .background(dotColor)
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 11.sp)
+        }
+        if (selected) {
+            Text("✓", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 16.sp)
         }
     }
 }
@@ -315,24 +388,24 @@ private fun SettingsToggle(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceAlt)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+            Text(title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = TextMuted, fontSize = 11.sp)
+            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
         Spacer(Modifier.width(8.dp))
         Switch(
             checked = checked,
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF00141A),
-                checkedTrackColor = Accent,
-                uncheckedThumbColor = TextMuted,
-                uncheckedTrackColor = Surface
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                uncheckedTrackColor = MaterialTheme.colorScheme.surface
             )
         )
     }
