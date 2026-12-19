@@ -791,7 +791,7 @@ object ApkAnalyzer {
             val put = instructions[i]
             if (put.opcode != Opcode.IPUT_BOOLEAN && put.opcode != Opcode.SPUT_BOOLEAN) continue
             val prev = instructions[i - 1]
-            if (prev !is NarrowLiteralInstruction || prev !is OneRegisterInstruction) continue
+            if (prev !is NarrowLiteralInstruction && prev !is OneRegisterInstruction) continue
             if (prev.narrowLiteral != 0) continue
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
 
