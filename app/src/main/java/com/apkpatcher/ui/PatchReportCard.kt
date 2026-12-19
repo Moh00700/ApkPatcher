@@ -51,7 +51,7 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "PATCH REPORT",
+                    "Patch report",
                     color = Gold,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
@@ -70,21 +70,21 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
             if (expanded) {
                 Spacer(Modifier.height(10.dp))
                 ReportSection(
-                    title = "APPLIED",
+                    title = "Applied",
                     color = Green,
                     lines = report.applied,
                     emptyText = "No rewrites were applied."
                 )
                 Spacer(Modifier.height(9.dp))
                 ReportSection(
-                    title = "SKIPPED",
+                    title = "Skipped",
                     color = Orange,
                     lines = report.skipped,
                     emptyText = "Nothing was skipped."
                 )
                 Spacer(Modifier.height(9.dp))
                 ReportSection(
-                    title = "VERIFICATION",
+                    title = "Verification",
                     color = MaterialTheme.colorScheme.primary,
                     lines = report.verification,
                     emptyText = "No verification lines."
@@ -94,7 +94,7 @@ fun PatchReportCard(report: ApkPatcher.PatchReport) {
                     onClick = { clipboard.setText(AnnotatedString(reportText(report))) }
                 ) {
                     Text(
-                        "COPY REPORT",
+                        "Copy report",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
@@ -148,7 +148,7 @@ private fun ReportSection(
 }
 
 private fun reportText(report: ApkPatcher.PatchReport): String = buildString {
-    appendLine("PATCH REPORT")
+    appendLine("Patch report")
     appendLine("Output: ${report.output}")
     appendLine()
     appendLine("Applied (${report.applied.size}):")

@@ -126,6 +126,10 @@ fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.AURORA, content: @Composable () 
             WindowCompat.setDecorFitsSystemWindows(this, false)
             statusBarColor = Color.Transparent.toArgb()
             navigationBarColor = scheme.background.toArgb()
+            val controller = WindowCompat.getInsetsController(this, view)
+            val lightBars = mode == ThemeMode.AURORA
+            controller.isAppearanceLightStatusBars = lightBars
+            controller.isAppearanceLightNavigationBars = lightBars
         }
     }
 

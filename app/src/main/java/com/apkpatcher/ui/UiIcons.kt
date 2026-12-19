@@ -99,8 +99,8 @@ fun GearIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(22.dp)) {
         val cx = fx(0.50f)
         val cy = fy(0.50f)
-        val rOut = size.minDimension * 0.34f
-        val rIn = size.minDimension * 0.22f
+        val rOut = size.minDimension * 0.40f
+        val rIn = size.minDimension * 0.24f
         for (i in 0 until 6) {
             val angle = i * PI / 3.0 + PI / 6.0
             drawLine(
@@ -113,9 +113,9 @@ fun GearIcon(color: Color, modifier: Modifier = Modifier) {
         }
         drawCircle(
             color = color,
-            radius = rIn,
+            radius = size.minDimension * 0.30f,
             center = Offset(cx, cy),
-            style = stroke(color, 0.08f)
+            style = stroke(color, 0.11f)
         )
         drawCircle(color = color, radius = size.minDimension * 0.055f, center = Offset(cx, cy))
     }

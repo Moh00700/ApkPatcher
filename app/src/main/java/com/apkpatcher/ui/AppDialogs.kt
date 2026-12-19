@@ -66,7 +66,7 @@ fun HistoryDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "SCAN HISTORY",
+                            "Scan history",
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
@@ -81,7 +81,7 @@ fun HistoryDialog(
                         )
                     }
                     TextButton(onClick = onDismiss) {
-                        Text("CLOSE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text("Close", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -124,7 +124,7 @@ fun HistoryDialog(
                     }
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onClear, modifier = Modifier.align(Alignment.End)) {
-                        Text("CLEAR ALL", color = Red, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("Clear all", color = Red, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     }
                 }
             }
@@ -146,7 +146,7 @@ private fun HistoryRow(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
             Box(
                 modifier = Modifier
@@ -238,7 +238,7 @@ fun SettingsDialog(
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "SETTINGS",
+                        "Settings",
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -246,13 +246,13 @@ fun SettingsDialog(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onDismiss) {
-                        Text("CLOSE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text("Close", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
 
                 Text(
-                    "THEME",
+                    "Theme",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -306,7 +306,7 @@ fun SettingsDialog(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(
-                            "INSTALL PERMISSION",
+                            "Install permission",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
@@ -320,7 +320,7 @@ fun SettingsDialog(
                         )
                         TextButton(onClick = onOpenInstallSettings) {
                             Text(
-                                "OPEN INSTALL SETTINGS",
+                                "Open install settings",
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp

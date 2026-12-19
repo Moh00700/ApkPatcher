@@ -1,5 +1,6 @@
 package com.apkpatcher.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +32,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -432,6 +436,7 @@ private fun BottomNav(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(
@@ -582,7 +587,7 @@ private fun EmptyState(onPickApk: () -> Unit) {
                 contentColor = scheme.onPrimary
             )
         ) {
-            Text("SELECT TARGET APK / BUNDLE", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+            Text("Select target APK / bundle", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
         }
         Spacer(Modifier.height(10.dp))
         Text(
@@ -605,46 +610,50 @@ private fun HeroCard() {
             .background(scheme.secondaryContainer)
             .padding(20.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(52.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(scheme.primary),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("AP", color = scheme.onPrimary, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                    Text("AP", color = scheme.onPrimary, fontWeight = FontWeight.Black, fontSize = 18.sp)
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    "ApkPatcher",
-                    color = scheme.onSecondaryContainer,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 26.sp
-                )
-                Text(
-                    "Analyzer \u00b7 Patcher \u00b7 Signer",
-                    color = scheme.onSecondaryContainer.copy(alpha = 0.75f),
-                    fontSize = 14.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Trace premium gates in APK, .apks and .xapk files.",
-                    color = scheme.onSecondaryContainer.copy(alpha = 0.60f),
-                    fontSize = 12.sp
-                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "ApkPatcher",
+                        color = scheme.onSecondaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                        maxLines = 1
+                    )
+                    Text(
+                        "Analyzer \u00b7 Patcher \u00b7 Signer",
+                        color = scheme.onSecondaryContainer.copy(alpha = 0.75f),
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                HeroMiniCard("ROOT GATE", Gold, Modifier.graphicsLayer { rotationZ = -4f })
-                Spacer(Modifier.height(8.dp))
-                HeroMiniCard("HERMES BYTECODE", Indigo, Modifier.graphicsLayer { rotationZ = 3f })
-                Spacer(Modifier.height(8.dp))
-                HeroMiniCard("AUTO-PATCHABLE", Green, Modifier.graphicsLayer { rotationZ = -2f })
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "Trace premium gates in APK, .apks and .xapk files \u2014\u00a0then patch, sign and install.",
+                color = scheme.onSecondaryContainer.copy(alpha = 0.70f),
+                fontSize = 13.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HeroMiniCard("ROOT GATE", Gold)
+                HeroMiniCard("HERMES BYTECODE", Indigo)
+                HeroMiniCard("AUTO-PATCHABLE", Green)
             }
         }
     }
@@ -687,43 +696,34 @@ private fun SelectBanner(onPickApk: () -> Unit) {
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(52.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .align(Alignment.TopStart)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Purple),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("AP", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
-            }
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .align(Alignment.BottomEnd)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Green),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("\u2713", color = Color(0xFF06351C), fontWeight = FontWeight.Black, fontSize = 14.sp)
-            }
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.primary),
+            contentAlignment = Alignment.Center
+        ) {
+            ShieldIcon(color = scheme.onPrimary, ok = true, modifier = Modifier.size(26.dp))
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                "Patchable gates, signed & installed",
+                "Patchable gates, signed and installed",
                 color = scheme.onSurface,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.5.sp
+                fontSize = 14.5.sp,
+                lineHeight = 19.sp
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 "On-device only \u00b7 no uploads",
                 color = scheme.onSurfaceVariant,
-                fontSize = 12.sp
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(Modifier.width(10.dp))
         Button(
             onClick = onPickApk,
             modifier = Modifier.height(42.dp),
@@ -733,7 +733,7 @@ private fun SelectBanner(onPickApk: () -> Unit) {
                 contentColor = scheme.onPrimaryContainer
             )
         ) {
-            Text("SELECT APK", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Select APK", fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
     }
 }
@@ -749,7 +749,7 @@ private fun CapabilityCard(
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .height(124.dp)
+            .heightIn(min = 104.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(color.copy(alpha = 0.12f))
             .padding(16.dp)
@@ -873,9 +873,9 @@ private fun ResultsContent(
             ) {
                 Text(
                     when {
-                        isPatching -> "PATCHING…"
-                        isHistoryView -> "HISTORY VIEW"
-                        else -> "AUTO-PATCH & SIGN ($selectedCount)"
+                        isPatching -> "Patching…"
+                        isHistoryView -> "History view"
+                        else -> "Auto-patch & sign ($selectedCount)"
                     },
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp
@@ -887,7 +887,7 @@ private fun ResultsContent(
                 modifier = Modifier.height(50.dp),
                 shape = RoundedCornerShape(24.dp)
             ) {
-                Text(if (isScanning) "STOP" else "NEW", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Text(if (isScanning) "Stop" else "New", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
         }
 
@@ -1065,7 +1065,7 @@ private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
                         contentColor = Color(0xFF1A0E00)
                     )
                 ) {
-                    Text("RELOAD APK & SCAN", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("Reload APK & scan", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             } else {
                 Text(
@@ -1089,7 +1089,7 @@ private fun ProfileBanner(profile: AppProfile) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "ENGINE",
+                    "Engine",
                     color = accent,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -1130,7 +1130,7 @@ private fun EngineWorkflowCard(workflow: EngineWorkflow) {
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
-                "ENGINE WORKFLOW",
+                "Engine workflow",
                 color = accent,
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
@@ -1166,7 +1166,7 @@ private fun EngineWorkflowCard(workflow: EngineWorkflow) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "COMMANDS",
+                        "Commands",
                         color = accent,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -1178,7 +1178,7 @@ private fun EngineWorkflowCard(workflow: EngineWorkflow) {
                             clipboard.setText(AnnotatedString(workflow.commands.joinToString("\n")))
                         }
                     ) {
-                        Text("COPY", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                        Text("Copy", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
                     }
                 }
                 workflow.commands.forEach { command ->
@@ -1203,7 +1203,7 @@ private fun EngineWorkflowCard(workflow: EngineWorkflow) {
             if (workflow.steps.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "STEPS",
+                    "Steps",
                     color = accent,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -1254,7 +1254,7 @@ private fun PatchedCard(path: String, onInstall: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
-                "PATCHED APK READY",
+                "Patched APK ready",
                 color = Gold,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
@@ -1276,7 +1276,7 @@ private fun PatchedCard(path: String, onInstall: () -> Unit) {
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF1A1400))
             ) {
-                Text("INSTALL PATCHED APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
             Spacer(Modifier.height(6.dp))
             Text("Uninstall the original app first (different signature).", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
@@ -1292,11 +1292,11 @@ private fun ErrorCard(message: String, onDismiss: () -> Unit) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("ERROR", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Error", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Text(message, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                Text("DISMISS", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Text("Dismiss", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
         }
     }
@@ -1313,10 +1313,11 @@ private fun ResultCard(
     val color = typeColor(r.type)
     val clipboard = LocalClipboardManager.current
 
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.08f))
+        border = BorderStroke(1.dp, color.copy(alpha = 0.30f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.06f))
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1363,14 +1364,21 @@ private fun ResultCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
-            Text(r.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp)
+            Text(
+                r.description,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis
+            )
 
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = r.confidence / 100f,
                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
                 color = color,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                trackColor = color.copy(alpha = 0.15f)
             )
 
             Spacer(Modifier.height(12.dp))
@@ -1406,7 +1414,7 @@ private fun ResultCard(
                     ) {
                         Column {
                             Text(
-                                if (plan.applicable) "PLANNED PATCH · ${plan.strategy.name}" else "MANUAL PATCH ONLY",
+                                if (plan.applicable) "Planned patch · ${plan.strategy.name}" else "Manual patch only",
                                 color = pColor,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp,
@@ -1426,7 +1434,7 @@ private fun ResultCard(
 
                 if (r.evidence.isNotEmpty()) {
                     Text(
-                        "EVIDENCE",
+                        "Evidence",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -1454,7 +1462,7 @@ private fun ResultCard(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "PATCH STEPS",
+                        "Patch steps",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -1495,7 +1503,7 @@ private fun ResultCard(
 
                 TextButton(onClick = { clipboard.setText(AnnotatedString(copyText(r))) }) {
                     Text(
-                        "COPY STEPS",
+                        "Copy steps",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp

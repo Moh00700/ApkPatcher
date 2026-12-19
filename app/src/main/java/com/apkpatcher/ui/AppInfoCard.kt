@@ -54,7 +54,7 @@ fun AppInfoCard(
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 val icon = appInfo?.icon
                 if (icon != null) {
@@ -108,7 +108,7 @@ fun AppInfoCard(
                             meta,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.5.sp,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -117,16 +117,17 @@ fun AppInfoCard(
                 Spacer(Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "${results.size}",
+                        "${results.size} findings",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontSize = 12.sp,
+                        maxLines = 1
                     )
                 }
             }
@@ -135,7 +136,7 @@ fun AppInfoCard(
             Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.surfaceVariant))
             Spacer(Modifier.height(10.dp))
             Text(
-                if (isScanning) "Scanning…" else "$patchable auto-patchable · $root root gate(s)",
+                if (isScanning) "Scanning…" else "$patchable patchable · $root root gates",
                 color = if (root > 0) Gold else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )

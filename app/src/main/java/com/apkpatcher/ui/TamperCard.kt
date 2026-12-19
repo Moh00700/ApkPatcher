@@ -55,7 +55,7 @@ fun TamperCard(risks: List<TamperRisk>) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "ANTI-TAMPER",
+                    "Anti-tamper",
                     color = color,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -171,7 +171,7 @@ fun TamperWarningDialog(
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
-                    "ANTI-TAMPER WARNING",
+                    "Anti-tamper warning",
                     color = Red,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -220,7 +220,7 @@ fun TamperWarningDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("CANCEL", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Button(
@@ -231,7 +231,7 @@ fun TamperWarningDialog(
                             contentColor = Color(0xFF1A0005)
                         )
                     ) {
-                        Text("PATCH ANYWAY", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text("Patch anyway", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                 }
             }
