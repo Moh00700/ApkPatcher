@@ -1554,6 +1554,10 @@ private fun PatchContent(
         Spacer(Modifier.height(8.dp))
         SectionLabel("Applied patches")
         Spacer(Modifier.height(8.dp))
+        if (patchedApkPath != null) {
+            PatchedCard(patchedApkPath, onInstall, onShareApk, onExportApk)
+            Spacer(Modifier.height(10.dp))
+        }
         if (isPatching) {
             PatchProgress(patchStatus ?: "Patching…")
             if (patchReport != null) {
@@ -1589,7 +1593,7 @@ private fun PatchContent(
                         if (isHistoryView) {
                             "History view only shows the saved scan, not applied patches."
                         } else {
-                            "Choose findings below and tap Patch app. Applied rewrites and the patched APK will appear here."
+                            "Choose findings below and tap Patch app. The patched APK plus Copy / Share / Export report actions appear here once patching finishes."
                         },
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
@@ -1598,11 +1602,6 @@ private fun PatchContent(
                 }
             }
         }
-        if (patchedApkPath != null) {
-            Spacer(Modifier.height(10.dp))
-            PatchedCard(patchedApkPath, onInstall, onShareApk, onExportApk)
-        }
-
         Spacer(Modifier.height(18.dp))
         SectionLabel("Rename app")
         Spacer(Modifier.height(6.dp))

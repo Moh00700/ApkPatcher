@@ -78,28 +78,7 @@ fun PatchReportCard(
             }
 
             if (expanded) {
-                Spacer(Modifier.height(10.dp))
-                ReportSection(
-                    title = "Applied",
-                    color = Green,
-                    lines = report.applied,
-                    emptyText = "No rewrites were applied."
-                )
-                Spacer(Modifier.height(9.dp))
-                ReportSection(
-                    title = "Skipped",
-                    color = Orange,
-                    lines = report.skipped,
-                    emptyText = "Nothing was skipped."
-                )
-                Spacer(Modifier.height(9.dp))
-                ReportSection(
-                    title = "Verification",
-                    color = MaterialTheme.colorScheme.primary,
-                    lines = report.verification,
-                    emptyText = "No verification lines."
-                )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -132,6 +111,27 @@ fun PatchReportCard(
                         )
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                ReportSection(
+                    title = "Applied",
+                    color = Green,
+                    lines = report.applied,
+                    emptyText = "No rewrites were applied."
+                )
+                Spacer(Modifier.height(9.dp))
+                ReportSection(
+                    title = "Skipped",
+                    color = Orange,
+                    lines = report.skipped,
+                    emptyText = "Nothing was skipped."
+                )
+                Spacer(Modifier.height(9.dp))
+                ReportSection(
+                    title = "Verification",
+                    color = MaterialTheme.colorScheme.primary,
+                    lines = report.verification,
+                    emptyText = "No verification lines."
+                )
             }
         }
     }
