@@ -5,13 +5,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
+import java.util.Random
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -198,5 +201,80 @@ fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
             strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
         drawLine(color, Offset(fx(0.50f), fy(0.50f)), Offset(fx(0.66f), fy(0.59f)),
             strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun WrenchIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        withTransform({ rotate(-38f) }) {
+            drawArc(
+                color = color,
+                startAngle = -115f,
+                sweepAngle = 250f,
+                useCenter = false,
+                topLeft = Offset(fx(0.30f), fy(0.04f)),
+                size = Size(fx(0.40f), fy(0.40f)),
+                style = stroke(color, 0.13f)
+            )
+            drawLine(
+                color = color,
+                start = Offset(fx(0.50f), fy(0.40f)),
+                end = Offset(fx(0.50f), fy(0.92f)),
+                strokeWidth = size.minDimension * 0.13f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = color,
+                radius = size.minDimension * 0.045f,
+                center = Offset(fx(0.50f), fy(0.88f))
+            )
+        }
+    }
+}
+
+/**
+ * Static scattered confetti (diamonds, 4-point stars, dots) drawn behind the
+ * content, in the style of the source design. Deterministic layout.
+ */
+@Composable
+fun ConfettiBackground(modifier: Modifier = Modifier) {
+    val palette = listOf(
+        Color(0xFF2DD4BF), Color(0xFF7C4DFF), Color(0xFF00E5FF),
+        Color(0xFF8FA3BF), Color(0xFF5EEAD4)
+    )
+    Canvas(modifier) {
+        val rnd = Random(20241219)
+        val w = size.width
+        val h = size.height
+        repeat(30) {
+            val x = rnd.nextFloat() * w
+            val y = rnd.nextFloat() * h
+            val s = size.minDimension * (0.010f + rnd.nextFloat() * 0.016f)
+            val color = palette[rnd.nextInt(palette.size)]
+                .copy(alpha = 0.08f + rnd.nextFloat() * 0.10f)
+            val angle = rnd.nextFloat() * 360f
+            val pivot = Offset(x, y)
+            withTransform({ rotate(angle, pivot) }) {
+                when (rnd.nextInt(3)) {
+                    0 -> drawRect(color, topLeft = Offset(x - s / 2, y - s / 2), size = Size(s, s))
+                    1 -> {
+                        val star = Path().apply {
+                            moveTo(x, y - s)
+                            lineTo(x + s * 0.22f, y - s * 0.22f)
+                            lineTo(x + s, y)
+                            lineTo(x + s * 0.22f, y + s * 0.22f)
+                            lineTo(x, y + s)
+                            lineTo(x - s * 0.22f, y + s * 0.22f)
+                            lineTo(x - s, y)
+                            lineTo(x - s * 0.22f, y - s * 0.22f)
+                            close()
+                        }
+                        drawPath(star, color)
+                    }
+                    else -> drawCircle(color, radius = s * 0.45f, center = pivot)
+                }
+            }
+        }
     }
 }

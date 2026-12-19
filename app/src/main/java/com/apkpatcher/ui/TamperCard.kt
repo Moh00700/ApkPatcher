@@ -1,5 +1,9 @@
 package com.apkpatcher.ui
 
+import androidx.compose.material3.OutlinedCard
+
+import androidx.compose.foundation.BorderStroke
+
 import androidx.compose.material3.MaterialTheme
 
 import androidx.compose.foundation.background
@@ -44,10 +48,11 @@ fun TamperCard(risks: List<TamperRisk>) {
     val highest = risks.minByOrNull { severityRank(it.severity) } ?: risks.first()
     val color = severityColor(highest.severity)
 
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.10f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.10f))
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(
@@ -164,10 +169,11 @@ fun TamperWarningDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
+        OutlinedCard(
             modifier = Modifier.fillMaxWidth(0.92f),
             shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(

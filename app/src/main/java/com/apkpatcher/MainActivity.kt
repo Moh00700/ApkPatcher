@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
     private val tamperRisks = mutableStateOf<List<TamperRisk>>(emptyList())
     private val historyState = mutableStateListOf<ScanRecord>()
     private val autoSelectAll = mutableStateOf(true)
-    private val themeModeState = mutableStateOf(ThemeMode.AURORA)
+    private val themeModeState = mutableStateOf(ThemeMode.CYBER)
     private val saveHistory = mutableStateOf(true)
     private val historyView = mutableStateOf(false)
     private val canReloadHistory = mutableStateOf(false)
@@ -603,10 +603,10 @@ class MainActivity : ComponentActivity() {
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
         themeModeState.value = try {
             ThemeMode.valueOf(
-                prefs.getString(KEY_THEME, ThemeMode.AURORA.name) ?: ThemeMode.AURORA.name
+                prefs.getString(KEY_THEME, ThemeMode.CYBER.name) ?: ThemeMode.CYBER.name
             )
         } catch (_: Throwable) {
-            ThemeMode.AURORA
+            ThemeMode.CYBER
         }
 
         scope.launch {

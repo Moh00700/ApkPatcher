@@ -88,7 +88,7 @@ fun ScannerScreen(
     scanKey: Long = 0,
     isHistoryView: Boolean = false,
     canReloadHistory: Boolean = false,
-    themeMode: ThemeMode = ThemeMode.AURORA,
+    themeMode: ThemeMode = ThemeMode.CYBER,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onPickApk: () -> Unit,
     onCancelScan: () -> Unit,
@@ -116,44 +116,60 @@ fun ScannerScreen(
         if (isHistoryView) onReset()
     }
 
+    var patchTab by remember { mutableStateOf(false) }
+    val selectedTab = when {
+        showSettings -> BottomTab.SETTINGS
+        showHistory -> BottomTab.FIND
+        isHistoryView -> BottomTab.FIND
+        results.isNotEmpty() || isScanning -> if (patchTab) BottomTab.PATCH else BottomTab.FIND
+        else -> BottomTab.START
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             BottomNav(
-                historySelected = showHistory,
-                settingsSelected = showSettings,
-                onScan = { goToScan() },
-                onHistory = { showHistory = true },
+                selected = selectedTab,
+                onStart = {
+                    patchTab = false
+                    goToScan()
+                },
+                onFind = {
+                    patchTab = false
+                    showHistory = false
+                    showSettings = false
+                    if (isHistoryView) onReset()
+                },
+                onPatch = {
+                    patchTab = true
+                    showHistory = false
+                    showSettings = false
+                    if (isHistoryView) onReset()
+                },
                 onSettings = { showSettings = true }
             )
         }
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(MaterialTheme.colorScheme.background)
         ) {
-            TopBar(
-                targetName = targetName,
-                tamperRisks = tamperRisks,
-                onPickApk = onPickApk,
-                onOpenHistory = { showHistory = true },
-                onOpenSettings = { showSettings = true }
-            )
-            NavChips(
-                sortMode = sortMode,
-                quickFilter = quickFilter,
-                scanSelected = !showHistory && !isHistoryView,
-                historySelected = showHistory || isHistoryView,
-                onCycleSort = { sortMode = sortMode.next() },
-                onCycleFilter = { quickFilter = quickFilter.next() },
-                onScan = { goToScan() },
-                onHistory = { showHistory = true }
-            )
-
+            ConfettiBackground(Modifier.fillMaxSize())
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Transparent)
+            ) {
+                BrandingHeader(tamperRisks = tamperRisks)
             if (results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty() && errorMessage == null) {
-                EmptyState(onPickApk)
+                EmptyState(
+                    onPickApk = onPickApk,
+                    history = history,
+                    onOpenHistoryRecord = onOpenHistoryRecord,
+                    onDeleteHistory = onDeleteHistory,
+                    onOpenHistoryDialog = { showHistory = true }
+                )
             } else {
                 ResultsContent(
                     targetName = targetName,
@@ -171,6 +187,8 @@ fun ScannerScreen(
                     autoSelectAll = autoSelectAll,
                     sortMode = sortMode,
                     quickFilter = quickFilter,
+                    onCycleSort = { sortMode = sortMode.next() },
+                    onCycleFilter = { quickFilter = quickFilter.next() },
                     scanKey = scanKey,
                     isHistoryView = isHistoryView,
                     canReloadHistory = canReloadHistory,
@@ -181,6 +199,7 @@ fun ScannerScreen(
                     onReset = onReset,
                     onDismissError = onDismissError
                 )
+            }
             }
         }
     }
@@ -251,136 +270,68 @@ private fun QuickFilter.label(): String = when (this) {
 }
 
 @Composable
-private fun TopBar(
-    targetName: String?,
-    tamperRisks: List<TamperRisk>,
-    onPickApk: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
+private fun BrandingHeader(tamperRisks: List<TamperRisk>) {
     val scheme = MaterialTheme.colorScheme
     val highRisk = tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }
-    val anyRisk = tamperRisks.isNotEmpty()
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(52.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(scheme.surfaceVariant)
-                .clickable(onClick = onPickApk)
-                .padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(scheme.primary),
                 contentAlignment = Alignment.Center
             ) {
-                Text("AP", color = scheme.onPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                ShieldIcon(color = scheme.onPrimary, ok = true, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(10.dp))
-            Text(
-                targetName ?: "Select an APK, .apks or .xapk\u2026",
-                color = scheme.onSurfaceVariant,
-                fontSize = 13.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            ShieldIcon(
-                color = when {
-                    highRisk -> scheme.error
-                    anyRisk -> Orange
-                    else -> scheme.onSurfaceVariant
-                },
-                ok = !anyRisk,
-                modifier = Modifier.size(22.dp)
-            )
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
+            }
         }
-        Spacer(Modifier.width(10.dp))
-        CircleIconButton(onClick = onOpenSettings) {
-            GearIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(50.dp))
-                .background(scheme.primaryContainer)
-                .clickable(onClick = onOpenHistory),
-            contentAlignment = Alignment.Center
-        ) {
-            ClockIcon(color = scheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Patch premium gates in apps you own.",
+            color = scheme.onSurfaceVariant,
+            fontSize = 13.5.sp
+        )
+        if (highRisk) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(scheme.errorContainer)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ShieldIcon(color = scheme.onErrorContainer, ok = false, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Tamper risk detected",
+                    color = scheme.onErrorContainer,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.5.sp
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun NavChips(
-    sortMode: SortMode,
-    quickFilter: QuickFilter,
-    scanSelected: Boolean,
-    historySelected: Boolean,
-    onCycleSort: () -> Unit,
-    onCycleFilter: () -> Unit,
-    onScan: () -> Unit,
-    onHistory: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CircleIconButton(onClick = onCycleSort) {
-            SortIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.width(8.dp))
-        CircleIconButton(onClick = onCycleFilter) {
-            ListIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Box(
-            Modifier
-                .width(1.dp)
-                .height(24.dp)
-                .background(scheme.outline)
-        )
-        Spacer(Modifier.width(12.dp))
-        NavPill(
-            label = "Scan",
-            selected = scanSelected,
-            onClick = onScan
-        ) { color -> HomeIcon(color = color, modifier = Modifier.size(18.dp)) }
-        Spacer(Modifier.width(8.dp))
-        NavPill(
-            label = "History",
-            selected = historySelected,
-            onClick = onHistory
-        ) { color -> ClockIcon(color = color, modifier = Modifier.size(18.dp)) }
-        if (quickFilter != QuickFilter.ALL || sortMode != SortMode.CONFIDENCE) {
-            Spacer(Modifier.weight(1f))
-            val bits = ArrayList<String>()
-            if (sortMode != SortMode.CONFIDENCE) bits.add(sortMode.label().uppercase())
-            if (quickFilter != QuickFilter.ALL) bits.add(quickFilter.label())
-            Text(
-                bits.joinToString(" \u00b7 "),
-                color = scheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-                letterSpacing = 0.5.sp
-            )
-        }
-    }
+private fun SectionLabel(text: String) {
+    Text(
+        text.uppercase(),
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.5.sp,
+        letterSpacing = 1.2.sp
+    )
 }
 
 @Composable
@@ -397,39 +348,14 @@ private fun CircleIconButton(onClick: () -> Unit, content: @Composable () -> Uni
     }
 }
 
-@Composable
-private fun NavPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50.dp))
-            .background(if (selected) scheme.primary else scheme.surfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        icon(if (selected) scheme.onPrimary else scheme.onSurfaceVariant)
-        Spacer(Modifier.width(7.dp))
-        Text(
-            label,
-            color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp
-        )
-    }
-}
+private enum class BottomTab { START, FIND, PATCH, SETTINGS }
 
 @Composable
 private fun BottomNav(
-    historySelected: Boolean,
-    settingsSelected: Boolean,
-    onScan: () -> Unit,
-    onHistory: () -> Unit,
+    selected: BottomTab,
+    onStart: () -> Unit,
+    onFind: () -> Unit,
+    onPatch: () -> Unit,
     onSettings: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -442,30 +368,41 @@ private fun BottomNav(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(10.dp, RoundedCornerShape(32.dp))
-                .clip(RoundedCornerShape(32.dp))
-                .background(scheme.surface)
-                .padding(8.dp),
+                .shadow(10.dp, RoundedCornerShape(36.dp))
+                .clip(RoundedCornerShape(36.dp))
+                .background(scheme.surfaceVariant)
+                .border(1.dp, scheme.outline.copy(alpha = 0.55f), RoundedCornerShape(36.dp))
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomNavItem(
                 modifier = Modifier.weight(1f),
-                label = "Scan",
-                selected = !historySelected && !settingsSelected,
-                onClick = onScan
-            ) { color -> HomeIcon(color = color, modifier = Modifier.size(21.dp)) }
+                tab = BottomTab.START,
+                selectedTab = selected,
+                label = "Start",
+                onClick = onStart
+            ) { color -> HomeIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
-                label = "History",
-                selected = historySelected,
-                onClick = onHistory
-            ) { color -> ClockIcon(color = color, modifier = Modifier.size(21.dp)) }
+                tab = BottomTab.FIND,
+                selectedTab = selected,
+                label = "Find",
+                onClick = onFind
+            ) { color -> SearchIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
+                tab = BottomTab.PATCH,
+                selectedTab = selected,
+                label = "Patch",
+                onClick = onPatch
+            ) { color -> WrenchIcon(color = color, modifier = Modifier.size(23.dp)) }
+            BottomNavItem(
+                modifier = Modifier.weight(1f),
+                tab = BottomTab.SETTINGS,
+                selectedTab = selected,
                 label = "Settings",
-                selected = settingsSelected,
                 onClick = onSettings
-            ) { color -> GearIcon(color = color, modifier = Modifier.size(21.dp)) }
+            ) { color -> GearIcon(color = color, modifier = Modifier.size(23.dp)) }
         }
     }
 }
@@ -473,305 +410,424 @@ private fun BottomNav(
 @Composable
 private fun BottomNavItem(
     modifier: Modifier = Modifier,
+    tab: BottomTab,
+    selectedTab: BottomTab,
     label: String,
-    selected: Boolean,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    Box(
+    val selected = tab == selectedTab
+    Column(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (selected) scheme.primaryContainer else Color.Transparent)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            icon(if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
-            if (selected) {
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    label,
-                    color = scheme.onPrimaryContainer,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-            }
+        Box(
+            Modifier
+                .width(56.dp)
+                .height(34.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(if (selected) scheme.primaryContainer else Color.Transparent),
+            contentAlignment = Alignment.Center
+        ) {
+            icon(if (selected) scheme.primary else scheme.onSurfaceVariant)
         }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            label,
+            color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 12.sp
+        )
     }
 }
 
 @Composable
-private fun EmptyState(onPickApk: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
+private fun EmptyState(
+    onPickApk: () -> Unit,
+    history: List<ScanRecord>,
+    onOpenHistoryRecord: (ScanRecord) -> Unit,
+    onDeleteHistory: (Long) -> Unit,
+    onOpenHistoryDialog: () -> Unit
+) {
+    val latest = history.firstOrNull()
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        HeroCard()
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .width(26.dp)
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(scheme.primary)
+        if (latest != null) {
+            SectionLabel("Continue where you left off")
+            Spacer(Modifier.height(10.dp))
+            ContinueCard(
+                record = latest,
+                onOpen = onOpenHistoryRecord,
+                onDelete = onDeleteHistory
             )
-            Spacer(Modifier.width(6.dp))
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(scheme.onSurfaceVariant.copy(alpha = 0.35f))
-            )
-            Spacer(Modifier.width(6.dp))
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(scheme.onSurfaceVariant.copy(alpha = 0.35f))
-            )
+            Spacer(Modifier.height(20.dp))
         }
 
-        SelectBanner(onPickApk)
+        ImportCard(onPickApk = onPickApk)
 
-        Text(
-            "What it does",
-            color = scheme.onSurface,
-            fontWeight = FontWeight.Bold,
-            fontSize = 20.sp,
-            modifier = Modifier.padding(top = 20.dp, bottom = 12.dp)
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            CapabilityCard(
-                Modifier.weight(1f), Blue, "Gate tracing",
-                "App-own premium, billing and root gates with evidence"
-            ) { SearchIcon(color = it, modifier = Modifier.size(24.dp)) }
-            CapabilityCard(
-                Modifier.weight(1f), Green, "Anti-tamper alerts",
-                "Signature and integrity risk warnings before patching"
-            ) { ShieldIcon(color = it, modifier = Modifier.size(24.dp)) }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            CapabilityCard(
-                Modifier.weight(1f), Orange, "Step-by-step fixes",
-                "Exact patch instructions for every finding"
-            ) { ListIcon(color = it, modifier = Modifier.size(24.dp)) }
-            CapabilityCard(
-                Modifier.weight(1f), Purple, "Patch \u00b7 Sign \u00b7 Install",
-                "Auto-patch dex and JS, verify, then install"
-            ) { ShieldIcon(color = it, modifier = Modifier.size(24.dp)) }
-        }
-
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = onPickApk,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(28.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = scheme.primary,
-                contentColor = scheme.onPrimary
-            )
-        ) {
-            Text("Select target APK / bundle", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-        }
+        Spacer(Modifier.height(22.dp))
+        SectionLabel("Or import extracted files")
+        Spacer(Modifier.height(10.dp))
+        ImportRow(
+            title = "APK or bundle file",
+            subtitle = "Pick any .apk, .apks or .xapk from storage",
+            buttonLabel = "Import",
+            onClick = onPickApk
+        ) { color -> ShieldIcon(color = color, ok = true, modifier = Modifier.size(24.dp)) }
+        Spacer(Modifier.height(10.dp))
+        ImportRow(
+            title = "Scan history",
+            subtitle = if (history.isEmpty()) {
+                "No saved scans yet"
+            } else {
+                "${history.size} saved scans on this device"
+            },
+            buttonLabel = "Open",
+            onClick = onOpenHistoryDialog
+        ) { color -> ClockIcon(color = color, modifier = Modifier.size(24.dp)) }
         Spacer(Modifier.height(10.dp))
         Text(
-            "Everything stays on your device \u00b7 .apk, .apks, .xapk",
-            color = scheme.onSurfaceVariant,
-            fontSize = 11.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
+            "Use the bundle import for split bundles (.apks / .xapk). For a plain .apk, use the button above.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            lineHeight = 17.sp
         )
-        Spacer(Modifier.height(20.dp))
+
+        Spacer(Modifier.height(16.dp))
+        LoadedFilesCard(
+            text = if (latest == null) {
+                "No APK imported yet."
+            } else {
+                "${latest.appLabel ?: latest.fileName} \u00b7 ${latest.findingCount} findings"
+            }
+        )
+
+        Spacer(Modifier.height(22.dp))
+        SectionLabel("What it does")
+        Spacer(Modifier.height(10.dp))
+        CapabilitiesCard()
+        Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
-private fun HeroCard() {
+private fun ContinueCard(
+    record: ScanRecord,
+    onOpen: (ScanRecord) -> Unit,
+    onDelete: (Long) -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(scheme.secondaryContainer)
-            .padding(20.dp)
+    val title = record.appLabel?.takeIf { it.isNotBlank() } ?: record.fileName
+    val meta = listOfNotNull(
+        record.packageName,
+        record.versionName?.let { "v$it" },
+        "${record.findingCount} findings"
+    ).joinToString(" \u00b7 ")
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.primary),
+                        .background(scheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("AP", color = scheme.onPrimary, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                    Text(
+                        title.take(1).uppercase(),
+                        color = scheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "ApkPatcher",
-                        color = scheme.onSecondaryContainer,
+                        title,
+                        color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp,
-                        maxLines = 1
-                    )
-                    Text(
-                        "Analyzer \u00b7 Patcher \u00b7 Signer",
-                        color = scheme.onSecondaryContainer.copy(alpha = 0.75f),
-                        fontSize = 13.sp,
-                        maxLines = 1,
+                        fontSize = 15.sp,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (meta.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            meta,
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text(
-                "Trace premium gates in APK, .apks and .xapk files \u2014\u00a0then patch, sign and install.",
-                color = scheme.onSecondaryContainer.copy(alpha = 0.70f),
-                fontSize = 13.sp,
-                lineHeight = 18.sp
-            )
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeroMiniCard("ROOT GATE", Gold)
-                HeroMiniCard("HERMES BYTECODE", Indigo)
-                HeroMiniCard("AUTO-PATCHABLE", Green)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { onOpen(record) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary
+                    )
+                ) {
+                    Text("Continue", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                }
+                OutlinedButton(
+                    onClick = { onDelete(record.id) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, scheme.outline)
+                ) {
+                    Text("Clear", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HeroMiniCard(label: String, dotColor: Color, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(dotColor)
-        )
-        Spacer(Modifier.width(7.dp))
-        Text(
-            label,
-            color = Color(0xFF1B1B2F),
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            letterSpacing = 0.5.sp
-        )
-    }
-}
-
-@Composable
-private fun SelectBanner(onPickApk: () -> Unit) {
+private fun ImportCard(onPickApk: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(scheme.surfaceVariant)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(scheme.primary),
-            contentAlignment = Alignment.Center
-        ) {
-            ShieldIcon(color = scheme.onPrimary, ok = true, modifier = Modifier.size(26.dp))
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text(
-                "Patchable gates, signed and installed",
+                "Import from APK",
                 color = scheme.onSurface,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.5.sp,
+                fontSize = 20.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Pick the app's .apk, .apks or .xapk. Premium gates are found automatically.",
+                color = scheme.onSurfaceVariant,
+                fontSize = 13.5.sp,
                 lineHeight = 19.sp
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "On-device only \u00b7 no uploads",
-                color = scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Button(
-            onClick = onPickApk,
-            modifier = Modifier.height(42.dp),
-            shape = RoundedCornerShape(21.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = scheme.primaryContainer,
-                contentColor = scheme.onPrimaryContainer
-            )
-        ) {
-            Text("Select APK", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onPickApk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(27.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary
+                )
+            ) {
+                Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            }
         }
     }
 }
 
 @Composable
-private fun CapabilityCard(
-    modifier: Modifier = Modifier,
-    color: Color,
+private fun ImportRow(
+    title: String,
+    subtitle: String,
+    buttonLabel: String,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(scheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                icon(scheme.primary)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Button(
+                onClick = onClick,
+                modifier = Modifier.height(48.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary
+                )
+            ) {
+                Text(buttonLabel, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadedFilesCard(text: String) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Loaded files",
+                color = scheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text,
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CapabilitiesCard() {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            CapabilityRow("Gate tracing", "Premium, billing and root gates with evidence") {
+                SearchIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+            CapabilityDivider()
+            CapabilityRow("Anti-tamper alerts", "Signature and integrity risk warnings") {
+                ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp))
+            }
+            CapabilityDivider()
+            CapabilityRow("Step-by-step fixes", "Exact patch instructions for every finding") {
+                ListIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+            CapabilityDivider()
+            CapabilityRow("Patch \u00b7 Sign \u00b7 Install", "Auto-patch dex and JS, verify, then install") {
+                WrenchIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapabilityDivider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .height(1.dp)
+            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    )
+}
+
+@Composable
+private fun CapabilityRow(
     title: String,
     subtitle: String,
     icon: @Composable (Color) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .heightIn(min = 104.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(color.copy(alpha = 0.12f))
-            .padding(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(50.dp))
-                .background(color.copy(alpha = 0.18f)),
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(scheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
-            icon(color)
+            icon(scheme.primary)
         }
-        Spacer(Modifier.height(12.dp))
-        Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        Spacer(Modifier.height(3.dp))
-        Text(
-            subtitle,
-            color = scheme.onSurfaceVariant,
-            fontSize = 11.5.sp,
-            lineHeight = 15.sp
-        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = scheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -792,6 +848,8 @@ private fun ResultsContent(
     autoSelectAll: Boolean,
     sortMode: SortMode = SortMode.CONFIDENCE,
     quickFilter: QuickFilter = QuickFilter.ALL,
+    onCycleSort: () -> Unit = {},
+    onCycleFilter: () -> Unit = {},
     scanKey: Long,
     isHistoryView: Boolean,
     canReloadHistory: Boolean,
@@ -909,22 +967,35 @@ private fun ResultsContent(
         }
 
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Search class, method, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = Color.Transparent,
-                cursorColor = MaterialTheme.colorScheme.primary,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Search class, method, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent
+                )
             )
-        )
+            Spacer(Modifier.width(8.dp))
+            CircleIconButton(onClick = onCycleSort) {
+                SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+            CircleIconButton(onClick = onCycleFilter) {
+                ListIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        }
 
         if (types.size > 1) {
             Spacer(Modifier.height(8.dp))
@@ -1043,10 +1114,11 @@ private fun FilterChipBox(label: String, color: Color, active: Boolean, onClick:
 
 @Composable
 private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Orange.copy(alpha = 0.10f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.10f))
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Text(
@@ -1081,10 +1153,11 @@ private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
 @Composable
 private fun ProfileBanner(profile: AppProfile) {
     val accent = if (profile.dexPatchable) Teal else Orange
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.10f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = accent.copy(alpha = 0.10f))
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1123,10 +1196,11 @@ private fun EngineWorkflowCard(workflow: EngineWorkflow) {
     val accent = Teal
     val clipboard = LocalClipboardManager.current
 
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
@@ -1229,10 +1303,11 @@ private fun EngineWorkflowCard(workflow: EngineWorkflow) {
 
 @Composable
 private fun PatchProgress(status: String?) {
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -1247,10 +1322,11 @@ private fun PatchProgress(status: String?) {
 
 @Composable
 private fun PatchedCard(path: String, onInstall: () -> Unit) {
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
@@ -1286,10 +1362,11 @@ private fun PatchedCard(path: String, onInstall: () -> Unit) {
 
 @Composable
 private fun ErrorCard(message: String, onDismiss: () -> Unit) {
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text("Error", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)

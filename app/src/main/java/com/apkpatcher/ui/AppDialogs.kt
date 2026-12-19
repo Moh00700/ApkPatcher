@@ -1,5 +1,17 @@
 package com.apkpatcher.ui
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+
+import androidx.compose.ui.geometry.Size
+
+import androidx.compose.ui.geometry.Offset
+
+import androidx.compose.foundation.Canvas
+
+import androidx.compose.material3.OutlinedCard
+
+import androidx.compose.foundation.BorderStroke
+
 import androidx.compose.material3.MaterialTheme
 
 import androidx.compose.foundation.background
@@ -57,10 +69,11 @@ fun HistoryDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
+        OutlinedCard(
             modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.78f),
             shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -139,10 +152,11 @@ private fun HistoryRow(
     onRescan: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -214,7 +228,7 @@ fun SettingsDialog(
     autoSelectAll: Boolean,
     saveHistory: Boolean,
     appVersion: String,
-    themeMode: ThemeMode = ThemeMode.AURORA,
+    themeMode: ThemeMode = ThemeMode.CYBER,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
@@ -225,10 +239,11 @@ fun SettingsDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
+        OutlinedCard(
             modifier = Modifier.fillMaxWidth(0.92f),
             shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
                 modifier = Modifier
@@ -253,36 +268,25 @@ fun SettingsDialog(
 
                 Text(
                     "Theme",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.sp
+                    fontSize = 16.sp
                 )
-                Spacer(Modifier.height(8.dp))
-                ThemeOptionRow(
-                    title = "Aurora Light",
-                    subtitle = "Soft pastel light theme",
-                    dotColor = Color(0xFF4F46E5),
-                    selected = themeMode == ThemeMode.AURORA,
-                    onClick = { onThemeModeChange(ThemeMode.AURORA) }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "Colour theme: ${themeMode.displayName()}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.5.sp
                 )
-                Spacer(Modifier.height(8.dp))
-                ThemeOptionRow(
-                    title = "Cyber Dark",
-                    subtitle = "Original dark cyan theme",
-                    dotColor = Color(0xFF00E5FF),
-                    selected = themeMode == ThemeMode.CYBER,
-                    onClick = { onThemeModeChange(ThemeMode.CYBER) }
-                )
-                Spacer(Modifier.height(8.dp))
-                ThemeOptionRow(
-                    title = "Ocean Dark",
-                    subtitle = "Deep-sea teal dark theme",
-                    dotColor = Color(0xFF2DD4BF),
-                    selected = themeMode == ThemeMode.OCEAN,
-                    onClick = { onThemeModeChange(ThemeMode.OCEAN) }
-                )
-
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    ThemeChoice(ThemeMode.AURORA, themeMode) { onThemeModeChange(it) }
+                    ThemeChoice(ThemeMode.CYBER, themeMode) { onThemeModeChange(it) }
+                    ThemeChoice(ThemeMode.OCEAN, themeMode) { onThemeModeChange(it) }
+                }
                 Spacer(Modifier.height(16.dp))
                 SettingsToggle(
                     title = "Auto-select patchable findings",
@@ -299,10 +303,11 @@ fun SettingsDialog(
                 )
 
                 Spacer(Modifier.height(12.dp))
-                Card(
+                OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(
@@ -342,37 +347,73 @@ fun SettingsDialog(
 }
 
 @Composable
-private fun ThemeOptionRow(
-    title: String,
-    subtitle: String,
-    dotColor: Color,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
+private fun ThemeChoice(option: ThemeMode, current: ThemeMode, onSelect: (ThemeMode) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Row(
+    val selected = option == current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(50.dp))
-            .background(if (selected) scheme.primaryContainer else scheme.surfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .width(88.dp)
+            .clickable { onSelect(option) }
+            .padding(vertical = 4.dp)
     ) {
-        Box(
-            Modifier
-                .size(18.dp)
-                .clip(RoundedCornerShape(50.dp))
-                .background(dotColor)
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 11.sp)
+        Box(contentAlignment = Alignment.TopEnd) {
+            ThemePreviewCircle(option, selected)
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(scheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "\u2713",
+                        color = scheme.onPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
         }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            option.displayName(),
+            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            fontSize = 12.5.sp
+        )
+    }
+}
+
+@Composable
+private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
+    val colors = when (mode) {
+        ThemeMode.AURORA -> listOf(
+            Color(0xFFE3E0FF), Color(0xFFFFFFFF), Color(0xFFECECF4), Color(0xFF4F46E5)
+        )
+        ThemeMode.CYBER -> listOf(
+            Color(0xFF0E1524), Color(0xFF131C2E), Color(0xFF24344D), Color(0xFF00E5FF)
+        )
+        ThemeMode.OCEAN -> listOf(
+            Color(0xFF06121C), Color(0xFF12293D), Color(0xFF0B1E2E), Color(0xFF2DD4BF)
+        )
+    }
+    val ringColor = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(58.dp)) {
+        val topLeft = Offset.Zero
+        // bottom-right, bottom-left, top-left, top-right quadrants
+        drawArc(colors[3], 0f, 90f, true, topLeft, size)
+        drawArc(colors[2], 90f, 90f, true, topLeft, size)
+        drawArc(colors[0], 180f, 90f, true, topLeft, size)
+        drawArc(colors[1], 270f, 90f, true, topLeft, size)
         if (selected) {
-            Text("✓", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 16.sp)
+            drawCircle(
+                color = ringColor,
+                radius = size.minDimension / 2f - size.minDimension * 0.03f,
+                center = Offset(size.width / 2f, size.height / 2f),
+                style = Stroke(width = size.minDimension * 0.055f)
+            )
         }
     }
 }

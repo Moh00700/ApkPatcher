@@ -1,5 +1,9 @@
 package com.apkpatcher.ui
 
+import androidx.compose.material3.OutlinedCard
+
+import androidx.compose.foundation.BorderStroke
+
 import androidx.compose.material3.MaterialTheme
 
 import androidx.compose.foundation.Image
@@ -46,10 +50,11 @@ fun AppInfoCard(
     val pkg = appInfo?.packageName
     val meta = appMetaLine(appInfo)
 
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(

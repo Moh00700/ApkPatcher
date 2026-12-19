@@ -28,6 +28,14 @@ internal val Lime = Color(0xFFCDDC39)
 
 enum class ThemeMode { AURORA, CYBER, OCEAN }
 
+fun ThemeMode.displayName(): String = when (this) {
+    ThemeMode.AURORA -> "Frost"
+    ThemeMode.CYBER -> "Cyber"
+    ThemeMode.OCEAN -> "Ocean"
+}
+
+fun ThemeMode.isLight(): Boolean = this == ThemeMode.AURORA
+
 /** Aurora Light \u2014 soft pastel light theme (the store-style design). */
 private val AuroraLight = lightColorScheme(
     primary = Color(0xFF4F46E5),
@@ -112,7 +120,7 @@ private val AppShapes = Shapes(
 )
 
 @Composable
-fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.AURORA, content: @Composable () -> Unit) {
+fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.CYBER, content: @Composable () -> Unit) {
     val scheme = when (mode) {
         ThemeMode.AURORA -> AuroraLight
         ThemeMode.CYBER -> CyberDark
@@ -127,7 +135,7 @@ fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.AURORA, content: @Composable () 
             statusBarColor = Color.Transparent.toArgb()
             navigationBarColor = scheme.background.toArgb()
             val controller = WindowCompat.getInsetsController(this, view)
-            val lightBars = mode == ThemeMode.AURORA
+            val lightBars = mode.isLight()
             controller.isAppearanceLightStatusBars = lightBars
             controller.isAppearanceLightNavigationBars = lightBars
         }
