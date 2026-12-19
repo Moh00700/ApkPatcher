@@ -1,5 +1,17 @@
 package com.apkpatcher.ui
 
+import androidx.compose.runtime.getValue
+
+import androidx.compose.animation.core.tween
+
+import androidx.compose.animation.core.rememberInfiniteTransition
+
+import androidx.compose.animation.core.infiniteRepeatable
+
+import androidx.compose.animation.core.animateFloat
+
+import androidx.compose.animation.core.LinearEasing
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -243,17 +255,29 @@ fun ConfettiBackground(modifier: Modifier = Modifier) {
         Color(0xFF2DD4BF), Color(0xFF7C4DFF), Color(0xFF00E5FF),
         Color(0xFF8FA3BF), Color(0xFF5EEAD4)
     )
+    val transition = rememberInfiniteTransition(label = "confetti")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16000, easing = LinearEasing)
+        ),
+        label = "confetti-phase"
+    )
     Canvas(modifier) {
         val rnd = Random(20241219)
         val w = size.width
         val h = size.height
+        if (h <= 0f) return@Canvas
+        val drift = phase * h
         repeat(30) {
             val x = rnd.nextFloat() * w
-            val y = rnd.nextFloat() * h
+            val baseY = rnd.nextFloat() * h
+            val y = (baseY + drift) % h
             val s = size.minDimension * (0.010f + rnd.nextFloat() * 0.016f)
             val color = palette[rnd.nextInt(palette.size)]
-                .copy(alpha = 0.08f + rnd.nextFloat() * 0.10f)
-            val angle = rnd.nextFloat() * 360f
+                .copy(alpha = 0.12f + rnd.nextFloat() * 0.13f)
+            val angle = rnd.nextFloat() * 360f + phase * 140f
             val pivot = Offset(x, y)
             withTransform({ rotate(angle, pivot) }) {
                 when (rnd.nextInt(3)) {

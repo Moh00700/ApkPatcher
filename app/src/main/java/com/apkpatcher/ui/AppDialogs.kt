@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
+
 import androidx.compose.ui.graphics.drawscope.Stroke
 
 import androidx.compose.ui.geometry.Size
@@ -224,7 +226,7 @@ private fun HistoryRow(
 }
 
 @Composable
-fun SettingsDialog(
+fun SettingsContent(
     autoSelectAll: Boolean,
     saveHistory: Boolean,
     appVersion: String,
@@ -232,50 +234,34 @@ fun SettingsDialog(
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
-    onOpenInstallSettings: () -> Unit,
-    onDismiss: () -> Unit
+    onOpenInstallSettings: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
+        SectionLabel("Appearance")
+        Spacer(Modifier.height(10.dp))
         OutlinedCard(
-            modifier = Modifier.fillMaxWidth(0.92f),
+            modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Settings",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        letterSpacing = 0.5.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onDismiss) {
-                        Text("Close", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Text(
                     "Theme",
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    fontSize = 17.sp
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
                     "Colour theme: ${themeMode.displayName()}",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.height(14.dp))
@@ -287,61 +273,146 @@ fun SettingsDialog(
                     ThemeChoice(ThemeMode.CYBER, themeMode) { onThemeModeChange(it) }
                     ThemeChoice(ThemeMode.OCEAN, themeMode) { onThemeModeChange(it) }
                 }
-                Spacer(Modifier.height(16.dp))
-                SettingsToggle(
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Preferences")
+        Spacer(Modifier.height(10.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                PreferenceRow(
                     title = "Auto-select patchable findings",
                     subtitle = "Pre-check every gate the patcher can rewrite.",
                     checked = autoSelectAll,
                     onChange = onAutoSelectAllChange
-                )
-                Spacer(Modifier.height(8.dp))
-                SettingsToggle(
+                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceRow(
                     title = "Save scan history",
                     subtitle = "Keep recent scans in the local database on this device.",
                     checked = saveHistory,
                     onChange = onSaveHistoryChange
-                )
-
-                Spacer(Modifier.height(12.dp))
-                OutlinedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text(
-                            "Install permission",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.sp
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "Allow ApkPatcher to install patched APKs. This opens the system setting.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.5.sp
-                        )
-                        TextButton(onClick = onOpenInstallSettings) {
-                            Text(
-                                "Open install settings",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text("ApkPatcher $appVersion", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-                Text(
-                    "Local-only analyzer & patcher. History stays on this device.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.5.sp
-                )
+                ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceActionRow(
+                    title = "Install permission",
+                    subtitle = "Allow ApkPatcher to install patched APKs.",
+                    actionLabel = "Open",
+                    onClick = onOpenInstallSettings
+                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
             }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "ApkPatcher $appVersion",
+            color = scheme.onSurfaceVariant,
+            fontSize = 11.5.sp
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            "Local-only analyzer & patcher. History stays on this device.",
+            color = scheme.onSurfaceVariant,
+            fontSize = 10.5.sp
+        )
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun PreferenceDivider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .height(1.dp)
+            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    )
+}
+
+@Composable
+private fun PreferenceRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(scheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            icon(scheme.primary)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = scheme.onPrimary,
+                checkedTrackColor = scheme.primary,
+                uncheckedThumbColor = scheme.onSurfaceVariant,
+                uncheckedTrackColor = scheme.surfaceVariant
+            )
+        )
+    }
+}
+
+@Composable
+private fun PreferenceActionRow(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(scheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            icon(scheme.primary)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+        Spacer(Modifier.width(6.dp))
+        TextButton(onClick = onClick) {
+            Text(actionLabel, color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
         }
     }
 }
@@ -415,40 +486,6 @@ private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
                 style = Stroke(width = size.minDimension * 0.055f)
             )
         }
-    }
-}
-
-@Composable
-private fun SettingsToggle(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-        }
-        Spacer(Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                uncheckedTrackColor = MaterialTheme.colorScheme.surface
-            )
-        )
     }
 }
 

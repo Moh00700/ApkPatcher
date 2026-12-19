@@ -44,7 +44,7 @@ import com.apkpatcher.analyzer.TamperRisk
 @Composable
 fun TamperCard(risks: List<TamperRisk>) {
     if (risks.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(risks) { mutableStateOf(true) }
     val highest = risks.minByOrNull { severityRank(it.severity) } ?: risks.first()
     val color = severityColor(highest.severity)
 
@@ -68,7 +68,7 @@ fun TamperCard(risks: List<TamperRisk>) {
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "${risks.size} CHECK(S)",
+                    if (risks.size == 1) "1 check" else "${risks.size} checks",
                     color = color,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -134,21 +134,23 @@ private fun RiskRow(risk: TamperRisk) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontFamily = FontFamily.Monospace,
             fontSize = 9.5.sp,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(4.dp))
         Text(risk.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.5.sp)
         if (risk.evidence.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                risk.evidence.joinToString(" · ") { it.take(60) },
-                color = color,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            risk.evidence.forEach { line ->
+                Text(
+                    "• $line",
+                    color = color,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.sp
+                )
+                Spacer(Modifier.height(2.dp))
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(

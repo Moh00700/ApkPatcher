@@ -111,12 +111,6 @@ fun ScannerScreen(
     var sortMode by remember { mutableStateOf(SortMode.CONFIDENCE) }
     var quickFilter by remember { mutableStateOf(QuickFilter.ALL) }
 
-    fun goToScan() {
-        showHistory = false
-        showSettings = false
-        if (isHistoryView) onReset()
-    }
-
     var patchTab by remember { mutableStateOf(false) }
     val selectedTab = when {
         showSettings -> BottomTab.SETTINGS
@@ -133,7 +127,9 @@ fun ScannerScreen(
                 selected = selectedTab,
                 onStart = {
                     patchTab = false
-                    goToScan()
+                    showHistory = false
+                    showSettings = false
+                    onReset()
                 },
                 onFind = {
                     patchTab = false
@@ -163,7 +159,18 @@ fun ScannerScreen(
                     .background(Color.Transparent)
             ) {
                 BrandingHeader(tamperRisks = tamperRisks)
-            if (results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty() && errorMessage == null) {
+            if (showSettings) {
+                SettingsContent(
+                    autoSelectAll = autoSelectAll,
+                    saveHistory = saveHistory,
+                    appVersion = appVersion,
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
+                    onAutoSelectAllChange = onAutoSelectAllChange,
+                    onSaveHistoryChange = onSaveHistoryChange,
+                    onOpenInstallSettings = onOpenInstallSettings
+                )
+            } else if (results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty() && errorMessage == null) {
                 EmptyState(
                     onPickApk = onPickApk,
                     history = history,
@@ -222,22 +229,6 @@ fun ScannerScreen(
         )
     }
 
-    if (showSettings) {
-        SettingsDialog(
-            autoSelectAll = autoSelectAll,
-            saveHistory = saveHistory,
-            appVersion = appVersion,
-            themeMode = themeMode,
-            onThemeModeChange = onThemeModeChange,
-            onAutoSelectAllChange = onAutoSelectAllChange,
-            onSaveHistoryChange = onSaveHistoryChange,
-            onOpenInstallSettings = {
-                showSettings = false
-                onOpenInstallSettings()
-            },
-            onDismiss = { showSettings = false }
-        )
-    }
 }
 
 private enum class SortMode { CONFIDENCE, NAME, TYPE }
@@ -325,7 +316,7 @@ private fun BrandingHeader(tamperRisks: List<TamperRisk>) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
         color = MaterialTheme.colorScheme.primary,
@@ -897,7 +888,12 @@ private fun ResultsContent(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+    ) {
         AppInfoCard(appInfo, targetName, results, isScanning)
         if (isHistoryView) {
             Spacer(Modifier.height(10.dp))
@@ -1047,11 +1043,8 @@ private fun ResultsContent(
         }
         Spacer(Modifier.height(8.dp))
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(filtered) { r ->
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            filtered.forEach { r ->
                 ResultCard(
                     r = r,
                     plan = plan[r.methodSignature],
@@ -1064,21 +1057,19 @@ private fun ResultsContent(
                 )
             }
             if (filtered.isEmpty()) {
-                item {
-                    Text(
-                        when {
-                            isScanning -> "Tracing call graph…"
-                            results.isEmpty() -> "No premium gate findings were detected in this scan."
-                            else -> "No findings match the current search or filter."
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
-                        textAlign = TextAlign.Center
-                    )
-                }
+                Text(
+                    when {
+                        isScanning -> "Tracing call graph…"
+                        results.isEmpty() -> "No premium gate findings were detected in this scan."
+                        else -> "No findings match the current search or filter."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                    textAlign = TextAlign.Center
+                )
             }
-            item { Spacer(Modifier.height(16.dp)) }
+            Spacer(Modifier.height(16.dp))
         }
     }
 
