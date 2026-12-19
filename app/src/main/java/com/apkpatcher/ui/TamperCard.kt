@@ -1,11 +1,6 @@
 package com.apkpatcher.ui
 
-import androidx.compose.material3.OutlinedCard
-
 import androidx.compose.foundation.BorderStroke
-
-import androidx.compose.material3.MaterialTheme
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,10 +11,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,7 +71,7 @@ fun TamperCard(risks: List<TamperRisk>) {
                     fontSize = 10.sp,
                     letterSpacing = 0.5.sp
                 )
-                Spacer(Modifier.padding(horizontal = 3.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(if (expanded) "▲" else "▼", color = color, fontSize = 10.sp)
             }
             Spacer(Modifier.height(6.dp))
@@ -118,7 +115,7 @@ private fun RiskRow(risk: TamperRisk) {
                     letterSpacing = 0.5.sp
                 )
             }
-            Spacer(Modifier.padding(horizontal = 3.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 risk.title,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -195,7 +192,7 @@ fun TamperWarningDialog(
                 risks.take(4).forEach { risk ->
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                         Text("•", color = Red, fontSize = 12.sp)
-                        Spacer(Modifier.padding(horizontal = 3.dp))
+                        Spacer(Modifier.width(6.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 risk.title,
@@ -230,7 +227,7 @@ fun TamperWarningDialog(
                     TextButton(onClick = onDismiss) {
                         Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
-                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onConfirm,
                         shape = RoundedCornerShape(10.dp),

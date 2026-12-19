@@ -1,5 +1,6 @@
 package com.apkpatcher.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,19 +15,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -50,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
@@ -115,6 +111,19 @@ fun ScannerScreen(
     var quickFilter by remember { mutableStateOf(QuickFilter.ALL) }
 
     var patchTab by remember { mutableStateOf(false) }
+
+    BackHandler(
+        enabled = showSettings || showHistory ||
+            (isScanning && !isPatching) || (results.isNotEmpty() && !isHistoryView)
+    ) {
+        when {
+            showHistory -> showHistory = false
+            showSettings -> showSettings = false
+            isScanning -> onCancelScan()
+            else -> onReset()
+        }
+    }
+
     val selectedTab = when {
         showSettings -> BottomTab.SETTINGS
         showHistory -> BottomTab.FIND
@@ -161,7 +170,11 @@ fun ScannerScreen(
                     .fillMaxSize()
                     .background(Color.Transparent)
             ) {
-                BrandingHeader(tamperRisks = tamperRisks)
+                BrandingHeader(
+                    tamperRisks = tamperRisks,
+                    hasHistory = history.isNotEmpty(),
+                    onOpenHistory = { showHistory = true }
+                )
             if (showSettings) {
                 SettingsContent(
                     autoSelectAll = autoSelectAll,
@@ -173,7 +186,7 @@ fun ScannerScreen(
                     onSaveHistoryChange = onSaveHistoryChange,
                     onOpenInstallSettings = onOpenInstallSettings
                 )
-            } else if (results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty() && errorMessage == null) {
+            } else if (targetName == null && results.isEmpty() && !isScanning && !isHistoryView && tamperRisks.isEmpty() && errorMessage == null) {
                 EmptyState(
                     onPickApk = onPickApk,
                     history = history,
@@ -259,11 +272,15 @@ private fun QuickFilter.label(): String = when (this) {
     QuickFilter.ALL -> "ALL"
     QuickFilter.PATCHABLE -> "PATCHABLE"
     QuickFilter.MANUAL -> "MANUAL"
-    QuickFilter.ROOT -> "ROOT GATE"
+    QuickFilter.ROOT -> "ROOT"
 }
 
 @Composable
-private fun BrandingHeader(tamperRisks: List<TamperRisk>) {
+private fun BrandingHeader(
+    tamperRisks: List<TamperRisk>,
+    hasHistory: Boolean,
+    onOpenHistory: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
     val highRisk = tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }
     Column(
@@ -272,27 +289,40 @@ private fun BrandingHeader(tamperRisks: List<TamperRisk>) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+        Box(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.align(Alignment.Center),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_launcher_background),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Image(
-                    painter = painterResource(R.drawable.ic_launcher_foreground),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize()
-                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_background),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                    Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                }
             }
-            Spacer(Modifier.width(10.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
-                Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
+            if (hasHistory) {
+                CircleIconButton(
+                    onClick = onOpenHistory,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
+                    ClockIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -335,9 +365,13 @@ fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun CircleIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun CircleIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(44.dp)
             .clip(RoundedCornerShape(50.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -861,9 +895,12 @@ private fun ResultsContent(
                 SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(8.dp))
-            CircleIconButton(onClick = onCycleFilter) {
-                ListIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            }
+            FilterChipBox(
+                label = "Show " + quickFilter.label().lowercase(),
+                color = MaterialTheme.colorScheme.primary,
+                active = quickFilter != QuickFilter.ALL,
+                onClick = onCycleFilter
+            )
         }
 
         if (types.size > 1) {
@@ -898,7 +935,7 @@ private fun ResultsContent(
                     if (isScanning) {
                         "Tracing call graph · ${results.size} found · sorted by ${sortMode.label()}"
                     } else {
-                        "${filtered.size} of ${results.size} · sorted by ${sortMode.label()}"
+                        "${filtered.size} of ${results.size} · showing ${quickFilter.label().lowercase()} · sorted by ${sortMode.label()}"
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp

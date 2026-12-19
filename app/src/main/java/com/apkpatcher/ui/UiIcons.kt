@@ -1,20 +1,15 @@
 package com.apkpatcher.ui
 
-import androidx.compose.runtime.getValue
-
-import androidx.compose.animation.core.tween
-
-import androidx.compose.animation.core.rememberInfiniteTransition
-
-import androidx.compose.animation.core.infiniteRepeatable
-
-import androidx.compose.animation.core.animateFloat
-
 import androidx.compose.animation.core.LinearEasing
-
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -245,16 +240,63 @@ fun WrenchIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
+private data class ConfettiPiece(
+    val x: Float,
+    val y: Float,
+    val size: Float,
+    val color: Color,
+    val baseAngle: Float,
+    val spin: Float,
+    val shape: Int,
+    val phase: Float,
+    val drift: Float,
+    val sway: Float
+)
+
 /**
- * Static scattered confetti (diamonds, 4-point stars, dots) drawn behind the
- * content, in the style of the source design. Deterministic layout.
+ * Slow drifting confetti (squares, 4-point stars, dots) drawn behind the
+ * content in the style of the source design. Particles and shapes are built
+ * once and only translated/rotated per frame, so the animation stays cheap.
  */
 @Composable
 fun ConfettiBackground(modifier: Modifier = Modifier) {
-    val palette = listOf(
-        Color(0xFF2DD4BF), Color(0xFF7C4DFF), Color(0xFF00E5FF),
-        Color(0xFF8FA3BF), Color(0xFF5EEAD4)
-    )
+    val palette = remember {
+        listOf(
+            Color(0xFF2DD4BF), Color(0xFF7C4DFF), Color(0xFF00E5FF),
+            Color(0xFF8FA3BF), Color(0xFF5EEAD4)
+        )
+    }
+    val pieces = remember {
+        val rnd = Random(20241219)
+        List(24) {
+            ConfettiPiece(
+                x = rnd.nextFloat(),
+                y = rnd.nextFloat(),
+                size = 0.010f + rnd.nextFloat() * 0.016f,
+                color = palette[rnd.nextInt(palette.size)]
+                    .copy(alpha = 0.14f + rnd.nextFloat() * 0.12f),
+                baseAngle = rnd.nextFloat() * 360f,
+                spin = if (rnd.nextBoolean()) 1f else -1f,
+                shape = rnd.nextInt(3),
+                phase = rnd.nextFloat(),
+                drift = 0.025f + rnd.nextFloat() * 0.035f,
+                sway = 0.008f + rnd.nextFloat() * 0.014f
+            )
+        }
+    }
+    val unitStar = remember {
+        Path().apply {
+            moveTo(0f, -1f)
+            lineTo(0.22f, -0.22f)
+            lineTo(1f, 0f)
+            lineTo(0.22f, 0.22f)
+            lineTo(0f, 1f)
+            lineTo(-0.22f, 0.22f)
+            lineTo(-1f, 0f)
+            lineTo(-0.22f, -0.22f)
+            close()
+        }
+    }
     val transition = rememberInfiniteTransition(label = "confetti")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -265,38 +307,26 @@ fun ConfettiBackground(modifier: Modifier = Modifier) {
         label = "confetti-phase"
     )
     Canvas(modifier) {
-        val rnd = Random(20241219)
         val w = size.width
         val h = size.height
-        if (h <= 0f) return@Canvas
-        val drift = phase * h
-        repeat(30) {
-            val x = rnd.nextFloat() * w
-            val baseY = rnd.nextFloat() * h
-            val y = (baseY + drift) % h
-            val s = size.minDimension * (0.010f + rnd.nextFloat() * 0.016f)
-            val color = palette[rnd.nextInt(palette.size)]
-                .copy(alpha = 0.12f + rnd.nextFloat() * 0.13f)
-            val angle = rnd.nextFloat() * 360f + phase * 140f
-            val pivot = Offset(x, y)
-            withTransform({ rotate(angle, pivot) }) {
-                when (rnd.nextInt(3)) {
-                    0 -> drawRect(color, topLeft = Offset(x - s / 2, y - s / 2), size = Size(s, s))
-                    1 -> {
-                        val star = Path().apply {
-                            moveTo(x, y - s)
-                            lineTo(x + s * 0.22f, y - s * 0.22f)
-                            lineTo(x + s, y)
-                            lineTo(x + s * 0.22f, y + s * 0.22f)
-                            lineTo(x, y + s)
-                            lineTo(x - s * 0.22f, y + s * 0.22f)
-                            lineTo(x - s, y)
-                            lineTo(x - s * 0.22f, y - s * 0.22f)
-                            close()
-                        }
-                        drawPath(star, color)
-                    }
-                    else -> drawCircle(color, radius = s * 0.45f, center = pivot)
+        if (w <= 0f || h <= 0f) return@Canvas
+        val minSide = size.minDimension
+        val cycle = phase.toDouble() * 2.0 * PI
+        for (p in pieces) {
+            val t = cycle + p.phase * 2.0 * PI
+            val cx = (p.x + sin(t).toFloat() * p.sway) * w
+            val yy = p.y * (1f - 2f * p.drift) + p.drift + cos(t).toFloat() * p.drift
+            val s = p.size * minSide
+            val angle = p.baseAngle + phase * 360f * p.spin
+            withTransform({
+                translate(cx, yy * h)
+                rotate(angle, pivot = Offset.Zero)
+                scale(s, s, pivot = Offset.Zero)
+            }) {
+                when (p.shape) {
+                    0 -> drawRect(p.color, topLeft = Offset(-0.5f, -0.5f), size = Size(1f, 1f))
+                    1 -> drawPath(unitStar, p.color)
+                    else -> drawCircle(p.color, radius = 0.45f)
                 }
             }
         }
