@@ -1,10 +1,12 @@
 package com.apkpatcher.analyzer
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
 import java.util.Locale
 import java.util.zip.ZipFile
 
@@ -13,12 +15,15 @@ import java.util.zip.ZipFile
  * and paywall gates. Covers Cordova / Ionic / Capacitor (`assets/www/`) and
  * React Native bundles (`assets/index.android.bundle`, plain JS or Hermes bytecode).
  *
- * Plain-JS gate findings are auto-patchable by JsGatePatcher; Hermes bytecode and
- * purchase-SDK findings carry manual edit steps only.
+ * Plain-JS gate findings are auto-patchable by JsGatePatcher. Hermes bundles are
+ * parsed with [HermesBytecode] so findings come from the real string table (id,
+ * kind, storage offset, neighbouring strings) and carry version-specific HASM
+ * patch guidance. Hermes bytecode is never auto-rewritten.
  */
 object AssetGateScanner {
     private const val MAX_FILES = 80
     private const val MAX_FILE_BYTES = 12L * 1024 * 1024
+    private const val MAX_HERMES_BYTES = 32L * 1024 * 1024
     private const val MAX_FINDINGS = 12
     private const val MAX_PER_FILE = 4
     private const val MAX_SNIPPET = 150
@@ -78,6 +83,25 @@ object AssetGateScanner {
             "require\\.js|webpack)"
     )
 
+    private data class AssetData(
+        val bytes: ByteArray,
+        val hermes: Boolean
+    )
+
+    private data class HermesInfo(
+        val version: Int,
+        val layoutClass: String,
+        val stringId: Int,
+        val stringOffset: Int,
+        val isIdentifier: Boolean,
+        val isUtf16: Boolean,
+        val functionCount: Int,
+        val stringCount: Int,
+        val hasDebugInfo: Boolean,
+        val truncated: Boolean,
+        val segmentId: Int
+    )
+
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
         val findings = ArrayList<AnalysisResult>()
         try {
@@ -87,7 +111,7 @@ object AssetGateScanner {
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
                     if (entry.isDirectory || !isCandidate(entry.name)) continue
-                    if (entry.size > MAX_FILE_BYTES) continue
+                    if (entry.size > MAX_HERMES_BYTES) continue
                     candidates.add(entry.name to entry.size)
                 }
                 candidates.sortWith(
@@ -96,36 +120,225 @@ object AssetGateScanner {
 
                 var scanned = 0
                 for ((name, _) in candidates) {
+                    currentCoroutineContext().ensureActive()
                     if (scanned >= MAX_FILES) break
-                    val entry = zip.getEntry(name) ?: continue
-                    val bytes = try {
-                        zip.getInputStream(entry).use { readLimited(it, MAX_FILE_BYTES) }
-                    } catch (_: Throwable) {
-                        null
-                    } ?: continue
+                    val asset = readAsset(zip, name) ?: continue
                     scanned++
 
-                    val hermes = isHermes(bytes)
-                    val text = if (hermes) {
-                        String(bytes, Charsets.ISO_8859_1)
+                    if (asset.hermes) {
+                        val bundle = HermesBytecode.parse(asset.bytes)
+                        if (bundle != null) {
+                            for (hit in hermesStringHits(name, bundle)) {
+                                findings.add(toResult(hit))
+                            }
+                        } else {
+                            for (hit in rawHermesHits(name, asset.bytes)) {
+                                findings.add(toResult(hit))
+                            }
+                        }
                     } else {
-                        String(bytes, Charsets.UTF_8)
-                    }
-                    if (!hermes && !looksTextual(text)) continue
-
-                    for (hit in fileHits(name, text, hermes)) {
-                        findings.add(toResult(hit))
+                        val text = String(asset.bytes, Charsets.UTF_8)
+                        if (!looksTextual(text)) continue
+                        for (hit in fileHits(name, text, false)) {
+                            findings.add(toResult(hit))
+                        }
                     }
                 }
 
                 findings.addAll(encryptedAssetFindings(zip))
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (_: Throwable) {
             // Asset scanning is best-effort and must never fail a scan.
         }
         findings
             .sortedWith(compareByDescending<AnalysisResult> { it.confidence })
             .take(MAX_FINDINGS)
+    }
+
+    /**
+     * Reads one asset once. Sniffs the first 8 bytes so Hermes bundles may use a
+     * larger (bounded) size limit than plain JS without loading huge text files.
+     */
+    private fun readAsset(zip: ZipFile, name: String): AssetData? {
+        val entry = zip.getEntry(name) ?: return null
+        return try {
+            zip.getInputStream(entry).use { input ->
+                val head = ByteArray(8)
+                var headLen = 0
+                while (headLen < head.size) {
+                    val n = input.read(head, headLen, head.size - headLen)
+                    if (n < 0) break
+                    headLen += n
+                }
+                if (headLen <= 0) return null
+                val hermes = HermesBytecode.looksLike(head, headLen)
+                val limit = if (hermes) MAX_HERMES_BYTES else MAX_FILE_BYTES
+                if (entry.size > limit) return null
+
+                val initial = when {
+                    entry.size in 1L..(1L shl 20) -> entry.size.toInt()
+                    else -> 64 * 1024
+                }
+                val out = ByteArrayOutputStream(initial)
+                out.write(head, 0, headLen)
+                val buf = ByteArray(16 * 1024)
+                var total = headLen.toLong()
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > limit) return null
+                    out.write(buf, 0, n)
+                }
+                AssetData(out.toByteArray(), hermes)
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Hermes bytecode string-table scan
+    // ---------------------------------------------------------------------
+
+    private fun hermesStringHits(path: String, bundle: HermesBytecode.Bundle): List<Hit> {
+        val best = LinkedHashMap<String, Hit>()
+        val strings = bundle.strings
+        for (index in strings.indices) {
+            val entry = strings[index]
+            val value = entry.value
+            var seen = 0
+            for (match in GATE_TOKEN.findAll(value)) {
+                if (++seen > 4) break
+                val token = match.value
+                val key = token.lowercase(Locale.US)
+                val context = hermesContext(strings, index)
+                val (type, confidence) = classify(context)
+                val adjusted = minOf(92, confidence + if (entry.isIdentifier) 6 else 4)
+                val previous = best[key]
+                if (previous == null || adjusted > previous.confidence) {
+                    best[key] = hermesHit(
+                        path = path,
+                        bundle = bundle,
+                        entry = entry,
+                        token = token,
+                        context = context,
+                        type = type,
+                        confidence = adjusted,
+                        sdk = false
+                    )
+                }
+            }
+
+            if (best.size < MAX_PER_FILE) {
+                val sdk = SDK_TOKEN.find(value)
+                if (sdk != null) {
+                    val token = sdk.value.trim()
+                    val key = "sdk:" + token.lowercase(Locale.US)
+                    if (!best.containsKey(key)) {
+                        val context = hermesContext(strings, index)
+                        val type = when {
+                            PREF_HINT.containsMatchIn(context) -> AnalysisResult.Type.PREF_GATE
+                            NETWORK_HINT.containsMatchIn(context) -> AnalysisResult.Type.NETWORK_VERIFY
+                            else -> AnalysisResult.Type.BILLING_GATE
+                        }
+                        best[key] = hermesHit(
+                            path = path,
+                            bundle = bundle,
+                            entry = entry,
+                            token = token,
+                            context = context,
+                            type = type,
+                            confidence = 61,
+                            sdk = true
+                        )
+                    }
+                }
+            }
+        }
+        return best.values
+            .sortedWith(
+                compareByDescending<Hit> { it.confidence }
+                    .thenBy { it.hermesInfo?.stringId ?: it.offset }
+            )
+            .take(MAX_PER_FILE)
+    }
+
+    private fun hermesContext(strings: List<HermesBytecode.Entry>, index: Int): String {
+        val sb = StringBuilder()
+        sb.append(clean(strings[index].value).take(120))
+        val from = maxOf(0, index - 2)
+        val to = minOf(strings.lastIndex, index + 2)
+        for (i in from..to) {
+            if (i == index) continue
+            val neighbour = clean(strings[i].value)
+            if (neighbour.isEmpty()) continue
+            sb.append(" | ")
+            sb.append(neighbour.take(48))
+        }
+        return sb.toString()
+    }
+
+    private fun hermesHit(
+        path: String,
+        bundle: HermesBytecode.Bundle,
+        entry: HermesBytecode.Entry,
+        token: String,
+        context: String,
+        type: AnalysisResult.Type,
+        confidence: Int,
+        sdk: Boolean
+    ): Hit {
+        val header = bundle.header
+        val cleaned = clean(context)
+        val snippet = if (cleaned.length > MAX_SNIPPET) {
+            cleaned.take(MAX_SNIPPET) + "…"
+        } else {
+            cleaned
+        }
+        return Hit(
+            path = path,
+            offset = entry.storageOffset,
+            line = null,
+            token = token,
+            snippet = snippet,
+            type = type,
+            confidence = confidence,
+            hermes = true,
+            sdk = sdk,
+            hermesInfo = HermesInfo(
+                version = header.version,
+                layoutClass = header.layoutClass,
+                stringId = entry.id,
+                stringOffset = entry.storageOffset,
+                isIdentifier = entry.isIdentifier,
+                isUtf16 = entry.isUtf16,
+                functionCount = header.functionCount,
+                stringCount = header.stringCount,
+                hasDebugInfo = header.hasDebugInfo,
+                truncated = bundle.truncated || entry.truncated,
+                segmentId = header.segmentId
+            )
+        )
+    }
+
+    /**
+     * Last-resort scan when the HBC header or string table could not be parsed
+     * (delta form, unknown layout, or truncated bundle). Results are still
+     * manual-only and clearly marked as a raw byte fallback.
+     */
+    private fun rawHermesHits(path: String, bytes: ByteArray): List<Hit> {
+        val text = String(bytes, Charsets.ISO_8859_1)
+        return fileHits(path, text, hermes = true).map {
+            it.copy(
+                type = AnalysisResult.Type.HERMES_GATE,
+                confidence = maxOf(40, it.confidence - 6)
+            )
+        }
     }
 
     private fun encryptedAssetFindings(zip: ZipFile): List<AnalysisResult> {
@@ -220,7 +433,8 @@ object AssetGateScanner {
         val type: AnalysisResult.Type,
         val confidence: Int,
         val hermes: Boolean,
-        val sdk: Boolean
+        val sdk: Boolean,
+        val hermesInfo: HermesInfo? = null
     )
 
     private fun isCandidate(path: String): Boolean {
@@ -232,6 +446,7 @@ object AssetGateScanner {
         return lower == "assets/index.android.bundle" ||
             lower.endsWith(".bundle") ||
             lower.endsWith(".jsbundle") ||
+            lower.endsWith(".hbc") ||
             lower.endsWith(".js") ||
             lower.endsWith(".mjs") ||
             lower.endsWith(".cjs")
@@ -247,13 +462,6 @@ object AssetGateScanner {
         }
     }
 
-    private fun isHermes(bytes: ByteArray): Boolean =
-        bytes.size >= 4 &&
-            bytes[0] == 0xC6.toByte() &&
-            bytes[1] == 0x1F.toByte() &&
-            bytes[2] == 0xBC.toByte() &&
-            bytes[3] == 0x03.toByte()
-
     private fun looksTextual(text: String): Boolean {
         if (text.isEmpty()) return false
         val sample = minOf(text.length, 4096)
@@ -263,20 +471,6 @@ object AssetGateScanner {
             if (c != '\n' && c != '\r' && c != '\t' && Character.isISOControl(c)) bad++
         }
         return bad * 10 <= sample
-    }
-
-    private fun readLimited(input: InputStream, max: Long): ByteArray? {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0L
-        while (true) {
-            val read = input.read(buf)
-            if (read < 0) break
-            total += read
-            if (total > max) return null
-            out.write(buf, 0, read)
-        }
-        return out.toByteArray()
     }
 
     private fun fileHits(path: String, text: String, hermes: Boolean): List<Hit> {
@@ -415,6 +609,9 @@ object AssetGateScanner {
     }
 
     private fun toResult(hit: Hit): AnalysisResult {
+        val info = hit.hermesInfo
+        if (info != null) return hermesResult(hit, info)
+
         val location = if (hit.hermes) {
             "${hit.path} (Hermes) @ 0x${hit.offset.toString(16)}"
         } else {
@@ -450,7 +647,7 @@ object AssetGateScanner {
             hit.sdk ->
                 "Manual edit: find the entitlement flag set after purchase/restore near \"${hit.token}\" and force it true."
             hit.hermes ->
-                "Manual edit: disassemble with hbctool, patch the branch/constant for \"${hit.token}\", reassemble."
+                "Manual edit: confirm the HBC version with hermes-decomp info/hbc-file-parser, disassemble with a matching tool, patch the branch/constant for \"${hit.token}\", reassemble and re-sign."
             else ->
                 "Auto-rewrite: boolean guards/assignments for \"${hit.token}\" are flipped when patched; otherwise edit manually."
         }
@@ -483,14 +680,150 @@ object AssetGateScanner {
         )
     }
 
+    private fun hermesResult(hit: Hit, info: HermesInfo): AnalysisResult {
+        val kind = if (info.isIdentifier) "Identifier" else "String"
+        val location = "${hit.path} (Hermes v${info.version} · string #${info.stringId})"
+        val subtype = when (hit.type) {
+            AnalysisResult.Type.BILLING_GATE -> "billing/purchase gate"
+            AnalysisResult.Type.PREF_GATE -> "stored-preference gate"
+            AnalysisResult.Type.NETWORK_VERIFY -> "network entitlement check"
+            else -> "premium/entitlement gate"
+        }
+        val description = buildString {
+            append("Hermes v${info.version} string #${info.stringId} ($kind) \"${hit.token}\" is a $subtype in ${hit.path}.")
+            if (hit.snippet.isNotBlank()) {
+                append(" Nearby strings: ${hit.snippet.take(140)}.")
+            }
+            append(" App logic is compiled HBC bytecode, not plain JS or dex, so the auto-patcher cannot rewrite it.")
+        }
+        val hint = if (info.version <= 98) {
+            "Guided Hermes patch: disassemble with hbctool/hermes-decomp, edit string #${info.stringId} xref to force the gate branch or return true, reassemble and re-sign."
+        } else {
+            "Guided Hermes v${info.version} patch: use hermes-decomp to disassemble and emit HASM for string #${info.stringId}, patch the gate, reassemble and re-sign."
+        }
+        val steps = buildHermesSteps(hit, info)
+        val evidence = ArrayList<String>()
+        evidence.add(
+            "match: \"${hit.token}\" · string #${info.stringId} $kind @ 0x${info.stringOffset.toString(16)}"
+        )
+        evidence.add(
+            "hermes: v${info.version} · layout ${info.layoutClass} · ${info.stringCount} strings · " +
+                "${info.functionCount} functions · debug info ${if (info.hasDebugInfo) "present" else "absent"}"
+        )
+        if (hit.snippet.isNotBlank()) evidence.add("context: ${hit.snippet.take(180)}")
+        if (hit.sdk) evidence.add("sdk: in-app purchase SDK string")
+        if (info.truncated) {
+            evidence.add("note: string-table scan was truncated by the safety cap; verify full strings with desktop tools")
+        }
+        if (info.segmentId > 0) {
+            evidence.add("note: segmented bundle (segmentID ${info.segmentId}); string IDs are segment-local")
+        }
+
+        return AnalysisResult(
+            type = AnalysisResult.Type.HERMES_GATE,
+            location = location,
+            method = hit.token,
+            line = null,
+            confidence = hit.confidence,
+            description = description,
+            patchHint = hint,
+            className = "Hermes Bytecode",
+            classType = "",
+            methodSignature = "asset:${hit.path}:hbc:${info.stringId}:${hit.token}",
+            returnType = "",
+            steps = steps,
+            patchable = false,
+            callerCount = 0,
+            evidence = evidence,
+            assetPath = hit.path,
+            assetToken = hit.token
+        )
+    }
+
+    private fun buildHermesSteps(hit: Hit, info: HermesInfo): List<String> {
+        val steps = ArrayList<String>()
+        val subtype = when (hit.type) {
+            AnalysisResult.Type.BILLING_GATE -> "the purchase/entitlement check"
+            AnalysisResult.Type.PREF_GATE -> "the stored-preference flag"
+            AnalysisResult.Type.NETWORK_VERIFY -> "the receipt/server verification result"
+            else -> "the premium flag"
+        }
+        steps.add(
+            "Work on a copy you own. Extract the bundle: unzip app.apk '${hit.path}' -d hermes && cd hermes"
+        )
+        steps.add(
+            "Confirm the header: hermes-decomp info '${hit.path}' (or hbc-file-parser '${hit.path}'). " +
+                "This is Hermes v${info.version}, layout ${info.layoutClass}, ${info.stringCount} strings and ${info.functionCount} functions."
+        )
+        if (info.version <= 96) {
+            val toolNote = if (info.version <= 76) {
+                "hbctool disasm '${hit.path}' hasm_out with the classic hbctool"
+            } else {
+                "an hbctool build that supports HBC ${info.version} (recent hbctool-cli covers many newer versions, old hbctool stops at 76) or hermes-decomp disasm/emit-hasm"
+            }
+            steps.add(
+                "Disassemble: hbc-disassembler '${hit.path}' bundle.hasm. For editable HASM use $toolNote."
+            )
+        } else {
+            steps.add(
+                "Disassemble: hermes-decomp disasm '${hit.path}' --output bundle.hasm, then create editable HASM for " +
+                    "the target function: hermes-decomp emit-hasm '${hit.path}' --function 0 -o func.hasm (use the real function index)."
+            )
+        }
+        steps.add(
+            "Search the disassembly for string #${info.stringId} \"${hit.token}\" (GetById/PutById/LoadConstString xref) " +
+                "and locate $subtype."
+        )
+        if (info.version <= 98) {
+            steps.add(
+                "Edit the HASM to force the gate: replace the conditional branch with an unconditional jump, or make " +
+                    "the gate function return true (LoadConstTrue; Ret). Reassemble: hbctool asm hasm_out '${hit.path}.patched' " +
+                    "(for HBC 97/98 you can also use hermes-decomp asm/patch-function)."
+            )
+        } else {
+            steps.add(
+                "Edit func.hasm to force the gate: replace the conditional branch or make the gate function return true. " +
+                    "Reassemble: hermes-decomp asm '${hit.path}' func.hasm --function 0 -o '${hit.path}.patched' " +
+                    "(or hermes-decomp patch-function), then verify with hermes-decomp asm-check."
+            )
+        }
+        steps.add(
+            "Replace the bundle inside a copy of the APK preserving the entry path and compression, re-sign with " +
+                "apksigner, uninstall the original (signatures differ), install the patched APK and verify the premium feature."
+        )
+        if (hit.sdk) {
+            steps.add(
+                "This string belongs to an in-app purchase SDK. Patch the entitlement/restore handler or the flag it sets " +
+                    "after purchase so the premium state stays true."
+            )
+        }
+        if (info.hasDebugInfo) {
+            steps.add(
+                "Debug info is present; use it to locate the function faster, but do not rely on source maps if the bundle was rebuilt."
+            )
+        }
+        if (info.segmentId > 0) {
+            steps.add(
+                "The bundle is segmented (segmentID ${info.segmentId}); patch the segment that owns string #${info.stringId} " +
+                    "and keep segment IDs consistent if you rebuild."
+            )
+        }
+        if (info.truncated) {
+            steps.add(
+                "The in-app string scan hit a safety cap. Verify string #${info.stringId} on desktop with hermes-decomp/hbctool before patching."
+            )
+        }
+        return steps
+    }
+
     private fun buildSteps(hit: Hit, where: String): List<String> {
         val steps = mutableListOf<String>()
         if (hit.hermes) {
-            steps += "This bundle is Hermes bytecode (magic c6 1f bc 03), not plain JavaScript."
-            steps += "Extract it: unzip the APK and locate ${hit.path}."
-            steps += "Disassemble with hbctool (hbctool disasm ${hit.path} out/) and search for \"${hit.token}\" or the context shown in evidence."
-            steps += "Find the function that sets or checks \"${hit.token}\" and patch the branch/constant to grant access, then reassemble with hbctool asm out/ ${hit.path}.new."
-            steps += "Replace the file in the APK (keep the entry name and compression), re-sign with apksigner and install after uninstalling the original."
+            steps += "This bundle is Hermes bytecode (magic c6 1f bc 03), but its header/string table could not be fully parsed (delta form, unsupported layout or truncated file)."
+            steps += "Extract it and confirm the version on desktop: unzip app.apk '${hit.path}' -d hermes && hermes-decomp info 'hermes/${hit.path}' (or hbc-file-parser)."
+            steps += "Disassemble with a tool matching that HBC version: hbc-disassembler for inspection, hermes-decomp disasm/emit-hasm or hbctool disasm for editable HASM."
+            steps += "Search the disassembly for \"${hit.token}\" and the raw offset 0x${hit.offset.toString(16)}, then force the gate branch or return true in HASM."
+            steps += "Reassemble the bundle, replace ${hit.path} in the APK, re-sign with apksigner, uninstall the original, install and verify."
             steps += "Dex findings can still be auto-patched separately; this Hermes gate is manual only."
             return steps
         }

@@ -47,6 +47,11 @@ object AppProfiler {
         val size: Long
     )
 
+    private data class HermesProbe(
+        val isHermes: Boolean,
+        val header: HermesBytecode.Header?
+    )
+
     suspend fun profile(apk: File): AppProfile = profile(listOf(apk))
 
     suspend fun profile(apks: List<File>): AppProfile = withContext(Dispatchers.IO) { detect(apks) }
@@ -82,6 +87,8 @@ object AppProfiler {
             name.startsWith("assets/flutter_assets/") ||
             name.startsWith("assets/www/") ||
             name == "assets/index.android.bundle" ||
+            (name.startsWith("assets/") &&
+                (name.endsWith(".bundle") || name.endsWith(".jsbundle") || name.endsWith(".hbc"))) ||
             name == "assets/project.binary" ||
             isGodotPackName(name)
 
@@ -140,16 +147,21 @@ object AppProfiler {
                     workflow = flutterWorkflow(entries)
                 )
             hasLib("/libhermes.so") || hasLib("/libreactnativejni.so") ||
-                hasExact("assets/index.android.bundle") ->
+                entries.any {
+                    it.name == "assets/index.android.bundle" ||
+                        (it.name.startsWith("assets/") &&
+                            (it.name.endsWith(".bundle") || it.name.endsWith(".jsbundle") || it.name.endsWith(".hbc")))
+                } ->
                 AppProfile(
                     AppProfile.Engine.REACT_NATIVE,
                     "React Native",
                     "App logic ships in assets/index.android.bundle (Hermes bytecode or plain JS).",
                     listOf(
                         "The gate is usually in the JS bundle, not in dex.",
-                        "Plain JS bundles can be patched as text; Hermes bytecode needs a Hermes-aware tool."
+                        "Plain JS bundles can be auto-patched; Hermes bytecode findings include the extracted string id and version-specific HASM patch steps."
                     ),
-                    dexPatchable = true
+                    dexPatchable = true,
+                    workflow = reactNativeWorkflow(entries)
                 )
             hasPrefix("assets/www/") &&
                 (hasExact("assets/www/index.html") || hasExact("assets/www/cordova.js") ||
@@ -193,6 +205,166 @@ object AppProfiler {
                     workflow = xamarinWorkflow(entries)
                 )
             else -> android()
+        }
+    }
+
+    private fun reactNativeWorkflow(entries: List<EntryInfo>): EngineWorkflow {
+        val bundle = entries
+            .filter {
+                it.name == "assets/index.android.bundle" ||
+                    (it.name.startsWith("assets/") &&
+                        (it.name.endsWith(".bundle") || it.name.endsWith(".jsbundle") || it.name.endsWith(".hbc")))
+            }
+            .sortedWith(
+                compareBy<EntryInfo> { if (it.name == "assets/index.android.bundle") 0 else 1 }
+                    .thenByDescending { it.size }
+            )
+            .firstOrNull()
+        val runtime = entries
+            .filter {
+                it.name.startsWith("lib/") &&
+                    (it.name.endsWith("/libhermes.so") || it.name.endsWith("/libreactnativejni.so"))
+            }
+            .sortedWith(compareBy<EntryInfo> { abiPriority(it.name) }.thenByDescending { it.size })
+
+        val bundlePath = bundle?.name ?: "assets/index.android.bundle"
+        val probe = bundle?.let { readHermesProbe(it) }
+        val header = probe?.header
+        val hermesBytes = probe?.isHermes == true
+
+        val files = ArrayList<EngineWorkflow.EngineFile>()
+        if (bundle != null) {
+            val detail = when {
+                header != null -> {
+                    val parts = ArrayList<String>()
+                    parts.add("Hermes v${header.version} (layout ${header.layoutClass})")
+                    parts.add("${header.stringCount} strings")
+                    parts.add("${header.functionCount} functions")
+                    if (header.hasDebugInfo) parts.add("debug info")
+                    if (header.delta) parts.add("delta form")
+                    parts.joinToString(" · ")
+                }
+                hermesBytes -> "Hermes bytecode · header unreadable · inspect manually"
+                else -> "plain JavaScript · auto-patchable boolean gates"
+            }
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "React Native bundle",
+                    path = bundle.name,
+                    sizeBytes = bundle.size,
+                    detail = detail
+                )
+            )
+        }
+        for (lib in runtime.take(2)) {
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = if (lib.name.endsWith("/libhermes.so")) "Hermes runtime" else "React Native JNI",
+                    path = lib.name,
+                    sizeBytes = lib.size,
+                    detail = abiName(lib.name)
+                )
+            )
+        }
+
+        val commands = ArrayList<String>()
+        commands.add("unzip app.apk '$bundlePath' -d rn_extracted")
+        when {
+            header != null && !header.delta -> {
+                commands.add("hermes-decomp info 'rn_extracted/$bundlePath'")
+                if (header.version <= 96) {
+                    commands.add("hbc-disassembler 'rn_extracted/$bundlePath' rn_bundle.hasm")
+                    commands.add("hbctool disasm 'rn_extracted/$bundlePath' rn_hasm")
+                    commands.add("hbctool asm rn_hasm 'rn_extracted/$bundlePath.patched'")
+                } else {
+                    commands.add("hermes-decomp disasm 'rn_extracted/$bundlePath' --output rn_bundle.hasm")
+                    commands.add("hermes-decomp emit-hasm 'rn_extracted/$bundlePath' --function 0 -o func.hasm")
+                    commands.add("hermes-decomp asm 'rn_extracted/$bundlePath' func.hasm --function 0 -o 'rn_extracted/$bundlePath.patched'")
+                }
+            }
+            header != null -> {
+                commands.add("hermes-decomp info 'rn_extracted/$bundlePath'")
+            }
+            hermesBytes -> {
+                commands.add("hermes-decomp info 'rn_extracted/$bundlePath'")
+                commands.add("hermes-decomp disasm 'rn_extracted/$bundlePath' --output rn_bundle.hasm")
+            }
+            else -> commands.add("apktool d app.apk -o decoded")
+        }
+
+        val steps = ArrayList<String>()
+        when {
+            header != null && !header.delta -> {
+                steps.add(
+                    "This bundle is Hermes v${header.version} bytecode (layout ${header.layoutClass}). " +
+                        "Use the HBC string id shown in each Hermes finding; plain JS auto-patching does not apply."
+                )
+                steps.add("Inspect with hermes-decomp info (or hbc-file-parser), then disassemble to HASM using a tool that supports HBC ${header.version}.")
+                if (header.version <= 98) {
+                    steps.add("For editable HASM use an hbctool build that supports HBC ${header.version} (newer hbctool-cli covers newer versions; classic hbctool stops at 76), or hermes-decomp disasm/emit-hasm.")
+                    steps.add("Edit instruction.hasm (or the hermes-decomp HASM file): replace the gate's conditional branch with an unconditional jump, or make the gate function return true (LoadConstTrue; Ret).")
+                    steps.add("Reassemble with hbctool asm (or hermes-decomp asm/patch-function for HBC 97/98), replace $bundlePath in the APK, re-sign with apksigner, uninstall the original and install the patched APK.")
+                } else {
+                    steps.add("Use hermes-decomp to emit HASM for the function, patch the gate branch/return to true, reassemble with hermes-decomp asm and verify the output (for example hermes-decomp asm-check).")
+                    steps.add("Replace $bundlePath in the APK, re-sign with apksigner, uninstall the original and install the patched APK.")
+                }
+                if (header.hasDebugInfo) {
+                    steps.add("Debug info is present, which helps locate function names/lines; do not rely on source maps if the bundle was rebuilt.")
+                }
+                if (header.segmentId > 0) {
+                    steps.add("The bundle is segmented (segmentID ${header.segmentId}); keep segment IDs consistent when rebuilding.")
+                }
+            }
+            header != null -> {
+                steps.add(
+                    "This bundle uses Hermes delta-prepped form (inverted magic, HBC v${header.version}, layout ${header.layoutClass}). " +
+                        "Findings from the string table are manual-only like normal Hermes bytecode."
+                )
+                steps.add("Delta bundles are not normal HBC files and standard disassemblers may reject the inverted magic. Normalize the bundle with a delta-aware Hermes workflow or extract the full bundle from an app build you own.")
+                steps.add("Once you have normal HBC v${header.version}, disassemble to HASM, force the gate branch or return true, reassemble, replace $bundlePath, re-sign with apksigner, uninstall the original and install the patched APK.")
+            }
+            hermesBytes -> {
+                steps.add("This bundle starts with the Hermes magic bytes, but its header or string table could not be parsed (delta form, truncated file or an unsupported layout).")
+                steps.add("Confirm the version on desktop with hermes-decomp info (or hbc-file-parser), then disassemble with a tool that supports that HBC version (hbc-disassembler, hbctool or hermes-decomp disasm/emit-hasm).")
+                steps.add("Use the string id or raw byte offset from the Hermes finding, force the gate branch or return true in HASM, reassemble, replace $bundlePath in the APK, re-sign, uninstall the original and install the patched APK.")
+            }
+            else -> {
+                steps.add("This bundle looks like plain JavaScript. The asset scanner finds gate variables and marks locally patchable ones for AUTO-PATCH.")
+                steps.add("For manual edits use apktool/jadx, change the premium boolean guard in the JS asset, rebuild, re-sign, uninstall the original and install the patched APK.")
+                steps.add("If the bundle later switches to Hermes bytecode, use hermes-decomp/hbctool on the extracted bundle and re-check the Hermes findings.")
+            }
+        }
+        steps.add("Only patch apps you own or are authorized to test; dex findings remain auto-patchable alongside manual bundle edits.")
+        return EngineWorkflow(files = files, commands = commands, steps = steps)
+    }
+
+    private fun readHermesProbe(entry: EntryInfo): HermesProbe {
+        return try {
+            ZipFile(entry.apk).use { zip ->
+                val ze = zip.getEntry(entry.name) ?: return HermesProbe(false, null)
+                if (ze.isDirectory || ze.size <= 0) return HermesProbe(false, null)
+                zip.getInputStream(ze).use { input ->
+                    val head = ByteArray(HermesBytecode.HEADER_SIZE)
+                    var total = 0
+                    while (total < head.size) {
+                        val n = input.read(head, total, head.size - total)
+                        if (n < 0) break
+                        total += n
+                    }
+                    if (!HermesBytecode.looksLike(head, minOf(total, 8))) {
+                        HermesProbe(false, null)
+                    } else {
+                        val header = if (total >= HermesBytecode.HEADER_SIZE) {
+                            HermesBytecode.parseHeader(head)
+                        } else {
+                            null
+                        }
+                        HermesProbe(true, header)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            HermesProbe(false, null)
         }
     }
 

@@ -1,0 +1,364 @@
+package com.apkpatcher.analyzer
+
+/**
+ * Read-only parser for Hermes JavaScript bytecode (HBC).
+ *
+ * Layout follows Meta's BytecodeFileFormat.h:
+ *  - 128-byte file header (magic, version, table counts and offsets)
+ *  - function headers (16 bytes through HBC 96, 12 bytes from HBC 97)
+ *  - string-kind run-length table
+ *  - identifier hashes
+ *  - small string table entries
+ *  - overflow string table entries
+ *  - string storage bytes
+ *
+ * Only the file header and string table are decoded. No bytecode is executed
+ * or rewritten here. Every offset and length is bounds-checked so a malformed
+ * or truncated bundle cannot crash the scanner.
+ */
+object HermesBytecode {
+    const val MAGIC = 0x1F1903C103BC1FC6L
+    val DELTA_MAGIC: Long = MAGIC.inv()
+    const val HEADER_SIZE = 128
+
+    private const val MAX_STRINGS = 200_000
+    private const val MAX_STRING_BYTES = 8_192
+    private const val MAX_TOTAL_CHARS = 8_000_000
+
+    data class Header(
+        val version: Int,
+        val fileLength: Int,
+        val globalCodeIndex: Int,
+        val functionCount: Int,
+        val stringKindCount: Int,
+        val identifierCount: Int,
+        val stringCount: Int,
+        val overflowStringCount: Int,
+        val stringStorageSize: Int,
+        val debugInfoOffset: Int,
+        val options: Int,
+        val segmentId: Int,
+        val layoutClass: String,
+        val functionHeaderSize: Int,
+        val delta: Boolean,
+        val hasDebugInfo: Boolean
+    )
+
+    data class Entry(
+        val id: Int,
+        val value: String,
+        val isUtf16: Boolean,
+        val isIdentifier: Boolean,
+        /** Absolute byte offset of this string's data in the HBC file. */
+        val storageOffset: Int,
+        val byteLength: Int,
+        val truncated: Boolean
+    )
+
+    data class Bundle(
+        val header: Header,
+        val strings: List<Entry>,
+        val truncated: Boolean,
+        val stringTableOffset: Int,
+        val stringStorageOffset: Int
+    )
+
+    private data class Layout(
+        val name: String,
+        val functionHeaderSize: Int,
+        val debugOffset: Int,
+        val optionsOffset: Int,
+        val segmentOffset: Int?
+    )
+
+    fun looksLike(bytes: ByteArray): Boolean = looksLike(bytes, bytes.size)
+
+    fun looksLike(head: ByteArray, length: Int): Boolean {
+        if (length < 8 || head.size < 8) return false
+        val magic = readLong(head)
+        return magic == MAGIC || magic == DELTA_MAGIC
+    }
+
+    fun parseHeader(bytes: ByteArray): Header? {
+        if (bytes.size < HEADER_SIZE) return null
+        val magic = readLong(bytes)
+        if (magic != MAGIC && magic != DELTA_MAGIC) return null
+        val delta = magic == DELTA_MAGIC
+
+        val version = u32(bytes, 8)
+        if (version <= 0L || version > 1_000L) return null
+        val fileLength = u32(bytes, 32)
+        val globalCodeIndex = u32(bytes, 36)
+        val functionCount = u32(bytes, 40)
+        val stringKindCount = u32(bytes, 44)
+        val identifierCount = u32(bytes, 48)
+        val stringCount = u32(bytes, 52)
+        val overflowStringCount = u32(bytes, 56)
+        val stringStorageSize = u32(bytes, 60)
+
+        if (fileLength < HEADER_SIZE.toLong() || fileLength > 2_000_000_000L) return null
+        if (functionCount > 2_000_000L) return null
+        if (stringCount > 5_000_000L) return null
+        if (stringKindCount > 100_000L) return null
+        if (identifierCount > stringCount) return null
+        if (overflowStringCount > stringCount) return null
+        if (stringStorageSize > 1_000_000_000L) return null
+        if (globalCodeIndex > functionCount) return null
+
+        val layout = layoutFor(bytes, version.toInt(), fileLength)
+        val debugInfoOffset = u32(bytes, layout.debugOffset)
+        val options = u8(bytes, layout.optionsOffset)
+        val segmentId = layout.segmentOffset?.let { u32(bytes, it) } ?: 0L
+        if (debugInfoOffset > fileLength && debugInfoOffset != 0xFFFFFFFFL) return null
+
+        return Header(
+            version = version.toInt(),
+            fileLength = fileLength.toInt(),
+            globalCodeIndex = globalCodeIndex.toInt(),
+            functionCount = functionCount.toInt(),
+            stringKindCount = stringKindCount.toInt(),
+            identifierCount = identifierCount.toInt(),
+            stringCount = stringCount.toInt(),
+            overflowStringCount = overflowStringCount.toInt(),
+            stringStorageSize = stringStorageSize.toInt(),
+            debugInfoOffset = debugInfoOffset.toInt(),
+            options = options,
+            segmentId = segmentId.toInt(),
+            layoutClass = layout.name,
+            functionHeaderSize = layout.functionHeaderSize,
+            delta = delta,
+            hasDebugInfo = debugInfoOffset > 0L &&
+                debugInfoOffset != 0xFFFFFFFFL &&
+                debugInfoOffset < fileLength
+        )
+    }
+
+    fun parse(bytes: ByteArray): Bundle? {
+        val header = parseHeader(bytes) ?: return null
+        if (header.delta) return null
+
+        val total = bytes.size.toLong()
+        val functionBytes = header.functionCount.toLong() * header.functionHeaderSize
+        val kindsOffset = HEADER_SIZE.toLong() + functionBytes
+        val hashesOffset = kindsOffset + header.stringKindCount.toLong() * 4L
+        val smallTableOffset = hashesOffset + header.identifierCount.toLong() * 4L
+        val overflowOffset = smallTableOffset + header.stringCount.toLong() * 4L
+        val storageOffset = overflowOffset + header.overflowStringCount.toLong() * 8L
+        if (kindsOffset < 0 || hashesOffset < 0 || smallTableOffset < 0 ||
+            overflowOffset < 0 || storageOffset < 0
+        ) return null
+        if (smallTableOffset > total || overflowOffset > total || storageOffset > total) {
+            return null
+        }
+        if (kindsOffset > total || hashesOffset > total) return null
+
+        val kinds = ArrayList<Pair<Boolean, Int>>()
+        var kindTotal = 0L
+        var kindsValid = header.stringKindCount > 0 && header.stringCount > 0
+        if (header.stringKindCount > 0) {
+            for (i in 0 until header.stringKindCount) {
+                val datum = u32(bytes, (kindsOffset + i * 4L).toInt())
+                val isIdentifier = (datum ushr 31) != 0L
+                val count = (datum and 0x7FFFFFFFL).toInt()
+                if (count <= 0) {
+                    kindsValid = false
+                    break
+                }
+                kinds.add(isIdentifier to count)
+                kindTotal += count
+                if (kindTotal > header.stringCount.toLong()) {
+                    kindsValid = false
+                    break
+                }
+            }
+        }
+        if (kindTotal != header.stringCount.toLong()) kindsValid = false
+        if (header.stringCount == 0) kindsValid = true
+
+        val storageSize = header.stringStorageSize.toLong()
+        val availableStorage = minOf(storageSize, maxOf(0L, total - storageOffset))
+        var truncated = storageOffset + storageSize > total
+        val strings = ArrayList<Entry>(minOf(header.stringCount, 8_192))
+        val limit = minOf(header.stringCount, MAX_STRINGS)
+        var runIndex = 0
+        var runLeft = if (kindsValid && kinds.isNotEmpty()) kinds[0].second else 0
+        var runKind = if (kindsValid && kinds.isNotEmpty()) kinds[0].first else false
+        var totalChars = 0L
+
+        for (id in 0 until limit) {
+            val isIdentifier = if (kindsValid) {
+                while (runLeft <= 0 && runIndex + 1 < kinds.size) {
+                    runIndex++
+                    runKind = kinds[runIndex].first
+                    runLeft = kinds[runIndex].second
+                }
+                if (runLeft <= 0) {
+                    false
+                } else {
+                    runLeft--
+                    runKind
+                }
+            } else {
+                id >= header.stringCount - header.identifierCount
+            }
+
+            val small = u32(bytes, (smallTableOffset + id * 4L).toInt())
+            val utf16 = (small and 1L) != 0L
+            var strOffset = ((small ushr 1) and 0x7FFFFFL).toInt()
+            var chars = ((small ushr 24) and 0xFFL).toInt()
+            if (chars == 0xFF) {
+                val overflowIndex = strOffset
+                if (overflowIndex < 0 || overflowIndex >= header.overflowStringCount) continue
+                val overflowPos = (overflowOffset + overflowIndex * 8L).toInt()
+                val offVal = u32(bytes, overflowPos)
+                val lenVal = u32(bytes, overflowPos + 4)
+                if (offVal > Int.MAX_VALUE.toLong() || lenVal > Int.MAX_VALUE.toLong()) continue
+                strOffset = offVal.toInt()
+                chars = lenVal.toInt()
+            }
+            if (strOffset < 0 || chars < 0 || strOffset > availableStorage) continue
+
+            val bytesPerChar = if (utf16) 2L else 1L
+            val fullByteLen = chars.toLong() * bytesPerChar
+            if (fullByteLen > Int.MAX_VALUE.toLong()) continue
+            var byteLen = fullByteLen.toInt()
+            if (byteLen <= 0) continue
+            var entryTruncated = false
+            val endOffset = strOffset.toLong() + fullByteLen
+            if (endOffset > storageSize || endOffset > availableStorage) {
+                val available = minOf(storageSize, availableStorage) - strOffset.toLong()
+                if (available <= 0L) {
+                    truncated = true
+                    continue
+                }
+                var clamped = available.toInt()
+                if (utf16 && clamped % 2 != 0) clamped--
+                if (clamped <= 0) {
+                    truncated = true
+                    continue
+                }
+                byteLen = minOf(byteLen, clamped)
+                entryTruncated = true
+                truncated = true
+            }
+            if (byteLen > MAX_STRING_BYTES) {
+                truncated = true
+                continue
+            }
+
+            val absoluteOffset = storageOffset + strOffset.toLong()
+            if (absoluteOffset < 0L || absoluteOffset + byteLen > total) {
+                truncated = true
+                continue
+            }
+            val value = if (utf16) {
+                decodeUtf16(bytes, absoluteOffset.toInt(), byteLen / 2)
+            } else {
+                String(bytes, absoluteOffset.toInt(), byteLen, Charsets.UTF_8)
+            }
+            if (totalChars + value.length > MAX_TOTAL_CHARS) {
+                truncated = true
+                break
+            }
+            totalChars += value.length
+            if (value.isNotEmpty()) {
+                strings.add(
+                    Entry(
+                        id = id,
+                        value = value,
+                        isUtf16 = utf16,
+                        isIdentifier = isIdentifier,
+                        storageOffset = absoluteOffset.toInt(),
+                        byteLength = byteLen,
+                        truncated = entryTruncated
+                    )
+                )
+            }
+        }
+        if (limit < header.stringCount) truncated = true
+
+        return Bundle(
+            header = header,
+            strings = strings,
+            truncated = truncated,
+            stringTableOffset = smallTableOffset.toInt(),
+            stringStorageOffset = storageOffset.toInt()
+        )
+    }
+
+    private fun layoutFor(bytes: ByteArray, version: Int, fileLength: Long): Layout = when {
+        version <= 83 -> Layout("A", 16, 92, 96, null)
+        version <= 86 -> Layout("B", 16, 96, 100, 84)
+        version <= 96 -> Layout("C", 16, 104, 108, 92)
+        version == 97 -> Layout("D", 12, 104, 108, 92)
+        version == 98 -> chooseV98Layout(bytes, fileLength)
+        else -> Layout("E", 12, 108, 112, 96)
+    }
+
+    /**
+     * HBC 98 had a mid-version header change (class D vs class E). Both keep
+     * 12-byte function headers, so string extraction is identical; this only
+     * picks the best metadata offsets for display.
+     */
+    private fun chooseV98Layout(bytes: ByteArray, fileLength: Long): Layout {
+        val d = Layout("D", 12, 104, 108, 92)
+        val e = Layout("E", 12, 108, 112, 96)
+        return if (layoutScore(bytes, d, fileLength) >= layoutScore(bytes, e, fileLength)) d else e
+    }
+
+    private fun layoutScore(bytes: ByteArray, layout: Layout, fileLength: Long): Int {
+        var score = 0
+        val debug = u32(bytes, layout.debugOffset)
+        if (debug == 0L) {
+            score += 2
+        } else if (debug >= HEADER_SIZE.toLong() && debug < fileLength && debug % 4L == 0L) {
+            score += 4
+        } else {
+            score -= 4
+        }
+        if ((u8(bytes, layout.optionsOffset) and 0xF8) != 0) score -= 2
+        var zeros = 0
+        var padding = 0
+        for (i in layout.optionsOffset + 1 until HEADER_SIZE) {
+            padding++
+            if (bytes[i].toInt() == 0) zeros++
+        }
+        if (padding > 0) {
+            score += when {
+                zeros == padding -> 5
+                zeros * 10 >= padding * 8 -> 1
+                else -> -3
+            }
+        }
+        val segment = layout.segmentOffset?.let { u32(bytes, it) } ?: 0L
+        if (segment in 0L..0xFFFFL) score += 1
+        return score
+    }
+
+    private fun decodeUtf16(bytes: ByteArray, offset: Int, charCount: Int): String {
+        val chars = CharArray(charCount)
+        for (i in 0 until charCount) {
+            val pos = offset + i * 2
+            val lo = bytes[pos].toInt() and 0xFF
+            val hi = bytes[pos + 1].toInt() and 0xFF
+            chars[i] = ((hi shl 8) or lo).toChar()
+        }
+        return String(chars)
+    }
+
+    private fun readLong(bytes: ByteArray): Long {
+        var value = 0L
+        for (i in 0 until 8) {
+            value = value or ((bytes[i].toLong() and 0xFFL) shl (8 * i))
+        }
+        return value
+    }
+
+    private fun u8(bytes: ByteArray, offset: Int): Int = bytes[offset].toInt() and 0xFF
+
+    private fun u32(bytes: ByteArray, offset: Int): Long =
+        (bytes[offset].toLong() and 0xFFL) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+}

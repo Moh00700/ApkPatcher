@@ -50,6 +50,7 @@ data class AnalysisResult(
         COROUTINE_GATE,
         ENCRYPTED_CONFIG,
         WEB_GATE,
+        HERMES_GATE,
         NATIVE_GATE,
         RESOURCE_GATE,
         UNITY_METADATA,
@@ -933,6 +934,8 @@ object ApkAnalyzer {
                 "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
             AnalysisResult.Type.WEB_GATE ->
                 "Web/JS gate (handled by the asset scanner). $callerTrace. Edit the JavaScript asset manually."
+            AnalysisResult.Type.HERMES_GATE ->
+                "Hermes JavaScript bytecode gate (reported by the asset scanner). $callerTrace. Patch the HBC bundle manually with a Hermes HASM tool."
             AnalysisResult.Type.NATIVE_GATE ->
                 "Native code gate (reported by the native/resource scanner). $callerTrace. Patch the native library manually in Ghidra/IDA."
             AnalysisResult.Type.RESOURCE_GATE ->
@@ -991,6 +994,8 @@ object ApkAnalyzer {
                 "Open the managed DLL in dnSpy/ILSpy (or unpack the assembly store with pyxamstore) and force the gate method/flag to true."
             AnalysisResult.Type.GODOT_SCRIPT ->
                 "Recover the project with GDRE Tools, patch the GDScript gate, repack the PCK and re-sign the APK."
+            AnalysisResult.Type.HERMES_GATE ->
+                "Manual Hermes patch: disassemble the HBC bundle, force the gate branch/return in HASM, reassemble and re-sign."
             else ->
                 "Force the method result to the expected success value."
         }
@@ -1103,6 +1108,8 @@ object ApkAnalyzer {
                 steps += "Extract the assemblies, open them in dnSpy/ILSpy (unpack assemblies.blob with pyxamstore when needed), patch the gate method to return true, then repack the store/APK and re-sign."
             AnalysisResult.Type.GODOT_SCRIPT ->
                 steps += "Recover the project with GDRE Tools, patch the purchase gate in the recovered GDScript, repack the PCK and re-sign the APK."
+            AnalysisResult.Type.HERMES_GATE ->
+                steps += "Disassemble the Hermes bundle with hermes-dec/hbctool/hermes-decomp, force the gate branch or return true in HASM, reassemble, replace the bundle and re-sign. Asset-scanner findings include the exact HBC version and string id."
         }
 
         steps += "Rebuild the APK and sign it with your own key (or use the AUTO-PATCH button in this app)."
