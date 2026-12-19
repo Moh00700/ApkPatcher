@@ -29,10 +29,12 @@
 
 ## Build + verify (CI: `.github/workflows/build.yml`)
 
-1. `./gradlew assembleDebug` produces the debug APK artifact.
-2. `./gradlew assembleRelease` produces the signed release APK.
-3. CI verifies with `apksigner verify --verbose` and prints SHA-256.
-4. Artifacts: `ApkPatcher-Debug` and `ApkPatcher-Release` (30-day retention).
+1. `gradle testDebugUnitTest` runs the pure-JVM unit tests (Hermes parser
+   regression tests over synthetic HBC fixtures).
+2. `./gradlew assembleDebug` produces the debug APK artifact.
+3. `./gradlew assembleRelease` produces the signed release APK.
+4. CI verifies with `apksigner verify --verbose` and prints SHA-256.
+5. Artifacts: `ApkPatcher-Debug` and `ApkPatcher-Release` (30-day retention).
 
 Local equivalent (CI uses Gradle 8.6; use `gradlew` if your checkout has the wrapper):
 
@@ -56,6 +58,8 @@ sha256sum app/build/outputs/apk/release/app-release.apk
 - [ ] Hermes bytecode findings stay manual with version-specific HASM steps;
       evidence shows HBC version, layout, string id/kind and candidate
       functions (32-bit operand scan — verify in disassembly).
+- [ ] Unreal Engine app: `UNREAL PAK` findings and workflow card with
+      FModel/UnrealPak steps; pak signing caveat understood.
 - [ ] History: save, reopen, delete, clear, and rescan from saved URI (↻).
 - [ ] Settings persist: auto-select default, save history toggle.
 - [ ] Permission flow: "Install unknown apps" screen opens when required.

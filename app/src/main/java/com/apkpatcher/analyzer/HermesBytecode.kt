@@ -65,7 +65,9 @@ object HermesBytecode {
     data class FunctionInfo(
         val index: Int,
         val bytecodeOffset: Int,
-        val bytecodeSize: Int
+        val bytecodeSize: Int,
+        /** String id of the function name (word2 bits 15-31). */
+        val nameStringId: Int
     )
 
     data class Bundle(
@@ -324,6 +326,7 @@ object HermesBytecode {
             val word2 = u32(bytes, p + 4)
             val bytecodeOffset = (word1 and 0x1FFFFFFL).toInt()
             val bytecodeSize = (word2 and 0x7FFFL).toInt()
+            val nameStringId = ((word2 ushr 15) and 0x1FFFFL).toInt()
             if (bytecodeOffset <= 0 || bytecodeSize <= 0) continue
             if (bytecodeOffset < HEADER_SIZE) continue
             if (bytecodeOffset.toLong() < storageOffset) continue
@@ -332,7 +335,7 @@ object HermesBytecode {
                 val flags = u8(bytes, p + 15)
                 if ((flags shr 5 and 1) == 1) continue
             }
-            functions.add(FunctionInfo(index, bytecodeOffset, bytecodeSize))
+            functions.add(FunctionInfo(index, bytecodeOffset, bytecodeSize, nameStringId))
         }
         return functions
     }

@@ -1046,6 +1046,7 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.FLUTTER_SNAPSHOT -> "FLUTTER DART"
     AnalysisResult.Type.XAMARIN_ASSEMBLY -> "XAMARIN .NET"
     AnalysisResult.Type.GODOT_SCRIPT -> "GODOT PCK"
+    AnalysisResult.Type.UNREAL_PAK -> "UNREAL PAK"
 }
 
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
@@ -1068,4 +1069,5 @@ private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.FLUTTER_SNAPSHOT -> Blue
     AnalysisResult.Type.XAMARIN_ASSEMBLY -> Teal
     AnalysisResult.Type.GODOT_SCRIPT -> Orange
+    AnalysisResult.Type.UNREAL_PAK -> Lime
 }

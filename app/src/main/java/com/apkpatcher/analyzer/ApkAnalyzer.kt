@@ -56,7 +56,8 @@ data class AnalysisResult(
         UNITY_METADATA,
         FLUTTER_SNAPSHOT,
         XAMARIN_ASSEMBLY,
-        GODOT_SCRIPT
+        GODOT_SCRIPT,
+        UNREAL_PAK
     }
 }
 
@@ -950,6 +951,8 @@ object ApkAnalyzer {
                 "Xamarin/.NET managed-code clue (reported by the engine scanner). $callerTrace. Patch the DLL in dnSpy/ILSpy or unpack the assembly store with pyxamstore."
             AnalysisResult.Type.GODOT_SCRIPT ->
                 "Godot PCK clue (reported by the engine scanner). $callerTrace. Recover the GDScript with GDRE Tools and patch the purchase gate."
+            AnalysisResult.Type.UNREAL_PAK ->
+                "Unreal Engine cooked-data clue (reported by the engine scanner). $callerTrace. Browse the pak with FModel/UnrealPak and patch the gate asset or native library."
         }
 
         val hint = when (type) {
@@ -996,6 +999,8 @@ object ApkAnalyzer {
                 "Open the managed DLL in dnSpy/ILSpy (or unpack the assembly store with pyxamstore) and force the gate method/flag to true."
             AnalysisResult.Type.GODOT_SCRIPT ->
                 "Recover the project with GDRE Tools, patch the GDScript gate, repack the PCK and re-sign the APK."
+            AnalysisResult.Type.UNREAL_PAK ->
+                "Open the pak in FModel/UnrealPak, patch the premium logic in the cooked asset or libUE4.so, repack (watch pak signing) and re-sign the APK."
             AnalysisResult.Type.HERMES_GATE ->
                 "Manual Hermes patch: disassemble the HBC bundle, force the gate branch/return in HASM, reassemble and re-sign."
             else ->
@@ -1110,6 +1115,8 @@ object ApkAnalyzer {
                 steps += "Extract the assemblies, open them in dnSpy/ILSpy (unpack assemblies.blob with pyxamstore when needed), patch the gate method to return true, then repack the store/APK and re-sign."
             AnalysisResult.Type.GODOT_SCRIPT ->
                 steps += "Recover the project with GDRE Tools, patch the purchase gate in the recovered GDScript, repack the PCK and re-sign the APK."
+            AnalysisResult.Type.UNREAL_PAK ->
+                steps += "Extract the pak, list it with UnrealPak -List (or open it in FModel), patch the premium gate in the Blueprint/uasset or libUE4.so/libUnreal.so, repack the pak (rebuild or disable pak signing if enabled), replace it at the same APK path and re-sign."
             AnalysisResult.Type.HERMES_GATE ->
                 steps += "Disassemble the Hermes bundle with hermes-dec/hbctool/hermes-decomp, force the gate branch or return true in HASM, reassemble, replace the bundle and re-sign. Asset-scanner findings include the exact HBC version and string id."
         }

@@ -28,7 +28,7 @@ data class AppProfile(
     /** Nullable so history JSON saved before workflows were added still loads. */
     val workflow: EngineWorkflow? = null
 ) {
-    enum class Engine { ANDROID, UNITY_IL2CPP, UNITY_MONO, FLUTTER, REACT_NATIVE, CORDOVA, XAMARIN, GODOT }
+    enum class Engine { ANDROID, UNITY_IL2CPP, UNITY_MONO, FLUTTER, REACT_NATIVE, CORDOVA, XAMARIN, GODOT, UNREAL }
 }
 
 /**
@@ -90,11 +90,18 @@ object AppProfiler {
             (name.startsWith("assets/") &&
                 (name.endsWith(".bundle") || name.endsWith(".jsbundle") || name.endsWith(".hbc"))) ||
             name == "assets/project.binary" ||
-            isGodotPackName(name)
+            isGodotPackName(name) ||
+            isUnrealDataName(name)
 
     private fun isGodotPackName(name: String): Boolean =
         name.endsWith(".pck", ignoreCase = true) &&
             (name.startsWith("assets/") || !name.contains('/'))
+
+    private fun isUnrealDataName(name: String): Boolean {
+        if (!name.startsWith("assets/")) return false
+        val lower = name.lowercase(Locale.US)
+        return lower.endsWith(".pak") || lower.endsWith(".utoc") || lower.endsWith(".ucas")
+    }
 
     private fun detect(apks: List<File>): AppProfile {
         val entries = collectEntries(apks)
@@ -145,6 +152,19 @@ object AppProfiler {
                     ),
                     dexPatchable = false,
                     workflow = flutterWorkflow(entries)
+                )
+            hasLib("/libUE4.so") || hasLib("/libUnreal.so") ||
+                entries.any { isUnrealDataName(it.name) } ->
+                AppProfile(
+                    AppProfile.Engine.UNREAL,
+                    "Unreal Engine",
+                    "Game logic ships as cooked Blueprints/C++ data in .pak archives (or IoStore .utoc/.ucas), not in dex.",
+                    listOf(
+                        "The gate usually lives in a Blueprint/uasset inside the pak or in libUE4.so/libUnreal.so — dex matches are only the engine bootstrap.",
+                        "Browse the pak with FModel/UnrealPak, patch the gate asset on a copy you own, repack and re-sign."
+                    ),
+                    dexPatchable = false,
+                    workflow = unrealWorkflow(entries)
                 )
             hasLib("/libhermes.so") || hasLib("/libreactnativejni.so") ||
                 entries.any {
@@ -335,6 +355,66 @@ object AppProfiler {
             }
         }
         steps.add("Only patch apps you own or are authorized to test; dex findings remain auto-patchable alongside manual bundle edits.")
+        return EngineWorkflow(files = files, commands = commands, steps = steps)
+    }
+
+    private fun unrealWorkflow(entries: List<EntryInfo>): EngineWorkflow {
+        val libs = entries
+            .filter {
+                it.name.startsWith("lib/") &&
+                    (it.name.substringAfterLast('/') == "libUE4.so" ||
+                        it.name.substringAfterLast('/') == "libUnreal.so")
+            }
+            .sortedWith(compareBy<EntryInfo> { abiPriority(it.name) }.thenByDescending { it.size })
+        val paks = entries
+            .filter { isUnrealDataName(it.name) }
+            .sortedByDescending { it.size }
+        val libPath = libs.firstOrNull()?.name
+        val pakPath = paks.firstOrNull()?.name
+
+        val files = ArrayList<EngineWorkflow.EngineFile>()
+        for (lib in libs.take(2)) {
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "Unreal engine library",
+                    path = lib.name,
+                    sizeBytes = lib.size,
+                    detail = abiName(lib.name)
+                )
+            )
+        }
+        for (pak in paks.take(4)) {
+            val ext = pak.name.substringAfterLast('.', "").lowercase(Locale.US)
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = if (ext == "pak") "Unreal pak archive" else "Unreal IoStore container",
+                    path = pak.name,
+                    sizeBytes = pak.size,
+                    detail = ext.uppercase(Locale.US)
+                )
+            )
+        }
+
+        val commands = ArrayList<String>()
+        if (libPath != null) {
+            commands.add("unzip app.apk '$libPath' -d extracted")
+        }
+        if (pakPath != null) {
+            commands.add("unzip app.apk '$pakPath' -d extracted")
+            commands.add("UnrealPak.exe 'extracted/$pakPath' -List")
+            commands.add("UnrealPak.exe 'extracted/$pakPath' -Extract 'extracted_pak'")
+        }
+
+        val steps = ArrayList<String>()
+        steps.add("Extract the Unreal engine library and pak archives listed above from a copy of the APK you own.")
+        steps.add("List and browse the cooked assets: run UnrealPak -List on the pak, or open it in FModel to browse/export uassets and Blueprints.")
+        steps.add("Search Blueprint/asset names and exported scripts for premium, purchase, entitlement or paywall logic; native-side gates may instead live in libUE4.so/libUnreal.so (search its strings/symbols and inspect in Ghidra/IDA).")
+        steps.add("Patch the gate (Blueprint boolean/branch or native function return), then repack the pak with UnrealPak. If pak signing/encryption is enabled, the game will reject modified paks until signing is rebuilt or disabled.")
+        if (paks.any { it.name.lowercase(Locale.US).endsWith(".utoc") }) {
+            steps.add("IoStore containers (.utoc/.ucas) are handled by FModel and IoStore utilities (e.g. retoc) rather than classic UnrealPak; keep the .utoc/.ucas pair together when repacking.")
+        }
+        steps.add("Replace the pak/library entry in the APK at the exact same path, re-sign with apksigner, uninstall the original (signatures differ), install and verify the premium feature.")
+        steps.add("Only patch apps you own or are authorized to test; dex findings for Unreal apps are usually just the engine bootstrap.")
         return EngineWorkflow(files = files, commands = commands, steps = steps)
     }
 

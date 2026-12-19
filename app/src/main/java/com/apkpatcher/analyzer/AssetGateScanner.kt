@@ -101,7 +101,9 @@ object AssetGateScanner {
         val truncated: Boolean,
         val segmentId: Int,
         /** Ranked candidate functions containing this string id as a 32-bit operand. */
-        val candidateFunctions: List<Int> = emptyList()
+        val candidateFunctions: List<Int> = emptyList(),
+        /** Labels like "#12 isPremiumChecker" (name resolved when available). */
+        val candidateLabels: List<String> = emptyList()
     )
 
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
@@ -277,13 +279,26 @@ object AssetGateScanner {
         if (stringIds.isEmpty()) return selected
         val xrefs = HermesBytecode.findStringXrefs(bytes, bundle, stringIds)
         if (xrefs.isEmpty()) return selected
+        val nameByStringId = HashMap<Int, String>()
+        for (entry in bundle.strings) nameByStringId[entry.id] = entry.value
+        val nameIdByFunction = HashMap<Int, Int>()
+        for (fn in bundle.functions) nameIdByFunction[fn.index] = fn.nameStringId
+        fun label(functionIndex: Int): String {
+            val name = nameIdByFunction[functionIndex]?.let { nameByStringId[it] }
+            return if (name.isNullOrBlank()) "#$functionIndex" else "#$functionIndex $name"
+        }
         return selected.map { hit ->
             val info = hit.hermesInfo
             val candidates = info?.let { xrefs[it.stringId] }
             if (info == null || candidates.isNullOrEmpty()) {
                 hit
             } else {
-                hit.copy(hermesInfo = info.copy(candidateFunctions = candidates))
+                hit.copy(
+                    hermesInfo = info.copy(
+                        candidateFunctions = candidates,
+                        candidateLabels = candidates.map { label(it) }
+                    )
+                )
             }
         }
     }
@@ -731,9 +746,14 @@ object AssetGateScanner {
                 "${info.functionCount} functions · debug info ${if (info.hasDebugInfo) "present" else "absent"}"
         )
         if (info.candidateFunctions.isNotEmpty()) {
+            val labels = if (info.candidateLabels.isNotEmpty()) {
+                info.candidateLabels
+            } else {
+                info.candidateFunctions.map { "#$it" }
+            }
             evidence.add(
                 "candidate functions (32-bit operand scan): " +
-                    info.candidateFunctions.joinToString(", ") { "#$it" } +
+                    labels.joinToString(", ") +
                     " — verify in disassembly"
             )
         }
@@ -802,9 +822,14 @@ object AssetGateScanner {
                 "and locate $subtype."
         )
         if (info.candidateFunctions.isNotEmpty()) {
+            val labels = if (info.candidateLabels.isNotEmpty()) {
+                info.candidateLabels
+            } else {
+                info.candidateFunctions.map { "#$it" }
+            }
             steps.add(
                 "Byte-scan candidates: functions " +
-                    info.candidateFunctions.joinToString(", ") { "#$it" } +
+                    labels.joinToString(", ") +
                     " contain this string id as a 32-bit operand. Start the HASM review there " +
                     "(hermes-decomp emit-hasm --function N, or the matching hbctool function section). " +
                     "16-bit operand forms are not detected by the scan, so also grep the full disassembly."

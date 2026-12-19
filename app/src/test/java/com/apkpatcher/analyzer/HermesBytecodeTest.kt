@@ -1,0 +1,248 @@
+package com.apkpatcher.analyzer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+
+/**
+ * Pure-JVM regression tests for [HermesBytecode]. Fixtures are synthetic HBC
+ * files built byte-for-byte the way the parser expects them (mirrors
+ * regression/make_regression_apks.py), so they run without a device or SDK.
+ */
+class HermesBytecodeTest {
+
+    private fun u32le(value: Int): ByteArray = byteArrayOf(
+        (value and 0xFF).toByte(),
+        ((value ushr 8) and 0xFF).toByte(),
+        ((value ushr 16) and 0xFF).toByte(),
+        ((value ushr 24) and 0xFF).toByte()
+    )
+
+    private fun setU32(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        buf[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        buf[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    private fun setU64(buf: ByteArray, offset: Int, value: Long) {
+        for (i in 0 until 8) {
+            buf[offset + i] = ((value ushr (8 * i)) and 0xFF).toByte()
+        }
+    }
+
+    private fun bcWithStringId(stringId: Int, times: Int = 1): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(byteArrayOf(0xAB.toByte(), 0xAB.toByte(), 0xAB.toByte()))
+        repeat(times) {
+            out.write(u32le(stringId))
+            out.write(byteArrayOf(0xCD.toByte(), 0xCD.toByte()))
+        }
+        return out.toByteArray()
+    }
+
+    private fun buildHbc(
+        version: Int,
+        funcHeaderSize: Int,
+        strings: List<Pair<Boolean, ByteArray>>,
+        kinds: List<Pair<Boolean, Int>>,
+        identifierCount: Int,
+        funcBytecode: List<ByteArray>
+    ): ByteArray {
+        val storage = ByteArrayOutputStream()
+        val small = ArrayList<Int>()
+        val overflow = ArrayList<Pair<Int, Int>>()
+        for ((isUtf16, data) in strings) {
+            val offset = storage.size()
+            storage.write(data)
+            val length = if (isUtf16) data.size / 2 else data.size
+            if (offset >= (1 shl 23) || length >= 0xFF) {
+                val index = overflow.size
+                overflow.add(offset to length)
+                small.add((if (isUtf16) 1 else 0) or (index shl 1) or (0xFF shl 24))
+            } else {
+                small.add((if (isUtf16) 1 else 0) or (offset shl 1) or (length shl 24))
+            }
+        }
+
+        val funcCount = funcBytecode.size
+        val kindsOff = 128 + funcCount * funcHeaderSize
+        val hashesOff = kindsOff + kinds.size * 4
+        val smallOff = hashesOff + identifierCount * 4
+        val overflowOff = smallOff + strings.size * 4
+        val storageOff = overflowOff + overflow.size * 8
+        val bytecodeBase = storageOff + storage.size()
+        val totalLen = bytecodeBase + funcBytecode.sumOf { it.size } + 20
+
+        val header = ByteArray(128)
+        setU64(header, 0, HermesBytecode.MAGIC)
+        setU32(header, 8, version)
+        setU32(header, 32, totalLen)
+        setU32(header, 36, 0)
+        setU32(header, 40, funcCount)
+        setU32(header, 44, kinds.size)
+        setU32(header, 48, identifierCount)
+        setU32(header, 52, strings.size)
+        setU32(header, 56, overflow.size)
+        setU32(header, 60, storage.size())
+
+        val out = ByteArrayOutputStream()
+        out.write(header)
+        var offset = bytecodeBase
+        for ((i, blob) in funcBytecode.withIndex()) {
+            val word1 = (offset and 0x1FFFFFF) or (0 shl 25)
+            val word2 = (blob.size and 0x7FFF) or ((i and 0x1FFFF) shl 15)
+            out.write(u32le(word1))
+            out.write(u32le(word2))
+            out.write(u32le(0))
+            if (funcHeaderSize == 16) out.write(ByteArray(4))
+            offset += blob.size
+        }
+        for ((isIdentifier, count) in kinds) {
+            val datum = (if (isIdentifier) Int.MIN_VALUE else 0) or count
+            out.write(u32le(datum))
+        }
+        out.write(ByteArray(identifierCount * 4))
+        for (value in small) out.write(u32le(value))
+        for ((off, length) in overflow) {
+            out.write(u32le(off))
+            out.write(u32le(length))
+        }
+        out.write(storage.toByteArray())
+        for (blob in funcBytecode) out.write(blob)
+        out.write(ByteArray(20))
+        val bytes = out.toByteArray()
+        assertEquals(totalLen, bytes.size)
+        return bytes
+    }
+
+    private fun utf8(text: String): ByteArray = text.toByteArray(Charsets.UTF_8)
+
+    private fun v94Fixture(): ByteArray {
+        val strings = listOf(
+            false to utf8("isPremium"),
+            false to utf8("purchase"),
+            true to "café".toByteArray(Charsets.UTF_16LE),
+            false to utf8("isVip"),
+            false to ByteArray(300) { 'x'.code.toByte() },
+            false to utf8("restorePurchases")
+        )
+        val kinds = listOf(false to 5, true to 1)
+        val funcs = listOf(
+            bcWithStringId(0, times = 2),
+            ByteArray(16) { 0xEE.toByte() },
+            bcWithStringId(3) + bcWithStringId(0)
+        )
+        return buildHbc(94, 16, strings, kinds, 1, funcs)
+    }
+
+    private fun v99Fixture(): ByteArray {
+        val strings = listOf(
+            false to utf8("hello"),
+            false to utf8("isPremium"),
+            true to "vip_member".toByteArray(Charsets.UTF_16LE),
+            false to utf8("hasSubscription")
+        )
+        val kinds = listOf(false to 3, true to 1)
+        val funcs = listOf(
+            bcWithStringId(1, times = 2),
+            ByteArray(16) { 0xEE.toByte() }
+        )
+        return buildHbc(99, 12, strings, kinds, 1, funcs)
+    }
+
+    @Test
+    fun parsesV94StringsKindsAndOverflow() {
+        val bundle = HermesBytecode.parse(v94Fixture())
+        assertNotNull(bundle)
+        val b = bundle!!
+        assertEquals(94, b.header.version)
+        assertEquals("C", b.header.layoutClass)
+        assertEquals(16, b.header.functionHeaderSize)
+        assertEquals(6, b.header.stringCount)
+        assertEquals(1, b.header.overflowStringCount)
+
+        val byId = b.strings.associateBy { it.id }
+        assertEquals("isPremium", byId[0]?.value)
+        assertEquals("café", byId[2]?.value)
+        assertTrue(byId[2]?.isUtf16 == true)
+        assertEquals(300, byId[4]?.value?.length ?: -1)
+        assertEquals("restorePurchases", byId[5]?.value)
+        assertFalse(byId[0]?.isIdentifier ?: true)
+        assertTrue(byId[5]?.isIdentifier == true)
+    }
+
+    @Test
+    fun parsesV99HeaderAndIdentifierKind() {
+        val bundle = HermesBytecode.parse(v99Fixture())
+        assertNotNull(bundle)
+        val b = bundle!!
+        assertEquals(99, b.header.version)
+        assertEquals("E", b.header.layoutClass)
+        assertEquals(12, b.header.functionHeaderSize)
+
+        val byId = b.strings.associateBy { it.id }
+        assertEquals("isPremium", byId[1]?.value)
+        assertEquals("hasSubscription", byId[3]?.value)
+        assertTrue(byId[3]?.isIdentifier == true)
+        assertFalse(byId[1]?.isIdentifier ?: true)
+    }
+
+    @Test
+    fun decodesFunctionHeadersAndNameIds() {
+        val bundle = HermesBytecode.parse(v94Fixture())
+        assertNotNull(bundle)
+        val functions = bundle!!.functions
+        assertEquals(3, functions.size)
+        assertEquals(0, functions[0].index)
+        assertEquals(0, functions[0].nameStringId)
+        assertEquals(2, functions[2].nameStringId)
+        assertTrue(functions.all { it.bytecodeSize > 0 })
+        assertTrue(functions[0].bytecodeOffset < functions[1].bytecodeOffset)
+        assertTrue(functions[1].bytecodeOffset < functions[2].bytecodeOffset)
+    }
+
+    @Test
+    fun ranksXrefCandidatesByHitCount() {
+        val bytes = v94Fixture()
+        val bundle = HermesBytecode.parse(bytes)
+        assertNotNull(bundle)
+        val xrefs = HermesBytecode.findStringXrefs(bytes, bundle!!, setOf(0, 3))
+        assertEquals(listOf(0, 2), xrefs[0])
+        assertEquals(listOf(2), xrefs[3])
+
+        val missing = HermesBytecode.findStringXrefs(bytes, bundle, setOf(9999))
+        assertTrue(missing.isEmpty())
+    }
+
+    @Test
+    fun detectsDeltaMagicButDoesNotParseIt() {
+        val bytes = v94Fixture().copyOf()
+        setU64(bytes, 0, HermesBytecode.DELTA_MAGIC)
+        assertTrue(HermesBytecode.looksLike(bytes))
+        val header = HermesBytecode.parseHeader(bytes)
+        assertNotNull(header)
+        assertTrue(header!!.delta)
+        assertNull(HermesBytecode.parse(bytes))
+    }
+
+    @Test
+    fun truncatedBundleIsFlaggedNotFatal() {
+        val bytes = v94Fixture()
+        val cut = bytes.copyOf(bytes.size * 7 / 10)
+        val bundle = HermesBytecode.parse(cut)
+        assertNotNull(bundle)
+        assertTrue(bundle!!.truncated)
+    }
+
+    @Test
+    fun rejectsGarbage() {
+        assertFalse(HermesBytecode.looksLike(ByteArray(128) { 1 }))
+        assertNull(HermesBytecode.parseHeader(ByteArray(128) { 1 }))
+        assertNull(HermesBytecode.parse(ByteArray(10)))
+    }
+}

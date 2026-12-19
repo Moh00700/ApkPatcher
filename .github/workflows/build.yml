@@ -36,6 +36,9 @@ jobs:
           cache-read-only: false
           cache-write-only: false
 
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --no-daemon
+
       - name: Assemble Debug APK
         run: gradle assembleDebug --no-daemon
 

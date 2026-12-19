@@ -16,6 +16,7 @@ import java.util.zip.ZipFile
  *  - Flutter: premium identifiers inside debug `kernel_blob.bin`
  *  - Xamarin/.NET: premium identifiers inside managed DLLs / assembly stores
  *  - Godot: premium identifiers inside PCK archives / `project.binary`
+ *  - Unreal: cooked-data .pak / IoStore (.utoc/.ucas) archives
  *
  * Release Flutter `libapp.so` and Unity `libil2cpp.so` string hits are reported
  * by NativeResourceScanner with engine-specific patch steps; this scanner adds
@@ -36,6 +37,7 @@ object EngineWorkflowScanner {
     private const val MAX_XAMARIN_ENTRIES = 1024
     private const val MAX_XAMARIN_TARGETS = 3
     private const val MAX_GODOT_PACKS = 2
+    private const val MAX_UNREAL_PACKS = 2
     private const val MAX_FINDINGS = 4
 
     private const val UNITY_METADATA_PATH = "assets/bin/Data/Managed/Metadata/global-metadata.dat"
@@ -84,6 +86,7 @@ object EngineWorkflowScanner {
                 AppProfile.Engine.FLUTTER -> findings.addAll(scanFlutterKernel(apks))
                 AppProfile.Engine.XAMARIN -> findings.addAll(scanXamarinAssemblies(apks))
                 AppProfile.Engine.GODOT -> findings.addAll(scanGodotPacks(apks))
+                AppProfile.Engine.UNREAL -> findings.addAll(scanUnrealPaks(apks))
                 else -> Unit
             }
         } catch (t: CancellationException) {
@@ -380,6 +383,70 @@ object EngineWorkflowScanner {
                     className = "Godot",
                     classType = "",
                     methodSignature = "engine:godot:pck",
+                    returnType = "",
+                    steps = steps,
+                    patchable = false,
+                    evidence = evidence
+                )
+            )
+        }
+        return findings
+    }
+
+    // ---------------------------------------------------------------------
+    // Unreal Engine cooked-data archives (.pak / IoStore)
+    // ---------------------------------------------------------------------
+
+    private fun isUnrealDataName(name: String): Boolean {
+        if (!name.startsWith("assets/")) return false
+        val lower = name.lowercase(Locale.US)
+        return lower.endsWith(".pak") || lower.endsWith(".utoc") || lower.endsWith(".ucas")
+    }
+
+    private suspend fun scanUnrealPaks(apks: List<File>): List<AnalysisResult> {
+        val entries = collectEntries(apks, MAX_UNREAL_PACKS + 4) { isUnrealDataName(it) }
+        if (entries.isEmpty()) return emptyList()
+        val paks = entries
+            .filter { it.size > 0 }
+            .sortedByDescending { it.size }
+            .take(MAX_UNREAL_PACKS)
+
+        val findings = ArrayList<AnalysisResult>()
+        for (pak in paks) {
+            currentCoroutineContext().ensureActive()
+            val file = pak.name.substringAfterLast('/')
+            val lower = pak.name.lowercase(Locale.US)
+            val kind = when {
+                lower.endsWith(".utoc") -> "IoStore toc (.utoc)"
+                lower.endsWith(".ucas") -> "IoStore container (.ucas)"
+                else -> "Unreal pak archive (.pak)"
+            }
+            val hinted = lower.contains("pakchunk") || lower.contains("/paks/") ||
+                lower.contains("_android")
+            val confidence = if (hinted) 64 else 57
+
+            val evidence = ArrayList<String>()
+            evidence.add("file: ${pak.name} (${pak.size} bytes)")
+            evidence.add("kind: $kind")
+
+            val steps = ArrayList<String>()
+            steps.add("Extract the pak: unzip app.apk '${pak.name}' -d extracted")
+            steps.add("List its contents: UnrealPak.exe 'extracted/${pak.name}' -List (for .utoc/.ucas IoStore containers use FModel or retoc instead).")
+            steps.add("Open the pak in FModel to browse/export uassets and Blueprints, and search asset/Blueprint names for premium, purchase, entitlement or paywall logic. Native-side gates may live in libUE4.so/libUnreal.so instead.")
+            steps.add("Patch the gate (Blueprint boolean/branch or native function) and repack with UnrealPak. If pak signing/encryption is enabled, modified paks will be rejected until signing is rebuilt or disabled.")
+            steps.add("Replace '${pak.name}' in a copy of the APK at the same path, re-sign with apksigner, uninstall the original (signatures differ), install and verify the premium feature.")
+
+            findings.add(
+                AnalysisResult(
+                    type = AnalysisResult.Type.UNREAL_PAK,
+                    location = pak.name,
+                    method = file,
+                    confidence = confidence,
+                    description = "$kind '$file' ships the game's cooked data. Premium logic usually lives in Blueprints/uassets inside the pak or in the Unreal engine library, so it must be patched manually.",
+                    patchHint = "Browse the pak with FModel/UnrealPak, patch the gate asset, repack (watch pak signing) and re-sign the APK.",
+                    className = "Unreal Engine",
+                    classType = "",
+                    methodSignature = "unreal:${pak.name}",
                     returnType = "",
                     steps = steps,
                     patchable = false,
