@@ -3,6 +3,7 @@ package com.apkpatcher.ui
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -10,8 +11,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.apkpatcher.R
 
 // Semantic badge colors for finding types \u2014 constant across themes.
 internal val Accent = Color(0xFF00E5FF)
@@ -119,6 +125,33 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+private val SoraFontFamily = FontFamily(
+    Font(R.font.sora_regular, FontWeight.Normal),
+    Font(R.font.sora_semibold, FontWeight.SemiBold),
+    Font(R.font.sora_bold, FontWeight.Bold),
+    Font(R.font.sora_extrabold, FontWeight.ExtraBold)
+)
+
+private val AppTypography: Typography = Typography().let { base ->
+    Typography(
+        displayLarge = base.displayLarge.copy(fontFamily = SoraFontFamily),
+        displayMedium = base.displayMedium.copy(fontFamily = SoraFontFamily),
+        displaySmall = base.displaySmall.copy(fontFamily = SoraFontFamily),
+        headlineLarge = base.headlineLarge.copy(fontFamily = SoraFontFamily),
+        headlineMedium = base.headlineMedium.copy(fontFamily = SoraFontFamily),
+        headlineSmall = base.headlineSmall.copy(fontFamily = SoraFontFamily),
+        titleLarge = base.titleLarge.copy(fontFamily = SoraFontFamily),
+        titleMedium = base.titleMedium.copy(fontFamily = SoraFontFamily),
+        titleSmall = base.titleSmall.copy(fontFamily = SoraFontFamily),
+        bodyLarge = base.bodyLarge.copy(fontFamily = SoraFontFamily),
+        bodyMedium = base.bodyMedium.copy(fontFamily = SoraFontFamily),
+        bodySmall = base.bodySmall.copy(fontFamily = SoraFontFamily),
+        labelLarge = base.labelLarge.copy(fontFamily = SoraFontFamily),
+        labelMedium = base.labelMedium.copy(fontFamily = SoraFontFamily),
+        labelSmall = base.labelSmall.copy(fontFamily = SoraFontFamily)
+    )
+}
+
 @Composable
 fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.CYBER, content: @Composable () -> Unit) {
     val scheme = when (mode) {
@@ -141,5 +174,5 @@ fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.CYBER, content: @Composable () -
         }
     }
 
-    MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+    MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = AppTypography, content = content)
 }
