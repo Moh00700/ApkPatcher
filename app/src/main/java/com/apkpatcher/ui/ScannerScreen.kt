@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,8 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -43,8 +44,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +74,9 @@ import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.analyzer.decodeAppIcon
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.flow.first
 
 @Composable
@@ -118,7 +122,7 @@ fun ScannerScreen(
     var sortMode by remember { mutableStateOf(SortMode.CONFIDENCE) }
     var quickFilter by remember { mutableStateOf(QuickFilter.ALL) }
 
-    var patchTab by remember { mutableStateOf(false) }
+    var currentTab by remember { mutableStateOf(BottomTab.START) }
     var findSignal by remember { mutableStateOf(0) }
     var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
     val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
@@ -136,32 +140,44 @@ fun ScannerScreen(
         }
     }
 
-    val onStartPage = targetName == null && results.isEmpty() && !isScanning &&
-        !isHistoryView && tamperRisks.isEmpty() && errorMessage == null
+    val hasScan = targetName != null || results.isNotEmpty() || isScanning || isHistoryView ||
+        appInfo != null || profile != null || tamperRisks.isNotEmpty() ||
+        errorMessage != null || patchReport != null || patchedApkPath != null
+    val noScan = !hasScan
 
-    LaunchedEffect(onStartPage) {
-        if (onStartPage) patchTab = false
+    LaunchedEffect(isScanning) {
+        if (isScanning) {
+            currentTab = BottomTab.FIND
+            showSettings = false
+            showHistory = false
+        }
+    }
+    LaunchedEffect(isHistoryView) {
+        if (isHistoryView) {
+            currentTab = BottomTab.FIND
+            showSettings = false
+            showHistory = false
+        }
+    }
+
+    val resetToStart: () -> Unit = {
+        showHistory = false
+        showSettings = false
+        currentTab = BottomTab.START
+        onReset()
     }
 
     BackHandler(
-        enabled = showSettings || showHistory ||
-            (isScanning && !isPatching) || (results.isNotEmpty() && !isHistoryView)
+        enabled = showSettings || showHistory || currentTab != BottomTab.START
     ) {
         when {
             showHistory -> showHistory = false
             showSettings -> showSettings = false
-            isScanning -> onCancelScan()
-            else -> onReset()
+            currentTab != BottomTab.START -> currentTab = BottomTab.START
         }
     }
 
-    val selectedTab = when {
-        showSettings -> BottomTab.SETTINGS
-        showHistory -> BottomTab.FIND
-        onStartPage -> BottomTab.START
-        patchTab -> BottomTab.PATCH
-        else -> BottomTab.FIND
-    }
+    val selectedTab = if (showSettings) BottomTab.SETTINGS else currentTab
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -169,23 +185,25 @@ fun ScannerScreen(
             BottomNav(
                 selected = selectedTab,
                 onStart = {
-                    patchTab = false
                     showHistory = false
                     showSettings = false
-                    onReset()
+                    currentTab = BottomTab.START
                 },
                 onFind = {
-                    patchTab = false
                     showHistory = false
                     showSettings = false
-                    if (!onStartPage) findSignal++
+                    currentTab = BottomTab.FIND
+                    findSignal++
                 },
                 onPatch = {
-                    patchTab = true
                     showHistory = false
                     showSettings = false
+                    currentTab = BottomTab.PATCH
                 },
-                onSettings = { showSettings = true }
+                onSettings = {
+                    showHistory = false
+                    showSettings = true
+                }
             )
         }
     ) { padding ->
@@ -205,81 +223,104 @@ fun ScannerScreen(
                     hasHistory = history.isNotEmpty(),
                     onOpenHistory = { showHistory = true }
                 )
-            if (showSettings) {
-                SettingsContent(
-                    autoSelectAll = autoSelectAll,
-                    saveHistory = saveHistory,
-                    appVersion = appVersion,
-                    themeMode = themeMode,
-                    onThemeModeChange = onThemeModeChange,
-                    onAutoSelectAllChange = onAutoSelectAllChange,
-                    onSaveHistoryChange = onSaveHistoryChange,
-                    onOpenInstallSettings = onOpenInstallSettings
-                )
-            } else if (onStartPage) {
-                EmptyState(
-                    onPickApk = onPickApk,
-                    history = history,
-                    onOpenHistoryRecord = onOpenHistoryRecord
-                )
-            } else if (patchTab) {
-                PatchContent(
-                    results = results,
-                    plan = plan,
-                    selected = selected,
-                    autoSelectAll = autoSelectAll,
-                    profile = profile,
-                    isScanning = isScanning,
-                    isPatching = isPatching,
-                    patchStatus = patchStatus,
-                    patchedApkPath = patchedApkPath,
-                    patchReport = patchReport,
-                    errorMessage = errorMessage,
-                    isHistoryView = isHistoryView,
-                    onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
-                    onSelectAll = { include ->
-                        results.forEach { r ->
-                            if (r.patchable) selected[r.methodSignature] = include
-                        }
-                    },
-                    onRequestPatch = requestPatch,
-                    onInstall = onInstall,
-                    onCancelScan = onCancelScan,
-                    onReset = onReset,
-                    onDismissError = onDismissError,
-                    onOpenFind = {
-                        patchTab = false
-                        findSignal++
+                when {
+                    showSettings -> SettingsContent(
+                        autoSelectAll = autoSelectAll,
+                        saveHistory = saveHistory,
+                        appVersion = appVersion,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
+                        onAutoSelectAllChange = onAutoSelectAllChange,
+                        onSaveHistoryChange = onSaveHistoryChange,
+                        onOpenInstallSettings = onOpenInstallSettings
+                    )
+                    currentTab == BottomTab.START -> StartContent(
+                        targetName = targetName,
+                        isScanning = isScanning,
+                        errorMessage = errorMessage,
+                        appInfo = appInfo,
+                        results = results,
+                        profile = profile,
+                        tamperRisks = tamperRisks,
+                        isHistoryView = isHistoryView,
+                        history = history,
+                        onPickApk = onPickApk,
+                        onDismissError = onDismissError,
+                        onOpenCurrent = { currentTab = BottomTab.FIND },
+                        onOpenHistoryRecord = onOpenHistoryRecord,
+                        onOpenHistoryList = { showHistory = true }
+                    )
+                    currentTab == BottomTab.PATCH -> if (noScan) {
+                        NoScanContent(
+                            title = "Nothing to patch yet",
+                            message = "Import and scan an APK first, then choose which findings to rewrite.",
+                            onPickApk = onPickApk,
+                            onOpenStart = { currentTab = BottomTab.START }
+                        )
+                    } else {
+                        PatchContent(
+                            results = results,
+                            plan = plan,
+                            selected = selected,
+                            autoSelectAll = autoSelectAll,
+                            profile = profile,
+                            isScanning = isScanning,
+                            isPatching = isPatching,
+                            patchStatus = patchStatus,
+                            patchedApkPath = patchedApkPath,
+                            patchReport = patchReport,
+                            errorMessage = errorMessage,
+                            isHistoryView = isHistoryView,
+                            onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
+                            onSelectAll = { include ->
+                                results.forEach { r ->
+                                    if (r.patchable) selected[r.methodSignature] = include
+                                }
+                            },
+                            onRequestPatch = requestPatch,
+                            onInstall = onInstall,
+                            onCancelScan = onCancelScan,
+                            onReset = resetToStart,
+                            onDismissError = onDismissError,
+                            onOpenFind = {
+                                currentTab = BottomTab.FIND
+                                findSignal++
+                            }
+                        )
                     }
-                )
-            } else {
-                ResultsContent(
-                    targetName = targetName,
-                    isScanning = isScanning,
-                    errorMessage = errorMessage,
-                    results = results,
-                    profile = profile,
-                    plan = plan,
-                    appInfo = appInfo,
-                    tamperRisks = tamperRisks,
-                    autoSelectAll = autoSelectAll,
-                    selected = selected,
-                    sortMode = sortMode,
-                    quickFilter = quickFilter,
-                    onCycleSort = { sortMode = sortMode.next() },
-                    onCycleFilter = { quickFilter = quickFilter.next() },
-                    scanKey = scanKey,
-                    findSignal = findSignal,
-                    isHistoryView = isHistoryView,
-                    canReloadHistory = canReloadHistory,
-                    onReloadHistory = onReloadHistory,
-                    onCancelScan = onCancelScan,
-                    onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
-                    onOpenPatch = { patchTab = true },
-                    onReset = onReset,
-                    onDismissError = onDismissError
-                )
-            }
+                    noScan -> NoScanContent(
+                        title = "No scan loaded",
+                        message = "Import an APK or bundle to see premium gate findings and manual patch steps.",
+                        onPickApk = onPickApk,
+                        onOpenStart = { currentTab = BottomTab.START }
+                    )
+                    else -> ResultsContent(
+                        targetName = targetName,
+                        isScanning = isScanning,
+                        errorMessage = errorMessage,
+                        results = results,
+                        profile = profile,
+                        plan = plan,
+                        appInfo = appInfo,
+                        tamperRisks = tamperRisks,
+                        autoSelectAll = autoSelectAll,
+                        selected = selected,
+                        sortMode = sortMode,
+                        quickFilter = quickFilter,
+                        onCycleSort = { sortMode = sortMode.next() },
+                        onCycleFilter = { quickFilter = quickFilter.next() },
+                        scanKey = scanKey,
+                        findSignal = findSignal,
+                        isHistoryView = isHistoryView,
+                        canReloadHistory = canReloadHistory,
+                        onReloadHistory = onReloadHistory,
+                        onCancelScan = onCancelScan,
+                        onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
+                        onOpenPatch = { currentTab = BottomTab.PATCH },
+                        onReset = resetToStart,
+                        onDismissError = onDismissError
+                    )
+                }
             }
         }
     }
@@ -547,11 +588,24 @@ private fun BottomNavItem(
 }
 
 @Composable
-private fun EmptyState(
-    onPickApk: () -> Unit,
+private fun StartContent(
+    targetName: String?,
+    isScanning: Boolean,
+    errorMessage: String?,
+    appInfo: AppInfo?,
+    results: List<AnalysisResult>,
+    profile: AppProfile?,
+    tamperRisks: List<TamperRisk>,
+    isHistoryView: Boolean,
     history: List<ScanRecord>,
-    onOpenHistoryRecord: (ScanRecord) -> Unit
+    onPickApk: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenCurrent: () -> Unit,
+    onOpenHistoryRecord: (ScanRecord) -> Unit,
+    onOpenHistoryList: () -> Unit
 ) {
+    val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
+        isScanning || isHistoryView
     val latest = history.firstOrNull()
     Column(
         modifier = Modifier
@@ -560,15 +614,99 @@ private fun EmptyState(
             .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         ImportCard(onPickApk = onPickApk)
-
+        if (errorMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            ErrorCard(errorMessage, onDismissError)
+        }
         Spacer(Modifier.height(16.dp))
-        LoadedFilesCard(record = latest, onOpen = onOpenHistoryRecord)
-
+        LoadedFilesCard(
+            history = history,
+            onOpen = onOpenHistoryRecord,
+            onViewAll = onOpenHistoryList
+        )
+        Spacer(Modifier.height(14.dp))
+        LoadedAppInfoCard(
+            targetName = targetName,
+            isScanning = isScanning,
+            appInfo = appInfo,
+            results = results,
+            profile = profile,
+            tamperRisks = tamperRisks,
+            isHistoryView = isHistoryView,
+            hasCurrent = hasCurrent,
+            latest = latest,
+            onOpenCurrent = onOpenCurrent,
+            onOpenHistory = onOpenHistoryRecord
+        )
         Spacer(Modifier.height(22.dp))
         SectionLabel("What it does")
         Spacer(Modifier.height(10.dp))
         CapabilitiesCard()
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun NoScanContent(
+    title: String,
+    message: String,
+    onPickApk: () -> Unit,
+    onOpenStart: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Text(
+                    title,
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    message,
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onPickApk,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary
+                    )
+                ) {
+                    Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenStart,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(23.dp)
+                ) {
+                    Text(
+                        "Go to Start",
+                        color = scheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -590,7 +728,7 @@ private fun ImportCard(onPickApk: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Pick the app's .apk, .apks or .xapk. Premium gates are found automatically.",
+                "Pick the app's .apk, .apks, .xapk or .apkm. Premium gates are found automatically.",
                 color = scheme.onSurfaceVariant,
                 fontSize = 13.5.sp,
                 lineHeight = 19.sp
@@ -614,26 +752,14 @@ private fun ImportCard(onPickApk: () -> Unit) {
 }
 
 @Composable
-private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
+private fun LoadedFilesCard(
+    history: List<ScanRecord>,
+    onOpen: (ScanRecord) -> Unit,
+    onViewAll: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
-    val title = record?.appLabel?.takeIf { it.isNotBlank() } ?: record?.fileName ?: "No APK imported yet."
-    val iconBitmap = remember(record?.iconPng) { decodeAppIcon(record?.iconPng)?.asImageBitmap() }
-    val metaLine = if (record == null) {
-        "Import an APK above to see its info here."
-    } else {
-        listOfNotNull(
-            record.packageName,
-            record.versionName?.let { version ->
-                if (record.versionCode != null) "v$version (${record.versionCode})" else "v$version"
-            },
-            "${record.findingCount} findings",
-            "${record.patchableCount} patchable"
-        ).joinToString(" \u00b7 ")
-    }
     OutlinedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = record != null) { record?.let { onOpen(it) } },
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
@@ -648,12 +774,208 @@ private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
                     letterSpacing = 1.sp,
                     modifier = Modifier.weight(1f)
                 )
-                if (record != null) {
+                if (history.isNotEmpty()) {
+                    TextButton(onClick = onViewAll) {
+                        Text(
+                            if (history.size > 4) "View all (${history.size})" else "History",
+                            color = scheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+            }
+            if (history.isEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Saved scans will appear here after you import an APK.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            } else {
+                Spacer(Modifier.height(4.dp))
+                history.take(4).forEachIndexed { index, rec ->
+                    if (index > 0) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .height(1.dp)
+                                .background(scheme.outline.copy(alpha = 0.35f))
+                        )
+                    }
+                    LoadedFileRow(rec = rec, onOpen = { onOpen(rec) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadedFileRow(rec: ScanRecord, onOpen: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val iconBitmap = remember(rec.iconPng) { decodeAppIcon(rec.iconPng)?.asImageBitmap() }
+    val title = rec.appLabel?.takeIf { it.isNotBlank() } ?: rec.fileName
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (iconBitmap != null) {
+            Image(
+                bitmap = iconBitmap,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    title.take(1).uppercase(Locale.getDefault()),
+                    color = scheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = scheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val sub = listOfNotNull(
+                rec.packageName,
+                rec.versionName?.let { "v$it" }
+            ).joinToString(" · ")
+            if (sub.isNotBlank()) {
+                Text(
+                    sub,
+                    color = scheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "${rec.findingCount} findings · ${rec.patchableCount} patchable · ${formatSavedTime(rec.scannedAt)}",
+                color = scheme.onSurfaceVariant,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(
+            onClick = onOpen,
+            modifier = Modifier.height(34.dp),
+            shape = RoundedCornerShape(17.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+        ) {
+            Text("Open", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+        }
+    }
+}
+
+@Composable
+private fun LoadedAppInfoCard(
+    targetName: String?,
+    isScanning: Boolean,
+    appInfo: AppInfo?,
+    results: List<AnalysisResult>,
+    profile: AppProfile?,
+    tamperRisks: List<TamperRisk>,
+    isHistoryView: Boolean,
+    hasCurrent: Boolean,
+    latest: ScanRecord?,
+    onOpenCurrent: () -> Unit,
+    onOpenHistory: (ScanRecord) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val record = if (hasCurrent) null else latest
+    val title = when {
+        hasCurrent -> appInfo?.label?.takeIf { it.isNotBlank() }
+            ?: targetName
+            ?: if (isScanning) "Scanning APK\u2026" else "Loaded APK"
+        record != null -> record.appLabel?.takeIf { it.isNotBlank() } ?: record.fileName
+        else -> "No app loaded yet"
+    }
+    val iconBitmap = remember(hasCurrent, appInfo?.icon, record?.iconPng) {
+        (if (hasCurrent) appInfo?.icon else decodeAppIcon(record?.iconPng))?.asImageBitmap()
+    }
+    val canOpen = hasCurrent || record != null
+    val packageName = if (hasCurrent) appInfo?.packageName else record?.packageName
+    val versionName = if (hasCurrent) appInfo?.versionName else record?.versionName
+    val versionCode = if (hasCurrent) appInfo?.versionCode else record?.versionCode
+    val versionText = versionName?.let { v ->
+        versionCode?.let { c -> "v$v ($c)" } ?: "v$v"
+    }
+    val minSdk = appInfo?.minSdk?.toString() ?: "?"
+    val targetSdk = appInfo?.targetSdk?.toString() ?: "?"
+    val apiText = if (hasCurrent && (appInfo?.minSdk != null || appInfo?.targetSdk != null)) {
+        "SDK $minSdk\u2192$targetSdk"
+    } else {
+        null
+    }
+    val splitCount = appInfo?.splitCount ?: 0
+    val splitText = if (hasCurrent && splitCount > 0) "$splitCount splits" else null
+    val metaParts = listOfNotNull(versionText, apiText, splitText).joinToString(" · ")
+    val findingCount = if (hasCurrent) results.size else record?.findingCount ?: 0
+    val patchableCount = if (hasCurrent) results.count { it.patchable } else record?.patchableCount ?: 0
+    val statsText = when {
+        isScanning -> "Scanning\u2026 $findingCount findings so far"
+        hasCurrent && isHistoryView -> "$findingCount findings · $patchableCount patchable · history view"
+        hasCurrent -> "$findingCount findings · $patchableCount patchable"
+        record != null -> "$findingCount findings · $patchableCount patchable"
+        else -> "Import an APK above to see its info here."
+    }
+    val fileName = if (hasCurrent) targetName else record?.fileName
+
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Loaded app info",
+                    color = scheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isScanning) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = scheme.primary
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        "Open \u203a",
+                        "SCANNING",
                         color = scheme.primary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp
                     )
                 }
             }
@@ -667,27 +989,27 @@ private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
                         bitmap = iconBitmap,
                         contentDescription = null,
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(56.dp)
                             .clip(RoundedCornerShape(16.dp)),
                         contentScale = ContentScale.Crop
                     )
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(56.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(scheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (record != null) {
+                        if (canOpen) {
                             Text(
-                                title.take(1).uppercase(),
+                                title.take(1).uppercase(Locale.getDefault()),
                                 color = scheme.primary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 20.sp
                             )
                         } else {
-                            ShieldIcon(color = scheme.primary, ok = true, modifier = Modifier.size(26.dp))
+                            ShieldIcon(color = scheme.primary, ok = true, modifier = Modifier.size(28.dp))
                         }
                     }
                 }
@@ -701,17 +1023,10 @@ private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        metaLine,
-                        color = scheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
-                    )
-                    if (record != null && !record.packageName.isNullOrBlank() && record.packageName != record.fileName) {
+                    if (!packageName.isNullOrBlank()) {
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            record.fileName,
+                            packageName,
                             color = scheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.5.sp,
@@ -719,11 +1034,87 @@ private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    if (metaParts.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            metaParts,
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        statsText,
+                        color = if (canOpen) scheme.primary else scheme.onSurfaceVariant,
+                        fontWeight = if (canOpen) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 12.sp
+                    )
+                    if (hasCurrent && profile != null && profile.engine != AppProfile.Engine.ANDROID) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "${profile.label} · ${profile.summary}",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 10.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (hasCurrent && tamperRisks.isNotEmpty()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "Anti-tamper: ${tamperRisks.size} check(s)",
+                            color = Orange,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                    if (!fileName.isNullOrBlank() && fileName != title) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            fileName,
+                            color = scheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+            }
+            if (isScanning) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = scheme.primary,
+                    trackColor = scheme.surfaceVariant
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    if (hasCurrent) onOpenCurrent() else record?.let(onOpenHistory)
+                },
+                enabled = canOpen,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary
+                )
+            ) {
+                Text("Open", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
             }
         }
     }
 }
+
+private fun formatSavedTime(ts: Long): String =
+    SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(ts))
 
 @Composable
 private fun CapabilitiesCard() {
