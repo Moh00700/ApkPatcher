@@ -256,6 +256,7 @@ fun ScannerScreen(
                         appInfo = appInfo,
                         results = results,
                         profile = profile,
+                        tamperRisks = tamperRisks,
                         isHistoryView = isHistoryView,
                         onPickApk = onPickApk,
                         onDismissError = onDismissError,
@@ -596,6 +597,7 @@ private fun StartContent(
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
+    tamperRisks: List<TamperRisk>,
     isHistoryView: Boolean,
     onPickApk: () -> Unit,
     onDismissError: () -> Unit,
@@ -623,6 +625,7 @@ private fun StartContent(
             appInfo = appInfo,
             results = results,
             profile = profile,
+            tamperRisks = tamperRisks,
             isHistoryView = isHistoryView,
             hasCurrent = hasCurrent,
             onOpenCurrent = onOpenCurrent
@@ -755,6 +758,7 @@ private fun LoadedAppInfoCard(
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
+    tamperRisks: List<TamperRisk>,
     isHistoryView: Boolean,
     hasCurrent: Boolean,
     onOpenCurrent: () -> Unit
@@ -912,6 +916,15 @@ private fun LoadedAppInfoCard(
                             fontSize = 10.5.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (hasCurrent && tamperRisks.isNotEmpty()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "Anti-tamper: ${tamperRisks.size} check(s)",
+                            color = Orange,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.5.sp
                         )
                     }
                     if (!fileName.isNullOrBlank() && fileName != title) {
