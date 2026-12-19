@@ -516,14 +516,15 @@ object ApkPatcher {
             val op = ins.opcode
             val next: Instruction = instructions.getOrNull(i + 1) ?: continue
             val nextOp = next.opcode
-            if (ins !is NarrowLiteralInstruction && ins !is OneRegisterInstruction) continue
-            if (ins.narrowLiteral != 0) continue
+            val insNarrow = ins as? NarrowLiteralInstruction ?: continue
+            val insOne = ins as? OneRegisterInstruction ?: continue
+            if (insNarrow.narrowLiteral != 0) continue
             if (op != Opcode.CONST_4 && op != Opcode.CONST_16) continue
             if (nextOp == Opcode.RETURN && next is OneRegisterInstruction &&
-                next.registerA == ins.registerA
+                next.registerA == insOne.registerA
             ) {
                 return Strategy.CONST_FLIP to
-                    "const ${if (op == Opcode.CONST_4) "/4" else "/16"} v${ins.registerA}, 0x0 → 0x1"
+                    "const ${if (op == Opcode.CONST_4) "/4" else "/16"} v${insOne.registerA}, 0x0 → 0x1"
             }
         }
 
@@ -538,21 +539,22 @@ object ApkPatcher {
             val put = instructions[i]
             if (put.opcode != Opcode.IPUT_BOOLEAN && put.opcode != Opcode.SPUT_BOOLEAN) continue
             val prev = instructions[i - 1]
-            if (prev !is NarrowLiteralInstruction && prev !is OneRegisterInstruction) continue
-            if (prev.narrowLiteral != 0) continue
+            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            if (prevNarrow.narrowLiteral != 0) continue
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
 
             val valueRegister = (put as? OneRegisterInstruction)?.registerA ?: continue
-            if (valueRegister != prev.registerA) continue
+            if (valueRegister != prevOne.registerA) continue
 
             val uses = instructions.count {
                 (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN) &&
-                    it is OneRegisterInstruction && it.registerA == prev.registerA
+                    it is OneRegisterInstruction && it.registerA == prevOne.registerA
             }
             if (uses != 1) continue
 
             val ref = (put as? ReferenceInstruction)?.reference as? FieldReference ?: continue
-            return FieldConst(i - 1, prev.registerA, prev.opcode, ref.name)
+            return FieldConst(i - 1, prevOne.registerA, prev.opcode, ref.name)
         }
         return null
     }
@@ -676,16 +678,17 @@ object ApkPatcher {
             val op = ins.opcode
             val next = instructions.getOrNull(i + 1) ?: continue
             val nextOp = next.opcode
-            if (ins !is NarrowLiteralInstruction && ins !is OneRegisterInstruction) continue
-            if (ins.narrowLiteral != 0) continue
+            val insNarrow = ins as? NarrowLiteralInstruction ?: continue
+            val insOne = ins as? OneRegisterInstruction ?: continue
+            if (insNarrow.narrowLiteral != 0) continue
             if (op != Opcode.CONST_4 && op != Opcode.CONST_16) continue
             if (nextOp != Opcode.RETURN || next !is OneRegisterInstruction) continue
-            if (next.registerA != ins.registerA) continue
+            if (next.registerA != insOne.registerA) continue
 
             val replacement = if (op == Opcode.CONST_4) {
-                BuilderInstruction11n(Opcode.CONST_4, ins.registerA, 1)
+                BuilderInstruction11n(Opcode.CONST_4, insOne.registerA, 1)
             } else {
-                BuilderInstruction21s(Opcode.CONST_16, ins.registerA, 1)
+                BuilderInstruction21s(Opcode.CONST_16, insOne.registerA, 1)
             }
             mutable.replaceInstruction(i, replacement)
             return mutable

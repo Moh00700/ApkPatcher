@@ -791,16 +791,17 @@ object ApkAnalyzer {
             val put = instructions[i]
             if (put.opcode != Opcode.IPUT_BOOLEAN && put.opcode != Opcode.SPUT_BOOLEAN) continue
             val prev = instructions[i - 1]
-            if (prev !is NarrowLiteralInstruction && prev !is OneRegisterInstruction) continue
-            if (prev.narrowLiteral != 0) continue
+            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            if (prevNarrow.narrowLiteral != 0) continue
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
 
             val valueRegister = (put as? OneRegisterInstruction)?.registerA ?: continue
-            if (valueRegister != prev.registerA) continue
+            if (valueRegister != prevOne.registerA) continue
 
             val uses = instructions.count {
                 (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN) &&
-                    it is OneRegisterInstruction && it.registerA == prev.registerA
+                    it is OneRegisterInstruction && it.registerA == prevOne.registerA
             }
             if (uses != 1) continue
 
@@ -808,7 +809,7 @@ object ApkAnalyzer {
             val owner = ref.definingClass.removePrefix("L").removeSuffix(";").replace('/', '.')
             return BooleanFieldWrite(
                 constIndex = i - 1,
-                register = prev.registerA,
+                register = prevOne.registerA,
                 fieldName = ref.name,
                 fieldRef = "$owner.${ref.name}"
             )
