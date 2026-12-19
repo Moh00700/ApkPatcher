@@ -22,6 +22,7 @@ object HermesBytecode {
     const val HEADER_SIZE = 128
 
     private const val MAX_STRINGS = 200_000
+    private const val MAX_FUNCTIONS = 200_000
     private const val MAX_STRING_BYTES = 8_192
     private const val MAX_TOTAL_CHARS = 8_000_000
 
@@ -55,12 +56,25 @@ object HermesBytecode {
         val truncated: Boolean
     )
 
+    /**
+     * Bytecode range of one function, decoded from its small function header
+     * (word1 bits 0-24 = file offset, word2 bits 0-14 = size in bytes).
+     * Overflowed headers (bit 5 of the flags byte, HBC <= 96) are skipped because
+     * their bytecode range lives in a separate large header.
+     */
+    data class FunctionInfo(
+        val index: Int,
+        val bytecodeOffset: Int,
+        val bytecodeSize: Int
+    )
+
     data class Bundle(
         val header: Header,
         val strings: List<Entry>,
         val truncated: Boolean,
         val stringTableOffset: Int,
-        val stringStorageOffset: Int
+        val stringStorageOffset: Int,
+        val functions: List<FunctionInfo> = emptyList()
     )
 
     private data class Layout(
@@ -277,13 +291,101 @@ object HermesBytecode {
         }
         if (limit < header.stringCount) truncated = true
 
+        val functions = parseFunctions(bytes, header, storageOffset)
+
         return Bundle(
             header = header,
             strings = strings,
             truncated = truncated,
             stringTableOffset = smallTableOffset.toInt(),
-            stringStorageOffset = storageOffset.toInt()
+            stringStorageOffset = storageOffset.toInt(),
+            functions = functions
         )
+    }
+
+    /**
+     * Decodes small function headers into bytecode ranges. Headers whose range
+     * falls outside the file, overlaps the header/table region, or (HBC <= 96)
+     * is marked overflowed are skipped rather than guessed.
+     */
+    private fun parseFunctions(
+        bytes: ByteArray,
+        header: Header,
+        storageOffset: Long
+    ): List<FunctionInfo> {
+        val total = bytes.size.toLong()
+        val limit = minOf(header.functionCount, MAX_FUNCTIONS)
+        val functions = ArrayList<FunctionInfo>(minOf(limit, 8192))
+        for (index in 0 until limit) {
+            val pos = HEADER_SIZE.toLong() + index.toLong() * header.functionHeaderSize
+            if (pos < 0 || pos + 8 > total) break
+            val p = pos.toInt()
+            val word1 = u32(bytes, p)
+            val word2 = u32(bytes, p + 4)
+            val bytecodeOffset = (word1 and 0x1FFFFFFL).toInt()
+            val bytecodeSize = (word2 and 0x7FFFL).toInt()
+            if (bytecodeOffset <= 0 || bytecodeSize <= 0) continue
+            if (bytecodeOffset < HEADER_SIZE) continue
+            if (bytecodeOffset.toLong() < storageOffset) continue
+            if (bytecodeOffset.toLong() + bytecodeSize.toLong() > total) continue
+            if (header.functionHeaderSize >= 16 && p + 15 < bytes.size) {
+                val flags = u8(bytes, p + 15)
+                if ((flags shr 5 and 1) == 1) continue
+            }
+            functions.add(FunctionInfo(index, bytecodeOffset, bytecodeSize))
+        }
+        return functions
+    }
+
+    /**
+     * Finds candidate functions whose bytecode contains a string id as a 32-bit
+     * little-endian operand (the *Long instruction forms). This is a byte-pattern
+     * scan, not a disassembly: 16-bit operand forms are missed and coincidental
+     * byte sequences can match, so results are ranked hints for where to look in
+     * HASM, never proof of a reference. Functions are ranked by hit count.
+     */
+    fun findStringXrefs(
+        bytes: ByteArray,
+        bundle: Bundle,
+        stringIds: Set<Int>,
+        maxResults: Int = 5
+    ): Map<Int, List<Int>> {
+        if (stringIds.isEmpty() || bundle.functions.isEmpty() || maxResults <= 0) {
+            return emptyMap()
+        }
+        val counts = HashMap<Int, HashMap<Int, Int>>()
+        val total = bytes.size
+        for (fn in bundle.functions) {
+            val start = fn.bytecodeOffset
+            val end = minOf(total.toLong(), start.toLong() + fn.bytecodeSize.toLong()).toInt()
+            if (start < 0 || end - start < 4) continue
+            var hits: HashMap<Int, Int>? = null
+            var p = start
+            while (p + 4 <= end) {
+                val value = u32(bytes, p).toInt()
+                if (value in stringIds) {
+                    if (hits == null) hits = HashMap()
+                    hits[value] = (hits[value] ?: 0) + 1
+                }
+                p++
+            }
+            val local = hits ?: continue
+            for ((stringId, count) in local) {
+                val perFunction = counts.getOrPut(stringId) { HashMap() }
+                perFunction[fn.index] = (perFunction[fn.index] ?: 0) + count
+            }
+        }
+        val result = HashMap<Int, List<Int>>()
+        for ((stringId, perFunction) in counts) {
+            val ranked = perFunction.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<Int, Int>> { it.value }.thenBy { it.key }
+                )
+                .take(maxResults)
+                .map { it.key }
+            if (ranked.isNotEmpty()) result[stringId] = ranked
+        }
+        return result
     }
 
     private fun layoutFor(bytes: ByteArray, version: Int, fileLength: Long): Layout = when {

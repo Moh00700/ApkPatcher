@@ -53,15 +53,45 @@ sha256sum app/build/outputs/apk/release/app-release.apk
 - [ ] Anti-tamper card appears; HIGH risk shows the "PATCH ANYWAY" dialog.
 - [ ] React Native / Cordova plain-JS gate: asset findings appear; safe rewrites
       are applied or marked manual-only with steps.
-- [ ] Hermes bytecode findings stay manual with hbctool steps.
+- [ ] Hermes bytecode findings stay manual with version-specific HASM steps;
+      evidence shows HBC version, layout, string id/kind and candidate
+      functions (32-bit operand scan — verify in disassembly).
 - [ ] History: save, reopen, delete, clear, and rescan from saved URI (↻).
 - [ ] Settings persist: auto-select default, save history toggle.
 - [ ] Permission flow: "Install unknown apps" screen opens when required.
 - [ ] Reset / NEW during an active scan does not leave the spinner stuck.
 - [ ] App still installs and runs on a clean device without crashes.
 
+## Regression fixtures (synthetic APKs, no SDK needed)
+
+`regression/make_regression_apks.py` builds tiny zip-based APKs carrying a
+synthetic `assets/index.android.bundle`:
+
+```bash
+python3 regression/make_regression_apks.py regression-apks
+```
+
+Expected on device:
+
+- `regression-hermes-v94.apk` — `HERMES BYTECODE` findings for `isPremium`
+  (string #0) and `isVip` (string #3); candidate functions list the fixture
+  functions embedding the 32-bit string-id operand, ranked by hit count.
+- `regression-hermes-v99.apk` — same idea on the 12-byte-header layout,
+  including a UTF-16 string and an identifier-kind gate string.
+- `regression-hermes-delta.apk` — inverted (delta) magic: header is readable
+  but the string table is not parsed, so the finding comes from the raw
+  Hermes fallback and is marked manual-only.
+- `regression-plain-js.apk` — plain-JS bundle + `assets/www/app.js` produce
+  auto-patchable JS findings (no Hermes badge).
+
+Re-run the generator after any change to `HermesBytecode`/`AssetGateScanner`
+layout assumptions and re-scan the fixtures before tagging.
+
 ## Known limitations
 
 - Hermes bytecode gates are not auto-patched.
+- Hermes candidate functions come from a 32-bit operand byte scan; 16-bit
+  operand references are not detected and coincidental matches are possible —
+  always confirm in HASM before patching.
 - Server-side entitlement checks can re-lock features after syncing.
 - Split installs require the user to confirm the system installer session.

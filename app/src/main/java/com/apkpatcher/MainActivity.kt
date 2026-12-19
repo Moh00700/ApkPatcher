@@ -196,7 +196,9 @@ class MainActivity : ComponentActivity() {
                 for (split in bundle.splits) {
                     analyze(split, thisJob)
                 }
-                analyzeAssets(bundle.base, thisJob)
+                for (apk in bundle.allApks) {
+                    analyzeAssets(apk, thisJob)
+                }
                 analyzeNativeResources(bundle.allApks, thisJob)
                 analyzeEngine(bundle.allApks, profile.engine, thisJob)
 
@@ -276,7 +278,10 @@ class MainActivity : ComponentActivity() {
             val findings = AssetGateScanner.scan(apk)
             if (findings.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
-                    if (currentJob === job) results.addAll(findings)
+                    if (currentJob === job) {
+                        val seen = results.map { it.methodSignature }.toSet()
+                        results.addAll(findings.filter { it.methodSignature !in seen })
+                    }
                 }
             }
         } catch (t: CancellationException) {

@@ -99,7 +99,9 @@ object AssetGateScanner {
         val stringCount: Int,
         val hasDebugInfo: Boolean,
         val truncated: Boolean,
-        val segmentId: Int
+        val segmentId: Int,
+        /** Ranked candidate functions containing this string id as a 32-bit operand. */
+        val candidateFunctions: List<Int> = emptyList()
     )
 
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
@@ -128,7 +130,7 @@ object AssetGateScanner {
                     if (asset.hermes) {
                         val bundle = HermesBytecode.parse(asset.bytes)
                         if (bundle != null) {
-                            for (hit in hermesStringHits(name, bundle)) {
+                            for (hit in hermesStringHits(name, bundle, asset.bytes)) {
                                 findings.add(toResult(hit))
                             }
                         } else {
@@ -205,7 +207,11 @@ object AssetGateScanner {
     // Hermes bytecode string-table scan
     // ---------------------------------------------------------------------
 
-    private fun hermesStringHits(path: String, bundle: HermesBytecode.Bundle): List<Hit> {
+    private fun hermesStringHits(
+        path: String,
+        bundle: HermesBytecode.Bundle,
+        bytes: ByteArray
+    ): List<Hit> {
         val best = LinkedHashMap<String, Hit>()
         val strings = bundle.strings
         for (index in strings.indices) {
@@ -260,12 +266,26 @@ object AssetGateScanner {
                 }
             }
         }
-        return best.values
+        val selected = best.values
             .sortedWith(
                 compareByDescending<Hit> { it.confidence }
                     .thenBy { it.hermesInfo?.stringId ?: it.offset }
             )
             .take(MAX_PER_FILE)
+
+        val stringIds = selected.mapNotNull { it.hermesInfo?.stringId }.toSet()
+        if (stringIds.isEmpty()) return selected
+        val xrefs = HermesBytecode.findStringXrefs(bytes, bundle, stringIds)
+        if (xrefs.isEmpty()) return selected
+        return selected.map { hit ->
+            val info = hit.hermesInfo
+            val candidates = info?.let { xrefs[it.stringId] }
+            if (info == null || candidates.isNullOrEmpty()) {
+                hit
+            } else {
+                hit.copy(hermesInfo = info.copy(candidateFunctions = candidates))
+            }
+        }
     }
 
     private fun hermesContext(strings: List<HermesBytecode.Entry>, index: Int): String {
@@ -710,6 +730,13 @@ object AssetGateScanner {
             "hermes: v${info.version} · layout ${info.layoutClass} · ${info.stringCount} strings · " +
                 "${info.functionCount} functions · debug info ${if (info.hasDebugInfo) "present" else "absent"}"
         )
+        if (info.candidateFunctions.isNotEmpty()) {
+            evidence.add(
+                "candidate functions (32-bit operand scan): " +
+                    info.candidateFunctions.joinToString(", ") { "#$it" } +
+                    " — verify in disassembly"
+            )
+        }
         if (hit.snippet.isNotBlank()) evidence.add("context: ${hit.snippet.take(180)}")
         if (hit.sdk) evidence.add("sdk: in-app purchase SDK string")
         if (info.truncated) {
@@ -774,6 +801,15 @@ object AssetGateScanner {
             "Search the disassembly for string #${info.stringId} \"${hit.token}\" (GetById/PutById/LoadConstString xref) " +
                 "and locate $subtype."
         )
+        if (info.candidateFunctions.isNotEmpty()) {
+            steps.add(
+                "Byte-scan candidates: functions " +
+                    info.candidateFunctions.joinToString(", ") { "#$it" } +
+                    " contain this string id as a 32-bit operand. Start the HASM review there " +
+                    "(hermes-decomp emit-hasm --function N, or the matching hbctool function section). " +
+                    "16-bit operand forms are not detected by the scan, so also grep the full disassembly."
+            )
+        }
         if (info.version <= 98) {
             steps.add(
                 "Edit the HASM to force the gate: replace the conditional branch with an unconditional jump, or make " +
