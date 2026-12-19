@@ -220,9 +220,18 @@ private enum class SortMode { CONFIDENCE, NAME, TYPE }
 
 private enum class QuickFilter { ALL, PATCHABLE, MANUAL, ROOT }
 
-private fun SortMode.next(): SortMode = values()[(ordinal + 1) % values().size]
+private fun SortMode.next(): SortMode = when (this) {
+    SortMode.CONFIDENCE -> SortMode.NAME
+    SortMode.NAME -> SortMode.TYPE
+    SortMode.TYPE -> SortMode.CONFIDENCE
+}
 
-private fun QuickFilter.next(): QuickFilter = values()[(ordinal + 1) % values().size]
+private fun QuickFilter.next(): QuickFilter = when (this) {
+    QuickFilter.ALL -> QuickFilter.PATCHABLE
+    QuickFilter.PATCHABLE -> QuickFilter.MANUAL
+    QuickFilter.MANUAL -> QuickFilter.ROOT
+    QuickFilter.ROOT -> QuickFilter.ALL
+}
 
 private fun SortMode.label(): String = when (this) {
     SortMode.CONFIDENCE -> "confidence"
