@@ -99,6 +99,7 @@ fun ScannerScreen(
     history: List<ScanRecord> = emptyList(),
     autoSelectAll: Boolean = true,
     saveHistory: Boolean = true,
+    confettiEnabled: Boolean = true,
     appVersion: String = "",
     scanKey: Long = 0,
     isHistoryView: Boolean = false,
@@ -120,9 +121,9 @@ fun ScannerScreen(
     onClearHistory: () -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit = {},
     onSaveHistoryChange: (Boolean) -> Unit = {},
+    onConfettiChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit = {}
 ) {
-    var showHistory by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(SortMode.CONFIDENCE) }
     var quickFilter by remember { mutableStateOf(QuickFilter.ALL) }
@@ -158,31 +159,28 @@ fun ScannerScreen(
         if (isScanning) {
             currentTab = BottomTab.SCAN
             showSettings = false
-            showHistory = false
         }
     }
     LaunchedEffect(isHistoryView) {
         if (isHistoryView) {
             currentTab = BottomTab.SCAN
             showSettings = false
-            showHistory = false
         }
     }
 
     val resetToStart: () -> Unit = {
-        showHistory = false
         showSettings = false
         currentTab = BottomTab.START
         onReset()
     }
 
     BackHandler(
-        enabled = showSettings || showHistory || currentTab != BottomTab.START
+        enabled = showSettings || currentTab != BottomTab.START
     ) {
-        when {
-            showHistory -> showHistory = false
-            showSettings -> showSettings = false
-            currentTab != BottomTab.START -> currentTab = BottomTab.START
+        if (showSettings) {
+            showSettings = false
+        } else if (currentTab != BottomTab.START) {
+            currentTab = BottomTab.START
         }
     }
 
@@ -194,23 +192,23 @@ fun ScannerScreen(
             BottomNav(
                 selected = selectedTab,
                 onStart = {
-                    showHistory = false
                     showSettings = false
                     currentTab = BottomTab.START
                 },
                 onScanTab = {
-                    showHistory = false
                     showSettings = false
                     currentTab = BottomTab.SCAN
                     findSignal++
                 },
                 onPatch = {
-                    showHistory = false
                     showSettings = false
                     currentTab = BottomTab.PATCH
                 },
+                onHistory = {
+                    showSettings = false
+                    currentTab = BottomTab.HISTORY
+                },
                 onSettings = {
-                    showHistory = false
                     showSettings = true
                 }
             )
@@ -221,26 +219,26 @@ fun ScannerScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            ConfettiBackground(Modifier.fillMaxSize())
+            ConfettiBackground(Modifier.fillMaxSize(), enabled = confettiEnabled)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Transparent)
             ) {
                 BrandingHeader(
-                    tamperRisks = tamperRisks,
-                    hasHistory = history.isNotEmpty(),
-                    onOpenHistory = { showHistory = true }
+                    tamperRisks = tamperRisks
                 )
                 when {
                     showSettings -> SettingsContent(
                         autoSelectAll = autoSelectAll,
                         saveHistory = saveHistory,
+                        confettiEnabled = confettiEnabled,
                         appVersion = appVersion,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
                         onAutoSelectAllChange = onAutoSelectAllChange,
                         onSaveHistoryChange = onSaveHistoryChange,
+                        onConfettiChange = onConfettiChange,
                         onOpenInstallSettings = onOpenInstallSettings
                     )
                     currentTab == BottomTab.START -> StartContent(
@@ -259,7 +257,7 @@ fun ScannerScreen(
                         onDismissError = onDismissError,
                         onOpenCurrent = { currentTab = BottomTab.SCAN },
                         onOpenHistoryRecord = onOpenHistoryRecord,
-                        onOpenHistoryList = { showHistory = true }
+                        onOpenHistoryList = { currentTab = BottomTab.HISTORY }
                     )
                     currentTab == BottomTab.PATCH -> if (noScan) {
                         NoScanContent(
@@ -307,6 +305,19 @@ fun ScannerScreen(
                             }
                         )
                     }
+                    currentTab == BottomTab.HISTORY -> HistoryContent(
+                        records = history,
+                        onOpen = { rec ->
+                            onOpenHistoryRecord(rec)
+                            currentTab = BottomTab.SCAN
+                        },
+                        onRescan = { rec ->
+                            onRescanHistoryRecord(rec)
+                            currentTab = BottomTab.SCAN
+                        },
+                        onDelete = onDeleteHistory,
+                        onClear = onClearHistory
+                    )
                     noScan -> NoScanContent(
                         title = "No app loaded",
                         message = "Import an APK or bundle to load its info, then scan for premium gate findings.",
@@ -349,23 +360,6 @@ fun ScannerScreen(
                 }
             }
         }
-    }
-
-    if (showHistory) {
-        HistoryDialog(
-            records = history,
-            onOpen = { rec ->
-                showHistory = false
-                onOpenHistoryRecord(rec)
-            },
-            onRescan = { rec ->
-                showHistory = false
-                onRescanHistoryRecord(rec)
-            },
-            onDelete = onDeleteHistory,
-            onClear = onClearHistory,
-            onDismiss = { showHistory = false }
-        )
     }
 
     pendingPatch?.let { chosen ->
@@ -415,11 +409,7 @@ private fun QuickFilter.label(): String = when (this) {
 }
 
 @Composable
-private fun BrandingHeader(
-    tamperRisks: List<TamperRisk>,
-    hasHistory: Boolean,
-    onOpenHistory: () -> Unit
-) {
+private fun BrandingHeader(tamperRisks: List<TamperRisk>) {
     val scheme = MaterialTheme.colorScheme
     val highRisk = tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }
     Column(
@@ -428,40 +418,29 @@ private fun BrandingHeader(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.align(Alignment.Center),
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_launcher_background),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Image(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
-                    Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
-                }
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_background),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
-            if (hasHistory) {
-                CircleIconButton(
-                    onClick = onOpenHistory,
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                ) {
-                    ClockIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                }
+            Spacer(Modifier.width(10.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -521,7 +500,7 @@ private fun CircleIconButton(
     }
 }
 
-private enum class BottomTab { START, SCAN, PATCH, SETTINGS }
+private enum class BottomTab { START, SCAN, PATCH, HISTORY, SETTINGS }
 
 @Composable
 private fun BottomNav(
@@ -529,6 +508,7 @@ private fun BottomNav(
     onStart: () -> Unit,
     onScanTab: () -> Unit,
     onPatch: () -> Unit,
+    onHistory: () -> Unit,
     onSettings: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -571,11 +551,18 @@ private fun BottomNav(
             ) { color -> WrenchIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
+                tab = BottomTab.HISTORY,
+                selectedTab = selected,
+                label = "History",
+                onClick = onHistory
+            ) { color -> ClockIcon(color = color, modifier = Modifier.size(21.dp)) }
+            BottomNavItem(
+                modifier = Modifier.weight(1f),
                 tab = BottomTab.SETTINGS,
                 selectedTab = selected,
                 label = "Settings",
                 onClick = onSettings
-            ) { color -> GearIcon(color = color, modifier = Modifier.size(23.dp)) }
+            ) { color -> GearIcon(color = color, modifier = Modifier.size(21.dp)) }
         }
     }
 }
@@ -599,20 +586,21 @@ private fun BottomNavItem(
     ) {
         Box(
             Modifier
-                .width(56.dp)
-                .height(34.dp)
-                .clip(RoundedCornerShape(17.dp))
+                .width(48.dp)
+                .height(32.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(if (selected) scheme.primaryContainer else Color.Transparent),
             contentAlignment = Alignment.Center
         ) {
             icon(if (selected) scheme.primary else scheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             label,
             color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 12.sp
+            fontSize = 11.sp,
+            maxLines = 1
         )
     }
 }

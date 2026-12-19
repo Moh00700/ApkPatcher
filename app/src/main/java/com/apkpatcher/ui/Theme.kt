@@ -32,15 +32,18 @@ internal val Pink = Color(0xFFFF4081)
 internal val Indigo = Color(0xFF7986CB)
 internal val Lime = Color(0xFFCDDC39)
 
-enum class ThemeMode { AURORA, CYBER, OCEAN }
+enum class ThemeMode { AURORA, SAKURA, CYBER, OCEAN, VIOLET, EMBER }
 
 fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.AURORA -> "Frost"
+    ThemeMode.SAKURA -> "Sakura"
     ThemeMode.CYBER -> "Cyber"
     ThemeMode.OCEAN -> "Ocean"
+    ThemeMode.VIOLET -> "Violet"
+    ThemeMode.EMBER -> "Ember"
 }
 
-fun ThemeMode.isLight(): Boolean = this == ThemeMode.AURORA
+fun ThemeMode.isLight(): Boolean = this == ThemeMode.AURORA || this == ThemeMode.SAKURA
 
 /** Aurora Light \u2014 soft pastel light theme (the store-style design). */
 private val AuroraLight = lightColorScheme(
@@ -63,6 +66,31 @@ private val AuroraLight = lightColorScheme(
     surfaceVariant = Color(0xFFECECF4),
     onSurfaceVariant = Color(0xFF5A5A72),
     outline = Color(0xFFC9C9D9),
+    error = Color(0xFFD32F2F),
+    onError = Color(0xFFFFFFFF)
+)
+
+/** Sakura Light \u2014 soft rose light theme. */
+private val SakuraLight = lightColorScheme(
+    primary = Color(0xFFBE185D),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFCE7F3),
+    onPrimaryContainer = Color(0xFF831843),
+    secondary = Color(0xFFDB2777),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFBCFE8),
+    onSecondaryContainer = Color(0xFF831843),
+    tertiary = Color(0xFF9333EA),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFF3E8FF),
+    onTertiaryContainer = Color(0xFF581C87),
+    background = Color(0xFFFFF7FA),
+    onBackground = Color(0xFF2B1820),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF2B1820),
+    surfaceVariant = Color(0xFFF6E8EE),
+    onSurfaceVariant = Color(0xFF6B4A58),
+    outline = Color(0xFFD9BCC8),
     error = Color(0xFFD32F2F),
     onError = Color(0xFFFFFFFF)
 )
@@ -117,6 +145,56 @@ private val OceanDark = darkColorScheme(
     onError = Color(0xFF3D0A16)
 )
 
+/** Violet Dark \u2014 deep purple dark theme. */
+private val VioletDark = darkColorScheme(
+    primary = Color(0xFFC084FC),
+    onPrimary = Color(0xFF2A0B45),
+    primaryContainer = Color(0xFF3B1D5A),
+    onPrimaryContainer = Color(0xFFF3E8FF),
+    secondary = Color(0xFFF472B6),
+    onSecondary = Color(0xFF3B0A2A),
+    secondaryContainer = Color(0xFF3B1330),
+    onSecondaryContainer = Color(0xFFFCE7F3),
+    tertiary = Color(0xFFFBBF24),
+    onTertiary = Color(0xFF3A2503),
+    tertiaryContainer = Color(0xFF3A2A08),
+    onTertiaryContainer = Color(0xFFFDE68A),
+    background = Color(0xFF0B0714),
+    onBackground = Color(0xFFF3EEFF),
+    surface = Color(0xFF151027),
+    onSurface = Color(0xFFF3EEFF),
+    surfaceVariant = Color(0xFF211A38),
+    onSurfaceVariant = Color(0xFFB8AED4),
+    outline = Color(0xFF3D3260),
+    error = Color(0xFFFB7185),
+    onError = Color(0xFF3D0A16)
+)
+
+/** Ember Dark \u2014 warm charcoal and orange dark theme. */
+private val EmberDark = darkColorScheme(
+    primary = Color(0xFFFF8A4C),
+    onPrimary = Color(0xFF2D1200),
+    primaryContainer = Color(0xFF4A2410),
+    onPrimaryContainer = Color(0xFFFFE1D0),
+    secondary = Color(0xFFFFB86B),
+    onSecondary = Color(0xFF2E1A00),
+    secondaryContainer = Color(0xFF3B2A10),
+    onSecondaryContainer = Color(0xFFFFE7C2),
+    tertiary = Color(0xFFFF6B6B),
+    onTertiary = Color(0xFF3A0A0A),
+    tertiaryContainer = Color(0xFF4A1C1C),
+    onTertiaryContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF110A08),
+    onBackground = Color(0xFFF7ECE6),
+    surface = Color(0xFF1B1210),
+    onSurface = Color(0xFFF7ECE6),
+    surfaceVariant = Color(0xFF2A1D19),
+    onSurfaceVariant = Color(0xFFC7B3AA),
+    outline = Color(0xFF4C3A33),
+    error = Color(0xFFFF6B81),
+    onError = Color(0xFF3D0A12)
+)
+
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -156,8 +234,11 @@ private val AppTypography: Typography = Typography().let { base ->
 fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.CYBER, content: @Composable () -> Unit) {
     val scheme = when (mode) {
         ThemeMode.AURORA -> AuroraLight
+        ThemeMode.SAKURA -> SakuraLight
         ThemeMode.CYBER -> CyberDark
         ThemeMode.OCEAN -> OceanDark
+        ThemeMode.VIOLET -> VioletDark
+        ThemeMode.EMBER -> EmberDark
     }
     val view = LocalView.current
     val activity = view.context as? android.app.Activity

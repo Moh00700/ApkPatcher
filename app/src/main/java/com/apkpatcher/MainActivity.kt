@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
     private val autoSelectAll = mutableStateOf(true)
     private val themeModeState = mutableStateOf(ThemeMode.CYBER)
     private val saveHistory = mutableStateOf(true)
+    private val confettiEnabled = mutableStateOf(true)
     private val historyView = mutableStateOf(false)
     private val canReloadHistory = mutableStateOf(false)
     private val currentHistoryUri = mutableStateOf<String?>(null)
@@ -717,6 +718,7 @@ class MainActivity : ComponentActivity() {
 
         autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
+        confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
         themeModeState.value = try {
             ThemeMode.valueOf(
                 prefs.getString(KEY_THEME, ThemeMode.CYBER.name) ?: ThemeMode.CYBER.name
@@ -757,6 +759,7 @@ class MainActivity : ComponentActivity() {
                     history = historyState,
                     autoSelectAll = autoSelectAll.value,
                     saveHistory = saveHistory.value,
+                    confettiEnabled = confettiEnabled.value,
                     appVersion = selfVersion,
                     scanKey = scanKey.value,
                     isHistoryView = historyView.value,
@@ -795,6 +798,10 @@ class MainActivity : ComponentActivity() {
                         saveHistory.value = enabled
                         prefs.edit().putBoolean(KEY_SAVE_HISTORY, enabled).apply()
                     },
+                    onConfettiChange = { enabled ->
+                        confettiEnabled.value = enabled
+                        prefs.edit().putBoolean(KEY_CONFETTI, enabled).apply()
+                    },
                     onOpenInstallSettings = ::requestInstallPermission
                 )
             }
@@ -813,5 +820,6 @@ class MainActivity : ComponentActivity() {
         private const val KEY_AUTO_SELECT = "auto_select_all"
         private const val KEY_SAVE_HISTORY = "save_history"
         private const val KEY_THEME = "theme_mode"
+        private const val KEY_CONFETTI = "confetti_enabled"
     }
 }

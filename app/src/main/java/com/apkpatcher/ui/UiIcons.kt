@@ -196,6 +196,31 @@ fun ListIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun SparklesIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val sparkle = Path().apply {
+            moveTo(fx(0.42f), fy(0.08f))
+            cubicTo(fx(0.46f), fy(0.32f), fx(0.56f), fy(0.42f), fx(0.80f), fy(0.46f))
+            cubicTo(fx(0.56f), fy(0.50f), fx(0.46f), fy(0.60f), fx(0.42f), fy(0.86f))
+            cubicTo(fx(0.38f), fy(0.60f), fx(0.28f), fy(0.50f), fx(0.06f), fy(0.46f))
+            cubicTo(fx(0.28f), fy(0.42f), fx(0.38f), fy(0.32f), fx(0.42f), fy(0.08f))
+            close()
+        }
+        drawPath(sparkle, color, style = stroke(color, 0.085f))
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.06f,
+            center = Offset(fx(0.80f), fy(0.20f))
+        )
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.045f,
+            center = Offset(fx(0.84f), fy(0.74f))
+        )
+    }
+}
+
+@Composable
 fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(22.dp)) {
         drawCircle(
@@ -259,7 +284,8 @@ private data class ConfettiPiece(
  * once and only translated/rotated per frame, so the animation stays cheap.
  */
 @Composable
-fun ConfettiBackground(modifier: Modifier = Modifier) {
+fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
+    if (!enabled) return
     val palette = remember {
         listOf(
             Color(0xFF2DD4BF), Color(0xFF7C4DFF), Color(0xFF00E5FF),

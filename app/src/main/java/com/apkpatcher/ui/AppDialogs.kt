@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,8 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.apkpatcher.analyzer.decodeAppIcon
 import com.apkpatcher.data.local.ScanRecord
 import java.text.SimpleDateFormat
@@ -55,47 +52,51 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun HistoryDialog(
+fun HistoryContent(
     records: List<ScanRecord>,
     onOpen: (ScanRecord) -> Unit,
     onRescan: (ScanRecord) -> Unit = {},
     onDelete: (Long) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit
+    onClear: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         OutlinedCard(
-            modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.78f),
+            modifier = Modifier.fillMaxWidth().weight(1f),
             shape = RoundedCornerShape(28.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             "Scan history",
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            letterSpacing = 0.5.sp
+                            fontSize = 20.sp,
+                            letterSpacing = 0.2.sp
                         )
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             "${records.size} saved · tap to load · ↻ rescans the file",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp,
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    TextButton(onClick = onDismiss) {
-                        Text("Close", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    if (records.isNotEmpty()) {
+                        TextButton(onClick = onClear) {
+                            Text("Clear all", color = Red, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
                 if (records.isEmpty()) {
                     Column(
@@ -103,19 +104,20 @@ fun HistoryDialog(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("◷", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 36.sp)
+                        Text("◷", color = scheme.primary, fontSize = 40.sp)
                         Spacer(Modifier.height(10.dp))
                         Text(
                             "No saved scans yet",
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 15.sp
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
-                            "Scan an APK and it will appear here.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.5.sp,
+                            "Import an APK from Start and run Scan & analyze. Saved scans appear here.",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -133,13 +135,10 @@ fun HistoryDialog(
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = onClear, modifier = Modifier.align(Alignment.End)) {
-                        Text("Clear all", color = Red, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    }
                 }
             }
         }
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -237,11 +236,13 @@ private fun HistoryRow(
 fun SettingsContent(
     autoSelectAll: Boolean,
     saveHistory: Boolean,
+    confettiEnabled: Boolean = true,
     appVersion: String,
     themeMode: ThemeMode = ThemeMode.CYBER,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
+    onConfettiChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -273,13 +274,26 @@ fun SettingsContent(
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.height(14.dp))
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ThemeChoice(ThemeMode.AURORA, themeMode) { onThemeModeChange(it) }
-                    ThemeChoice(ThemeMode.CYBER, themeMode) { onThemeModeChange(it) }
-                    ThemeChoice(ThemeMode.OCEAN, themeMode) { onThemeModeChange(it) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ThemeChoice(ThemeMode.AURORA, themeMode) { onThemeModeChange(it) }
+                        ThemeChoice(ThemeMode.SAKURA, themeMode) { onThemeModeChange(it) }
+                        ThemeChoice(ThemeMode.CYBER, themeMode) { onThemeModeChange(it) }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ThemeChoice(ThemeMode.OCEAN, themeMode) { onThemeModeChange(it) }
+                        ThemeChoice(ThemeMode.VIOLET, themeMode) { onThemeModeChange(it) }
+                        ThemeChoice(ThemeMode.EMBER, themeMode) { onThemeModeChange(it) }
+                    }
                 }
             }
         }
@@ -294,6 +308,13 @@ fun SettingsContent(
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                PreferenceRow(
+                    title = "Falling confetti",
+                    subtitle = "Animated particles drifting behind the app screens.",
+                    checked = confettiEnabled,
+                    onChange = onConfettiChange
+                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
                 PreferenceRow(
                     title = "Auto-select patchable findings",
                     subtitle = "Pre-check every gate the patcher can rewrite.",
@@ -432,7 +453,7 @@ private fun ThemeChoice(option: ThemeMode, current: ThemeMode, onSelect: (ThemeM
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(88.dp)
+            .width(80.dp)
             .clickable { onSelect(option) }
             .padding(vertical = 4.dp)
     ) {
@@ -471,11 +492,20 @@ private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
         ThemeMode.AURORA -> listOf(
             Color(0xFFE3E0FF), Color(0xFFFFFFFF), Color(0xFFECECF4), Color(0xFF4F46E5)
         )
+        ThemeMode.SAKURA -> listOf(
+            Color(0xFFFCE7F3), Color(0xFFFFFFFF), Color(0xFFF6E8EE), Color(0xFFBE185D)
+        )
         ThemeMode.CYBER -> listOf(
             Color(0xFF0E1524), Color(0xFF131C2E), Color(0xFF24344D), Color(0xFF00E5FF)
         )
         ThemeMode.OCEAN -> listOf(
             Color(0xFF06121C), Color(0xFF12293D), Color(0xFF0B1E2E), Color(0xFF2DD4BF)
+        )
+        ThemeMode.VIOLET -> listOf(
+            Color(0xFF151027), Color(0xFF211A38), Color(0xFF3D3260), Color(0xFFC084FC)
+        )
+        ThemeMode.EMBER -> listOf(
+            Color(0xFF1B1210), Color(0xFF2A1D19), Color(0xFF4C3A33), Color(0xFFFF8A4C)
         )
     }
     val ringColor = MaterialTheme.colorScheme.primary
