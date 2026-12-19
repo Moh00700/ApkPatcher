@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android antennae -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:pathData="M45,37 L40.5,28.5 M63,37 L67.5,28.5" />
+    <!-- Shield -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,34 L78,43 V56 C78,69 68.5,78.5 54,84 C39.5,78.5 30,69 30,56 V43 Z" />
+    <!-- Robot eyes -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M45,44.4 a3.6,3.6 0 1,0 0,7.2 a3.6,3.6 0 1,0 0,-7.2" />
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M63,44.4 a3.6,3.6 0 1,0 0,7.2 a3.6,3.6 0 1,0 0,-7.2" />
+    <!-- Verified check -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4F46E5"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M42,64 L50.5,72 L67,55" />
+</vector>
