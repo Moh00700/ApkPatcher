@@ -1,6 +1,7 @@
 package com.apkpatcher.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +53,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apkpatcher.R
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
@@ -276,10 +279,17 @@ private fun BrandingHeader(tamperRisks: List<TamperRisk>) {
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(scheme.primary),
-                contentAlignment = Alignment.Center
             ) {
-                ShieldIcon(color = scheme.onPrimary, ok = true, modifier = Modifier.size(24.dp))
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_background),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
             Spacer(Modifier.width(10.dp))
             Row(verticalAlignment = Alignment.Bottom) {
