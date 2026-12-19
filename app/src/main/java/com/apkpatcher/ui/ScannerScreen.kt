@@ -177,9 +177,7 @@ fun ScannerScreen(
                 EmptyState(
                     onPickApk = onPickApk,
                     history = history,
-                    onOpenHistoryRecord = onOpenHistoryRecord,
-                    onDeleteHistory = onDeleteHistory,
-                    onOpenHistoryDialog = { showHistory = true }
+                    onOpenHistoryRecord = onOpenHistoryRecord
                 )
             } else {
                 ResultsContent(
@@ -450,9 +448,7 @@ private fun BottomNavItem(
 private fun EmptyState(
     onPickApk: () -> Unit,
     history: List<ScanRecord>,
-    onOpenHistoryRecord: (ScanRecord) -> Unit,
-    onDeleteHistory: (Long) -> Unit,
-    onOpenHistoryDialog: () -> Unit
+    onOpenHistoryRecord: (ScanRecord) -> Unit
 ) {
     val latest = history.firstOrNull()
     Column(
@@ -461,151 +457,16 @@ private fun EmptyState(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        if (latest != null) {
-            SectionLabel("Continue where you left off")
-            Spacer(Modifier.height(10.dp))
-            ContinueCard(
-                record = latest,
-                onOpen = onOpenHistoryRecord,
-                onDelete = onDeleteHistory
-            )
-            Spacer(Modifier.height(20.dp))
-        }
-
         ImportCard(onPickApk = onPickApk)
 
-        Spacer(Modifier.height(22.dp))
-        SectionLabel("Or import extracted files")
-        Spacer(Modifier.height(10.dp))
-        ImportRow(
-            title = "APK or bundle file",
-            subtitle = "Pick any .apk, .apks or .xapk from storage",
-            buttonLabel = "Import",
-            onClick = onPickApk
-        ) { color -> ShieldIcon(color = color, ok = true, modifier = Modifier.size(24.dp)) }
-        Spacer(Modifier.height(10.dp))
-        ImportRow(
-            title = "Scan history",
-            subtitle = if (history.isEmpty()) {
-                "No saved scans yet"
-            } else {
-                "${history.size} saved scans on this device"
-            },
-            buttonLabel = "Open",
-            onClick = onOpenHistoryDialog
-        ) { color -> ClockIcon(color = color, modifier = Modifier.size(24.dp)) }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Use the bundle import for split bundles (.apks / .xapk). For a plain .apk, use the button above.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp
-        )
-
         Spacer(Modifier.height(16.dp))
-        LoadedFilesCard(
-            text = if (latest == null) {
-                "No APK imported yet."
-            } else {
-                "${latest.appLabel ?: latest.fileName} \u00b7 ${latest.findingCount} findings"
-            }
-        )
+        LoadedFilesCard(record = latest, onOpen = onOpenHistoryRecord)
 
         Spacer(Modifier.height(22.dp))
         SectionLabel("What it does")
         Spacer(Modifier.height(10.dp))
         CapabilitiesCard()
         Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun ContinueCard(
-    record: ScanRecord,
-    onOpen: (ScanRecord) -> Unit,
-    onDelete: (Long) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val title = record.appLabel?.takeIf { it.isNotBlank() } ?: record.fileName
-    val meta = listOfNotNull(
-        record.packageName,
-        record.versionName?.let { "v$it" },
-        "${record.findingCount} findings"
-    ).joinToString(" \u00b7 ")
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
-        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
-    ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        title.take(1).uppercase(),
-                        color = scheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        title,
-                        color = scheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (meta.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            meta,
-                            color = scheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { onOpen(record) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = scheme.primary,
-                        contentColor = scheme.onPrimary
-                    )
-                ) {
-                    Text("Continue", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                }
-                OutlinedButton(
-                    onClick = { onDelete(record.id) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, scheme.outline)
-                ) {
-                    Text("Clear", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                }
-            }
-        }
     }
 }
 
@@ -651,100 +512,101 @@ private fun ImportCard(onPickApk: () -> Unit) {
 }
 
 @Composable
-private fun ImportRow(
-    title: String,
-    subtitle: String,
-    buttonLabel: String,
-    onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit
-) {
+private fun LoadedFilesCard(record: ScanRecord?, onOpen: (ScanRecord) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
-        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(scheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                icon(scheme.primary)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    color = scheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    subtitle,
-                    color = scheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Button(
-                onClick = onClick,
-                modifier = Modifier.height(48.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary
-                )
-            ) {
-                Text(buttonLabel, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-        }
+    val title = record?.appLabel?.takeIf { it.isNotBlank() } ?: record?.fileName ?: "No APK imported yet."
+    val metaLine = if (record == null) {
+        "Import an APK above to see its info here."
+    } else {
+        listOfNotNull(
+            record.packageName,
+            record.versionName?.let { version ->
+                if (record.versionCode != null) "v$version (${record.versionCode})" else "v$version"
+            },
+            "${record.findingCount} findings",
+            "${record.patchableCount} patchable"
+        ).joinToString(" \u00b7 ")
     }
-}
-
-@Composable
-private fun LoadedFilesCard(text: String) {
-    val scheme = MaterialTheme.colorScheme
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = record != null) { record?.let { onOpen(it) } },
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "Loaded files",
-                color = scheme.onSurface,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text,
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Loaded files",
+                    color = scheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (record != null) {
+                    Text(
+                        "Open \u203a",
+                        color = scheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (record != null) {
+                        Text(
+                            title.take(1).uppercase(),
+                            color = scheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp
+                        )
+                    } else {
+                        ShieldIcon(color = scheme.primary, ok = true, modifier = Modifier.size(26.dp))
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        metaLine,
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    if (record != null && !record.packageName.isNullOrBlank() && record.packageName != record.fileName) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            record.fileName,
+                            color = scheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }
