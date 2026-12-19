@@ -58,7 +58,9 @@ object DotNetAssemblyPatcher {
         val rva: Int,
         val fileOffset: Int,
         val reason: String,
-        val matchedLiteral: String? = null
+        val matchedLiteral: String? = null,
+        /** Total method body size in bytes (header + IL), used to avoid overruns. */
+        val bodySize: Int = 0
     ) {
         val label: String
             get() = if (declaringType.isNotBlank()) "$declaringType.$name" else name
@@ -101,14 +103,21 @@ object DotNetAssemblyPatcher {
         val failed = ArrayList<String>()
         for (c in inspection.candidates) {
             if (tokens != null && c.token !in tokens) continue
-            if (c.fileOffset < 0 || c.fileOffset + 3 > out.size) {
+            if (c.fileOffset < 0 || c.fileOffset.toLong() + 3 > out.size.toLong()) {
                 failed.add("${c.label}: body out of bounds")
                 continue
             }
+            // Replacing the header with a tiny header writes 3 bytes. A method
+            // whose original body is only 2 bytes (a 1-byte tiny body) would
+            // overrun into the next method body, so refuse that case.
+            if (c.bodySize < 3) {
+                failed.add("${c.label}: method body too small to rewrite (${c.bodySize} byte(s))")
+                continue
+            }
             // Tiny method header: code size 2, then ldc.i4.1 + ret.
-            out[c.fileOffset] = 0x0A
-            out[c.fileOffset + 1] = 0x17
-            out[c.fileOffset + 2] = 0x2A
+            out[c.fileOffset] = 0x0A.toByte()
+            out[c.fileOffset + 1] = 0x17.toByte()
+            out[c.fileOffset + 2] = 0x2A.toByte()
             patched.add(c)
         }
         return PatchResult(out, patched, failed)
@@ -135,8 +144,8 @@ object DotNetAssemblyPatcher {
             val declaringType = typeByMethod[i + 1].orEmpty()
             val nameMatch = PREMIUM_NAME.containsMatchIn(name) ||
                 PREMIUM_NAME.containsMatchIn(declaringType)
-            val body = image.bodyInfo(row.rva)
-            val literal = body?.let { image.premiumLiteral(it) }
+            val body = image.bodyInfo(row.rva) ?: continue
+            val literal = image.premiumLiteral(body)
             if (!nameMatch && literal == null) continue
 
             val reason = when {
@@ -152,7 +161,8 @@ object DotNetAssemblyPatcher {
                     rva = row.rva,
                     fileOffset = image.rvaToOffset(row.rva) ?: continue,
                     reason = reason,
-                    matchedLiteral = literal
+                    matchedLiteral = literal,
+                    bodySize = (body.codeOffset - body.headerOffset) + body.codeSize
                 )
             )
         }
@@ -247,6 +257,7 @@ object DotNetAssemblyPatcher {
                 val magic = u16(bytes, opt)
                 if (magic != 0x10B && magic != 0x20B) return null
                 val pe32 = magic == 0x10B
+                if (optSize < if (pe32) 96 else 112) return null
                 val dirBase = opt + if (pe32) 96 else 112
                 val sectionBase = opt + optSize
                 if (sectionBase + numSections * 40 > bytes.size) return null
@@ -263,10 +274,12 @@ object DotNetAssemblyPatcher {
                 fun rvaToOffset(rva: Int): Int? {
                     if (rva <= 0) return null
                     for (s in sections) {
-                        val span = maxOf(s.virtualSize, s.rawSize)
-                        if (span <= 0) continue
-                        if (rva >= s.virtualAddress && rva.toLong() < s.virtualAddress.toLong() + span) {
-                            val off = s.rawPointer.toLong() + (rva.toLong() - s.virtualAddress)
+                        if (s.rawSize <= 0) continue
+                        val delta = rva.toLong() - s.virtualAddress.toLong()
+                        // Only file-backed bytes are valid targets. Mapping into a
+                        // zero-filled virtual tail used to read into the next file region.
+                        if (delta >= 0 && delta < s.rawSize.toLong()) {
+                            val off = s.rawPointer.toLong() + delta
                             if (off < 0 || off >= bytes.size.toLong()) return null
                             return off.toInt()
                         }
@@ -274,6 +287,8 @@ object DotNetAssemblyPatcher {
                     return null
                 }
 
+                val dirCount = u32(bytes, opt + if (pe32) 92 else 108)
+                if (dirCount < 15 || dirBase + 15 * 8 > opt + optSize) return null
                 val cliDir = dirBase + 14 * 8
                 if (cliDir + 8 > bytes.size) return null
                 val cliRva = u32(bytes, cliDir).toInt()
@@ -281,10 +296,11 @@ object DotNetAssemblyPatcher {
                 val cliOff = rvaToOffset(cliRva) ?: return null
                 if (cliOff + 72 > bytes.size) return null
                 val metaRva = u32(bytes, cliOff + 8).toInt()
-                val metaSize = u32(bytes, cliOff + 12).toInt()
-                if (metaRva <= 0 || metaSize <= 0) return null
+                val metaSizeLong = u32(bytes, cliOff + 12)
+                if (metaRva <= 0 || metaSizeLong <= 0 || metaSizeLong > Int.MAX_VALUE.toLong()) return null
+                val metaSize = metaSizeLong.toInt()
                 val metaOff = rvaToOffset(metaRva) ?: return null
-                if (metaOff + metaSize > bytes.size) return null
+                if (metaOff.toLong() + metaSizeLong > bytes.size.toLong()) return null
                 if (u32(bytes, metaOff) != 0x424A5342L) return null // BSJB
 
                 val versionLen = u32(bytes, metaOff + 12).toInt()
@@ -297,9 +313,8 @@ object DotNetAssemblyPatcher {
                 val streams = HashMap<String, Pair<Int, Int>>()
                 for (i in 0 until streamCount) {
                     if (pos + 8 > bytes.size) return null
-                    val offset = u32(bytes, pos).toInt()
-                    val size = u32(bytes, pos + 4).toInt()
-                    if (offset < 0 || size < 0) return null
+                    val offsetLong = u32(bytes, pos)
+                    val sizeLong = u32(bytes, pos + 4)
                     val nameStart = pos + 8
                     var end = nameStart
                     while (end < bytes.size && end - nameStart < 32 && bytes[end].toInt() != 0) end++
@@ -308,24 +323,29 @@ object DotNetAssemblyPatcher {
                     val padded = ((end - nameStart + 1 + 3) and 3.inv())
                     pos = nameStart + padded
                     if (pos > bytes.size) return null
-                    if (metaOff + offset < bytes.size) {
-                        streams[name] = offset to size
-                    }
+                    if (offsetLong < 0 || sizeLong < 0 ||
+                        offsetLong + sizeLong > metaSizeLong
+                    ) return null
+                    streams[name] = offsetLong.toInt() to sizeLong.toInt()
                 }
 
                 val tablesEntry = streams["#~"] ?: streams["#-"] ?: return null
                 val stringsEntry = streams["#Strings"] ?: return null
-                val usEntry = streams["#US"] ?: return null
+                val usEntry = streams["#US"] // optional: a module may have no user strings
                 val blobEntry = streams["#Blob"] ?: return null
-                val tablesBase = metaOff + tablesEntry.first
-                if (tablesBase + 24 > bytes.size) return null
+                val tablesBaseLong = metaOff.toLong() + tablesEntry.first.toLong()
+                val tablesEnd = tablesBaseLong + tablesEntry.second.toLong()
+                if (tablesBaseLong < 0 || tablesBaseLong + 24 > bytes.size.toLong() ||
+                    tablesEntry.second < 24 || tablesEnd > bytes.size.toLong()
+                ) return null
+                val tablesBase = tablesBaseLong.toInt()
                 val heapSizes = bytes[tablesBase + 6].toInt() and 0xFF
                 val valid = u64(bytes, tablesBase + 8)
                 var p = tablesBase + 24
                 val rows = IntArray(64)
                 for (i in 0 until 64) {
                     if (((valid ushr i) and 1L) != 0L) {
-                        if (p + 4 > bytes.size) return null
+                        if (p.toLong() + 4 > tablesEnd) return null
                         val count = u32(bytes, p)
                         if (count < 0 || count > 2_000_000L) return null
                         rows[i] = count.toInt()
@@ -371,17 +391,22 @@ object DotNetAssemblyPatcher {
                 val tableOffsets = IntArray(7)
                 var cursor = tablesStart.toLong()
                 for (t in 0..TABLE_METHODDEF) {
+                    if (cursor < tablesBaseLong || cursor > tablesEnd) return null
                     tableOffsets[t] = cursor.toInt()
                     cursor += rows[t].toLong() * rowSizes[t].toLong()
-                    if (cursor > bytes.size.toLong()) return null
+                    if (cursor > tablesEnd) return null
                 }
 
                 val stringsBase = metaOff + stringsEntry.first
                 val stringsEnd = minOf(bytes.size.toLong(), stringsBase.toLong() + stringsEntry.second)
                     .coerceAtLeast(stringsBase.toLong()).toInt()
-                val usBase = metaOff + usEntry.first
-                val usEnd = minOf(bytes.size.toLong(), usBase.toLong() + usEntry.second)
-                    .coerceAtLeast(usBase.toLong()).toInt()
+                val usBase = if (usEntry != null) metaOff + usEntry.first else 0
+                val usEnd = if (usEntry != null) {
+                    minOf(bytes.size.toLong(), usBase.toLong() + usEntry.second)
+                        .coerceAtLeast(usBase.toLong()).toInt()
+                } else {
+                    0
+                }
                 val blobBase = metaOff + blobEntry.first
                 val blobEnd = minOf(bytes.size.toLong(), blobBase.toLong() + blobEntry.second)
                     .coerceAtLeast(blobBase.toLong()).toInt()
@@ -434,10 +459,10 @@ object DotNetAssemblyPatcher {
         fun rvaToOffset(rva: Int): Int? {
             if (rva <= 0) return null
             for (s in sections) {
-                val span = maxOf(s.virtualSize, s.rawSize)
-                if (span <= 0) continue
-                if (rva >= s.virtualAddress && rva.toLong() < s.virtualAddress.toLong() + span) {
-                    val off = s.rawPointer.toLong() + (rva.toLong() - s.virtualAddress)
+                if (s.rawSize <= 0) continue
+                val delta = rva.toLong() - s.virtualAddress.toLong()
+                if (delta >= 0 && delta < s.rawSize.toLong()) {
+                    val off = s.rawPointer.toLong() + delta
                     if (off < 0 || off >= bytes.size.toLong()) return null
                     return off.toInt()
                 }
@@ -516,7 +541,7 @@ object DotNetAssemblyPatcher {
         }
 
         private fun userStringAt(offset: Int): String? {
-            if (offset <= 0) return null
+            if (offset <= 0 || usBase <= 0) return null
             val start = usBase + offset
             if (start < usBase || start >= usEnd) return null
             val lengthAndPos = compressedUInt(start, usEnd) ?: return null
@@ -619,8 +644,13 @@ object DotNetAssemblyPatcher {
             val end = body.codeOffset + body.codeSize
             if (body.codeOffset < 0 || end > bytes.size) return null
             var p = body.codeOffset
-            while (p + 5 <= end) {
-                if ((bytes[p].toInt() and 0xFF) == 0x72) { // ldstr
+            // Walk real IL instruction boundaries instead of scanning for byte
+            // 0x72: ldstr tokens can appear inside other operands and trigger
+            // false premium-gate matches.
+            while (p < end) {
+                val opcode = bytes[p].toInt() and 0xFF
+                if (opcode == 0x72) { // ldstr <4-byte user-string token>
+                    if (p + 5 > end) return null
                     val token = (bytes[p + 1].toInt() and 0xFF) or
                         ((bytes[p + 2].toInt() and 0xFF) shl 8) or
                         ((bytes[p + 3].toInt() and 0xFF) shl 16) or
@@ -632,11 +662,56 @@ object DotNetAssemblyPatcher {
                         }
                     }
                     p += 5
-                } else {
-                    p++
+                    continue
                 }
+                val size = ilInstructionSize(opcode, p, end) ?: return null
+                if (size <= 0 || p.toLong() + size > end.toLong()) return null
+                p += size
             }
             return null
+        }
+
+        /** Total IL instruction size (opcode + operands), or null if unknown/truncated. */
+        private fun ilInstructionSize(opcode: Int, p: Int, end: Int): Int? {
+            if (opcode == 0xFE) {
+                if (p + 2 > end) return null
+                return when (bytes[p + 1].toInt() and 0xFF) {
+                    // Two-byte no-operand / one-byte-operand prefix instructions.
+                    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x0F, 0x11, 0x13, 0x14,
+                    0x17, 0x18, 0x1A, 0x1D, 0x1E -> 2
+                    // Prefix + 4-byte metadata token.
+                    0x06, 0x07, 0x15, 0x16, 0x1C -> 6
+                    // Prefix + 2-byte variable index.
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E -> 4
+                    // Prefix + 1-byte operand.
+                    0x12, 0x19 -> 3
+                    else -> null
+                }
+            }
+            return when (opcode) {
+                // ldarg.s, ldarga.s, starg.s, ldloc.s, ldloca.s, stloc.s
+                0x0E..0x13, 0x1F, 0x2B..0x37, 0xDE -> 2
+                // 4-byte immediate or metadata token operands.
+                0x20, 0x22, 0x27..0x29, 0x38..0x44, 0x6F..0x75, 0x79,
+                0x7B..0x81, 0x8C, 0x8D, 0x8F, 0xA3, 0xA4, 0xA5, 0xC2, 0xC6,
+                0xD0, 0xDD -> 5
+                // 8-byte immediate operands.
+                0x21, 0x23 -> 9
+                0x45 -> { // switch: 4-byte count + count * 4-byte offsets
+                    if (p + 5 > end) return null
+                    val count = (bytes[p + 1].toInt() and 0xFF) or
+                        ((bytes[p + 2].toInt() and 0xFF) shl 8) or
+                        ((bytes[p + 3].toInt() and 0xFF) shl 16) or
+                        ((bytes[p + 4].toInt() and 0xFF) shl 24)
+                    if (count < 0 || count > (end - p - 5) / 4) return null
+                    5 + count * 4
+                }
+                // No-operand instructions.
+                0x00..0x0D, 0x14..0x1E, 0x25, 0x26, 0x2A, 0x46..0x6E, 0x76,
+                0x7A, 0x82..0x8B, 0x8E, 0x90..0xA2, 0xB3..0xC1, 0xC3,
+                0xD1..0xDC, 0xDF, 0xE0 -> 1
+                else -> null
+            }
         }
     }
 }

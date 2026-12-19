@@ -665,9 +665,9 @@ object AssetGateScanner {
 
         val description = when {
             hit.sdk ->
-                "JavaScript includes an in-app purchase SDK (${hit.token}). The entitlement decision is in the web/JS bundle, so the dex auto-patcher cannot change it."
+                "JavaScript includes an in-app purchase SDK (${hit.token}). The SDK entitlement flow is manual-only; find the premium flag it sets and force it true."
             hit.type == AnalysisResult.Type.BILLING_GATE ->
-                "JavaScript bundle reads a Play/App Store purchase state near \"${hit.token}\". The gate lives in the JS asset, not in dex, so it must be edited manually."
+                "JavaScript bundle reads a Play/App Store purchase state near \"${hit.token}\". The gate lives in the JS asset: local boolean guards/assignments can be auto-rewritten, otherwise edit manually."
             hit.type == AnalysisResult.Type.PREF_GATE ->
                 "JavaScript reads a stored premium flag (\"${hit.token}\") from local storage or preferences. Editing the asset can force the gate open."
             hit.type == AnalysisResult.Type.NETWORK_VERIFY ->
@@ -675,7 +675,7 @@ object AssetGateScanner {
             hit.hermes ->
                 "Hermes bytecode references \"${hit.token}\". This is a JS gate compiled to Hermes; patch the bytecode manually (or rebuild from JS source)."
             else ->
-                "JavaScript gate \"${hit.token}\" controls premium/VIP/Pro access. Manual asset edit is required — dex auto-patching cannot reach it."
+                "JavaScript gate \"${hit.token}\" controls premium/VIP/Pro access. Local boolean guards/assignments can be auto-rewritten; complex logic needs a manual edit."
         }
 
         val hint = when {
@@ -891,6 +891,9 @@ object AssetGateScanner {
 
         steps += "Extract the APK: apktool d app.apk (or unzip app.apk)."
         steps += "Open $where and search for \"${hit.token}\" (the snippet in Evidence shows the exact context)."
+        if (!hit.sdk) {
+            steps += "AUTO-PATCH can rewrite simple local boolean guards/assignments for \"${hit.token}\" in place; use the manual steps below only when the gate is more complex."
+        }
         when {
             hit.sdk ->
                 steps += "This bundle ships an in-app purchase SDK. Find the entitlement flag or purchase/restore handler near \"${hit.token}\" and force it to true."

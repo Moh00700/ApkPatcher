@@ -13,11 +13,11 @@ import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.builder.Label
 import org.jf.dexlib2.builder.MutableMethodImplementation
-import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
+import org.jf.dexlib2.builder.instruction.BuilderInstruction30t
 import org.jf.dexlib2.dexbacked.DexBackedDexFile
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
@@ -36,6 +36,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
@@ -138,7 +141,8 @@ object ApkPatcher {
         val method: Method,
         val signature: String,
         val strategy: Strategy,
-        val detail: String
+        val detail: String,
+        val fieldName: String? = null
     )
 
     /** Describes what would happen without touching the APK. */
@@ -298,10 +302,12 @@ object ApkPatcher {
                     if (applicable.isEmpty()) return@eachDex
 
                     onProgress("Rewriting $entryName (${applicable.size} method(s))…")
-                    val bytes = patchDex(dex, applicable, applied, skipped) ?: return@eachDex
+                    val patchedTargets = ArrayList<Target>()
+                    val bytes = patchDex(dex, applicable, applied, skipped, patchedTargets)
+                        ?: return@eachDex
                     patchedDex[entryName] = bytes
 
-                    val check = verifyDex(entryName, bytes, applicable, tempDir)
+                    val check = verifyDex(entryName, bytes, patchedTargets, tempDir)
                     verification.addAll(check)
                     if (check.any { it.contains("FAILED") }) {
                         throw IllegalStateException("Patched dex failed verification: $entryName")
@@ -424,8 +430,21 @@ object ApkPatcher {
                         continue
                     }
 
+                    val text = decodeJsAsset(bytes)
+                    if (text == null) {
+                        for (f in findings) {
+                            out.add(
+                                assetPlan(
+                                    f,
+                                    Strategy.SKIP,
+                                    jsAssetSkipReason(bytes)
+                                )
+                            )
+                        }
+                        continue
+                    }
                     val result = JsGatePatcher.rewrite(
-                        String(bytes, Charsets.UTF_8),
+                        text,
                         findings.map { it.assetToken.orEmpty() }
                     )
                     for (f in findings) {
@@ -521,8 +540,16 @@ object ApkPatcher {
                     continue
                 }
 
+                val text = decodeJsAsset(bytes)
+                if (text == null) {
+                    val reason = jsAssetSkipReason(bytes)
+                    for (f in findings) {
+                        skipped.add("${f.methodSignature} — $reason")
+                    }
+                    continue
+                }
                 val result = JsGatePatcher.rewrite(
-                    String(bytes, Charsets.UTF_8),
+                    text,
                     findings.map { it.assetToken.orEmpty() }
                 )
                 var changed = false
@@ -540,10 +567,43 @@ object ApkPatcher {
                 }
                 if (changed) {
                     out[path] = result.text.toByteArray(Charsets.UTF_8)
+                    verification.add(
+                        "$path ok: ${result.edits} JavaScript gate rewrite(s) applied"
+                    )
                 }
             }
         }
         return out
+    }
+
+    private const val MAX_JS_ASSET_BYTES = 8 * 1024 * 1024
+
+    /**
+     * Plain JS assets must be round-trippable UTF-8 text with no NUL/binary
+     * controls, and must stay below a bounded size so parsing stays responsive.
+     * Decoding invalid bytes with replacement characters would alter the whole
+     * asset on re-encode, so reject those assets for manual editing.
+     */
+    private fun decodeJsAsset(bytes: ByteArray): String? {
+        if (bytes.isEmpty() || bytes.size > MAX_JS_ASSET_BYTES) return null
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            if (v == 0 || v < 0x09 || v in 0x0E..0x1F) return null
+        }
+        return try {
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            null
+        }
+    }
+
+    private fun jsAssetSkipReason(bytes: ByteArray): String = when {
+        bytes.size > MAX_JS_ASSET_BYTES ->
+            "asset is larger than ${MAX_JS_ASSET_BYTES / (1024 * 1024)} MB and cannot be auto-rewritten safely"
+        else -> "asset is not valid UTF-8 plain JavaScript text"
     }
 
     private fun verifyAssets(
@@ -597,7 +657,17 @@ object ApkPatcher {
                 val sig = signatureOf(cls.type, method)
                 if (sig !in wanted || !seen.add(sig)) continue
                 val (strategy, detail) = chooseStrategy(method)
-                out.add(Target(method, sig, strategy, detail))
+                val fieldName = if (strategy == Strategy.FIELD_TRUE) {
+                    val impl = method.implementation
+                    if (impl == null) null else try {
+                        findFieldConst(impl.instructions.toList(), 0)?.fieldName
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                out.add(Target(method, sig, strategy, detail, fieldName))
             }
         }
         return out
@@ -610,7 +680,7 @@ object ApkPatcher {
         val fieldName: String
     )
 
-    private fun chooseStrategy(method: Method): Pair<Strategy, String> {
+    internal fun chooseStrategy(method: Method): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
         if (method.returnType != "Z" && method.returnType != "I" &&
@@ -627,7 +697,7 @@ object ApkPatcher {
         if (instructions.isEmpty()) return Strategy.SKIP to "empty body"
 
         if (method.returnType == "V") {
-            val field = findFieldConst(instructions)
+            val field = findFieldConst(instructions, 0)
                 ?: return Strategy.SKIP to
                     "void method has no unique `const 0x0` before a boolean field write"
             val op = if (field.opcode == Opcode.CONST_4) "const/4" else "const/16"
@@ -643,30 +713,62 @@ object ApkPatcher {
             return Strategy.BOXED_TRUE to "redirect $returns return-object site(s) to Boolean.TRUE"
         }
 
-        for (i in instructions.indices) {
-            val ins: Instruction = instructions[i]
-            val op = ins.opcode
-            val next: Instruction = instructions.getOrNull(i + 1) ?: continue
-            val nextOp = next.opcode
-            val insNarrow = ins as? NarrowLiteralInstruction ?: continue
-            val insOne = ins as? OneRegisterInstruction ?: continue
-            if (insNarrow.narrowLiteral != 0) continue
-            if (op != Opcode.CONST_4 && op != Opcode.CONST_16) continue
-            if (nextOp == Opcode.RETURN && next is OneRegisterInstruction &&
-                next.registerA == insOne.registerA
-            ) {
-                return Strategy.CONST_FLIP to
-                    "const ${if (op == Opcode.CONST_4) "/4" else "/16"} v${insOne.registerA}, 0x0 → 0x1"
+        val returnSites = instructions.withIndex()
+            .filter { it.value.opcode == Opcode.RETURN }
+        if (returnSites.isEmpty()) return Strategy.SKIP to "no return instruction to redirect"
+
+        // CONST_FLIP only flips direct `const 0; return vX` pairs. Only use it
+        // when every return is such a pair and there are no branches that could
+        // jump straight to a return and bypass the flipped constant.
+        val literals = returnSites.map { directReturnLiteral(instructions, it.index) }
+        val allDirectConst = literals.all { it != null }
+        val hasBranch = instructions.any { isBranch(opcode = it.opcode) }
+        if (allDirectConst && !hasBranch) {
+            val zeros = literals.count { it == 0 }
+            val ones = literals.count { it == 1 }
+            if (zeros == 0) return Strategy.SKIP to "all direct boolean returns are already 0x1"
+            val detail = if (ones == 0) {
+                "flip $zeros direct const-0 return(s) to 0x1"
+            } else {
+                "flip $zeros direct const-0 return(s) to 0x1 (keeping $ones const-1 return(s))"
             }
+            return Strategy.CONST_FLIP to detail
         }
 
-        val returns = instructions.count { it.opcode == Opcode.RETURN }
-        if (returns == 0) return Strategy.SKIP to "no return instruction to redirect"
-
-        return Strategy.RETURN_OVERRIDE to "redirect $returns return site(s) to 0x1"
+        return Strategy.RETURN_OVERRIDE to
+            "redirect ${returnSites.size} return site(s) to 0x1"
     }
 
-    private fun findFieldConst(instructions: List<Instruction>): FieldConst? {
+    /**
+     * Returns the literal loaded by the instruction immediately before a
+     * `return vX`, when that instruction is `const/4` or `const/16` writing the
+     * same register. Returns null for any other return shape.
+     */
+    private fun directReturnLiteral(instructions: List<Instruction>, returnIndex: Int): Int? {
+        if (returnIndex <= 0 || returnIndex >= instructions.size) return null
+        val ret = instructions[returnIndex]
+        if (ret.opcode != Opcode.RETURN) return null
+        val retOne = ret as? OneRegisterInstruction ?: return null
+        val prev = instructions[returnIndex - 1]
+        val prevOp = prev.opcode
+        if (prevOp != Opcode.CONST_4 && prevOp != Opcode.CONST_16) return null
+        val prevOne = prev as? OneRegisterInstruction ?: return null
+        val prevNarrow = prev as? NarrowLiteralInstruction ?: return null
+        if (prevOne.registerA != retOne.registerA) return null
+        return prevNarrow.narrowLiteral
+    }
+
+    private fun isBranch(opcode: Opcode): Boolean {
+        val name = opcode.name
+        return name.startsWith("IF_") || name.startsWith("GOTO") ||
+            opcode == Opcode.PACKED_SWITCH || opcode == Opcode.SPARSE_SWITCH
+    }
+
+    private fun findFieldConst(
+        instructions: List<Instruction>,
+        literal: Int,
+        onlyFieldName: String? = null
+    ): FieldConst? {
         for (i in 1 until instructions.size) {
             val put = instructions[i]
             if (put.opcode != Opcode.IPUT_BOOLEAN && put.opcode != Opcode.SPUT_BOOLEAN) continue
@@ -674,7 +776,7 @@ object ApkPatcher {
             val prevOpcode = prev.opcode
             val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
             val prevOne = prev as? OneRegisterInstruction ?: continue
-            if (prevNarrow.narrowLiteral != 0) continue
+            if (prevNarrow.narrowLiteral != literal) continue
             if (prevOpcode != Opcode.CONST_4 && prevOpcode != Opcode.CONST_16) continue
 
             val valueRegister = (put as? OneRegisterInstruction)?.registerA ?: continue
@@ -687,6 +789,7 @@ object ApkPatcher {
             if (uses != 1) continue
 
             val ref = (put as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+            if (onlyFieldName != null && ref.name != onlyFieldName) continue
             return FieldConst(i - 1, prevOne.registerA, prevOpcode, ref.name)
         }
         return null
@@ -696,7 +799,8 @@ object ApkPatcher {
         dex: DexBackedDexFile,
         targets: List<Target>,
         applied: MutableList<String>,
-        skipped: MutableList<String>
+        skipped: MutableList<String>,
+        patchedTargets: MutableList<Target>
     ): ByteArray? {
         val byClass = HashMap<String, MutableList<Target>>()
         for (t in targets) {
@@ -711,7 +815,7 @@ object ApkPatcher {
                 pool.internClass(cls)
                 continue
             }
-            val rebuilt = rebuildClass(cls, list, applied, skipped)
+            val rebuilt = rebuildClass(cls, list, applied, skipped, patchedTargets)
             if (rebuilt != null) changed = true
             pool.internClass(rebuilt ?: cls)
         }
@@ -735,7 +839,8 @@ object ApkPatcher {
         cls: ClassDef,
         targets: List<Target>,
         applied: MutableList<String>,
-        skipped: MutableList<String>
+        skipped: MutableList<String>,
+        patchedTargets: MutableList<Target>
     ): ClassDef? {
         val bySig = targets.associateBy { it.signature }
         val newMethods = ArrayList<Method>()
@@ -761,6 +866,7 @@ object ApkPatcher {
             }
 
             changed = true
+            patchedTargets.add(target)
             applied.add("${target.signature} — ${target.strategy} · ${target.detail}")
             newMethods.add(
                 ImmutableMethod(
@@ -801,32 +907,25 @@ object ApkPatcher {
         }
     }
 
-    /** Same-size replacement, so no branch offsets move. */
-    private fun flipConst(impl: MethodImplementation): MethodImplementation? {
+    /** Same-size replacements, so no branch offsets move. */
+    internal fun flipConst(impl: MethodImplementation): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
+        var changed = false
 
         for (i in instructions.indices) {
-            val ins = instructions[i]
-            val op = ins.opcode
-            val next = instructions.getOrNull(i + 1) ?: continue
-            val nextOp = next.opcode
-            val insNarrow = ins as? NarrowLiteralInstruction ?: continue
-            val insOne = ins as? OneRegisterInstruction ?: continue
-            if (insNarrow.narrowLiteral != 0) continue
-            if (op != Opcode.CONST_4 && op != Opcode.CONST_16) continue
-            if (nextOp != Opcode.RETURN || next !is OneRegisterInstruction) continue
-            if (next.registerA != insOne.registerA) continue
-
-            val replacement = if (op == Opcode.CONST_4) {
-                BuilderInstruction11n(Opcode.CONST_4, insOne.registerA, 1)
+            if (directReturnLiteral(instructions, i) != 0) continue
+            val prev = instructions[i - 1]
+            val register = (prev as? OneRegisterInstruction)?.registerA ?: continue
+            val replacement = if (prev.opcode == Opcode.CONST_4) {
+                BuilderInstruction11n(Opcode.CONST_4, register, 1)
             } else {
-                BuilderInstruction21s(Opcode.CONST_16, insOne.registerA, 1)
+                BuilderInstruction21s(Opcode.CONST_16, register, 1)
             }
-            mutable.replaceInstruction(i, replacement)
-            return mutable
+            mutable.replaceInstruction(i - 1, replacement)
+            changed = true
         }
-        return null
+        return if (changed) mutable else null
     }
 
     /**
@@ -858,7 +957,7 @@ object ApkPatcher {
             val ins = mutable.instructions.getOrNull(index) ?: continue
             if (ins.opcode != Opcode.RETURN || ins !is OneRegisterInstruction) continue
             val label = epilogues[ins.registerA] ?: continue
-            mutable.replaceInstruction(index, BuilderInstruction10t(Opcode.GOTO, label))
+            mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
         }
 
         // Append the success epilogues.
@@ -898,7 +997,7 @@ object ApkPatcher {
             val ins = mutable.instructions.getOrNull(index) ?: continue
             if (ins.opcode != Opcode.RETURN_OBJECT || ins !is OneRegisterInstruction) continue
             val label = epilogues[ins.registerA] ?: continue
-            mutable.replaceInstruction(index, BuilderInstruction10t(Opcode.GOTO, label))
+            mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
         }
 
         val trueField = ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
@@ -917,7 +1016,7 @@ object ApkPatcher {
      */
     private fun flipFieldConst(impl: MethodImplementation): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
-        val field = findFieldConst(mutable.instructions.toList()) ?: return null
+        val field = findFieldConst(mutable.instructions.toList(), 0) ?: return null
         val replacement = if (field.opcode == Opcode.CONST_4) {
             BuilderInstruction11n(Opcode.CONST_4, field.register, 1)
         } else {
@@ -953,7 +1052,7 @@ object ApkPatcher {
                     val sig = signatureOf(cls.type, method)
                     if (targets.none { it.signature == sig }) continue
                     val target = targets.first { it.signature == sig }
-                    patched[sig] = verifiedTrue(method, target.strategy)
+                    patched[sig] = verifiedTrue(method, target)
                 }
             }
 
@@ -974,59 +1073,48 @@ object ApkPatcher {
         return results
     }
 
-    private fun verifiedTrue(method: Method, strategy: Strategy): Boolean {
+    private fun verifiedTrue(method: Method, target: Target): Boolean {
         val impl = method.implementation ?: return false
-        return when (strategy) {
-            Strategy.CONST_FLIP, Strategy.RETURN_OVERRIDE -> hasConstOneReturn(impl)
-            Strategy.BOXED_TRUE -> hasBoxedTrueReturn(impl)
-            Strategy.FIELD_TRUE -> hasConstOneFieldWrite(impl)
+        return when (target.strategy) {
+            Strategy.CONST_FLIP, Strategy.RETURN_OVERRIDE -> allReturnsConstOne(impl)
+            Strategy.BOXED_TRUE -> allBoxedReturnsTrue(impl)
+            Strategy.FIELD_TRUE -> {
+                val expected = target.fieldName ?: return false
+                findFieldConst(impl.instructions.toList(), 1, expected) != null
+            }
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }
 
-    private fun hasConstOneReturn(impl: MethodImplementation): Boolean {
-        var hasOne = false
-        var hasReturn = false
-        for (ins in impl.instructions) {
-            if (ins is NarrowLiteralInstruction && ins.narrowLiteral == 1 &&
-                (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
-            ) {
-                hasOne = true
-            }
-            if (ins.opcode == Opcode.RETURN) hasReturn = true
+    /** Every return must be a direct `const/16|4 vX, 0x1; return vX` pair. */
+    private fun allReturnsConstOne(impl: MethodImplementation): Boolean {
+        val instructions = impl.instructions.toList()
+        var returns = 0
+        for (i in instructions.indices) {
+            if (instructions[i].opcode != Opcode.RETURN) continue
+            returns++
+            if (directReturnLiteral(instructions, i) != 1) return false
         }
-        return hasOne && hasReturn
+        return returns > 0
     }
 
-    private fun hasBoxedTrueReturn(impl: MethodImplementation): Boolean {
-        var hasTrue = false
-        var hasReturn = false
-        for (ins in impl.instructions) {
-            if (ins.opcode == Opcode.SGET_OBJECT && ins is ReferenceInstruction) {
-                val ref = ins.reference as? FieldReference
-                if (ref != null && ref.definingClass == BOXED_BOOLEAN && ref.name == "TRUE") {
-                    hasTrue = true
-                }
-            }
-            if (ins.opcode == Opcode.RETURN_OBJECT) hasReturn = true
+    /** Every return-object must be preceded by Boolean.TRUE into the same register. */
+    private fun allBoxedReturnsTrue(impl: MethodImplementation): Boolean {
+        val instructions = impl.instructions.toList()
+        var returns = 0
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins.opcode != Opcode.RETURN_OBJECT) continue
+            returns++
+            val ret = ins as? OneRegisterInstruction ?: return false
+            if (i == 0) return false
+            val prev = instructions[i - 1]
+            if (prev.opcode != Opcode.SGET_OBJECT || prev !is OneRegisterInstruction) return false
+            if (prev.registerA != ret.registerA) return false
+            val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+            if (ref.definingClass != BOXED_BOOLEAN || ref.name != "TRUE") return false
         }
-        return hasTrue && hasReturn
-    }
-
-    private fun hasConstOneFieldWrite(impl: MethodImplementation): Boolean {
-        var hasOne = false
-        var hasFieldPut = false
-        for (ins in impl.instructions) {
-            if (ins is NarrowLiteralInstruction && ins.narrowLiteral == 1 &&
-                (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
-            ) {
-                hasOne = true
-            }
-            if (ins.opcode == Opcode.IPUT_BOOLEAN || ins.opcode == Opcode.SPUT_BOOLEAN) {
-                hasFieldPut = true
-            }
-        }
-        return hasOne && hasFieldPut
+        return returns > 0
     }
 
     private fun verifyApk(apk: File, verification: MutableList<String>) {

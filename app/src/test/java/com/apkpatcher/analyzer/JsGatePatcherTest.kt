@@ -1,0 +1,163 @@
+package com.apkpatcher.analyzer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JsGatePatcherTest {
+
+    @Test
+    fun rewritesGuardsAssignmentsAndObjectLiterals() {
+        val input = """
+            const state = { isPremium: false, isVip: false };
+            function gate() {
+              if (!isPremium) { return "locked"; }
+              if (isVip) { showVip(); }
+              if (isPremium === false) { nope(); }
+              if (isPremium === true) { yes(); }
+              if (isVip == true) { yesVip(); }
+              isPremium = false;
+              return "ok";
+            }
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            const state = { isPremium: true, isVip: true };
+            function gate() {
+              if (false) { return "locked"; }
+              if (true) { showVip(); }
+              if (false) { nope(); }
+              if (true) { yes(); }
+              if (true) { yesVip(); }
+              isPremium = true;
+              return "ok";
+            }
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(8, result.edits)
+        assertTrue(result.applied["ispremium"].orEmpty().isNotEmpty())
+        assertTrue(result.applied["isvip"].orEmpty().isNotEmpty())
+    }
+
+    @Test
+    fun rewritesThisAndMethodCallForms() {
+        val input = """
+            if (!this.isPremium()) { lock(); }
+            if (this.isVip) { vip(); }
+            this.isPremium = false;
+            obj.isPremium = false;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            if (false) { lock(); }
+            if (true) { vip(); }
+            this.isPremium = true;
+            obj.isPremium = true;
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(4, result.edits)
+    }
+
+    @Test
+    fun leavesCommentsStringsTemplatesRegexesAndOtherIdentifiersAlone() {
+        val input = """
+            // if (!isPremium) isPremium = false; { isPremium: false }
+            /* isPremium = false; if (isPremium) {} */
+            const note = "if (!isPremium) isPremium = false; { isPremium: false }";
+            const single = 'isPremium = false';
+            const tpl = `if (!isPremium) ${'$'}{isPremium = false} isPremium = false`;
+            const re = /if \(!isPremium\)|isPremium = false/gi;
+            const reClass = /[a-z\/]+isPremium = false/i;
+            const myisPremium = false;
+            if (!myisPremium) { keep(); }
+            const flag = cond ? "isPremium" : false;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium"))
+        assertEquals(0, result.edits)
+        assertEquals(input, result.text)
+        assertTrue(result.applied.isEmpty())
+    }
+
+    @Test
+    fun rewritesQuotedObjectLiteralKeysOnlyInPropertyPosition() {
+        val input = """
+            const cfg = { "isPremium": false, 'isVip' : false, nested: { "isPremium"  :  false } };
+            const ternary = cond ? "isPremium" : false;
+            const value = "isPremium" === false;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            const cfg = { "isPremium": true, 'isVip' : true, nested: { "isPremium"  :  true } };
+            const ternary = cond ? "isPremium" : false;
+            const value = "isPremium" === false;
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(3, result.edits)
+    }
+
+    @Test
+    fun doesNotBridgeAcrossCommentsOrStrings() {
+        val input = """
+            if (!isPremium /* why */) { keep(); }
+            isPremium /* why */ = false;
+            isPremium = "false";
+            isPremium == false;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium"))
+        assertEquals(0, result.edits)
+        assertEquals(input, result.text)
+    }
+
+    @Test
+    fun escapedTokenWithDollarIsRewrittenAndNotConfusedWithPlainToken() {
+        val input = """
+            const ${'$'}gate = false;
+            if (!${'$'}gate) { locked(); }
+            const isGate = false;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("\$gate"))
+        assertEquals(
+            """
+            const ${'$'}gate = true;
+            if (false) { locked(); }
+            const isGate = false;
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(2, result.edits)
+    }
+
+    @Test
+    fun isIdempotentAndPreservesNonTargets() {
+        val input = """
+            const state = { isPremium: false, theme: "dark" };
+            if (!isPremium) { showPaywall(); }
+            isPremium = false;
+            if (!isVip) { showAd(); }
+        """.trimIndent()
+
+        val first = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertTrue(first.edits > 0)
+        assertTrue(first.text.contains("theme: \"dark\""))
+        assertTrue(first.text.contains("showPaywall()"))
+        assertFalse(first.text.contains("if (!isPremium)"))
+
+        val second = JsGatePatcher.rewrite(first.text, listOf("isPremium", "isVip"))
+        assertEquals(0, second.edits)
+        assertEquals(first.text, second.text)
+        assertTrue(second.applied.isEmpty())
+    }
+}
