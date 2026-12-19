@@ -37,6 +37,7 @@ import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.ui.ApkPatcherTheme
 import com.apkpatcher.ui.ScannerScreen
 import com.apkpatcher.ui.ThemeMode
+import com.apkpatcher.ui.ThemeStyle
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
     private val historyState = mutableStateListOf<ScanRecord>()
     private val autoSelectAll = mutableStateOf(true)
     private val themeModeState = mutableStateOf(ThemeMode.CYBER)
+    private val themeStyleState = mutableStateOf(ThemeStyle.DARK)
     private val saveHistory = mutableStateOf(true)
     private val confettiEnabled = mutableStateOf(true)
     private val historyView = mutableStateOf(false)
@@ -726,6 +728,13 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
             ThemeMode.CYBER
         }
+        themeStyleState.value = try {
+            ThemeStyle.valueOf(
+                prefs.getString(KEY_THEME_STYLE, ThemeStyle.DARK.name) ?: ThemeStyle.DARK.name
+            )
+        } catch (_: Throwable) {
+            ThemeStyle.DARK
+        }
 
         scope.launch {
             historyDao.observeRecent().collect { records ->
@@ -739,7 +748,7 @@ class MainActivity : ComponentActivity() {
         val selfVersion = selfVersionString()
 
         setContent {
-            ApkPatcherTheme(mode = themeModeState.value) {
+            ApkPatcherTheme(mode = themeModeState.value, style = themeStyleState.value) {
                 ScannerScreen(
                     targetName = targetName.value,
                     isImporting = isImporting.value,
@@ -765,9 +774,14 @@ class MainActivity : ComponentActivity() {
                     isHistoryView = historyView.value,
                     canReloadHistory = canReloadHistory.value,
                     themeMode = themeModeState.value,
+                    themeStyle = themeStyleState.value,
                     onThemeModeChange = { mode ->
                         themeModeState.value = mode
                         prefs.edit().putString(KEY_THEME, mode.name).apply()
+                    },
+                    onThemeStyleChange = { style ->
+                        themeStyleState.value = style
+                        prefs.edit().putString(KEY_THEME_STYLE, style.name).apply()
                     },
                     onPickApk = { pickApk.launch(arrayOf("*/*")) },
                     onScan = ::startScan,
@@ -820,6 +834,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_AUTO_SELECT = "auto_select_all"
         private const val KEY_SAVE_HISTORY = "save_history"
         private const val KEY_THEME = "theme_mode"
+        private const val KEY_THEME_STYLE = "theme_style"
         private const val KEY_CONFETTI = "confetti_enabled"
     }
 }

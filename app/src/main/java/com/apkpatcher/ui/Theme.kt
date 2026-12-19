@@ -43,7 +43,112 @@ fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.EMBER -> "Ember"
 }
 
-fun ThemeMode.isLight(): Boolean = this == ThemeMode.AURORA || this == ThemeMode.SAKURA
+enum class ThemeStyle { DARK, LIGHT }
+
+fun ThemeStyle.displayName(): String = when (this) {
+    ThemeStyle.DARK -> "Dark"
+    ThemeStyle.LIGHT -> "Light"
+}
+
+/** Cyber Light \u2014 cyan accents on bright cool surfaces. */
+private val CyberLight = lightColorScheme(
+    primary = Color(0xFF0891B2),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFCFFAFE),
+    onPrimaryContainer = Color(0xFF164E63),
+    secondary = Color(0xFF7C3AED),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFEDE9FE),
+    onSecondaryContainer = Color(0xFF4C1D95),
+    tertiary = Color(0xFFB45309),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF78350F),
+    background = Color(0xFFF1FBFD),
+    onBackground = Color(0xFF0A1F26),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0A1F26),
+    surfaceVariant = Color(0xFFE0F2F7),
+    onSurfaceVariant = Color(0xFF4B6470),
+    outline = Color(0xFFB8D4DD),
+    error = Color(0xFFD32F2F),
+    onError = Color(0xFFFFFFFF)
+)
+
+/** Ocean Light \u2014 teal accents on bright sea-glass surfaces. */
+private val OceanLight = lightColorScheme(
+    primary = Color(0xFF0F766E),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFCCFBF1),
+    onPrimaryContainer = Color(0xFF134E4A),
+    secondary = Color(0xFF0369A1),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE0F2FE),
+    onSecondaryContainer = Color(0xFF0C4A6E),
+    tertiary = Color(0xFFB45309),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF78350F),
+    background = Color(0xFFF0FDFA),
+    onBackground = Color(0xFF0B2524),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0B2524),
+    surfaceVariant = Color(0xFFDCF5F1),
+    onSurfaceVariant = Color(0xFF4A6A67),
+    outline = Color(0xFFB2D8D3),
+    error = Color(0xFFD32F2F),
+    onError = Color(0xFFFFFFFF)
+)
+
+/** Violet Light \u2014 violet accents on pale lavender surfaces. */
+private val VioletLight = lightColorScheme(
+    primary = Color(0xFF7C3AED),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFEDE9FE),
+    onPrimaryContainer = Color(0xFF4C1D95),
+    secondary = Color(0xFFDB2777),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFCE7F3),
+    onSecondaryContainer = Color(0xFF831843),
+    tertiary = Color(0xFFB45309),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF78350F),
+    background = Color(0xFFFAF7FF),
+    onBackground = Color(0xFF211731),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF211731),
+    surfaceVariant = Color(0xFFEFE9FA),
+    onSurfaceVariant = Color(0xFF5F527A),
+    outline = Color(0xFFD3C7E8),
+    error = Color(0xFFD32F2F),
+    onError = Color(0xFFFFFFFF)
+)
+
+/** Ember Light \u2014 orange accents on warm cream surfaces. */
+private val EmberLight = lightColorScheme(
+    primary = Color(0xFFEA580C),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFEDD5),
+    onPrimaryContainer = Color(0xFF7C2D12),
+    secondary = Color(0xFFC2410C),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFFE4D6),
+    onSecondaryContainer = Color(0xFF7C2D12),
+    tertiary = Color(0xFFB91C1C),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFEE2E2),
+    onTertiaryContainer = Color(0xFF7F1D1D),
+    background = Color(0xFFFFF8F3),
+    onBackground = Color(0xFF2B1A12),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF2B1A12),
+    surfaceVariant = Color(0xFFF7E8DF),
+    onSurfaceVariant = Color(0xFF6E5448),
+    outline = Color(0xFFDCC4B6),
+    error = Color(0xFFD32F2F),
+    onError = Color(0xFFFFFFFF)
+)
 
 /** Aurora Light \u2014 soft pastel light theme (the store-style design). */
 private val AuroraLight = lightColorScheme(
@@ -93,6 +198,56 @@ private val SakuraLight = lightColorScheme(
     outline = Color(0xFFD9BCC8),
     error = Color(0xFFD32F2F),
     onError = Color(0xFFFFFFFF)
+)
+
+/** Aurora Dark \u2014 indigo accents on deep midnight surfaces. */
+private val AuroraDark = darkColorScheme(
+    primary = Color(0xFFA5B4FC),
+    onPrimary = Color(0xFF1E1B4B),
+    primaryContainer = Color(0xFF312E81),
+    onPrimaryContainer = Color(0xFFE0E7FF),
+    secondary = Color(0xFF67E8F9),
+    onSecondary = Color(0xFF083344),
+    secondaryContainer = Color(0xFF164E63),
+    onSecondaryContainer = Color(0xFFCFFAFE),
+    tertiary = Color(0xFFC4B5FD),
+    onTertiary = Color(0xFF2E1065),
+    tertiaryContainer = Color(0xFF4C1D95),
+    onTertiaryContainer = Color(0xFFEDE9FE),
+    background = Color(0xFF0A0A14),
+    onBackground = Color(0xFFECEBFF),
+    surface = Color(0xFF12121F),
+    onSurface = Color(0xFFECEBFF),
+    surfaceVariant = Color(0xFF1B1B2C),
+    onSurfaceVariant = Color(0xFFA9A7C7),
+    outline = Color(0xFF32324A),
+    error = Color(0xFFFB7185),
+    onError = Color(0xFF3D0A16)
+)
+
+/** Sakura Dark \u2014 rose accents on deep plum surfaces. */
+private val SakuraDark = darkColorScheme(
+    primary = Color(0xFFF9A8D4),
+    onPrimary = Color(0xFF500724),
+    primaryContainer = Color(0xFF831843),
+    onPrimaryContainer = Color(0xFFFCE7F3),
+    secondary = Color(0xFFFDA4AF),
+    onSecondary = Color(0xFF4C0519),
+    secondaryContainer = Color(0xFF881337),
+    onSecondaryContainer = Color(0xFFFFE4E6),
+    tertiary = Color(0xFFD8B4FE),
+    onTertiary = Color(0xFF3B0764),
+    tertiaryContainer = Color(0xFF581C87),
+    onTertiaryContainer = Color(0xFFF3E8FF),
+    background = Color(0xFF150A10),
+    onBackground = Color(0xFFFCE7EF),
+    surface = Color(0xFF201018),
+    onSurface = Color(0xFFFCE7EF),
+    surfaceVariant = Color(0xFF2C1822),
+    onSurfaceVariant = Color(0xFFC9A8B6),
+    outline = Color(0xFF4A2A38),
+    error = Color(0xFFFB7185),
+    onError = Color(0xFF3D0A16)
 )
 
 /** Cyber Dark \u2014 the original dark cyan theme. */
@@ -231,14 +386,18 @@ private val AppTypography: Typography = Typography().let { base ->
 }
 
 @Composable
-fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.CYBER, content: @Composable () -> Unit) {
+fun ApkPatcherTheme(
+    mode: ThemeMode = ThemeMode.CYBER,
+    style: ThemeStyle = ThemeStyle.DARK,
+    content: @Composable () -> Unit
+) {
     val scheme = when (mode) {
-        ThemeMode.AURORA -> AuroraLight
-        ThemeMode.SAKURA -> SakuraLight
-        ThemeMode.CYBER -> CyberDark
-        ThemeMode.OCEAN -> OceanDark
-        ThemeMode.VIOLET -> VioletDark
-        ThemeMode.EMBER -> EmberDark
+        ThemeMode.AURORA -> if (style == ThemeStyle.DARK) AuroraDark else AuroraLight
+        ThemeMode.SAKURA -> if (style == ThemeStyle.DARK) SakuraDark else SakuraLight
+        ThemeMode.CYBER -> if (style == ThemeStyle.DARK) CyberDark else CyberLight
+        ThemeMode.OCEAN -> if (style == ThemeStyle.DARK) OceanDark else OceanLight
+        ThemeMode.VIOLET -> if (style == ThemeStyle.DARK) VioletDark else VioletLight
+        ThemeMode.EMBER -> if (style == ThemeStyle.DARK) EmberDark else EmberLight
     }
     val view = LocalView.current
     val activity = view.context as? android.app.Activity
@@ -249,7 +408,7 @@ fun ApkPatcherTheme(mode: ThemeMode = ThemeMode.CYBER, content: @Composable () -
             statusBarColor = Color.Transparent.toArgb()
             navigationBarColor = scheme.background.toArgb()
             val controller = WindowCompat.getInsetsController(this, view)
-            val lightBars = mode.isLight()
+            val lightBars = style == ThemeStyle.LIGHT
             controller.isAppearanceLightStatusBars = lightBars
             controller.isAppearanceLightNavigationBars = lightBars
         }

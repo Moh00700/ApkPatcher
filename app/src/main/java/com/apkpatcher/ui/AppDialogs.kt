@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -239,7 +240,9 @@ fun SettingsContent(
     confettiEnabled: Boolean = true,
     appVersion: String,
     themeMode: ThemeMode = ThemeMode.CYBER,
+    themeStyle: ThemeStyle = ThemeStyle.DARK,
     onThemeModeChange: (ThemeMode) -> Unit = {},
+    onThemeStyleChange: (ThemeStyle) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
     onConfettiChange: (Boolean) -> Unit = {},
@@ -294,6 +297,38 @@ fun SettingsContent(
                         ThemeChoice(ThemeMode.VIOLET, themeMode) { onThemeModeChange(it) }
                         ThemeChoice(ThemeMode.EMBER, themeMode) { onThemeModeChange(it) }
                     }
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    "Style",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "Dark is the default. Light uses bright surfaces with the same accent colour.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ThemeStyleChoice(
+                        option = ThemeStyle.DARK,
+                        current = themeStyle,
+                        onSelect = onThemeStyleChange,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ThemeStyleChoice(
+                        option = ThemeStyle.LIGHT,
+                        current = themeStyle,
+                        onSelect = onThemeStyleChange,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -443,6 +478,37 @@ private fun PreferenceActionRow(
         TextButton(onClick = onClick) {
             Text(actionLabel, color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
         }
+    }
+}
+
+@Composable
+private fun ThemeStyleChoice(
+    option: ThemeStyle,
+    current: ThemeStyle,
+    onSelect: (ThemeStyle) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val selected = option == current
+    Box(
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(21.dp))
+            .background(if (selected) scheme.primary else scheme.surfaceVariant)
+            .border(
+                1.dp,
+                if (selected) scheme.primary else scheme.outline.copy(alpha = 0.55f),
+                RoundedCornerShape(21.dp)
+            )
+            .clickable { onSelect(option) },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            option.displayName(),
+            color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.5.sp
+        )
     }
 }
 
