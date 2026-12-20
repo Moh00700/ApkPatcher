@@ -1,7 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.kapt)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
 }
 
@@ -22,12 +23,12 @@ val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
 
 android {
     namespace = "com.apkpatcher"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.apkpatcher"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 2
         versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1"
     }
@@ -58,12 +59,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.11"
-    }
 }
-
-kapt { correctErrorTypes = true }
 
 dependencies {
     val composeBom = platform(libs.androidx.compose.bom)
@@ -73,15 +69,15 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.room.runtime)
-    implementation("androidx.room:room-ktx:2.6.1")
+    implementation("androidx.room:room-ktx:2.7.1")
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
     implementation("com.squareup.okio:okio:3.9.0")
-    implementation("com.android.tools.build:apksig:8.4.0")
+    implementation("com.android.tools.build:apksig:8.7.3")
     testImplementation(libs.junit)
     // REMOVED: axml dependency
-    kapt("androidx.room:room-compiler:2.6.1")
-    kapt("com.google.dagger:hilt-compiler:2.48")
+    ksp("androidx.room:room-compiler:2.7.1")
+    ksp("com.google.dagger:hilt-compiler:2.52")
 }

@@ -1,7 +1,6 @@
 package com.apkpatcher.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,12 +51,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -502,118 +498,6 @@ private fun CircleIconButton(
         contentAlignment = Alignment.Center
     ) {
         content()
-    }
-}
-
-private enum class BottomTab { START, SCAN, PATCH, HISTORY, SETTINGS }
-
-@Composable
-private fun BottomNav(
-    selected: BottomTab,
-    onStart: () -> Unit,
-    onScanTab: () -> Unit,
-    onPatch: () -> Unit,
-    onHistory: () -> Unit,
-    onSettings: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BottomNavItem(
-                modifier = Modifier.weight(1f),
-                tab = BottomTab.START,
-                selectedTab = selected,
-                label = "Start",
-                onClick = onStart
-            ) { color -> HomeIcon(color = color, modifier = Modifier.size(23.dp)) }
-            BottomNavItem(
-                modifier = Modifier.weight(1f),
-                tab = BottomTab.SCAN,
-                selectedTab = selected,
-                label = "Scan",
-                onClick = onScanTab
-            ) { color -> SearchIcon(color = color, modifier = Modifier.size(23.dp)) }
-            BottomNavItem(
-                modifier = Modifier.weight(1f),
-                tab = BottomTab.PATCH,
-                selectedTab = selected,
-                label = "Patch",
-                onClick = onPatch
-            ) { color -> WrenchIcon(color = color, modifier = Modifier.size(23.dp)) }
-            BottomNavItem(
-                modifier = Modifier.weight(1f),
-                tab = BottomTab.HISTORY,
-                selectedTab = selected,
-                label = "History",
-                onClick = onHistory
-            ) { color -> ClockIcon(color = color, modifier = Modifier.size(21.dp)) }
-            BottomNavItem(
-                modifier = Modifier.weight(1f),
-                tab = BottomTab.SETTINGS,
-                selectedTab = selected,
-                label = "Settings",
-                onClick = onSettings
-            ) { color -> GearIcon(color = color, modifier = Modifier.size(21.dp)) }
-        }
-    }
-}
-
-@Composable
-private fun BottomNavItem(
-    modifier: Modifier = Modifier,
-    tab: BottomTab,
-    selectedTab: BottomTab,
-    label: String,
-    onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val selected = tab == selectedTab
-    val haptics = LocalHapticFeedback.current
-    val pillColor by animateColorAsState(
-        if (selected) scheme.primaryContainer else Color.Transparent,
-        label = "navPill"
-    )
-    val iconColor by animateColorAsState(
-        if (selected) scheme.primary else scheme.onSurfaceVariant,
-        label = "navIcon"
-    )
-    Column(
-        modifier = modifier
-            .clickable {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier
-                .width(48.dp)
-                .height(32.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(pillColor),
-            contentAlignment = Alignment.Center
-        ) {
-            icon(iconColor)
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            label,
-            color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 11.sp,
-            maxLines = 1
-        )
     }
 }
 
