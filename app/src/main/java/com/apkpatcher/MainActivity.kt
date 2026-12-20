@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import com.apkpatcher.analyzer.ApkAnalyzer
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
@@ -356,8 +357,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (shouldSaveHistory && currentJob === thisJob &&
-                    thisJob?.isActive == true && appInfo != null
+                if (shouldSaveHistory && thisJob != null && currentJob === thisJob &&
+                    thisJob.isActive && appInfo != null
                 ) {
                     val record = ScanRecord(
                         fileName = bundle.source.name,
@@ -920,6 +921,10 @@ class MainActivity : ComponentActivity() {
             ThemeStyle.DARK
         }
 
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
+
         scope.launch {
             historyDao.observeRecent().collect { records ->
                 withContext(Dispatchers.Main) {
@@ -1015,6 +1020,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /** Opens an APK handed over via "Open with" or the share sheet. */
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND ->
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        } ?: return
+        processUri(uri, unreadableMessage = "Could not open the shared file")
     }
 
     override fun onDestroy() {

@@ -1,5 +1,6 @@
 package com.apkpatcher.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -43,11 +44,12 @@ fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.EMBER -> "Ember"
 }
 
-enum class ThemeStyle { DARK, LIGHT }
+enum class ThemeStyle { DARK, LIGHT, SYSTEM }
 
 fun ThemeStyle.displayName(): String = when (this) {
     ThemeStyle.DARK -> "Dark"
     ThemeStyle.LIGHT -> "Light"
+    ThemeStyle.SYSTEM -> "System"
 }
 
 /** Cyber Light \u2014 cyan accents on bright cool surfaces. */
@@ -391,13 +393,18 @@ fun ApkPatcherTheme(
     style: ThemeStyle = ThemeStyle.DARK,
     content: @Composable () -> Unit
 ) {
+    val resolvedStyle = if (style == ThemeStyle.SYSTEM) {
+        if (isSystemInDarkTheme()) ThemeStyle.DARK else ThemeStyle.LIGHT
+    } else {
+        style
+    }
     val scheme = when (mode) {
-        ThemeMode.AURORA -> if (style == ThemeStyle.DARK) AuroraDark else AuroraLight
-        ThemeMode.SAKURA -> if (style == ThemeStyle.DARK) SakuraDark else SakuraLight
-        ThemeMode.CYBER -> if (style == ThemeStyle.DARK) CyberDark else CyberLight
-        ThemeMode.OCEAN -> if (style == ThemeStyle.DARK) OceanDark else OceanLight
-        ThemeMode.VIOLET -> if (style == ThemeStyle.DARK) VioletDark else VioletLight
-        ThemeMode.EMBER -> if (style == ThemeStyle.DARK) EmberDark else EmberLight
+        ThemeMode.AURORA -> if (resolvedStyle == ThemeStyle.DARK) AuroraDark else AuroraLight
+        ThemeMode.SAKURA -> if (resolvedStyle == ThemeStyle.DARK) SakuraDark else SakuraLight
+        ThemeMode.CYBER -> if (resolvedStyle == ThemeStyle.DARK) CyberDark else CyberLight
+        ThemeMode.OCEAN -> if (resolvedStyle == ThemeStyle.DARK) OceanDark else OceanLight
+        ThemeMode.VIOLET -> if (resolvedStyle == ThemeStyle.DARK) VioletDark else VioletLight
+        ThemeMode.EMBER -> if (resolvedStyle == ThemeStyle.DARK) EmberDark else EmberLight
     }
     val view = LocalView.current
     val activity = view.context as? android.app.Activity
@@ -408,7 +415,7 @@ fun ApkPatcherTheme(
             statusBarColor = Color.Transparent.toArgb()
             navigationBarColor = scheme.background.toArgb()
             val controller = WindowCompat.getInsetsController(this, view)
-            val lightBars = style == ThemeStyle.LIGHT
+            val lightBars = resolvedStyle == ThemeStyle.LIGHT
             controller.isAppearanceLightStatusBars = lightBars
             controller.isAppearanceLightNavigationBars = lightBars
         }

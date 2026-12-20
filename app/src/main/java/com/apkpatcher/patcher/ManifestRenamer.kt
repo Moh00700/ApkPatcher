@@ -455,11 +455,11 @@ object ManifestRenamer {
                 continue
             }
             if (utf8) {
-                var len = u8(chunk, p)
+                val len = u8(chunk, p)
                 p++
                 if (len and 0x80 != 0) {
                     if (p >= chunk.size) { out.add(""); continue }
-                    len = ((len and 0x7F) shl 8) or u8(chunk, p)
+                    u8(chunk, p) // second character-count byte; byteLen below is authoritative
                     p++
                 }
                 if (p >= chunk.size) { out.add(""); continue }

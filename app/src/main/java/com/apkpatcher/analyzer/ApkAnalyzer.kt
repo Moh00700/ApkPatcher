@@ -735,10 +735,10 @@ object ApkAnalyzer {
                     }
 
                     if (utf8) {
-                        var len = u8(p)
+                        val len = u8(p)
                         p++
                         if (len and 0x80 != 0) {
-                            len = ((len and 0x7F) shl 8) or u8(p)
+                            u8(p) // second character-count byte; byteLen below is authoritative
                             p++
                         }
                         var byteLen = u8(p)

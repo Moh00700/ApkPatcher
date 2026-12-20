@@ -31,7 +31,7 @@ import kotlin.math.sin
  * fractions of the canvas size so they scale cleanly.
  */
 
-private fun DrawScope.stroke(color: Color, widthFraction: Float = 0.09f): Stroke =
+private fun DrawScope.stroke(widthFraction: Float = 0.09f): Stroke =
     Stroke(
         width = size.minDimension * widthFraction,
         cap = StrokeCap.Round,
@@ -51,7 +51,7 @@ fun SortIcon(color: Color, modifier: Modifier = Modifier) {
             lineTo(fx(0.32f), fy(0.21f))
             lineTo(fx(0.49f), fy(0.40f))
         }
-        drawPath(line, color, style = stroke(color))
+        drawPath(line, color, style = stroke())
         val down = Path().apply {
             moveTo(fx(0.68f), fy(0.16f))
             lineTo(fx(0.68f), fy(0.76f))
@@ -59,7 +59,7 @@ fun SortIcon(color: Color, modifier: Modifier = Modifier) {
             lineTo(fx(0.68f), fy(0.79f))
             lineTo(fx(0.85f), fy(0.60f))
         }
-        drawPath(down, color, style = stroke(color))
+        drawPath(down, color, style = stroke())
     }
 }
 
@@ -79,7 +79,7 @@ fun HeartIcon(color: Color, modifier: Modifier = Modifier, filled: Boolean = fal
         if (filled) {
             drawPath(heart, color)
         } else {
-            drawPath(heart, color, style = stroke(color))
+            drawPath(heart, color, style = stroke())
         }
     }
 }
@@ -100,7 +100,7 @@ fun HomeIcon(color: Color, modifier: Modifier = Modifier) {
             lineTo(fx(0.57f), fy(0.62f))
             lineTo(fx(0.57f), fy(0.85f))
         }
-        drawPath(path, color, style = stroke(color))
+        drawPath(path, color, style = stroke())
     }
 }
 
@@ -125,7 +125,7 @@ fun GearIcon(color: Color, modifier: Modifier = Modifier) {
             color = color,
             radius = size.minDimension * 0.30f,
             center = Offset(cx, cy),
-            style = stroke(color, 0.11f)
+            style = stroke(0.11f)
         )
         drawCircle(color = color, radius = size.minDimension * 0.055f, center = Offset(cx, cy))
     }
@@ -143,14 +143,14 @@ fun ShieldIcon(color: Color, modifier: Modifier = Modifier, ok: Boolean = true) 
             lineTo(fx(0.18f), fy(0.18f))
             close()
         }
-        drawPath(shield, color, style = stroke(color))
+        drawPath(shield, color, style = stroke())
         if (ok) {
             val check = Path().apply {
                 moveTo(fx(0.36f), fy(0.52f))
                 lineTo(fx(0.47f), fy(0.65f))
                 lineTo(fx(0.66f), fy(0.38f))
             }
-            drawPath(check, color, style = stroke(color, 0.10f))
+            drawPath(check, color, style = stroke(0.10f))
         } else {
             drawLine(color, Offset(fx(0.39f), fy(0.41f)), Offset(fx(0.61f), fy(0.63f)),
                 strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
@@ -167,7 +167,7 @@ fun SearchIcon(color: Color, modifier: Modifier = Modifier) {
             color = color,
             radius = size.minDimension * 0.26f,
             center = Offset(fx(0.42f), fy(0.42f)),
-            style = stroke(color)
+            style = stroke()
         )
         drawLine(
             color = color,
@@ -206,7 +206,7 @@ fun SparklesIcon(color: Color, modifier: Modifier = Modifier) {
             cubicTo(fx(0.28f), fy(0.42f), fx(0.38f), fy(0.32f), fx(0.42f), fy(0.08f))
             close()
         }
-        drawPath(sparkle, color, style = stroke(color, 0.085f))
+        drawPath(sparkle, color, style = stroke(0.085f))
         drawCircle(
             color = color,
             radius = size.minDimension * 0.06f,
@@ -227,7 +227,7 @@ fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
             color = color,
             radius = size.minDimension * 0.36f,
             center = Offset(fx(0.50f), fy(0.50f)),
-            style = stroke(color)
+            style = stroke()
         )
         drawLine(color, Offset(fx(0.50f), fy(0.50f)), Offset(fx(0.50f), fy(0.29f)),
             strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
@@ -247,7 +247,7 @@ fun WrenchIcon(color: Color, modifier: Modifier = Modifier) {
                 useCenter = false,
                 topLeft = Offset(fx(0.30f), fy(0.04f)),
                 size = Size(fx(0.40f), fy(0.40f)),
-                style = stroke(color, 0.13f)
+                style = stroke(0.13f)
             )
             drawLine(
                 color = color,

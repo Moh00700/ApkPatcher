@@ -1,6 +1,8 @@
 package com.apkpatcher.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -51,10 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -574,9 +578,21 @@ private fun BottomNavItem(
 ) {
     val scheme = MaterialTheme.colorScheme
     val selected = tab == selectedTab
+    val haptics = LocalHapticFeedback.current
+    val pillColor by animateColorAsState(
+        if (selected) scheme.primaryContainer else Color.Transparent,
+        label = "navPill"
+    )
+    val iconColor by animateColorAsState(
+        if (selected) scheme.primary else scheme.onSurfaceVariant,
+        label = "navIcon"
+    )
     Column(
         modifier = modifier
-            .clickable(onClick = onClick)
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -585,10 +601,10 @@ private fun BottomNavItem(
                 .width(48.dp)
                 .height(32.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (selected) scheme.primaryContainer else Color.Transparent),
+                .background(pillColor),
             contentAlignment = Alignment.Center
         ) {
-            icon(if (selected) scheme.primary else scheme.onSurfaceVariant)
+            icon(iconColor)
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -2606,6 +2622,7 @@ private fun ResultCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 r.description,
+                modifier = Modifier.animateContentSize(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.5.sp,
                 lineHeight = 17.sp,
@@ -2615,7 +2632,7 @@ private fun ResultCard(
 
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
-                progress = r.confidence / 100f,
+                progress = { r.confidence / 100f },
                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
                 color = color,
                 trackColor = color.copy(alpha = 0.15f)

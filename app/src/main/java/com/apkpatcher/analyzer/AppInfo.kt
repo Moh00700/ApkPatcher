@@ -40,7 +40,7 @@ object AppInfoReader {
                 app.sourceDir = baseApk.absolutePath
                 app.publicSourceDir = baseApk.absolutePath
                 label = try {
-                    app.loadLabel(pm)?.toString()
+                    app.loadLabel(pm).toString()
                 } catch (_: Throwable) {
                     null
                 }

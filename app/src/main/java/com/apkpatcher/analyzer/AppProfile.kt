@@ -525,7 +525,6 @@ object AppProfiler {
             )
         }
 
-        val gameDll = managed.firstOrNull()?.name ?: "assets/bin/Data/Managed/Assembly-CSharp.dll"
         val commands = listOf(
             "unzip app.apk 'assets/bin/Data/Managed/*' -d extracted",
             "ilspycmd 'extracted/assets/bin/Data/Managed/Assembly-CSharp.dll' -o decompiled"

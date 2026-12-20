@@ -300,7 +300,7 @@ object DotNetAssemblyPatcher {
                 if (metaRva <= 0 || metaSizeLong <= 0 || metaSizeLong > Int.MAX_VALUE.toLong()) return null
                 val metaSize = metaSizeLong.toInt()
                 val metaOff = rvaToOffset(metaRva) ?: return null
-                if (metaOff.toLong() + metaSizeLong > bytes.size.toLong()) return null
+                if (metaOff.toLong() + metaSize > bytes.size.toLong()) return null
                 if (u32(bytes, metaOff) != 0x424A5342L) return null // BSJB
 
                 val versionLen = u32(bytes, metaOff + 12).toInt()

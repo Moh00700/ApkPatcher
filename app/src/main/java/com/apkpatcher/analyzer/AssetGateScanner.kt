@@ -473,7 +473,7 @@ object AssetGateScanner {
                     "(or CyberChef From_Base64), then inspect the decoded bytes."
             )
             inspection.xorKey != null -> {
-                val key = inspection.xorKey!!
+                val key = inspection.xorKey
                 steps.add(
                     "The header decodes with single-byte XOR key 0x${key.toString(16).padStart(2, '0')}. " +
                         "Test: `python3 -c \"import pathlib; d=pathlib.Path('$file').read_bytes(); " +

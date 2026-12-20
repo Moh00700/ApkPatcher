@@ -309,7 +309,7 @@ fun SettingsContent(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "Dark is the default. Light uses bright surfaces with the same accent colour.",
+                    "Dark is the default. Light uses bright surfaces with the same accent colour. System follows the device setting.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -327,6 +327,12 @@ fun SettingsContent(
                     )
                     ThemeStyleChoice(
                         option = ThemeStyle.LIGHT,
+                        current = themeStyle,
+                        onSelect = onThemeStyleChange,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ThemeStyleChoice(
+                        option = ThemeStyle.SYSTEM,
                         current = themeStyle,
                         onSelect = onThemeStyleChange,
                         modifier = Modifier.weight(1f)
