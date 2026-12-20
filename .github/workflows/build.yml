@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build Debug & Signed Release APKs
@@ -36,14 +40,10 @@ jobs:
           cache-read-only: false
           cache-write-only: false
 
-      - name: Run Unit Tests
-        run: gradle testDebugUnitTest --no-daemon
-
-      - name: Assemble Debug APK
-        run: gradle assembleDebug --no-daemon
-
-      - name: Assemble Signed Release APK
-        run: gradle assembleRelease --no-daemon
+      - name: Test and Assemble APKs
+        # One Gradle invocation: configuration runs once and the debug
+        # classes compiled for unit tests are reused by assembleDebug.
+        run: gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
       - name: Verify Release APK Signature
         run: |
