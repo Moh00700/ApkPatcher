@@ -61,7 +61,8 @@ data class AnalysisResult(
         FLUTTER_SNAPSHOT,
         XAMARIN_ASSEMBLY,
         GODOT_SCRIPT,
-        UNREAL_PAK
+        UNREAL_PAK,
+        TAMPER_CHECK
     }
 }
 
@@ -105,6 +106,17 @@ object ApkAnalyzer {
     private val GATE_NAME_HINT = Regex(
         "(?i)(premium|vip|\\bpro\\b|subscri|licen[cs]|purchas|unlock|paywall|" +
             "trial|entitle|billing|upgrade|access|feature|gate|entitled|active)"
+    )
+
+    /** Method names that suggest a signature / integrity check. */
+    private val SIGNATURE_CHECK_NAME = Regex(
+        "(?i)(signature|signing|certificate|cert\\b|integrity|tamper|trusted|verified|validate|valid\\b|check)"
+    )
+
+    /** Method names whose boolean means "something is wrong", so forcing true is unsafe. */
+    private val NEGATIVE_CHECK_NAME = Regex(
+        "(?i)(invalid|mismatch|different|modified|tampered|hacked|untrusted|failed|failure|bad|wrong|" +
+            "debug|rooted|emulator|frida|xposed|hook)"
     )
 
     private val STRONG_NAMES = listOf(
@@ -190,7 +202,8 @@ object ApkAnalyzer {
         val coroutineTouch: Boolean,
         val suspendMethod: Boolean,
         val flowReturn: Boolean,
-        val fieldWrite: BooleanFieldWrite?
+        val fieldWrite: BooleanFieldWrite?,
+        val tamperCheck: Boolean = false
     )
 
     private data class Body(
@@ -280,6 +293,8 @@ object ApkAnalyzer {
                     var licenseTouch = false
                     var cryptoTouch = false
                     var coroutineTouch = false
+                    var signatureApiRef = false
+                    var signatureFieldRef = false
                     val evidence = ArrayList<String>()
 
                     for (instr in instructions) {
@@ -300,6 +315,18 @@ object ApkAnalyzer {
                             is MethodReference -> {
                                 if (op.startsWith("INVOKE")) invokesAnything = true
                                 val dc = ref.definingClass
+                                if (dc == "Landroid/content/pm/PackageManager;" &&
+                                    (ref.name == "getPackageInfo" ||
+                                        ref.name == "getPackageArchiveInfo" ||
+                                        ref.name == "checkSignatures")
+                                ) {
+                                    signatureApiRef = true
+                                    if (evidence.size < 6) evidence.add("PackageManager.${ref.name}")
+                                }
+                                if (dc == "Landroid/content/pm/Signature;") {
+                                    signatureApiRef = true
+                                    if (evidence.size < 6) evidence.add("Signature.${ref.name}")
+                                }
                                 if (dc.startsWith("Lcom/android/billingclient/")) {
                                     billingTouch = true
                                     if (evidence.size < 6) evidence.add("billing ${ref.name}")
@@ -331,6 +358,14 @@ object ApkAnalyzer {
                                 ) {
                                     coroutineTouch = true
                                     if (evidence.size < 6) evidence.add("coroutines ${ref.name}")
+                                }
+                            }
+                            is FieldReference -> {
+                                if (ref.definingClass == "Landroid/content/pm/PackageInfo;" &&
+                                    (ref.name == "signatures" || ref.name == "signingInfo")
+                                ) {
+                                    signatureFieldRef = true
+                                    if (evidence.size < 6) evidence.add("PackageInfo.${ref.name}")
                                 }
                             }
                             else -> {}
@@ -368,6 +403,17 @@ object ApkAnalyzer {
 
                     val body = analyzeBody(instructions)
 
+                    // Signature / integrity check in app code: after re-signing it
+                    // fails, so it is the most common reason a patched APK refuses
+                    // to launch. Only positive-named boolean checks are auto-patchable.
+                    val tamperCheck = isBoolRet && impl != null &&
+                        !NEGATIVE_CHECK_NAME.containsMatchIn(method.name) &&
+                        (
+                            (signatureFieldRef &&
+                                (SIGNATURE_CHECK_NAME.containsMatchIn(method.name) || classContext)) ||
+                                (signatureApiRef && SIGNATURE_CHECK_NAME.containsMatchIn(method.name))
+                            )
+
                     val isGetter = isBoolRet &&
                         method.parameterTypes.isEmpty() &&
                         impl != null &&
@@ -396,7 +442,7 @@ object ApkAnalyzer {
                             ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(method.name)))
 
                     if (!strong && !weakName && !structural &&
-                        !fieldGate && !licenseGate && !cryptoGate && !coroutineGate
+                        !fieldGate && !licenseGate && !cryptoGate && !coroutineGate && !tamperCheck
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
@@ -429,7 +475,8 @@ object ApkAnalyzer {
                         coroutineTouch = coroutineTouch,
                         suspendMethod = suspendMethod,
                         flowReturn = flowReturn,
-                        fieldWrite = fieldWrite
+                        fieldWrite = fieldWrite,
+                        tamperCheck = tamperCheck
                     )
                 }
             }
@@ -528,6 +575,7 @@ object ApkAnalyzer {
                 c.billingTouch ||
                 c.licenseTouch ||
                 fieldGate ||
+                c.tamperCheck ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
                 (c.stringHit && boolRet && n >= 1)
@@ -584,6 +632,7 @@ object ApkAnalyzer {
             if (c.body.hasNetworkCall) score += 4
             if (c.body.instrCount in 1..24) score += 4
             if (c.writesField && !fieldGate) score -= 15
+            if (c.tamperCheck) score += 6
 
             // Root-gate evidence: how many real UI entry points can reach this method.
             val reaches = GateGraph.ancestors(
@@ -642,6 +691,7 @@ object ApkAnalyzer {
         // that the most UI entry points can reach (dominance in the call graph).
         val rootPool = top.filter {
             it.tier == 0 &&
+                !it.candidate.tamperCheck &&
                 it.candidate.signature !in thirdPartySignatures &&
                 it.candidate.hasImplementation &&
                 it.candidate.fieldWrite == null &&
@@ -983,6 +1033,7 @@ object ApkAnalyzer {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
         val type = when {
+            candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
             isRoot -> AnalysisResult.Type.ROOT_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
@@ -1017,6 +1068,8 @@ object ApkAnalyzer {
         }
 
         val description = when (type) {
+            AnalysisResult.Type.TAMPER_CHECK ->
+                "Signature/tamper check in app code. $callerTrace. Best-effort: force it to the success value. Play Integrity and server-side checks cannot be bypassed locally and may re-lock the app."
             AnalysisResult.Type.ROOT_GATE ->
                 "Central gate for this app. $entryTrace$callerTrace. Patch this method first — the other findings usually route through it."
             AnalysisResult.Type.BILLING_GATE ->
@@ -1064,6 +1117,8 @@ object ApkAnalyzer {
         }
 
         val hint = when (type) {
+            AnalysisResult.Type.TAMPER_CHECK ->
+                "Force ${candidate.methodName} to return the success value (true for validity checks)."
             AnalysisResult.Type.ROOT_GATE ->
                 "Force ${candidate.methodName} to return true (0x1)."
             AnalysisResult.Type.BILLING_GATE ->
@@ -1180,6 +1235,11 @@ object ApkAnalyzer {
         }
 
         when (type) {
+            AnalysisResult.Type.TAMPER_CHECK -> {
+                steps += "This method compares the installed APK signature (PackageManager / Signature / PackageInfo.signatures) or integrity state, so it fails after re-signing."
+                steps += "Force the boolean success value: `const/4 v0, 0x1` followed by `return v0`, or redirect every return to Boolean.TRUE; AUTO-PATCH performs this rewrite."
+                steps += "Play Integrity verdicts and server-side checks are not bypassed by this local patch; the app may re-lock later."
+            }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
                 if (info != null) {

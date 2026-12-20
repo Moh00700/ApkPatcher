@@ -2716,6 +2716,7 @@ private fun TypeBadge(type: AnalysisResult.Type, color: Color) {
 }
 
 private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
+    AnalysisResult.Type.TAMPER_CHECK -> "TAMPER CHECK"
     AnalysisResult.Type.ROOT_GATE -> "ROOT GATE"
     AnalysisResult.Type.BILLING_GATE -> "BILLING GATE"
     AnalysisResult.Type.PREF_GATE -> "PREFS GATE"
@@ -2739,6 +2740,7 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
 }
 
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
+    AnalysisResult.Type.TAMPER_CHECK -> Red
     AnalysisResult.Type.ROOT_GATE -> Gold
     AnalysisResult.Type.BILLING_GATE -> Purple
     AnalysisResult.Type.PREF_GATE -> Teal
