@@ -1,11 +1,6 @@
-# .github/workflows/build.yml
 name: Android CI
 
 on:
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
@@ -41,8 +36,6 @@ jobs:
           cache-write-only: false
 
       - name: Test and Assemble APKs
-        # One Gradle invocation: configuration runs once and the debug
-        # classes compiled for unit tests are reused by assembleDebug.
         run: gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
       - name: Verify Release APK Signature
