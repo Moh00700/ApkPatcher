@@ -63,8 +63,14 @@ object EncryptedAssetInspector {
             }
         }
 
+        val salted = sample.size >= 8 &&
+            String(sample, 0, 8, Charsets.ISO_8859_1) == "Salted__"
+        if (salted) {
+            notes.add("OpenSSL \"Salted__\" header: AES with a password-derived key (need the passphrase/KDF)")
+        }
+
         var xorKey: Int? = null
-        if (!base64 && printable < 0.90) {
+        if (!base64 && !salted && printable < 0.90) {
             val candidateKey = bestXorKey(sample)
             if (candidateKey != null) {
                 xorKey = candidateKey
@@ -74,12 +80,6 @@ object EncryptedAssetInspector {
                         "(printable ${(printableRatio(decoded) * 100).toInt()}%, preview \"${preview(decoded)}\")"
                 )
             }
-        }
-
-        val salted = sample.size >= 8 &&
-            String(sample, 0, 8, Charsets.ISO_8859_1) == "Salted__"
-        if (salted) {
-            notes.add("OpenSSL \"Salted__\" header: AES with a password-derived key (need the passphrase/KDF)")
         }
 
         val compressed = sample.size >= 2 && (
@@ -138,15 +138,21 @@ object EncryptedAssetInspector {
         val scratch = ByteArray(length)
         for (key in 1..255) {
             var printable = 0
+            var textish = 0
             for (i in 0 until length) {
                 val v = (sample[i].toInt() xor key) and 0xFF
                 scratch[i] = v.toByte()
                 if (v == 9 || v == 10 || v == 13 || v in 0x20..0x7E) printable++
+                if (v == 0x20 || v in 0x30..0x39 || v in 0x41..0x5A || v in 0x61..0x7A) textish++
             }
             val ratio = printable.toDouble() / length
             if (ratio < 0.78) continue
-            var score = ratio
+            val textRatio = textish.toDouble() / length
+            if (textRatio < 0.5) continue
             val text = String(scratch, Charsets.ISO_8859_1).lowercase()
+            // Require some structure so arbitrary high-entropy binaries are not flagged.
+            if (!text.contains(' ') && !text.contains('{')) continue
+            var score = ratio * 0.3 + textRatio * 0.7
             if (text.contains('{')) score += 0.04
             if (text.contains(':')) score += 0.02
             for (term in INTERESTING) {
@@ -157,7 +163,7 @@ object EncryptedAssetInspector {
                 bestKey = key
             }
         }
-        return if (bestScore >= 0.84) bestKey else null
+        return if (bestScore >= 0.6) bestKey else null
     }
 
     private fun xorDecode(sample: ByteArray, key: Int, length: Int): ByteArray {

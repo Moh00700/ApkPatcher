@@ -21,10 +21,11 @@ class EncryptedAssetInspectorTest {
 
     @Test
     fun detectsSingleByteXorKey() {
-        val target = ByteArray(256) { (0x41 + (it % 26)).toByte() }
-        val sample = ByteArray(256) { (target[it].toInt() xor 0x5A).toByte() }
+        val plain = """{"premium":true,"trial":"unlock","vip":true} """.repeat(6)
+        val target = plain.toByteArray()
+        val sample = ByteArray(target.size) { (target[it].toInt() xor 0xAA).toByte() }
         val inspection = EncryptedAssetInspector.inspect(sample, "secrets/premium.dat")
-        assertEquals(0x5A, inspection.xorKey)
+        assertEquals(0xAA, inspection.xorKey)
         assertTrue(inspection.notes.any { it.contains("single-byte XOR") })
     }
 
