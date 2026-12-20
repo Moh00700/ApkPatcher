@@ -1,8 +1,12 @@
 package com.apkpatcher.patcher
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 
 class ManifestRenamerTest {
 
@@ -27,5 +31,143 @@ class ManifestRenamerTest {
     fun rejectsOversizedPackageIds() {
         val long = "a." + "b.".repeat(60)
         assertNotNull(ManifestRenamer.packageNameError(long))
+    }
+
+    @Test
+    fun redirectsPairIpApplicationToAppOwnedClass() {
+        val manifest = syntheticManifest(
+            appClass = "com.pairip.application.Application",
+            extraStrings = listOf("com.example.RealApp")
+        )
+        val redirected = ManifestRenamer.redirectPairIpApplication(manifest, "com.example.RealApp")
+        assertNotNull(redirected)
+        val result = redirected!!
+        assertEquals("com.pairip.application.Application", result.from)
+        assertEquals("com.example.RealApp", result.to)
+        assertFalse(result.bytes.contentEquals(manifest))
+        assertTrue(String(result.bytes, Charsets.ISO_8859_1).contains("com.example.RealApp"))
+        // The manifest no longer points at the PairIP shell, so a second call is a no-op.
+        assertNull(ManifestRenamer.redirectPairIpApplication(result.bytes, "com.example.Other"))
+    }
+
+    @Test
+    fun redirectsPairIpApplicationAppendingNewClassString() {
+        val manifest = syntheticManifest(
+            appClass = "com.pairip.application.Application",
+            extraStrings = emptyList()
+        )
+        val redirected = ManifestRenamer.redirectPairIpApplication(manifest, "com.example.AppendedApp")
+        assertNotNull(redirected)
+        val result = redirected!!
+        assertEquals("com.example.AppendedApp", result.to)
+        assertTrue(result.bytes.size > manifest.size)
+        assertTrue(String(result.bytes, Charsets.ISO_8859_1).contains("com.example.AppendedApp"))
+    }
+
+    @Test
+    fun leavesNonPairIpApplicationClassUntouched() {
+        val manifest = syntheticManifest(
+            appClass = "com.example.MyApplication",
+            extraStrings = emptyList()
+        )
+        assertNull(ManifestRenamer.redirectPairIpApplication(manifest, "com.example.OtherApp"))
+        assertNull(ManifestRenamer.redirectPairIpApplication(manifest, "   "))
+    }
+
+    /**
+     * Minimal compiled AndroidManifest.xml with a string pool, resource map,
+     * <application android:name="..."> and an end-element chunk.
+     */
+    private fun syntheticManifest(appClass: String, extraStrings: List<String>): ByteArray {
+        val strings = ArrayList<String>()
+        strings.add("http://schemas.android.com/apk/res/android")
+        strings.add("application")
+        strings.add("name")
+        strings.add(appClass)
+        strings.addAll(extraStrings)
+        val nsIndex = 0
+        val appNameIndex = 1
+        val attrNameIndex = 2
+        val attrValueIndex = 3
+
+        val poolData = ByteArrayOutputStream()
+        val offsets = IntArray(strings.size)
+        for ((i, value) in strings.withIndex()) {
+            offsets[i] = poolData.size()
+            val data = value.toByteArray(Charsets.UTF_8)
+            check(data.size < 0x80 && value.length < 0x80)
+            poolData.write(data.size)
+            poolData.write(data.size)
+            poolData.write(data)
+            poolData.write(0)
+        }
+        while (poolData.size() % 4 != 0) poolData.write(0)
+        val stringsStart = 28 + strings.size * 4
+        val poolBytes = poolData.toByteArray()
+        val poolSize = stringsStart + poolBytes.size
+        val pool = ByteArray(poolSize)
+        putU16(pool, 0, 0x0001)
+        putU16(pool, 2, 28)
+        putU32(pool, 4, poolSize)
+        putU32(pool, 8, strings.size)
+        putU32(pool, 12, 0)
+        putU32(pool, 16, 0x100) // UTF-8
+        putU32(pool, 20, stringsStart)
+        putU32(pool, 24, 0)
+        for (i in strings.indices) putU32(pool, 28 + i * 4, offsets[i])
+        poolBytes.copyInto(pool, stringsStart)
+
+        val mapSize = 8 + strings.size * 4
+        val map = ByteArray(mapSize)
+        putU16(map, 0, 0x0180)
+        putU16(map, 2, 8)
+        putU32(map, 4, mapSize)
+        putU32(map, 8 + attrNameIndex * 4, 0x01010003)
+
+        val start = ByteArray(56)
+        putU16(start, 0, 0x0102)
+        putU16(start, 2, 16)
+        putU32(start, 4, start.size)
+        putU32(start, 8, 1) // line
+        putU32(start, 16, -1) // attrExt ns
+        putU32(start, 20, appNameIndex)
+        putU16(start, 24, 20) // attributeStart (from attrExt)
+        putU16(start, 26, 20) // attributeSize
+        putU16(start, 28, 1) // attributeCount
+        putU32(start, 36, nsIndex)
+        putU32(start, 40, attrNameIndex)
+        putU32(start, 44, attrValueIndex)
+        putU16(start, 48, 8)
+        start[51] = 0x03 // TYPE_STRING
+        putU32(start, 52, attrValueIndex)
+
+        val end = ByteArray(24)
+        putU16(end, 0, 0x0103)
+        putU16(end, 2, 16)
+        putU32(end, 4, end.size)
+        putU32(end, 16, -1)
+        putU32(end, 20, appNameIndex)
+
+        val total = 8 + pool.size + map.size + start.size + end.size
+        val out = ByteArray(total)
+        putU16(out, 0, 0x0003)
+        putU16(out, 2, 8)
+        putU32(out, 4, total)
+        var pos = 8
+        pool.copyInto(out, pos); pos += pool.size
+        map.copyInto(out, pos); pos += map.size
+        start.copyInto(out, pos); pos += start.size
+        end.copyInto(out, pos)
+        return out
+    }
+
+    private fun putU16(data: ByteArray, offset: Int, value: Int) {
+        data[offset] = (value and 0xFF).toByte()
+        data[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
+
+    private fun putU32(data: ByteArray, offset: Int, value: Int) {
+        putU16(data, offset, value)
+        putU16(data, offset + 2, value ushr 16)
     }
 }

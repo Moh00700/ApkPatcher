@@ -58,6 +58,11 @@ sha256sum app/build/outputs/apk/release/app-release.apk
 - [ ] Hermes bytecode findings stay manual with version-specific HASM steps;
       evidence shows HBC version, layout, string id/kind and candidate
       functions (32-bit operand scan — verify in disassembly).
+- [ ] PairIP-protected APK: `PAIRIP LICENSE` and `PAIRIP NATIVE` findings appear;
+      patched output redirects the PairIP manifest wrapper to the app-owned
+      Application class, rewrites inline native termination syscalls to
+      `getpid` where matched, preserves source ZIP CRC-32 header fields, and
+      verifies as v2-only signed.
 - [ ] Unreal Engine app: `UNREAL PAK` findings and workflow card with
       FModel/UnrealPak steps; pak signing caveat understood.
 - [ ] History: save, reopen, delete, clear, and rescan from saved URI (↻).
@@ -98,4 +103,14 @@ layout assumptions and re-scan the fixtures before tagging.
   operand references are not detected and coincidental matches are possible —
   always confirm in HASM before patching.
 - Server-side entitlement checks can re-lock features after syncing.
+- PairIP native patching is best-effort: it rewrites inline termination syscall
+  numbers in `libpairipcore.so` (AArch64, ARM/Thumb, x86-64) and redirects the
+  known manifest shell when it extends an app-owned Application class. It does
+  not decrypt PairIP VM bytecode, rewrite `JNI_OnLoad`/`RegisterNatives`, or
+  bypass server-side license decisions, and an unsupported/dynamic syscall
+  dispatch still needs manual Ghidra/IDA analysis.
+- Keeping original ZIP CRC-32 fields for modified PairIP entries means published
+  entries intentionally no longer match their CRC; output is therefore signed
+  with APK Signature Scheme v2 only (no v1 JAR signature) and verified via raw
+  STORED reads. Some third-party ZIP tools may warn about the CRC mismatch.
 - Split installs require the user to confirm the system installer session.

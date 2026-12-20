@@ -31,6 +31,7 @@ import com.apkpatcher.analyzer.AssetGateScanner
 import com.apkpatcher.analyzer.EngineWorkflowScanner
 import com.apkpatcher.analyzer.NativeResourceScanner
 import com.apkpatcher.analyzer.PairIpDisabler
+import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.TamperDetector
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.analyzer.decodeAppIcon
@@ -329,9 +330,9 @@ class MainActivity : ComponentActivity() {
                     "ApkPatcher",
                     "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=$engine"
                 )
-                analyze(bundle.base, thisJob)
+                analyze(bundle.base, thisJob, bundle.base)
                 for (split in bundle.splits) {
-                    analyze(split, thisJob)
+                    analyze(split, thisJob, bundle.base)
                 }
                 for (apk in bundle.allApks) {
                     analyzeAssets(apk, thisJob)
@@ -345,7 +346,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (currentJob !== thisJob) return@launch
                 val planned = try {
-                    ApkPatcher.plan(this@MainActivity, bundle.base, snapshot)
+                    ApkPatcher.plan(this@MainActivity, bundle.base, snapshot, bundle.splits)
                 } catch (t: CancellationException) {
                     throw t
                 } catch (_: Throwable) {
@@ -482,7 +483,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun analyze(apk: File, job: Job?) {
+    private suspend fun analyze(apk: File, job: Job?, manifestApk: File = apk) {
         try {
             ApkAnalyzer.scan(apk, includeThirdParty.value) { result ->
                 scope.launch(Dispatchers.Main) {
@@ -492,6 +493,15 @@ class MainActivity : ComponentActivity() {
             PairIpDisabler.scan(apk) { result ->
                 scope.launch(Dispatchers.Main) {
                     if (currentJob === job) results.add(result)
+                }
+            }
+            val nativeFindings = PairIpNativePatcher.scan(apk, manifestApk)
+            if (nativeFindings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) {
+                        val seen = results.map { it.methodSignature }.toSet()
+                        results.addAll(nativeFindings.filter { it.methodSignature !in seen })
+                    }
                 }
             }
         } catch (t: CancellationException) {

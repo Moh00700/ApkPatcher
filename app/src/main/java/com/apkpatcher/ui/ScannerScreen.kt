@@ -2717,6 +2717,7 @@ private fun TypeBadge(type: AnalysisResult.Type, color: Color) {
 
 private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.PAIRIP_GUARD -> "PAIRIP LICENSE"
+    AnalysisResult.Type.PAIRIP_NATIVE -> "PAIRIP NATIVE"
     AnalysisResult.Type.TRACKER_CALL -> "TRACKER / ADS"
     AnalysisResult.Type.INSTALL_SOURCE -> "INSTALL SOURCE"
     AnalysisResult.Type.TAMPER_CHECK -> "TAMPER CHECK"
@@ -2744,6 +2745,7 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
 
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.PAIRIP_GUARD -> Purple
+    AnalysisResult.Type.PAIRIP_NATIVE -> Indigo
     AnalysisResult.Type.TRACKER_CALL -> Blue
     AnalysisResult.Type.INSTALL_SOURCE -> Teal
     AnalysisResult.Type.TAMPER_CHECK -> Red

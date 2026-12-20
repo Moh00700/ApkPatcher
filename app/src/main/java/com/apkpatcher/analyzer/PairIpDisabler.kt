@@ -20,9 +20,12 @@ import java.io.File
  *  - positive boolean license-state getters (`isLicensed`, `isValid`, ...) ->
  *    every return is redirected to true
  *
- * It does not touch `com.pairip.VMRunner`, lifecycle methods of
- * `com.pairip.application.Application`, or native code. If a build performs
- * its checks purely in native/VM code, the advisory finding explains that.
+ * It does not touch `com.pairip.VMRunner` or lifecycle methods of
+ * `com.pairip.application.Application`. Native patching is handled separately
+ * by [PairIpNativePatcher], which inspects `libpairipcore.so` and can redirect
+ * the manifest application class when the PairIP wrapper extends an app-owned
+ * Application. If a build performs its checks purely in server-side or VM
+ * code, the advisory finding explains that.
  */
 object PairIpDisabler {
     private const val PAIRIP_PREFIX = "Lcom/pairip/"
@@ -122,7 +125,7 @@ object PairIpDisabler {
         val steps = listOf(
             "$dotted.$name is a bundled PairIP license-check method under `com.pairip.*` (not your app's own code).",
             action,
-            "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If the app still exits, crashes or re-locks, it is using native or server-side checks and this dex patch alone cannot stop them.",
+            "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid, keeps original ZIP CRC fields for modified entries and redirects the manifest application class when the PairIP wrapper extends an app-owned Application. Server-side license decisions are still not bypassed.",
             "If you see `com.pairip.licensecheck.LicenseActivity` or a license error dialog, inspect `com.pairip.licensecheck.*` in jadx and disable the remaining callback/retry path manually."
         )
         return AnalysisResult(
@@ -155,13 +158,13 @@ object PairIpDisabler {
         location = "com.pairip.* (classes.dex)",
         method = "",
         confidence = 80,
-        description = "PairIP classes were found, but no plain-dex license-check entry points (`LicenseClient` / `StartupLauncher` methods) were detected. This PairIP build likely performs its license/VM checks natively in `libpairipcore.so`.",
-        patchHint = "No automatic patch applies; native analysis is required for this PairIP variant.",
+        description = "PairIP classes were found, but no plain-dex license-check entry points (`LicenseClient` / `StartupLauncher` methods) were detected. This PairIP build likely performs its license/VM checks natively: select any PAIRIP NATIVE finding to patch `libpairipcore.so` and redirect the manifest application class where possible.",
+        patchHint = "Native/VM-only PairIP variant: use the PAIRIP NATIVE finding for best-effort native + manifest patching.",
         className = "com.pairip",
         steps = listOf(
             "Open the APK in jadx and inspect `com.pairip.*` to see which classes exist (LicenseClient, StartupLauncher, VMRunner).",
-            "If only `VMRunner` and `libpairipcore.so` are present, the license and VM checks are native; they cannot be rewritten by this dex patcher.",
-            "Do not expect server-side license decisions to change locally."
+            "If `lib/*/libpairipcore.so` exists, the native scanner emits a PAIRIP NATIVE finding; AUTO-PATCH rewrites inline termination syscalls, preserves original ZIP CRC metadata and redirects a PairIP Application wrapper to its app-owned superclass when available.",
+            "Server-side license decisions and native integrity paths without inline syscalls still require manual Ghidra/IDA analysis and cannot be guaranteed locally."
         ),
         patchable = false,
         evidence = listOf("PairIP classes present under com.pairip.*", "no plain-dex license entry point matched")

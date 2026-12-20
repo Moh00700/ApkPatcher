@@ -22,6 +22,8 @@ object ManifestRenamer {
     private const val CHUNK_START_ELEMENT = 0x0102
     private const val TYPE_STRING = 0x03
     private const val ATTR_LABEL_ID = 0x01010001
+    private const val ATTR_NAME_ID = 0x01010003
+    private const val PAIRIP_APPLICATION = "com.pairip.application.Application"
     private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
     private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
     private const val UTF8_FLAG = 0x100
@@ -29,6 +31,12 @@ object ManifestRenamer {
     private const val NO_INDEX = -1
 
     private data class Chunk(val type: Int, val start: Int, val size: Int)
+
+    data class AppClassRedirect(
+        val bytes: ByteArray,
+        val from: String,
+        val to: String
+    )
 
     fun rename(manifest: ByteArray, newLabel: String): ByteArray {
         val label = newLabel.trim()
@@ -275,6 +283,108 @@ object ManifestRenamer {
         return out
     }
 
+    /**
+     * Redirects `<application android:name="com.pairip.application.Application">`
+     * to the real app-owned Application class that the PairIP shell extends.
+     * Returns null when the manifest does not use the PairIP shell as its
+     * application class, or when the replacement is blank.
+     */
+    fun redirectPairIpApplication(
+        manifest: ByteArray,
+        replacement: String
+    ): AppClassRedirect? {
+        val newName = replacement.trim()
+        if (newName.isEmpty()) return null
+        if (manifest.size < 8 || u16(manifest, 0) != 0x0003) return null
+        val xmlHeaderSize = u16(manifest, 2)
+        if (xmlHeaderSize < 8 || xmlHeaderSize > manifest.size) return null
+
+        val chunks = ArrayList<Chunk>()
+        var offset = xmlHeaderSize
+        while (offset + 8 <= manifest.size) {
+            val type = u16(manifest, offset)
+            val headerSize = u16(manifest, offset + 2)
+            val size = u32(manifest, offset + 4)
+            if (headerSize < 8 || size < 8 || offset + size > manifest.size) return null
+            chunks.add(Chunk(type, offset, size))
+            offset += size
+        }
+
+        val poolIndex = chunks.indexOfFirst { it.type == CHUNK_STRING_POOL }
+        if (poolIndex < 0) return null
+        val poolChunk = manifest.copyOfRange(
+            chunks[poolIndex].start,
+            chunks[poolIndex].start + chunks[poolIndex].size
+        )
+        val strings = try {
+            decodeStrings(poolChunk)
+        } catch (_: Throwable) {
+            return null
+        }
+
+        val mapIndex = chunks.indexOfFirst { it.type == CHUNK_RESOURCE_MAP }
+        val resourceMap = if (mapIndex >= 0) {
+            val mapChunk = manifest.copyOfRange(
+                chunks[mapIndex].start,
+                chunks[mapIndex].start + chunks[mapIndex].size
+            )
+            readResourceMap(mapChunk)
+        } else {
+            IntArray(0)
+        }
+
+        fun elementNameAt(index: Int): String? {
+            val chunk = chunks[index]
+            if (chunk.type != CHUNK_START_ELEMENT) return null
+            return strings.getOrNull(elementName(manifest, chunk))
+        }
+
+        val appIndex = chunks.indices.firstOrNull { elementNameAt(it) == "application" }
+            ?: return null
+        val appChunk = manifest.copyOfRange(
+            chunks[appIndex].start,
+            chunks[appIndex].start + chunks[appIndex].size
+        )
+        val attrOffset = findApplicationNameAttribute(appChunk, strings, resourceMap)
+            ?: return null
+
+        val rawValue = u32(appChunk, attrOffset + 8)
+        val valueType = appChunk[attrOffset + 15].toInt() and 0xFF
+        val typedValue = u32(appChunk, attrOffset + 16)
+        val valueIndex = if (valueType == TYPE_STRING) typedValue else rawValue
+        val current = strings.getOrNull(valueIndex) ?: return null
+        if (current != PAIRIP_APPLICATION) return null
+
+        val existing = strings.indexOf(newName)
+        val added = if (existing >= 0) emptyList() else listOf(newName)
+        val newValueIndex = if (existing >= 0) existing else strings.size
+        val newPool = if (added.isEmpty()) poolChunk else appendStrings(poolChunk, added)
+        val newApp = setStringAttribute(appChunk, attrOffset, newValueIndex)
+
+        val header = manifest.copyOfRange(0, xmlHeaderSize)
+        val pieces = ArrayList<ByteArray>(chunks.size + 1)
+        pieces.add(header)
+        for ((index, chunk) in chunks.withIndex()) {
+            val bytes = when {
+                index == poolIndex -> newPool
+                index == appIndex -> newApp
+                else -> manifest.copyOfRange(chunk.start, chunk.start + chunk.size)
+            }
+            pieces.add(bytes)
+        }
+        val total = pieces.sumOf { it.size }
+        val headerOut = header.copyOf()
+        putU32(headerOut, 4, total)
+        pieces[0] = headerOut
+        val out = ByteArray(total)
+        var pos = 0
+        for (piece in pieces) {
+            piece.copyInto(out, pos)
+            pos += piece.size
+        }
+        return AppClassRedirect(out, current, newName)
+    }
+
     // ---------------------------------------------------------------------
     // Manifest element / attribute editing
     // ---------------------------------------------------------------------
@@ -284,6 +394,34 @@ object ManifestRenamer {
         val nodeHeader = u16(data, base + 2)
         if (nodeHeader < 16 || nodeHeader + 8 > chunk.size) return -1
         return u32(data, base + nodeHeader + 4)
+    }
+
+    private fun findApplicationNameAttribute(
+        chunk: ByteArray,
+        strings: List<String>,
+        resourceMap: IntArray
+    ): Int? {
+        val ext = chunkAttrExtOffset(chunk)
+        val attrStartRel = u16(chunk, ext + 8)
+        val attrSize = attributeSize(chunk, ext)
+        val attrCount = u16(chunk, ext + 12)
+        val attrsBase = ext + attrStartRel
+        if (attrsBase < ext || attrCount < 0) return null
+        for (i in 0 until attrCount) {
+            val p = attrsBase + i * attrSize
+            if (p + 20 > chunk.size) break
+            val nsIndex = u32(chunk, p)
+            val nameIndex = u32(chunk, p + 4)
+            val name = strings.getOrNull(nameIndex).orEmpty()
+            val ns = strings.getOrNull(nsIndex).orEmpty()
+            val resId = if (nameIndex in resourceMap.indices) resourceMap[nameIndex] else 0
+            if ((name == "name" || resId == ATTR_NAME_ID) &&
+                (ns == ANDROID_NS || resId == ATTR_NAME_ID)
+            ) {
+                return p
+            }
+        }
+        return null
     }
 
     private fun findLabelAttribute(

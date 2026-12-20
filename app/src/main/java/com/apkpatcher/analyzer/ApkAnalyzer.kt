@@ -36,7 +36,7 @@ data class AnalysisResult(
     /** Set for findings inside a plain JS asset (React Native / Cordova / Ionic). */
     val assetPath: String? = null,
     val assetToken: String? = null,
-    /** Non-null when an engine-specific binary patcher rewrites this finding: "dotnet". */
+    /** Non-null when an engine-specific binary patcher rewrites this finding: "dotnet" or "elf". */
     val patchEngine: String? = null,
     /** True when the opt-in third-party scan included a library/SDK class. Always manual-only. */
     val thirdParty: Boolean = false
@@ -65,7 +65,8 @@ data class AnalysisResult(
         TAMPER_CHECK,
         INSTALL_SOURCE,
         TRACKER_CALL,
-        PAIRIP_GUARD
+        PAIRIP_GUARD,
+        PAIRIP_NATIVE
     }
 }
 
@@ -1205,6 +1206,8 @@ object ApkAnalyzer {
         }
 
         val description = when (type) {
+            AnalysisResult.Type.PAIRIP_NATIVE ->
+                "Native PairIP library (`libpairipcore.so`). The ELF scanner inspects it separately; AUTO-PATCH rewrites inline termination syscalls and preserves original ZIP CRC metadata where possible."
             AnalysisResult.Type.PAIRIP_GUARD ->
                 "PairIP license-check entry point (bundled com.pairip wrapper). $callerTrace. Neutralising it stops the local license verification and retry path; native VM checks and server-side licensing are not bypassed."
             AnalysisResult.Type.TRACKER_CALL ->
@@ -1387,6 +1390,11 @@ object ApkAnalyzer {
         }
 
         when (type) {
+            AnalysisResult.Type.PAIRIP_NATIVE -> {
+                steps += "This is the native PairIP library (`libpairipcore.so`), not app dex. AUTO-PATCH rewrites inline exit/kill syscall numbers to getpid and re-aligns the repacked library."
+                steps += "When `com.pairip.application.Application` extends an app-owned Application class, AUTO-PATCH also redirects the manifest application class to that real class and preserves original ZIP CRC fields in modified entries."
+                steps += "The native PairIP VM payload stays in place; if the app still exits, inspect the library in Ghidra/IDA on a copy you own."
+            }
             AnalysisResult.Type.PAIRIP_GUARD -> {
                 steps += "This method is part of the bundled PairIP license wrapper (`com.pairip.*`), not your app's own code."
                 if (candidate.returnType == "V") {

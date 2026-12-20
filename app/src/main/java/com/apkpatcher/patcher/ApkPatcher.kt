@@ -6,6 +6,8 @@ import com.android.apksig.ApkVerifier
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.DotNetAssemblyPatcher
 import com.apkpatcher.analyzer.JsGatePatcher
+import com.apkpatcher.analyzer.PairIpManifestRedirect
+import com.apkpatcher.analyzer.PairIpNativePatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
@@ -153,7 +155,8 @@ object ApkPatcher {
     suspend fun plan(
         context: Context,
         inputApk: File,
-        findings: List<AnalysisResult>
+        findings: List<AnalysisResult>,
+        splits: List<File> = emptyList()
     ): List<PlannedPatch> = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         if (wanted.isEmpty()) return@withContext emptyList()
@@ -186,7 +189,7 @@ object ApkPatcher {
                 }
             }
             if (assetWanted.isNotEmpty()) {
-                out.addAll(planAssets(inputApk, assetWanted))
+                out.addAll(planAssets(inputApk, listOf(inputApk) + splits, assetWanted))
             }
         } finally {
             tempDir.deleteRecursively()
@@ -239,20 +242,107 @@ object ApkPatcher {
         val stamp = System.currentTimeMillis()
         val apks = ArrayList<File>()
         val created = ArrayList<File>()
+        val anyPairIp = wanted.values.any { isPairIpFinding(it) }
+
+        // Put each asset / native-library finding in the APK that actually owns
+        // it. ABI splits commonly carry libpairipcore.so while the PairIP dex
+        // classes and manifest live in the base APK.
+        val baseWanted = LinkedHashMap<String, AnalysisResult>()
+        val splitWanted = HashMap<File, LinkedHashMap<String, AnalysisResult>>()
+        for ((sig, f) in wanted) {
+            val assetPath = f.assetPath
+            if (assetPath.isNullOrEmpty() && f.patchEngine == null) {
+                baseWanted[sig] = f
+            } else if (!assetPath.isNullOrEmpty() && apkHasEntry(baseApk, assetPath)) {
+                baseWanted[sig] = f
+            } else {
+                val owner = splits.firstOrNull {
+                    !assetPath.isNullOrEmpty() && apkHasEntry(it, assetPath)
+                }
+                if (owner != null) {
+                    splitWanted.getOrPut(owner) { LinkedHashMap() }[sig] = f
+                } else {
+                    // Keep missing entries on the base so the report records the skip.
+                    baseWanted[sig] = f
+                }
+            }
+        }
+
+        val applied = ArrayList<String>()
+        val skipped = ArrayList<String>()
+        val verification = ArrayList<String>()
 
         try {
-            onProgress("Patching base APK…")
+            val baseHasRedirect = anyPairIp && pairIpRedirectTarget(baseApk) != null
+            val patchBase = baseWanted.isNotEmpty() || newLabel != null || pkg != null || baseHasRedirect
             val baseOut = File(outputDir, "base-$stamp.apk")
-            val report = patchSingle(context, baseApk, baseOut, wanted, newLabel, pkg, onProgress)
+            val report: PatchReport
+            if (patchBase) {
+                onProgress("Patching base APK…")
+                report = patchSingle(
+                    context,
+                    baseApk,
+                    baseOut,
+                    baseWanted,
+                    newLabel,
+                    pkg,
+                    onProgress,
+                    pairIpRequested = anyPairIp
+                )
+                applied.addAll(report.applied)
+                skipped.addAll(report.skipped)
+                verification.addAll(report.verification)
+            } else {
+                onProgress("Re-signing base APK…")
+                resign(context, baseApk, baseOut, null, preserveOriginalCrc = anyPairIp)
+                val check = ArrayList<String>()
+                verifyApk(baseOut, check)
+                verification.addAll(check)
+                report = PatchReport(emptyList(), emptyList(), check, baseOut.absolutePath)
+            }
             apks.add(baseOut)
             created.add(baseOut)
 
             splits.forEachIndexed { index, split ->
-                onProgress("Re-signing split ${index + 1}/${splits.size}…")
                 val out = File(outputDir, "split-${index + 1}-$stamp.apk")
-                resign(context, split, out, pkg)
-                val check = ArrayList<String>()
-                verifyApk(out, check)
+                val splitFindings = splitWanted[split]
+                val needsSplitPatch = !splitFindings.isNullOrEmpty() &&
+                    splitFindings.values.any { f ->
+                        f.patchEngine != PairIpNativePatcher.PATCH_ENGINE ||
+                            nativeAssetRequiresLocalPatch(split, f.assetPath.orEmpty())
+                    }
+                if (!needsSplitPatch) {
+                    onProgress("Re-signing split ${index + 1}/${splits.size}…")
+                    resign(context, split, out, pkg, preserveOriginalCrc = anyPairIp)
+                    val check = ArrayList<String>()
+                    verifyApk(out, check)
+                    verification.addAll(check.map { "split ${split.name}: $it" })
+                    if (!splitFindings.isNullOrEmpty()) {
+                        for (f in splitFindings.values) {
+                            skipped.add(
+                                "split ${split.name}: ${f.methodSignature} — native bytes unchanged " +
+                                    "(no inline syscall rewrite matched); PairIP manifest redirect is handled " +
+                                    "in the base APK"
+                            )
+                        }
+                    }
+                } else {
+                    onProgress("Patching split ${index + 1}/${splits.size}…")
+                    val splitReport = patchSingle(
+                        context,
+                        split,
+                        out,
+                        splitFindings!!,
+                        null,
+                        pkg,
+                        onProgress,
+                        pairIpRequested = anyPairIp
+                    )
+                    val tag = "split ${split.name}"
+                    applied.addAll(splitReport.applied.map { "$tag: $it" })
+                    skipped.addAll(splitReport.skipped.map { "$tag: $it" })
+                    verification.addAll(splitReport.verification.map { "$tag: $it" })
+                }
                 apks.add(out)
                 created.add(out)
             }
@@ -262,11 +352,42 @@ object ApkPatcher {
             created.add(archive)
             writeApksArchive(archive, apks)
 
-            BundleReport(apks, archive, report.copy(output = archive.absolutePath))
+            val merged = report.copy(
+                applied = applied,
+                skipped = skipped,
+                verification = verification,
+                output = archive.absolutePath
+            )
+            BundleReport(apks, archive, merged)
         } catch (t: Throwable) {
             created.forEach { runCatching { it.delete() } }
             throw t
         }
+    }
+
+    private fun isPairIpFinding(f: AnalysisResult): Boolean =
+        f.type == AnalysisResult.Type.PAIRIP_GUARD || f.type == AnalysisResult.Type.PAIRIP_NATIVE
+
+    private fun apkHasEntry(apk: File, path: String): Boolean = try {
+        ZipFile(apk).use { it.getEntry(path) != null }
+    } catch (_: Throwable) {
+        false
+    }
+
+    /**
+     * True when a PairIP native ELF finding actually needs its bytes rewritten
+     * in this APK. A redirect-only finding (`libpairipcore.so` without an inline
+     * syscall match) is already handled by redirecting the base manifest.
+     * Missing/unreadable entries return true so patchSingle records the skip.
+     */
+    private fun nativeAssetRequiresLocalPatch(apk: File, path: String): Boolean = try {
+        ZipFile(apk).use { zip ->
+            val entry = zip.getEntry(path) ?: return true
+            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+            PairIpNativePatcher.inspect(bytes).patchable
+        }
+    } catch (_: Throwable) {
+        true
     }
 
     private suspend fun patchSingle(
@@ -276,8 +397,10 @@ object ApkPatcher {
         wanted: Map<String, AnalysisResult>,
         newLabel: String?,
         newPackage: String?,
-        onProgress: (String) -> Unit
+        onProgress: (String) -> Unit,
+        pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) }
     ): PatchReport = withContext(Dispatchers.IO) {
+        val preserveCrc = pairIpRequested
         val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
         tempDir.mkdirs()
         val unsigned = File(tempDir, "unsigned.apk")
@@ -335,12 +458,27 @@ object ApkPatcher {
                 patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped, verification))
             }
 
-            if (newLabel != null || newPackage != null) {
+            val redirectTarget = if (pairIpRequested) {
+                pairIpRedirectTarget(inputApk)
+            } else {
+                null
+            }
+            if (newLabel != null || newPackage != null || redirectTarget != null) {
                 if (newLabel != null) onProgress("Renaming app to \"$newLabel\"…")
                 if (newPackage != null) onProgress("Changing package ID to $newPackage…")
-                patchedAssets["AndroidManifest.xml"] = rewriteManifest(inputApk, newLabel, newPackage)
+                if (redirectTarget != null) onProgress("Redirecting PairIP startup to $redirectTarget…")
+                val manifest = rewriteManifest(inputApk, newLabel, newPackage, redirectTarget)
+                if (newLabel != null || newPackage != null || manifest.redirectedTo != null) {
+                    patchedAssets["AndroidManifest.xml"] = manifest.bytes
+                }
                 if (newLabel != null) applied.add("App name → \"$newLabel\" (AndroidManifest.xml)")
                 if (newPackage != null) applied.add("Package ID → $newPackage (AndroidManifest.xml)")
+                if (manifest.redirectedTo != null) {
+                    applied.add(
+                        "PairIP startup wrapper ${manifest.redirectedFrom} → " +
+                            "${manifest.redirectedTo} (AndroidManifest.xml)"
+                    )
+                }
             }
 
             if (patchedDex.isEmpty() && patchedAssets.isEmpty()) {
@@ -348,16 +486,22 @@ object ApkPatcher {
             }
 
             onProgress("Repacking APK…")
-            repack(inputApk, unsigned, patchedDex, patchedAssets, tempDir)
+            repack(inputApk, unsigned, patchedDex, patchedAssets, tempDir, preserveCrc)
 
             onProgress("Signing APK…")
             outputApk.parentFile?.mkdirs()
-            signApk(context, unsigned, outputApk)
+            signApk(context, unsigned, outputApk, useV1 = !preserveCrc)
 
             onProgress("Verifying signature…")
             verifyApk(outputApk, verification)
+            if (preserveCrc) {
+                verification.add(
+                    "ZIP CRC-32 fields kept from the source APK for modified entries; " +
+                        "signed with APK Signature Scheme v2 only (JAR v1 disabled)"
+                )
+            }
             if (patchedAssets.isNotEmpty()) {
-                verifyAssets(outputApk, patchedAssets, verification)
+                verifyAssets(outputApk, patchedAssets, verification, rawStored = preserveCrc)
             }
 
             onProgress("Patched, verified and signed")
@@ -370,122 +514,204 @@ object ApkPatcher {
         }
     }
 
-    private fun rewriteManifest(inputApk: File, newLabel: String?, newPackage: String?): ByteArray {
-        val raw = try {
-            ZipFile(inputApk).use { zip ->
-                val entry = zip.getEntry("AndroidManifest.xml")
-                    ?: throw IllegalStateException("APK has no AndroidManifest.xml")
-                zip.getInputStream(entry).use { it.readBytes() }
-            }
-        } catch (t: Throwable) {
-            throw IllegalStateException("Could not read AndroidManifest.xml: ${t.message}")
-        }
+    private data class ManifestOutcome(
+        val bytes: ByteArray,
+        val redirectedFrom: String? = null,
+        val redirectedTo: String? = null
+    )
+
+    private fun rewriteManifest(
+        inputApk: File,
+        newLabel: String?,
+        newPackage: String?,
+        redirectPairIpTo: String? = null
+    ): ManifestOutcome {
+        val raw = readManifestBytes(inputApk)
         return try {
             var out = raw
             if (newLabel != null) out = ManifestRenamer.rename(out, newLabel)
             if (newPackage != null) out = ManifestRenamer.renamePackage(out, newPackage)
-            out
+            var from: String? = null
+            var to: String? = null
+            if (redirectPairIpTo != null) {
+                val redirected = ManifestRenamer.redirectPairIpApplication(out, redirectPairIpTo)
+                if (redirected != null) {
+                    out = redirected.bytes
+                    from = redirected.from
+                    to = redirected.to
+                }
+            }
+            ManifestOutcome(out, from, to)
         } catch (t: Throwable) {
             throw IllegalStateException("Could not rewrite app manifest: ${t.message}")
         }
     }
 
+    private fun readManifestBytes(apk: File): ByteArray = try {
+        ZipFile(apk).use { zip ->
+            val entry = zip.getEntry("AndroidManifest.xml")
+                ?: throw IllegalStateException("APK has no AndroidManifest.xml")
+            zip.getInputStream(entry).use { it.readBytes() }
+        }
+    } catch (t: Throwable) {
+        throw IllegalStateException("Could not read AndroidManifest.xml: ${t.message}")
+    }
+
+    private fun pairIpRedirectTarget(apk: File): String? = try {
+        PairIpManifestRedirect.redirectTarget(apk)
+    } catch (_: Throwable) {
+        null
+    }
+
     // ---------------------------------------------------------------------
-    // Embedded asset / managed DLL rewrites (JS + .NET IL)
+    /**
+     * Embedded binary / script rewrites:
+     *  - PairIP native ELF (`lib/<abi>/libpairipcore*.so`)
+     *  - managed .NET assemblies (IL)
+     *  - plain JavaScript bundles
+     */
     // ---------------------------------------------------------------------
 
-    private fun planAssets(inputApk: File, targets: List<AnalysisResult>): List<PlannedPatch> {
+    private fun planAssets(
+        baseApk: File,
+        apks: List<File>,
+        targets: List<AnalysisResult>
+    ): List<PlannedPatch> {
         val out = ArrayList<PlannedPatch>()
-        try {
-            ZipFile(inputApk).use { zip ->
-                for ((path, findings) in targets.groupBy { it.assetPath.orEmpty() }) {
-                    val entry = zip.getEntry(path)
-                    if (entry == null) {
-                        for (f in findings) {
-                            out.add(assetPlan(f, Strategy.SKIP, "asset $path not found in APK"))
+        for ((path, findings) in targets.groupBy { it.assetPath.orEmpty() }) {
+            var bytes: ByteArray? = null
+            var readError: String? = null
+            for (apk in apks) {
+                try {
+                    ZipFile(apk).use { zip ->
+                        val entry = zip.getEntry(path)
+                        if (entry != null) {
+                            bytes = zip.getInputStream(entry).use { it.readBytes() }
                         }
-                        continue
                     }
-                    val bytes = try {
-                        zip.getInputStream(entry).use { it.readBytes() }
-                    } catch (t: Throwable) {
-                        for (f in findings) {
-                            out.add(assetPlan(f, Strategy.SKIP, "could not read asset: ${t.message}"))
-                        }
-                        continue
-                    }
+                } catch (t: Throwable) {
+                    if (readError == null) readError = t.message
+                }
+                if (bytes != null) break
+            }
+            val data = bytes
+            if (data == null) {
+                val reason = if (readError != null) {
+                    "could not read asset $path: $readError"
+                } else {
+                    "asset $path not found in APK bundle"
+                }
+                for (f in findings) out.add(assetPlan(f, Strategy.SKIP, reason))
+                continue
+            }
 
-                    if (findings.firstOrNull()?.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE) {
-                        val inspection = DotNetAssemblyPatcher.inspect(bytes)
-                        for (f in findings) {
-                            if (inspection.valid && inspection.candidates.isNotEmpty()) {
-                                val names = inspection.candidates.take(4)
-                                    .joinToString(", ") { "${it.label}()" }
-                                val more = if (inspection.candidates.size > 4) {
-                                    " (+${inspection.candidates.size - 4} more)"
-                                } else {
-                                    ""
-                                }
-                                out.add(
-                                    assetPlan(
-                                        f,
-                                        Strategy.DOTNET_TRUE,
-                                        "force $names$more to return true (ldc.i4.1; ret)"
-                                    )
-                                )
-                            } else {
-                                out.add(
-                                    assetPlan(
-                                        f,
-                                        Strategy.SKIP,
-                                        inspection.detail.ifBlank { "no IL boolean gate candidate" }
-                                    )
-                                )
-                            }
-                        }
-                        continue
-                    }
-
-                    val text = decodeJsAsset(bytes)
-                    if (text == null) {
-                        for (f in findings) {
-                            out.add(
-                                assetPlan(
-                                    f,
-                                    Strategy.SKIP,
-                                    jsAssetSkipReason(bytes)
-                                )
-                            )
-                        }
-                        continue
-                    }
-                    val result = JsGatePatcher.rewrite(
-                        text,
-                        findings.map { it.assetToken.orEmpty() }
-                    )
-                    for (f in findings) {
-                        val token = f.assetToken.orEmpty()
-                        val details = result.applied[token.lowercase(Locale.US)]
-                        if (details == null) {
-                            out.add(
-                                assetPlan(
-                                    f,
-                                    Strategy.SKIP,
-                                    "no safe boolean rewrite found for \"$token\" — manual edit needed"
-                                )
-                            )
-                        } else {
-                            out.add(
-                                assetPlan(f, Strategy.ASSET_REWRITE, details.joinToString("; "))
-                            )
-                        }
+            if (findings.firstOrNull()?.patchEngine == PairIpNativePatcher.PATCH_ENGINE) {
+                val inspection = PairIpNativePatcher.inspect(data)
+                val redirectTarget = if (inspection.patchable) {
+                    null
+                } else {
+                    try {
+                        pairIpRedirectTarget(baseApk)
+                    } catch (_: Throwable) {
+                        null
                     }
                 }
+                for (f in findings) {
+                    if (inspection.patchable) {
+                        val details = inspection.patches.take(4)
+                            .joinToString("; ") { it.description }
+                        out.add(
+                            assetPlan(
+                                f,
+                                Strategy.NEUTRALIZE,
+                                "rewrite ${inspection.patches.size} termination syscall(s) to getpid: $details"
+                            )
+                        )
+                    } else if (redirectTarget != null) {
+                        out.add(
+                            assetPlan(
+                                f,
+                                Strategy.NEUTRALIZE,
+                                "redirect PairIP manifest wrapper → $redirectTarget + keep original ZIP CRC " +
+                                    "(no inline syscall rewrite matched)"
+                            )
+                        )
+                    } else {
+                        out.add(
+                            assetPlan(
+                                f,
+                                Strategy.SKIP,
+                                inspection.detail.ifBlank { "no native syscall rewrite matched" }
+                            )
+                        )
+                    }
+                }
+                continue
             }
-        } catch (t: Throwable) {
-            for (f in targets) {
-                if (out.none { it.signature == f.methodSignature }) {
-                    out.add(assetPlan(f, Strategy.SKIP, "could not inspect assets: ${t.message}"))
+
+            if (findings.firstOrNull()?.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE) {
+                val inspection = DotNetAssemblyPatcher.inspect(data)
+                for (f in findings) {
+                    if (inspection.valid && inspection.candidates.isNotEmpty()) {
+                        val names = inspection.candidates.take(4)
+                            .joinToString(", ") { "${it.label}()" }
+                        val more = if (inspection.candidates.size > 4) {
+                            " (+${inspection.candidates.size - 4} more)"
+                        } else {
+                            ""
+                        }
+                        out.add(
+                            assetPlan(
+                                f,
+                                Strategy.DOTNET_TRUE,
+                                "force $names$more to return true (ldc.i4.1; ret)"
+                            )
+                        )
+                    } else {
+                        out.add(
+                            assetPlan(
+                                f,
+                                Strategy.SKIP,
+                                inspection.detail.ifBlank { "no IL boolean gate candidate" }
+                            )
+                        )
+                    }
+                }
+                continue
+            }
+
+            val text = decodeJsAsset(data)
+            if (text == null) {
+                for (f in findings) {
+                    out.add(
+                        assetPlan(
+                            f,
+                            Strategy.SKIP,
+                            jsAssetSkipReason(data)
+                        )
+                    )
+                }
+                continue
+            }
+            val result = JsGatePatcher.rewrite(
+                text,
+                findings.map { it.assetToken.orEmpty() }
+            )
+            for (f in findings) {
+                val token = f.assetToken.orEmpty()
+                val details = result.applied[token.lowercase(Locale.US)]
+                if (details == null) {
+                    out.add(
+                        assetPlan(
+                            f,
+                            Strategy.SKIP,
+                            "no safe boolean rewrite found for \"$token\" — manual edit needed"
+                        )
+                    )
+                } else {
+                    out.add(
+                        assetPlan(f, Strategy.ASSET_REWRITE, details.joinToString("; "))
+                    )
                 }
             }
         }
@@ -494,11 +720,24 @@ object ApkPatcher {
 
     private fun assetPlan(f: AnalysisResult, strategy: Strategy, detail: String): PlannedPatch {
         val dotnet = f.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE
+        val pairIpElf = f.patchEngine == PairIpNativePatcher.PATCH_ENGINE
         return PlannedPatch(
             signature = f.methodSignature,
-            className = if (dotnet) ".NET IL" else "JavaScript",
-            methodName = f.assetToken.orEmpty(),
-            returnType = if (dotnet) "bool" else "JS",
+            className = when {
+                dotnet -> ".NET IL"
+                pairIpElf -> "Native ELF"
+                else -> "JavaScript"
+            },
+            methodName = if (pairIpElf) {
+                f.assetPath.orEmpty().substringAfterLast('/')
+            } else {
+                f.assetToken.orEmpty()
+            },
+            returnType = when {
+                pairIpElf -> "ELF"
+                dotnet -> "bool"
+                else -> "JS"
+            },
             strategy = strategy,
             applicable = strategy != Strategy.SKIP,
             detail = detail
@@ -527,6 +766,24 @@ object ApkPatcher {
                 } catch (t: Throwable) {
                     for (f in findings) {
                         skipped.add("${f.methodSignature} — could not read asset: ${t.message}")
+                    }
+                    continue
+                }
+
+                if (findings.firstOrNull()?.patchEngine == PairIpNativePatcher.PATCH_ENGINE) {
+                    val result = PairIpNativePatcher.patch(path, bytes)
+                    for (c in result.applied) applied.add("$path — $c")
+                    for (failure in result.failed) skipped.add("$path — $failure")
+                    val patched = result.bytes
+                    if (patched == null) {
+                        val reason = result.failed.joinToString("; ")
+                            .ifBlank { result.detail.ifBlank { "native rewrite did not apply" } }
+                        for (f in findings) {
+                            skipped.add("${f.methodSignature} — $reason")
+                        }
+                    } else {
+                        out[path] = patched
+                        verification.addAll(result.verification)
                     }
                     continue
                 }
@@ -625,8 +882,24 @@ object ApkPatcher {
     private fun verifyAssets(
         apk: File,
         patched: Map<String, ByteArray>,
-        verification: MutableList<String>
+        verification: MutableList<String>,
+        rawStored: Boolean = false
     ) {
+        if (rawStored) {
+            for ((path, expected) in patched) {
+                val actual = readStoredZipEntry(apk, path)
+                    ?: throw IllegalStateException(
+                        "Patched asset missing or not STORED after signing: $path"
+                    )
+                if (!actual.contentEquals(expected)) {
+                    throw IllegalStateException("Patched asset did not persist after signing: $path")
+                }
+                verification.add(
+                    "$path ok: patched entry persisted (${actual.size} bytes, raw STORED read)"
+                )
+            }
+            return
+        }
         ZipFile(apk).use { zip ->
             for ((path, expected) in patched) {
                 val entry = zip.getEntry(path)
@@ -638,6 +911,99 @@ object ApkPatcher {
                 verification.add("$path ok: patched entry persisted (${actual.size} bytes)")
             }
         }
+    }
+
+    /**
+     * Reads a STORED entry straight from the ZIP central directory without
+     * going through Java's ZipFile CRC check. Needed when the ZIP CRC fields are
+     * intentionally kept from the source APK for PairIP's repack checks.
+     */
+    private fun readStoredZipEntry(apk: File, path: String): ByteArray? {
+        val target = path.toByteArray(Charsets.UTF_8)
+        RandomAccessFile(apk, "r").use { raf ->
+            val length = raf.length()
+            if (length < 22L) return null
+            val tailSize = minOf(length, 22L + 0xFFFFL + 4L).toInt()
+            val tail = ByteArray(tailSize)
+            raf.seek(length - tailSize)
+            raf.readFully(tail)
+            var eocd = -1
+            for (i in tail.size - 22 downTo 0) {
+                if (leU32(tail, i) == 0x06054b50L) {
+                    eocd = i
+                    break
+                }
+            }
+            if (eocd < 0) return null
+            val entries = leU16(tail, eocd + 10).toLong()
+            val cdSize = leU32(tail, eocd + 12)
+            val cdOffset = leU32(tail, eocd + 16)
+            if (cdSize <= 0L || cdSize > 32L * 1024 * 1024) return null
+            if (cdOffset < 0L || cdOffset + cdSize > length) return null
+            val cd = ByteArray(cdSize.toInt())
+            raf.seek(cdOffset)
+            raf.readFully(cd)
+
+            var pos = 0
+            var count = 0L
+            while (count < entries && pos + 46 <= cd.size) {
+                if (leU32(cd, pos) != 0x02014b50L) return null
+                val method = leU16(cd, pos + 10)
+                val compressedSize = leU32(cd, pos + 20)
+                val size = leU32(cd, pos + 24)
+                val nameLen = leU16(cd, pos + 28)
+                val extraLen = leU16(cd, pos + 30)
+                val commentLen = leU16(cd, pos + 32)
+                val localOffset = leU32(cd, pos + 42)
+                val nameStart = pos + 46
+                val next = nameStart + nameLen + extraLen + commentLen
+                if (next > cd.size) return null
+                if (nameLen == target.size) {
+                    var match = true
+                    for (j in 0 until nameLen) {
+                        if (cd[nameStart + j] != target[j]) {
+                            match = false
+                            break
+                        }
+                    }
+                    if (match) {
+                        if (method != ZipEntry.STORED || compressedSize != size) return null
+                        if (size < 0 || size > Int.MAX_VALUE.toLong()) return null
+                        if (localOffset < 0L || localOffset + 30L > length) return null
+                        val local = ByteArray(30)
+                        raf.seek(localOffset)
+                        raf.readFully(local)
+                        if (leU32(local, 0) != 0x04034b50L) return null
+                        val localName = leU16(local, 26)
+                        val localExtra = leU16(local, 28)
+                        val dataStart = localOffset + 30L + localName + localExtra
+                        if (dataStart < 0L || dataStart + size > length) return null
+                        val data = ByteArray(size.toInt())
+                        raf.seek(dataStart)
+                        raf.readFully(data)
+                        return data
+                    }
+                }
+                pos = next
+                count++
+            }
+        }
+        return null
+    }
+
+    private fun leU16(data: ByteArray, offset: Int): Int {
+        if (offset < 0 || offset + 2 > data.size) return 0
+        return (data[offset].toInt() and 0xFF) or
+            ((data[offset + 1].toInt() and 0xFF) shl 8)
+    }
+
+    private fun leU32(data: ByteArray, offset: Int): Long {
+        if (offset < 0 || offset + 4 > data.size) return 0L
+        val b0 = (data[offset].toInt() and 0xFF).toLong()
+        val b1 = (data[offset + 1].toInt() and 0xFF).toLong()
+        val b2 = (data[offset + 2].toInt() and 0xFF).toLong()
+        val b3 = (data[offset + 3].toInt() and 0xFF).toLong()
+        return b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
     }
 
     // ---------------------------------------------------------------------
@@ -1292,20 +1658,26 @@ object ApkPatcher {
     }
 
     /** Re-packs and signs a split with the bundled key, optionally changing its package ID. */
-    private fun resign(context: Context, input: File, output: File, newPackage: String? = null) {
+    private fun resign(
+        context: Context,
+        input: File,
+        output: File,
+        newPackage: String? = null,
+        preserveOriginalCrc: Boolean = false
+    ) {
         val tempDir = File(context.cacheDir, "resign_${System.currentTimeMillis()}_${input.name.hashCode()}")
         tempDir.mkdirs()
         try {
             val unsigned = File(tempDir, "unsigned.apk")
             val assets = if (newPackage != null) {
-                mapOf("AndroidManifest.xml" to rewriteManifest(input, null, newPackage))
+                mapOf("AndroidManifest.xml" to rewriteManifest(input, null, newPackage).bytes)
             } else {
                 emptyMap()
             }
-            repack(input, unsigned, emptyMap(), assets, tempDir)
+            repack(input, unsigned, emptyMap(), assets, tempDir, preserveOriginalCrc)
             output.parentFile?.mkdirs()
             try {
-                signApk(context, unsigned, output)
+                signApk(context, unsigned, output, useV1 = !preserveOriginalCrc)
             } catch (t: Throwable) {
                 output.delete()
                 throw t
@@ -1334,7 +1706,8 @@ object ApkPatcher {
         outFile: File,
         patchedDex: Map<String, ByteArray>,
         patchedAssets: Map<String, ByteArray>,
-        tempDir: File
+        tempDir: File,
+        preserveOriginalCrc: Boolean = false
     ) {
         ZipFile(inputApk).use { zip ->
             val entries = ArrayList<OutEntry>()
@@ -1346,10 +1719,15 @@ object ApkPatcher {
 
                 val patched = patchedDex[name] ?: patchedAssets[name]
                 if (patched != null) {
+                    // PairIP compares repacked entry CRC-32 headers with the
+                    // original APK. Keeping the original CRC value (with v2-only
+                    // signing) hides modified entries from that check; the APK
+                    // itself is verified with raw STORED reads and apksig.
+                    val patchedCrc = if (preserveOriginalCrc) entry.crc else crcOf(patched)
                     entries.add(
                         OutEntry(
                             name, ZipEntry.STORED, 4,
-                            crcOf(patched), patched.size.toLong(), patched.size.toLong()
+                            patchedCrc, patched.size.toLong(), patched.size.toLong()
                         ) { ByteArrayInputStream(patched) }
                     )
                     continue
@@ -1526,7 +1904,12 @@ object ApkPatcher {
     // Signing
     // ---------------------------------------------------------------------
 
-    private fun signApk(context: Context, input: File, output: File) {
+    private fun signApk(
+        context: Context,
+        input: File,
+        output: File,
+        useV1: Boolean = true
+    ) {
         val keyStore = KeyStore.getInstance("PKCS12")
         context.assets.open(KEYSTORE_ASSET).use { stream ->
             keyStore.load(stream, KEYSTORE_PASS.toCharArray())
@@ -1540,7 +1923,7 @@ object ApkPatcher {
         ApkSigner.Builder(listOf(signerConfig))
             .setInputApk(input)
             .setOutputApk(output)
-            .setV1SigningEnabled(true)
+            .setV1SigningEnabled(useV1)
             .setV2SigningEnabled(true)
             .setV3SigningEnabled(false)
             .setMinSdkVersion(MIN_SDK)
