@@ -110,7 +110,12 @@ object ApkAnalyzer {
 
     /** Method names that suggest a signature / integrity check. */
     private val SIGNATURE_CHECK_NAME = Regex(
-        "(?i)(signature|signing|certificate|cert\\b|integrity|tamper|trusted|verified|validate|valid\\b|check)"
+        "(?i)(signature|signing|certificate|cert\\b|integrity|tamper|trusted|verif|validate|valid\\b|check)"
+    )
+
+    /** String literals that suggest a signature / certificate comparison. */
+    private val SIGNATURE_LITERAL = Regex(
+        "(?i)(signature|signing cert|certificate|sha-?256|sha-?1|message ?digest|apk ?sig)"
     )
 
     /** Method names whose boolean means "something is wrong", so forcing true is unsafe. */
@@ -293,8 +298,12 @@ object ApkAnalyzer {
                     var licenseTouch = false
                     var cryptoTouch = false
                     var coroutineTouch = false
-                    var signatureApiRef = false
+                    var packageInfoCall = false
+                    var checkSignaturesCall = false
+                    var signatureClassRef = false
                     var signatureFieldRef = false
+                    var signatureFlagRef = false
+                    var signatureLiteralHit = false
                     val evidence = ArrayList<String>()
 
                     for (instr in instructions) {
@@ -305,6 +314,12 @@ object ApkAnalyzer {
                         when (val ref = instr.reference) {
                             is StringReference -> {
                                 val s = ref.string
+                                if (SIGNATURE_LITERAL.containsMatchIn(s)) {
+                                    signatureLiteralHit = true
+                                    if (evidence.size < 6) {
+                                        evidence.add("literal \"${s.take(48)}\"")
+                                    }
+                                }
                                 if (isPremiumString(s)) {
                                     stringHit = true
                                     if (evidence.size < 6) {
@@ -320,11 +335,15 @@ object ApkAnalyzer {
                                         ref.name == "getPackageArchiveInfo" ||
                                         ref.name == "checkSignatures")
                                 ) {
-                                    signatureApiRef = true
+                                    if (ref.name == "checkSignatures") {
+                                        checkSignaturesCall = true
+                                    } else {
+                                        packageInfoCall = true
+                                    }
                                     if (evidence.size < 6) evidence.add("PackageManager.${ref.name}")
                                 }
                                 if (dc == "Landroid/content/pm/Signature;") {
-                                    signatureApiRef = true
+                                    signatureClassRef = true
                                     if (evidence.size < 6) evidence.add("Signature.${ref.name}")
                                 }
                                 if (dc.startsWith("Lcom/android/billingclient/")) {
@@ -367,6 +386,12 @@ object ApkAnalyzer {
                                     signatureFieldRef = true
                                     if (evidence.size < 6) evidence.add("PackageInfo.${ref.name}")
                                 }
+                                if (ref.definingClass == "Landroid/content/pm/PackageManager;" &&
+                                    (ref.name == "GET_SIGNATURES" || ref.name == "GET_SIGNING_CERTIFICATES")
+                                ) {
+                                    signatureFlagRef = true
+                                    if (evidence.size < 6) evidence.add("PackageManager.${ref.name}")
+                                }
                             }
                             else -> {}
                         }
@@ -406,13 +431,19 @@ object ApkAnalyzer {
                     // Signature / integrity check in app code: after re-signing it
                     // fails, so it is the most common reason a patched APK refuses
                     // to launch. Only positive-named boolean checks are auto-patchable.
+                    // Strong signature evidence (Signature API, signatures field,
+                    // GET_SIGNATURES flag, checkSignatures) is enough on its own so
+                    // obfuscated methods are covered too; a bare getPackageInfo call
+                    // still needs a signature-ish name, class or string literal.
+                    val strongSignatureRef = signatureFieldRef || signatureFlagRef ||
+                        signatureClassRef || checkSignaturesCall
+                    val weakSignatureRef = packageInfoCall &&
+                        (signatureLiteralHit ||
+                            SIGNATURE_CHECK_NAME.containsMatchIn(method.name) ||
+                            classContext)
                     val tamperCheck = isBoolRet && impl != null &&
                         !NEGATIVE_CHECK_NAME.containsMatchIn(method.name) &&
-                        (
-                            (signatureFieldRef &&
-                                (SIGNATURE_CHECK_NAME.containsMatchIn(method.name) || classContext)) ||
-                                (signatureApiRef && SIGNATURE_CHECK_NAME.containsMatchIn(method.name))
-                            )
+                        (strongSignatureRef || weakSignatureRef)
 
                     val isGetter = isBoolRet &&
                         method.parameterTypes.isEmpty() &&
@@ -446,7 +477,7 @@ object ApkAnalyzer {
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
-                    if (!strong && !weakName && candidates.size >= MAX_CANDIDATES) continue
+                    if (!strong && !weakName && !tamperCheck && candidates.size >= MAX_CANDIDATES) continue
 
                     val signature = signatureOf(classType, method)
                     if (candidates.containsKey(signature)) continue
