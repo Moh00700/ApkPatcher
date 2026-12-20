@@ -202,7 +202,9 @@ object ApkAnalyzer {
         var hasObfuscation: Boolean = false,
         var constLine: Int = 0,
         var constRegister: Int = -1,
-        var instrCount: Int = 0
+        var instrCount: Int = 0,
+        /** Dotted owner.name of the first boolean field read by the method. */
+        var boolFieldRead: String? = null
     )
 
     private data class Scored(
@@ -211,7 +213,8 @@ object ApkAnalyzer {
         val confidence: Int,
         val tier: Int,
         val entryReach: Int = 0,
-        val entryPath: List<String>? = null
+        val entryPath: List<String>? = null,
+        val fieldWriter: String? = null
     )
 
     suspend fun scan(
@@ -234,6 +237,7 @@ object ApkAnalyzer {
         // ---- Pass 1: class list + evidence-bearing candidates ----
         val allClassTypes = ArrayList<String>()
         val classSuper = HashMap<String, String?>()
+        val fieldWrites = HashMap<String, MutableList<Pair<String, String>>>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
 
         for (entryName in entryNames) {
@@ -351,6 +355,10 @@ object ApkAnalyzer {
                         }
                     }
                     val fieldWrite = detectBooleanFieldWrite(instructions)
+                    if (fieldWrite != null) {
+                        fieldWrites.getOrPut(fieldWrite.fieldRef) { ArrayList() }
+                            .add(classType to signatureOf(classType, method))
+                    }
                     if (fieldWrite != null) {
                         writesField = true
                         if (evidence.size < 6) {
@@ -588,7 +596,20 @@ object ApkAnalyzer {
             val entryPath = reaches.minByOrNull { it.path.size }?.path
             if (entryReach > 0) score += minOf(15, 5 + entryReach * 2)
 
-            Scored(c, callerList, score.coerceIn(0, 99), tier, entryReach, entryPath)
+            // Entitlement lineage: the boolean field this gate returns is written
+            // somewhere else (billing callback, prefs loader, remote config). That
+            // writer is the actual state source, so surface and prefer it.
+            val readField = c.body.boolFieldRead
+            val fieldWriter = if (readField != null) {
+                fieldWrites[readField].orEmpty()
+                    .firstOrNull { isAppOwn(it.first, appRoots) }
+                    ?.second
+            } else {
+                null
+            }
+            if (fieldWriter != null) score += 10
+
+            Scored(c, callerList, score.coerceIn(0, 99), tier, entryReach, entryPath, fieldWriter)
         }
             .filter { it.confidence >= MIN_CONFIDENCE }
             .sortedWith(
@@ -631,6 +652,7 @@ object ApkAnalyzer {
             .ifEmpty { rootPool }
             .maxWithOrNull(
                 compareBy<Scored> { it.entryReach }
+                    .thenByDescending { it.fieldWriter != null }
                     .thenBy { it.callers.size }
                     .thenBy { it.confidence }
             )
@@ -645,7 +667,8 @@ object ApkAnalyzer {
                     isRoot = s.candidate.signature == rootSig,
                     thirdParty = s.candidate.signature in thirdPartySignatures,
                     entryReach = s.entryReach,
-                    entryPath = s.entryPath
+                    entryPath = s.entryPath,
+                    fieldWriter = s.fieldWriter
                 )
             )
         }
@@ -921,6 +944,17 @@ object ApkAnalyzer {
             if (code.startsWith("if")) body.hasBranch = true
             if (code == "move_exception" || code.startsWith("goto")) body.hasObfuscation = true
 
+            if (body.boolFieldRead == null &&
+                (instr.opcode == Opcode.IGET_BOOLEAN || instr.opcode == Opcode.SGET_BOOLEAN) &&
+                instr is ReferenceInstruction
+            ) {
+                val ref = instr.reference as? FieldReference
+                if (ref != null) {
+                    val owner = ref.definingClass.removePrefix("L").removeSuffix(";").replace('/', '.')
+                    body.boolFieldRead = "$owner.${ref.name}"
+                }
+            }
+
             if (instr is ReferenceInstruction && code.startsWith("invoke")) {
                 val ref = runCatching { instr.reference.toString().lowercase() }.getOrDefault("")
                 if (ref.contains("http") || ref.contains("socket") ||
@@ -943,7 +977,8 @@ object ApkAnalyzer {
         isRoot: Boolean,
         thirdParty: Boolean = false,
         entryReach: Int = 0,
-        entryPath: List<String>? = null
+        entryPath: List<String>? = null,
+        fieldWriter: String? = null
     ): AnalysisResult {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
@@ -1080,7 +1115,7 @@ object ApkAnalyzer {
                 "Force the method result to the expected success value."
         }
 
-        val steps = buildSteps(candidate, type, body, callers, entryPath)
+        val steps = buildSteps(candidate, type, body, callers, entryPath, fieldWriter)
         val fieldPatch = writtenField != null &&
             isPremiumFieldName(writtenField.fieldName, candidate.classContext)
         val patchable = !thirdParty && candidate.hasImplementation && (
@@ -1096,6 +1131,9 @@ object ApkAnalyzer {
         }
         val evidence = ArrayList<String>(candidate.evidence)
         if (entryReach > 0) evidence.add("reachable from $entryReach UI entry point(s)")
+        if (fieldWriter != null && body.boolFieldRead != null) {
+            evidence.add("entitlement field ${body.boolFieldRead} written by ${fieldWriter.replace('/', '.')}")
+        }
         if (thirdParty) evidence.add("scope: third-party library class (analysis only)")
 
         return AnalysisResult(
@@ -1124,7 +1162,8 @@ object ApkAnalyzer {
         type: AnalysisResult.Type,
         body: Body,
         callers: List<String>,
-        entryPath: List<String>? = null
+        entryPath: List<String>? = null,
+        fieldWriter: String? = null
     ): List<String> {
         val steps = mutableListOf<String>()
 
@@ -1132,6 +1171,12 @@ object ApkAnalyzer {
         steps += "Find method ${candidate.methodName}(${candidate.params}) — it returns ${candidate.returnType}."
         if (entryPath != null && entryPath.size > 1) {
             steps += "UI call path: ${formatEntryPath(entryPath)}. Patch the gate at the end of this path first."
+        }
+        val readField = candidate.body.boolFieldRead
+        if (fieldWriter != null && readField != null) {
+            steps += "This result mirrors the boolean field `$readField`, which is written in " +
+                "${fieldWriter.replace('/', '.')}. If forcing the getter is not enough, patch that " +
+                "writer instead (change its `const/4 vX, 0x0` to `0x1`)."
         }
 
         when (type) {
