@@ -62,7 +62,9 @@ data class AnalysisResult(
         XAMARIN_ASSEMBLY,
         GODOT_SCRIPT,
         UNREAL_PAK,
-        TAMPER_CHECK
+        TAMPER_CHECK,
+        INSTALL_SOURCE,
+        TRACKER_CALL
     }
 }
 
@@ -122,6 +124,44 @@ object ApkAnalyzer {
     private val NEGATIVE_CHECK_NAME = Regex(
         "(?i)(invalid|mismatch|different|modified|tampered|hacked|untrusted|failed|failure|bad|wrong|" +
             "debug|rooted|emulator|frida|xposed|hook)"
+    )
+
+    /**
+     * Ad / analytics / tracking SDK packages. App-owned void wrappers that only
+     * call into these can be neutralised (body -> return-void) to deactivate
+     * Firebase Analytics / Performance, ad SDKs and event trackers.
+     */
+    private val TRACKER_PREFIXES = listOf(
+        "Lcom/google/firebase/analytics/",
+        "Lcom/google/firebase/perf/",
+        "Lcom/google/android/gms/ads/",
+        "Lcom/google/android/gms/analytics/",
+        "Lcom/google/android/gms/measurement/",
+        "Lcom/google/android/gms/tagmanager/",
+        "Lcom/facebook/ads/",
+        "Lcom/applovin/",
+        "Lcom/unity3d/ads/",
+        "Lcom/unity3d/services/",
+        "Lcom/ironsource/",
+        "Lcom/adjust/sdk/",
+        "Lcom/appsflyer/",
+        "Lcom/onesignal/",
+        "Lcom/amplitude/",
+        "Lcom/mixpanel/",
+        "Lcom/segment/",
+        "Lcom/mopub/",
+        "Lcom/chartboost/",
+        "Lcom/vungle/",
+        "Lcom/inmobi/",
+        "Lcom/startapp/"
+    )
+
+    /** Android / lifecycle entry points never neutralised as tracker wrappers. */
+    private val LIFECYCLE_NAMES = setOf(
+        "onCreate", "onStart", "onResume", "onPause", "onStop", "onDestroy",
+        "onAttach", "onDetach", "onCreateView", "onViewCreated", "onActivityCreated",
+        "onClick", "onReceive", "onBind", "onStartCommand", "attachBaseContext",
+        "onStartLoading", "onStopLoading"
     )
 
     private val STRONG_NAMES = listOf(
@@ -208,7 +248,9 @@ object ApkAnalyzer {
         val suspendMethod: Boolean,
         val flowReturn: Boolean,
         val fieldWrite: BooleanFieldWrite?,
-        val tamperCheck: Boolean = false
+        val tamperCheck: Boolean = false,
+        val installerSpoof: Boolean = false,
+        val trackerInit: Boolean = false
     )
 
     private data class Body(
@@ -304,6 +346,9 @@ object ApkAnalyzer {
                     var signatureFieldRef = false
                     var signatureFlagRef = false
                     var signatureLiteralHit = false
+                    var installerCall = false
+                    var trackerCall = false
+                    var foreignCall = false
                     val evidence = ArrayList<String>()
 
                     for (instr in instructions) {
@@ -330,6 +375,21 @@ object ApkAnalyzer {
                             is MethodReference -> {
                                 if (op.startsWith("INVOKE")) invokesAnything = true
                                 val dc = ref.definingClass
+                                if (op.startsWith("INVOKE")) {
+                                    if (TRACKER_PREFIXES.any { dc.startsWith(it) }) {
+                                        trackerCall = true
+                                        if (evidence.size < 6) {
+                                            evidence.add(
+                                                "tracker ${dc.substringAfterLast('/').removeSuffix(";")}.${ref.name}"
+                                            )
+                                        }
+                                    } else if (!dc.startsWith("Ljava/") &&
+                                        !dc.startsWith("Landroid/") &&
+                                        !dc.startsWith("Lkotlin/")
+                                    ) {
+                                        foreignCall = true
+                                    }
+                                }
                                 if (dc == "Landroid/content/pm/PackageManager;" &&
                                     (ref.name == "getPackageInfo" ||
                                         ref.name == "getPackageArchiveInfo" ||
@@ -345,6 +405,12 @@ object ApkAnalyzer {
                                 if (dc == "Landroid/content/pm/Signature;") {
                                     signatureClassRef = true
                                     if (evidence.size < 6) evidence.add("Signature.${ref.name}")
+                                }
+                                if (dc == "Landroid/content/pm/PackageManager;" &&
+                                    ref.name == "getInstallerPackageName"
+                                ) {
+                                    installerCall = true
+                                    if (evidence.size < 6) evidence.add("PackageManager.getInstallerPackageName")
                                 }
                                 if (dc.startsWith("Lcom/android/billingclient/")) {
                                     billingTouch = true
@@ -445,6 +511,24 @@ object ApkAnalyzer {
                         !NEGATIVE_CHECK_NAME.containsMatchIn(method.name) &&
                         (strongSignatureRef || weakSignatureRef)
 
+                    // Installer check: a String wrapper around
+                    // PackageManager.getInstallerPackageName. Apps often gate
+                    // features on "installed from Play Store"; force Play.
+                    val installerSpoof = impl != null &&
+                        installerCall &&
+                        method.returnType.toString() == "Ljava/lang/String;" &&
+                        method.parameterTypes.size <= 2
+
+                    // Ad / analytics wrapper: a small void method whose only
+                    // non-framework calls go to known tracker SDKs. Skipping it
+                    // deactivates Firebase Analytics / Performance, ads, etc.
+                    val trackerInit = impl != null &&
+                        method.returnType.toString() == "V" &&
+                        trackerCall && !foreignCall && !writesField &&
+                        method.name != "<init>" && method.name != "<clinit>" &&
+                        method.name !in LIFECYCLE_NAMES &&
+                        instructions.size <= 40
+
                     val isGetter = isBoolRet &&
                         method.parameterTypes.isEmpty() &&
                         impl != null &&
@@ -473,11 +557,14 @@ object ApkAnalyzer {
                             ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(method.name)))
 
                     if (!strong && !weakName && !structural &&
-                        !fieldGate && !licenseGate && !cryptoGate && !coroutineGate && !tamperCheck
+                        !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
+                        !tamperCheck && !installerSpoof && !trackerInit
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
-                    if (!strong && !weakName && !tamperCheck && candidates.size >= MAX_CANDIDATES) continue
+                    if (!strong && !weakName && !tamperCheck && !installerSpoof && !trackerInit &&
+                        candidates.size >= MAX_CANDIDATES
+                    ) continue
 
                     val signature = signatureOf(classType, method)
                     if (candidates.containsKey(signature)) continue
@@ -507,7 +594,9 @@ object ApkAnalyzer {
                         suspendMethod = suspendMethod,
                         flowReturn = flowReturn,
                         fieldWrite = fieldWrite,
-                        tamperCheck = tamperCheck
+                        tamperCheck = tamperCheck,
+                        installerSpoof = installerSpoof,
+                        trackerInit = trackerInit
                     )
                 }
             }
@@ -607,6 +696,8 @@ object ApkAnalyzer {
                 c.licenseTouch ||
                 fieldGate ||
                 c.tamperCheck ||
+                c.installerSpoof ||
+                c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
                 (c.stringHit && boolRet && n >= 1)
@@ -664,6 +755,8 @@ object ApkAnalyzer {
             if (c.body.instrCount in 1..24) score += 4
             if (c.writesField && !fieldGate) score -= 15
             if (c.tamperCheck) score += 6
+            if (c.installerSpoof) score += 5
+            if (c.trackerInit) score += 5
 
             // Root-gate evidence: how many real UI entry points can reach this method.
             val reaches = GateGraph.ancestors(
@@ -723,6 +816,8 @@ object ApkAnalyzer {
         val rootPool = top.filter {
             it.tier == 0 &&
                 !it.candidate.tamperCheck &&
+                !it.candidate.installerSpoof &&
+                !it.candidate.trackerInit &&
                 it.candidate.signature !in thirdPartySignatures &&
                 it.candidate.hasImplementation &&
                 it.candidate.fieldWrite == null &&
@@ -739,6 +834,12 @@ object ApkAnalyzer {
             )
             ?.candidate?.signature
 
+        val originalCertSha256 = if (top.any { it.candidate.tamperCheck }) {
+            CertificateReader.read(apkFile)?.sha256
+        } else {
+            null
+        }
+
         for (s in top) {
             onResult(
                 buildResult(
@@ -749,7 +850,8 @@ object ApkAnalyzer {
                     thirdParty = s.candidate.signature in thirdPartySignatures,
                     entryReach = s.entryReach,
                     entryPath = s.entryPath,
-                    fieldWriter = s.fieldWriter
+                    fieldWriter = s.fieldWriter,
+                    originalCertSha256 = originalCertSha256
                 )
             )
         }
@@ -1059,11 +1161,14 @@ object ApkAnalyzer {
         thirdParty: Boolean = false,
         entryReach: Int = 0,
         entryPath: List<String>? = null,
-        fieldWriter: String? = null
+        fieldWriter: String? = null,
+        originalCertSha256: String? = null
     ): AnalysisResult {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
         val type = when {
+            candidate.trackerInit -> AnalysisResult.Type.TRACKER_CALL
+            candidate.installerSpoof -> AnalysisResult.Type.INSTALL_SOURCE
             candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
             isRoot -> AnalysisResult.Type.ROOT_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
@@ -1099,6 +1204,10 @@ object ApkAnalyzer {
         }
 
         val description = when (type) {
+            AnalysisResult.Type.TRACKER_CALL ->
+                "Ad / analytics / tracking wrapper. $callerTrace. Its only non-framework calls go to an ad or analytics SDK (Firebase Analytics/Performance, ads, attribution). Neutralising it makes this method a no-op so the SDK call never runs."
+            AnalysisResult.Type.INSTALL_SOURCE ->
+                "Reads PackageManager.getInstallerPackageName. $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces the installer package to com.android.vending."
             AnalysisResult.Type.TAMPER_CHECK ->
                 "Signature/tamper check in app code. $callerTrace. Best-effort: force it to the success value. Play Integrity and server-side checks cannot be bypassed locally and may re-lock the app."
             AnalysisResult.Type.ROOT_GATE ->
@@ -1148,6 +1257,10 @@ object ApkAnalyzer {
         }
 
         val hint = when (type) {
+            AnalysisResult.Type.TRACKER_CALL ->
+                "Replace the body of ${candidate.methodName} with return-void to skip the tracker call."
+            AnalysisResult.Type.INSTALL_SOURCE ->
+                "Make ${candidate.methodName} return \"com.android.vending\" (the Play Store package)."
             AnalysisResult.Type.TAMPER_CHECK ->
                 "Force ${candidate.methodName} to return the success value (true for validity checks)."
             AnalysisResult.Type.ROOT_GATE ->
@@ -1206,6 +1319,8 @@ object ApkAnalyzer {
             isPremiumFieldName(writtenField.fieldName, candidate.classContext)
         val patchable = !thirdParty && candidate.hasImplementation && (
             fieldPatch ||
+                (candidate.installerSpoof && candidate.returnType == "Ljava/lang/String;") ||
+                (candidate.trackerInit && candidate.returnType == "V") ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
@@ -1217,6 +1332,9 @@ object ApkAnalyzer {
         }
         val evidence = ArrayList<String>(candidate.evidence)
         if (entryReach > 0) evidence.add("reachable from $entryReach UI entry point(s)")
+        if (type == AnalysisResult.Type.TAMPER_CHECK && originalCertSha256 != null) {
+            evidence.add("current APK certificate SHA-256: $originalCertSha256")
+        }
         if (fieldWriter != null && body.boolFieldRead != null) {
             evidence.add("entitlement field ${body.boolFieldRead} written by ${fieldWriter.replace('/', '.')}")
         }
@@ -1266,6 +1384,16 @@ object ApkAnalyzer {
         }
 
         when (type) {
+            AnalysisResult.Type.TRACKER_CALL -> {
+                steps += "This app-owned method calls an ad/analytics SDK and nothing else outside the framework, so skipping it is safe."
+                steps += "AUTO-PATCH replaces the method body with a single return-void; the SDK call and its side effects never run."
+                steps += "Event tracking and ad requests from this call site stop. The rest of the app is untouched."
+            }
+            AnalysisResult.Type.INSTALL_SOURCE -> {
+                steps += "This method wraps PackageManager.getInstallerPackageName, which returns the installer package set when the APK was installed (null for sideloads)."
+                steps += "Force every String return to \"com.android.vending\": const-string vX, \"com.android.vending\" followed by return-object vX; AUTO-PATCH performs this rewrite."
+                steps += "Only what the app sees changes; the system installer record is untouched. Server-side checks may still disagree."
+            }
             AnalysisResult.Type.TAMPER_CHECK -> {
                 steps += "This method compares the installed APK signature (PackageManager / Signature / PackageInfo.signatures) or integrity state, so it fails after re-signing."
                 steps += "Force the boolean success value: `const/4 v0, 0x1` followed by `return v0`, or redirect every return to Boolean.TRUE; AUTO-PATCH performs this rewrite."

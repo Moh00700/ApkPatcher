@@ -13,6 +13,7 @@ import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.builder.Label
 import org.jf.dexlib2.builder.MutableMethodImplementation
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
@@ -27,9 +28,11 @@ import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.reference.FieldReference
+import org.jf.dexlib2.iface.reference.StringReference
 import org.jf.dexlib2.immutable.ImmutableClassDef
 import org.jf.dexlib2.immutable.ImmutableMethod
 import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
+import org.jf.dexlib2.immutable.reference.ImmutableStringReference
 import org.jf.dexlib2.writer.pool.DexPool
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -77,10 +80,11 @@ object ApkPatcher {
     private const val KEY_ALIAS = "apkpatcher"
     private const val MIN_SDK = 26
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
+    private const val INSTALLER_PACKAGE = "com.android.vending"
 
     enum class Strategy {
-        CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, FIELD_TRUE,
-        ASSET_REWRITE, DOTNET_TRUE, SKIP
+        CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, RETURN_STRING, FIELD_TRUE,
+        NEUTRALIZE, ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
     data class PlannedPatch(
@@ -668,7 +672,7 @@ object ApkPatcher {
             for (method in cls.methods) {
                 val sig = signatureOf(cls.type, method)
                 if (sig !in wanted || !seen.add(sig)) continue
-                val (strategy, detail) = chooseStrategy(method)
+                val (strategy, detail) = chooseStrategy(method, wanted[sig]?.type)
                 val fieldName = if (strategy == Strategy.FIELD_TRUE) {
                     val impl = method.implementation
                     if (impl == null) null else try {
@@ -692,11 +696,17 @@ object ApkPatcher {
         val fieldName: String
     )
 
-    internal fun chooseStrategy(method: Method): Pair<Strategy, String> {
+    internal fun chooseStrategy(
+        method: Method,
+        type: AnalysisResult.Type? = null
+    ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
+        val installerSpoof = method.returnType == "Ljava/lang/String;" &&
+            type == AnalysisResult.Type.INSTALL_SOURCE
         if (method.returnType != "Z" && method.returnType != "I" &&
-            method.returnType != BOXED_BOOLEAN && method.returnType != "V"
+            method.returnType != BOXED_BOOLEAN && method.returnType != "V" &&
+            !installerSpoof
         ) {
             return Strategy.SKIP to "return type ${method.returnType} is not auto-patchable"
         }
@@ -707,6 +717,20 @@ object ApkPatcher {
             return Strategy.SKIP to "unreadable instruction stream"
         }
         if (instructions.isEmpty()) return Strategy.SKIP to "empty body"
+
+        if (installerSpoof) {
+            val returns = instructions.count {
+                it.opcode == Opcode.RETURN_OBJECT && it is OneRegisterInstruction
+            }
+            if (returns == 0) return Strategy.SKIP to "no return-object instruction to redirect"
+            return Strategy.RETURN_STRING to
+                "redirect $returns return-object site(s) to \"$INSTALLER_PACKAGE\""
+        }
+
+        if (method.returnType == "V" && type == AnalysisResult.Type.TRACKER_CALL) {
+            return Strategy.NEUTRALIZE to
+                "replace body with return-void so the tracker/ad call is skipped"
+        }
 
         if (method.returnType == "V") {
             val field = findFieldConst(instructions, 0)
@@ -914,6 +938,8 @@ object ApkPatcher {
             Strategy.CONST_FLIP -> flipConst(impl)
             Strategy.RETURN_OVERRIDE -> overrideReturns(impl)
             Strategy.BOXED_TRUE -> overrideBoxedTrue(impl)
+            Strategy.RETURN_STRING -> overrideReturnsString(impl, INSTALLER_PACKAGE)
+            Strategy.NEUTRALIZE -> neutralize(impl)
             Strategy.FIELD_TRUE -> flipFieldConst(impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
@@ -1023,6 +1049,62 @@ object ApkPatcher {
     }
 
     /**
+     * Installer check: every `return-object vX` becomes `goto epilogue`;
+     * the epilogue loads `const-string vX, value` and returns it.
+     */
+    private fun overrideReturnsString(impl: MethodImplementation, value: String): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+
+        val returnIndices = ArrayList<Int>()
+        val registers = LinkedHashSet<Int>()
+        instructions.forEachIndexed { index, ins ->
+            if (ins.opcode == Opcode.RETURN_OBJECT && ins is OneRegisterInstruction) {
+                returnIndices.add(index)
+                registers.add(ins.registerA)
+            }
+        }
+        if (returnIndices.isEmpty()) return null
+        if (registers.any { it > 255 }) return null
+
+        val epilogues = HashMap<Int, Label>()
+        for (r in registers) {
+            epilogues[r] = mutable.newLabelForIndex(mutable.instructions.size)
+        }
+
+        for (index in returnIndices.sortedDescending()) {
+            val ins = mutable.instructions.getOrNull(index) ?: continue
+            if (ins.opcode != Opcode.RETURN_OBJECT || ins !is OneRegisterInstruction) continue
+            val label = epilogues[ins.registerA] ?: continue
+            mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
+        }
+
+        val literal = ImmutableStringReference(value)
+        for (r in registers) {
+            mutable.addInstruction(BuilderInstruction21c(Opcode.CONST_STRING, r, literal))
+            mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, r))
+        }
+
+        return mutable
+    }
+
+    /**
+     * Tracker/ad wrapper: replace the whole body with `return-void`. Remaining
+     * instructions become `nop` so indices, branch offsets and try ranges stay
+     * valid; label positions do not move.
+     */
+    private fun neutralize(impl: MethodImplementation): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val count = mutable.instructions.size
+        if (count <= 0) return null
+        mutable.replaceInstruction(0, BuilderInstruction10x(Opcode.RETURN_VOID))
+        for (i in 1 until count) {
+            mutable.replaceInstruction(i, BuilderInstruction10x(Opcode.NOP))
+        }
+        return mutable
+    }
+
+    /**
      * Premium boolean field initializer: `const/4 vX, 0x0` before a single
      * `iput-boolean` / `sput-boolean` becomes `const/4 vX, 0x1`.
      * Same instruction size, so branch offsets do not move.
@@ -1091,6 +1173,8 @@ object ApkPatcher {
         return when (target.strategy) {
             Strategy.CONST_FLIP, Strategy.RETURN_OVERRIDE -> allReturnsConstOne(impl)
             Strategy.BOXED_TRUE -> allBoxedReturnsTrue(impl)
+            Strategy.RETURN_STRING -> allReturnsConstString(impl, INSTALLER_PACKAGE)
+            Strategy.NEUTRALIZE -> neutralized(impl)
             Strategy.FIELD_TRUE -> {
                 val expected = target.fieldName ?: return false
                 findFieldConst(impl.instructions.toList(), 1, expected) != null
@@ -1107,6 +1191,35 @@ object ApkPatcher {
             if (instructions[i].opcode != Opcode.RETURN) continue
             returns++
             if (directReturnLiteral(instructions, i) != 1) return false
+        }
+        return returns > 0
+    }
+
+    /** The body now starts with `return-void` (rest is nop padding). */
+    private fun neutralized(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        return instructions.isNotEmpty() && instructions[0].opcode == Opcode.RETURN_VOID
+    }
+
+    /** Every return-object must be preceded by `const-string vX, value` into the same register. */
+    private fun allReturnsConstString(impl: MethodImplementation, value: String): Boolean {
+        val instructions = impl.instructions.toList()
+        var returns = 0
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins.opcode != Opcode.RETURN_OBJECT) continue
+            returns++
+            val ret = ins as? OneRegisterInstruction ?: return false
+            if (i == 0) return false
+            val prev = instructions[i - 1]
+            if (prev.opcode != Opcode.CONST_STRING || prev !is OneRegisterInstruction) return false
+            if (prev.registerA != ret.registerA) return false
+            val ref = (prev as? ReferenceInstruction)?.reference as? StringReference ?: return false
+            if (ref.string != value) return false
         }
         return returns > 0
     }
