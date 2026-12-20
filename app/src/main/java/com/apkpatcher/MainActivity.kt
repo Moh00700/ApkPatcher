@@ -30,6 +30,7 @@ import com.apkpatcher.analyzer.AppProfiler
 import com.apkpatcher.analyzer.AssetGateScanner
 import com.apkpatcher.analyzer.EngineWorkflowScanner
 import com.apkpatcher.analyzer.NativeResourceScanner
+import com.apkpatcher.analyzer.PairIpDisabler
 import com.apkpatcher.analyzer.TamperDetector
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.analyzer.decodeAppIcon
@@ -484,6 +485,11 @@ class MainActivity : ComponentActivity() {
     private suspend fun analyze(apk: File, job: Job?) {
         try {
             ApkAnalyzer.scan(apk, includeThirdParty.value) { result ->
+                scope.launch(Dispatchers.Main) {
+                    if (currentJob === job) results.add(result)
+                }
+            }
+            PairIpDisabler.scan(apk) { result ->
                 scope.launch(Dispatchers.Main) {
                     if (currentJob === job) results.add(result)
                 }

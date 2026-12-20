@@ -64,7 +64,8 @@ data class AnalysisResult(
         UNREAL_PAK,
         TAMPER_CHECK,
         INSTALL_SOURCE,
-        TRACKER_CALL
+        TRACKER_CALL,
+        PAIRIP_GUARD
     }
 }
 
@@ -1204,6 +1205,8 @@ object ApkAnalyzer {
         }
 
         val description = when (type) {
+            AnalysisResult.Type.PAIRIP_GUARD ->
+                "PairIP license-check entry point (bundled com.pairip wrapper). $callerTrace. Neutralising it stops the local license verification and retry path; native VM checks and server-side licensing are not bypassed."
             AnalysisResult.Type.TRACKER_CALL ->
                 "Ad / analytics / tracking wrapper. $callerTrace. Its only non-framework calls go to an ad or analytics SDK (Firebase Analytics/Performance, ads, attribution). Neutralising it makes this method a no-op so the SDK call never runs."
             AnalysisResult.Type.INSTALL_SOURCE ->
@@ -1384,6 +1387,15 @@ object ApkAnalyzer {
         }
 
         when (type) {
+            AnalysisResult.Type.PAIRIP_GUARD -> {
+                steps += "This method is part of the bundled PairIP license wrapper (`com.pairip.*`), not your app's own code."
+                if (candidate.returnType == "V") {
+                    steps += "AUTO-PATCH replaces the body with `return-void`; the license request and its callback never run."
+                } else {
+                    steps += "AUTO-PATCH redirects every boolean return to true."
+                }
+                steps += "Native `libpairipcore.so` VM/integrity checks and server-side licensing are not bypassed by this dex patch."
+            }
             AnalysisResult.Type.TRACKER_CALL -> {
                 steps += "This app-owned method calls an ad/analytics SDK and nothing else outside the framework, so skipping it is safe."
                 steps += "AUTO-PATCH replaces the method body with a single return-void; the SDK call and its side effects never run."

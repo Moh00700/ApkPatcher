@@ -731,6 +731,10 @@ object ApkPatcher {
             return Strategy.NEUTRALIZE to
                 "replace body with return-void so the tracker/ad call is skipped"
         }
+        if (method.returnType == "V" && type == AnalysisResult.Type.PAIRIP_GUARD) {
+            return Strategy.NEUTRALIZE to
+                "replace body with return-void so the PairIP license check never runs"
+        }
 
         if (method.returnType == "V") {
             val field = findFieldConst(instructions, 0)
@@ -1098,7 +1102,11 @@ object ApkPatcher {
         val count = mutable.instructions.size
         if (count <= 0) return null
         mutable.replaceInstruction(0, BuilderInstruction10x(Opcode.RETURN_VOID))
-        for (i in 1 until count) {
+        // Also end with return-void so any branch / exception handler that
+        // lands on a later index flows through the nop padding and still
+        // terminates validly.
+        mutable.replaceInstruction(count - 1, BuilderInstruction10x(Opcode.RETURN_VOID))
+        for (i in 1 until count - 1) {
             mutable.replaceInstruction(i, BuilderInstruction10x(Opcode.NOP))
         }
         return mutable
@@ -1202,7 +1210,9 @@ object ApkPatcher {
         } catch (_: Throwable) {
             return false
         }
-        return instructions.isNotEmpty() && instructions[0].opcode == Opcode.RETURN_VOID
+        return instructions.isNotEmpty() &&
+            instructions[0].opcode == Opcode.RETURN_VOID &&
+            instructions[instructions.size - 1].opcode == Opcode.RETURN_VOID
     }
 
     /** Every return-object must be preceded by `const-string vX, value` into the same register. */
