@@ -85,6 +85,8 @@ object ApkAnalyzer {
     private const val MAX_CANDIDATES = 4000
     private const val MIN_CONFIDENCE = 45
     private const val ROOT_GATE_MIN_CALLERS = 2
+    private const val MAX_GRAPH_EDGES = 200_000
+    private const val ENTRY_PATH_DEPTH = 8
 
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
 
@@ -125,6 +127,11 @@ object ApkAnalyzer {
     private val CONTEXT_WORDS = listOf(
         "premium", "vip", "subscription", "license", "licence", "billing",
         "purchase", "entitlement", "paywall", "iap", "store", "unlock", "pro"
+    )
+
+    /** Class-name markers that identify UI / process entry points. */
+    private val ENTRY_CLASS_MARKERS = listOf(
+        "Activity", "Fragment", "Service", "Application", "Receiver", "Provider"
     )
 
     /** Literals in the dex that are strong evidence of a paid gate. */
@@ -202,7 +209,9 @@ object ApkAnalyzer {
         val candidate: CandidateInfo,
         val callers: List<String>,
         val confidence: Int,
-        val tier: Int
+        val tier: Int,
+        val entryReach: Int = 0,
+        val entryPath: List<String>? = null
     )
 
     suspend fun scan(
@@ -224,6 +233,7 @@ object ApkAnalyzer {
 
         // ---- Pass 1: class list + evidence-bearing candidates ----
         val allClassTypes = ArrayList<String>()
+        val classSuper = HashMap<String, String?>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
 
         for (entryName in entryNames) {
@@ -236,6 +246,7 @@ object ApkAnalyzer {
             for (cls: ClassDef in dexFile.classes) {
                 val classType = cls.type
                 allClassTypes.add(classType)
+                classSuper[classType] = cls.superclass
 
                 val dotted = classType.replace('/', '.').removePrefix("L").removeSuffix(";")
                 val simple = dotted.substringAfterLast('.')
@@ -441,8 +452,11 @@ object ApkAnalyzer {
                 .add(c.signature)
         }
 
-        // ---- Pass 2: count callers ----
+        // ---- Pass 2: count callers + build the app call graph ----
         val callers = HashMap<String, MutableList<String>>()
+        val incoming = HashMap<String, MutableSet<String>>()
+        val entryMethods = HashSet<String>()
+        var graphEdges = 0
 
         for (entryName in entryNames) {
             val dexFile = try {
@@ -452,21 +466,33 @@ object ApkAnalyzer {
             } ?: continue
 
             for (cls: ClassDef in dexFile.classes) {
+                val entryClass = isAppOwn(cls.type, appRoots) && isEntryClass(cls.type, classSuper)
                 for (method: Method in cls.methods) {
                     val impl = method.implementation ?: continue
                     val callerSig = "${cls.type}->${method.name}"
+                    if (entryClass) entryMethods.add(signatureOf(cls.type, method))
 
+                    var callerNode: String? = null
                     for (instr in impl.instructions) {
                         if (instr !is ReferenceInstruction) continue
                         val ref = instr.reference as? MethodReference ?: continue
 
                         val target = signatureOfRef(ref)
-                        if (target in appSignatures) {
+                        val targetIsCandidate = target in appSignatures
+                        if (targetIsCandidate) {
                             callers.getOrPut(target) { ArrayList() }.add(callerSig)
-                            continue
                         }
 
-                        if (!includeThirdParty && !isAppOwn(ref.definingClass, appRoots)) continue
+                        val refAppOwn = isAppOwn(ref.definingClass, appRoots)
+                        if (refAppOwn && graphEdges < MAX_GRAPH_EDGES) {
+                            val node = callerNode
+                                ?: signatureOf(cls.type, method).also { callerNode = it }
+                            val edges = incoming.getOrPut(target) { HashSet() }
+                            if (edges.add(node)) graphEdges++
+                        }
+
+                        if (targetIsCandidate) continue
+                        if (!refAppOwn && !includeThirdParty) continue
                         val mk = memberKey(
                             ref.name,
                             ref.parameterTypes.joinToString("") { it.toString() },
@@ -551,7 +577,18 @@ object ApkAnalyzer {
             if (c.body.instrCount in 1..24) score += 4
             if (c.writesField && !fieldGate) score -= 15
 
-            Scored(c, callerList, score.coerceIn(0, 99), tier)
+            // Root-gate evidence: how many real UI entry points can reach this method.
+            val reaches = GateGraph.ancestors(
+                target = c.signature,
+                incoming = incoming,
+                isSource = { it in entryMethods },
+                maxDepth = ENTRY_PATH_DEPTH
+            )
+            val entryReach = reaches.size
+            val entryPath = reaches.minByOrNull { it.path.size }?.path
+            if (entryReach > 0) score += minOf(15, 5 + entryReach * 2)
+
+            Scored(c, callerList, score.coerceIn(0, 99), tier, entryReach, entryPath)
         }
             .filter { it.confidence >= MIN_CONFIDENCE }
             .sortedWith(
@@ -580,21 +617,24 @@ object ApkAnalyzer {
             if (top.size >= MAX_RESULTS) break
         }
 
-        val rootSig = top.firstOrNull {
+        // Root gate: among boolean, patchable, app-owned gates, prefer the one
+        // that the most UI entry points can reach (dominance in the call graph).
+        val rootPool = top.filter {
             it.tier == 0 &&
                 it.candidate.signature !in thirdPartySignatures &&
-                it.callers.size >= ROOT_GATE_MIN_CALLERS &&
                 it.candidate.hasImplementation &&
                 it.candidate.fieldWrite == null &&
                 isBooleanReturn(it.candidate.returnType)
-        }?.candidate?.signature
-            ?: top.firstOrNull {
-                it.tier == 0 &&
-                    it.candidate.signature !in thirdPartySignatures &&
-                    it.candidate.hasImplementation &&
-                    it.candidate.fieldWrite == null &&
-                    isBooleanReturn(it.candidate.returnType)
-            }?.candidate?.signature
+        }
+        val rootSig = rootPool
+            .filter { it.entryReach >= 1 || it.callers.size >= ROOT_GATE_MIN_CALLERS }
+            .ifEmpty { rootPool }
+            .maxWithOrNull(
+                compareBy<Scored> { it.entryReach }
+                    .thenBy { it.callers.size }
+                    .thenBy { it.confidence }
+            )
+            ?.candidate?.signature
 
         for (s in top) {
             onResult(
@@ -603,7 +643,9 @@ object ApkAnalyzer {
                     callers = s.callers,
                     confidence = s.confidence,
                     isRoot = s.candidate.signature == rootSig,
-                    thirdParty = s.candidate.signature in thirdPartySignatures
+                    thirdParty = s.candidate.signature in thirdPartySignatures,
+                    entryReach = s.entryReach,
+                    entryPath = s.entryPath
                 )
             )
         }
@@ -899,7 +941,9 @@ object ApkAnalyzer {
         callers: List<String>,
         confidence: Int,
         isRoot: Boolean,
-        thirdParty: Boolean = false
+        thirdParty: Boolean = false,
+        entryReach: Int = 0,
+        entryPath: List<String>? = null
     ): AnalysisResult {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
@@ -931,9 +975,15 @@ object ApkAnalyzer {
                 callers.distinct().take(3).joinToString(", ") { it.replace('/', '.') }
         }
 
+        val entryTrace = if (entryPath != null && entryPath.size > 1) {
+            "Reachable from $entryReach UI entry point(s), e.g. ${formatEntryPath(entryPath)}. "
+        } else {
+            ""
+        }
+
         val description = when (type) {
             AnalysisResult.Type.ROOT_GATE ->
-                "Central gate for this app. $callerTrace. Patch this method first — the other findings usually route through it."
+                "Central gate for this app. $entryTrace$callerTrace. Patch this method first — the other findings usually route through it."
             AnalysisResult.Type.BILLING_GATE ->
                 "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
             AnalysisResult.Type.PREF_GATE ->
@@ -1030,7 +1080,7 @@ object ApkAnalyzer {
                 "Force the method result to the expected success value."
         }
 
-        val steps = buildSteps(candidate, type, body, callers)
+        val steps = buildSteps(candidate, type, body, callers, entryPath)
         val fieldPatch = writtenField != null &&
             isPremiumFieldName(writtenField.fieldName, candidate.classContext)
         val patchable = !thirdParty && candidate.hasImplementation && (
@@ -1044,11 +1094,9 @@ object ApkAnalyzer {
         } else {
             ""
         }
-        val evidence = if (thirdParty) {
-            candidate.evidence + "scope: third-party library class (analysis only)"
-        } else {
-            candidate.evidence
-        }
+        val evidence = ArrayList<String>(candidate.evidence)
+        if (entryReach > 0) evidence.add("reachable from $entryReach UI entry point(s)")
+        if (thirdParty) evidence.add("scope: third-party library class (analysis only)")
 
         return AnalysisResult(
             type = type,
@@ -1075,12 +1123,16 @@ object ApkAnalyzer {
         candidate: CandidateInfo,
         type: AnalysisResult.Type,
         body: Body,
-        callers: List<String>
+        callers: List<String>,
+        entryPath: List<String>? = null
     ): List<String> {
         val steps = mutableListOf<String>()
 
         steps += "Open ${candidate.dottedClass} in jadx (Java view) or apktool (smali view)."
         steps += "Find method ${candidate.methodName}(${candidate.params}) — it returns ${candidate.returnType}."
+        if (entryPath != null && entryPath.size > 1) {
+            steps += "UI call path: ${formatEntryPath(entryPath)}. Patch the gate at the end of this path first."
+        }
 
         when (type) {
             AnalysisResult.Type.FLAG_TOGGLE -> {
@@ -1159,6 +1211,25 @@ object ApkAnalyzer {
         steps += "Uninstall the original app first (signatures differ), then install the patched APK."
         steps += "Launch the app and verify the premium/VIP/Pro feature is unlocked."
         return steps
+    }
+
+    /** True when the class (or an ancestor) looks like an Android entry point. */
+    private fun isEntryClass(classType: String, supers: Map<String, String?>): Boolean {
+        var current: String? = classType
+        var depth = 0
+        while (current != null && depth < 30) {
+            val simple = current.substringAfterLast('/').removeSuffix(";")
+            if (ENTRY_CLASS_MARKERS.any { simple.contains(it) }) return true
+            current = supers[current]
+            depth++
+        }
+        return false
+    }
+
+    /** "Entry -> Manager -> isPremium" with long paths elided in the middle. */
+    private fun formatEntryPath(path: List<String>): String {
+        val shown = if (path.size > 5) path.take(3) + "..." + path.last() else path
+        return shown.joinToString(" -> ") { it.replace('/', '.') }
     }
 
     private fun memberKey(name: String, params: String, returnType: String) =
