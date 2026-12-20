@@ -151,7 +151,9 @@ object EncryptedAssetInspector {
             if (textRatio < 0.5) continue
             val text = String(scratch, Charsets.ISO_8859_1).lowercase()
             // Require some structure so arbitrary high-entropy binaries are not flagged.
-            if (!text.contains(' ') && !text.contains('{')) continue
+            val structured = text.contains(' ') ||
+                (text.contains('{') && (text.contains(':') || text.contains('"')))
+            if (!structured) continue
             var score = ratio * 0.3 + textRatio * 0.7
             if (text.contains('{')) score += 0.04
             if (text.contains(':')) score += 0.02
