@@ -191,7 +191,7 @@ object PairIpDisabler {
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
         val container = try {
-            DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
+            DexFileFactory.loadDexContainer(apkFile, Opcodes.forApi(28))
         } catch (_: Exception) {
             return@withContext
         }
@@ -297,7 +297,7 @@ object PairIpDisabler {
         val steps = listOf(
             "$dotted.$name is a bundled PairIP check under `com.pairip.*` (not your app's own code).",
             action,
-            "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid and keeps original ZIP CRC fields for modified entries. The manifest application-class redirect only applies to PairIP builds without the plain-dex licensecheck flow; this build's manifest stays untouched.",
+            "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid. The manifest application-class redirect only applies to PairIP builds without the plain-dex licensecheck flow; this build's manifest stays untouched.",
             "If a Play Store error dialog still appears, also apply the PairIP findings for `LicenseContentProvider.onCreate`, `InitContextProvider.onCreate`, `StartupLauncher.launch`, `LicenseClient.checkLicense`/`initializeLicenseCheck`, `LicenseClient$1.run` and `LicenseActivity.onStart`."
         )
         return AnalysisResult(
@@ -338,7 +338,7 @@ object PairIpDisabler {
         className = "com.pairip",
         steps = listOf(
             "Open the APK in jadx and inspect `com.pairip.*` to see which classes exist (LicenseClient, LicenseClientV3, LicenseResponseHelper, SignatureCheck, VMRunner).",
-            "If `lib/*/libpairipcore.so` exists, the native scanner emits a PAIRIP NATIVE finding; AUTO-PATCH rewrites inline termination syscalls, preserves original ZIP CRC metadata and redirects a PairIP Application wrapper to its app-owned superclass when available.",
+            "If `lib/*/libpairipcore.so` exists, the native scanner emits a PAIRIP NATIVE finding; AUTO-PATCH rewrites inline termination syscalls and redirects a PairIP Application wrapper to its app-owned superclass when available.",
             "Server-side license decisions and native integrity paths without inline syscalls still require manual Ghidra/IDA analysis and cannot be guaranteed locally."
         ),
         patchable = false,

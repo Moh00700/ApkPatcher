@@ -297,7 +297,7 @@ object ApkPatcher {
                 verification.addAll(report.verification)
             } else {
                 onProgress("Re-signing base APK…")
-                resign(context, baseApk, baseOut, null, preserveOriginalCrc = anyPairIp)
+                resign(context, baseApk, baseOut, null)
                 val check = ArrayList<String>()
                 verifyApk(baseOut, check)
                 verification.addAll(check)
@@ -316,7 +316,7 @@ object ApkPatcher {
                     }
                 if (!needsSplitPatch) {
                     onProgress("Re-signing split ${index + 1}/${splits.size}…")
-                    resign(context, split, out, pkg, preserveOriginalCrc = anyPairIp)
+                    resign(context, split, out, pkg)
                     val check = ArrayList<String>()
                     verifyApk(out, check)
                     verification.addAll(check.map { "split ${split.name}: $it" })
@@ -403,7 +403,6 @@ object ApkPatcher {
         onProgress: (String) -> Unit,
         pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) }
     ): PatchReport = withContext(Dispatchers.IO) {
-        val preserveCrc = pairIpRequested
         val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
         tempDir.mkdirs()
         val unsigned = File(tempDir, "unsigned.apk")
@@ -518,22 +517,16 @@ object ApkPatcher {
             }
 
             onProgress("Repacking APK…")
-            repack(inputApk, unsigned, patchedDex, patchedAssets, tempDir, preserveCrc)
+            repack(inputApk, unsigned, patchedDex, patchedAssets, tempDir)
 
             onProgress("Signing APK…")
             outputApk.parentFile?.mkdirs()
-            signApk(context, unsigned, outputApk, useV1 = !preserveCrc)
+            signApk(context, unsigned, outputApk)
 
             onProgress("Verifying signature…")
             verifyApk(outputApk, verification)
-            if (preserveCrc) {
-                verification.add(
-                    "ZIP CRC-32 fields kept from the source APK for modified entries; " +
-                        "signed with APK Signature Scheme v2 only (JAR v1 disabled)"
-                )
-            }
             if (patchedAssets.isNotEmpty()) {
-                verifyAssets(outputApk, patchedAssets, verification, rawStored = preserveCrc)
+                verifyAssets(outputApk, patchedAssets, verification)
             }
 
             onProgress("Patched, verified and signed")
@@ -720,7 +713,7 @@ object ApkPatcher {
                             assetPlan(
                                 f,
                                 Strategy.NEUTRALIZE,
-                                "redirect PairIP manifest wrapper → $redirectTarget + keep original ZIP CRC " +
+                                "redirect PairIP manifest wrapper → $redirectTarget " +
                                     "(no inline syscall rewrite matched)"
                             )
                         )
@@ -970,24 +963,8 @@ object ApkPatcher {
     private fun verifyAssets(
         apk: File,
         patched: Map<String, ByteArray>,
-        verification: MutableList<String>,
-        rawStored: Boolean = false
+        verification: MutableList<String>
     ) {
-        if (rawStored) {
-            for ((path, expected) in patched) {
-                val actual = readStoredZipEntry(apk, path)
-                    ?: throw IllegalStateException(
-                        "Patched asset missing or not STORED after signing: $path"
-                    )
-                if (!actual.contentEquals(expected)) {
-                    throw IllegalStateException("Patched asset did not persist after signing: $path")
-                }
-                verification.add(
-                    "$path ok: patched entry persisted (${actual.size} bytes, raw STORED read)"
-                )
-            }
-            return
-        }
         ZipFile(apk).use { zip ->
             for ((path, expected) in patched) {
                 val entry = zip.getEntry(path)
@@ -999,99 +976,6 @@ object ApkPatcher {
                 verification.add("$path ok: patched entry persisted (${actual.size} bytes)")
             }
         }
-    }
-
-    /**
-     * Reads a STORED entry straight from the ZIP central directory without
-     * going through Java's ZipFile CRC check. Needed when the ZIP CRC fields are
-     * intentionally kept from the source APK for PairIP's repack checks.
-     */
-    private fun readStoredZipEntry(apk: File, path: String): ByteArray? {
-        val target = path.toByteArray(Charsets.UTF_8)
-        RandomAccessFile(apk, "r").use { raf ->
-            val length = raf.length()
-            if (length < 22L) return null
-            val tailSize = minOf(length, 22L + 0xFFFFL + 4L).toInt()
-            val tail = ByteArray(tailSize)
-            raf.seek(length - tailSize)
-            raf.readFully(tail)
-            var eocd = -1
-            for (i in tail.size - 22 downTo 0) {
-                if (leU32(tail, i) == 0x06054b50L) {
-                    eocd = i
-                    break
-                }
-            }
-            if (eocd < 0) return null
-            val entries = leU16(tail, eocd + 10).toLong()
-            val cdSize = leU32(tail, eocd + 12)
-            val cdOffset = leU32(tail, eocd + 16)
-            if (cdSize <= 0L || cdSize > 32L * 1024 * 1024) return null
-            if (cdOffset < 0L || cdOffset + cdSize > length) return null
-            val cd = ByteArray(cdSize.toInt())
-            raf.seek(cdOffset)
-            raf.readFully(cd)
-
-            var pos = 0
-            var count = 0L
-            while (count < entries && pos + 46 <= cd.size) {
-                if (leU32(cd, pos) != 0x02014b50L) return null
-                val method = leU16(cd, pos + 10)
-                val compressedSize = leU32(cd, pos + 20)
-                val size = leU32(cd, pos + 24)
-                val nameLen = leU16(cd, pos + 28)
-                val extraLen = leU16(cd, pos + 30)
-                val commentLen = leU16(cd, pos + 32)
-                val localOffset = leU32(cd, pos + 42)
-                val nameStart = pos + 46
-                val next = nameStart + nameLen + extraLen + commentLen
-                if (next > cd.size) return null
-                if (nameLen == target.size) {
-                    var match = true
-                    for (j in 0 until nameLen) {
-                        if (cd[nameStart + j] != target[j]) {
-                            match = false
-                            break
-                        }
-                    }
-                    if (match) {
-                        if (method != ZipEntry.STORED || compressedSize != size) return null
-                        if (size < 0 || size > Int.MAX_VALUE.toLong()) return null
-                        if (localOffset < 0L || localOffset + 30L > length) return null
-                        val local = ByteArray(30)
-                        raf.seek(localOffset)
-                        raf.readFully(local)
-                        if (leU32(local, 0) != 0x04034b50L) return null
-                        val localName = leU16(local, 26)
-                        val localExtra = leU16(local, 28)
-                        val dataStart = localOffset + 30L + localName + localExtra
-                        if (dataStart < 0L || dataStart + size > length) return null
-                        val data = ByteArray(size.toInt())
-                        raf.seek(dataStart)
-                        raf.readFully(data)
-                        return data
-                    }
-                }
-                pos = next
-                count++
-            }
-        }
-        return null
-    }
-
-    private fun leU16(data: ByteArray, offset: Int): Int {
-        if (offset < 0 || offset + 2 > data.size) return 0
-        return (data[offset].toInt() and 0xFF) or
-            ((data[offset + 1].toInt() and 0xFF) shl 8)
-    }
-
-    private fun leU32(data: ByteArray, offset: Int): Long {
-        if (offset < 0 || offset + 4 > data.size) return 0L
-        val b0 = (data[offset].toInt() and 0xFF).toLong()
-        val b1 = (data[offset + 1].toInt() and 0xFF).toLong()
-        val b2 = (data[offset + 2].toInt() and 0xFF).toLong()
-        val b3 = (data[offset + 3].toInt() and 0xFF).toLong()
-        return b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
     }
 
     // ---------------------------------------------------------------------
@@ -1107,13 +991,43 @@ object ApkPatcher {
                     FileOutputStream(tmp).use { output -> input.copyTo(output) }
                 }
                 try {
-                    val dex = DexFileFactory.loadDexFile(tmp, Opcodes.getDefault())
+                    val head = ByteArray(8)
+                    java.io.FileInputStream(tmp).use { it.read(head) }
+                    val dex = DexFileFactory.loadDexFile(tmp, dexOpcodes(head))
                     block(dex, entry.name)
                 } finally {
                     tmp.delete()
                 }
             }
         }
+    }
+
+    /**
+     * Picks dexlib2 opcodes that match the input dex magic (`dex\n038\0`,
+     * `dex\n039\0`, ...) so parsing accepts every opcode in the file and
+     * writing keeps the same dex version instead of downgrading to dex 035.
+     */
+    private fun dexOpcodes(header: ByteArray): Opcodes {
+        if (header.size >= 8 &&
+            header[0].toInt() == 'd'.code &&
+            header[1].toInt() == 'e'.code &&
+            header[2].toInt() == 'x'.code &&
+            header[3].toInt() == '\n'.code &&
+            header[7].toInt() == 0
+        ) {
+            val d0 = header[4].toInt() - '0'.code
+            val d1 = header[5].toInt() - '0'.code
+            val d2 = header[6].toInt() - '0'.code
+            if (d0 in 0..9 && d1 in 0..9 && d2 in 0..9) {
+                val version = d0 * 100 + d1 * 10 + d2
+                try {
+                    return Opcodes.forDexVersion(version)
+                } catch (_: Throwable) {
+                    // fall through to the newest supported opcode set
+                }
+            }
+        }
+        return Opcodes.forApi(28)
     }
 
     private fun inspectDex(
@@ -1695,7 +1609,8 @@ object ApkPatcher {
         try {
             tmp.writeBytes(bytes)
             val reloaded = try {
-                DexFileFactory.loadDexFile(tmp, Opcodes.getDefault())
+                val head = if (bytes.size >= 8) bytes.copyOfRange(0, 8) else ByteArray(0)
+                DexFileFactory.loadDexFile(tmp, dexOpcodes(head))
             } catch (t: Throwable) {
                 return listOf("$entryName FAILED: rebuilt dex does not parse (${t.message})")
             }
@@ -1896,8 +1811,7 @@ object ApkPatcher {
         context: Context,
         input: File,
         output: File,
-        newPackage: String? = null,
-        preserveOriginalCrc: Boolean = false
+        newPackage: String? = null
     ) {
         val tempDir = File(context.cacheDir, "resign_${System.currentTimeMillis()}_${input.name.hashCode()}")
         tempDir.mkdirs()
@@ -1908,10 +1822,10 @@ object ApkPatcher {
             } else {
                 emptyMap()
             }
-            repack(input, unsigned, emptyMap(), assets, tempDir, preserveOriginalCrc)
+            repack(input, unsigned, emptyMap(), assets, tempDir)
             output.parentFile?.mkdirs()
             try {
-                signApk(context, unsigned, output, useV1 = !preserveOriginalCrc)
+                signApk(context, unsigned, output)
             } catch (t: Throwable) {
                 output.delete()
                 throw t
@@ -1940,8 +1854,7 @@ object ApkPatcher {
         outFile: File,
         patchedDex: Map<String, ByteArray>,
         patchedAssets: Map<String, ByteArray>,
-        tempDir: File,
-        preserveOriginalCrc: Boolean = false
+        tempDir: File
     ) {
         ZipFile(inputApk).use { zip ->
             val entries = ArrayList<OutEntry>()
@@ -1953,15 +1866,12 @@ object ApkPatcher {
 
                 val patched = patchedDex[name] ?: patchedAssets[name]
                 if (patched != null) {
-                    // PairIP compares repacked entry CRC-32 headers with the
-                    // original APK. Keeping the original CRC value (with v2-only
-                    // signing) hides modified entries from that check; the APK
-                    // itself is verified with raw STORED reads and apksig.
-                    val patchedCrc = if (preserveOriginalCrc) entry.crc else crcOf(patched)
+                    // Always store the real CRC of the rewritten bytes so standard
+                    // ZIP readers (including Android's ZipFile) accept the entry.
                     entries.add(
                         OutEntry(
                             name, ZipEntry.STORED, 4,
-                            patchedCrc, patched.size.toLong(), patched.size.toLong()
+                            crcOf(patched), patched.size.toLong(), patched.size.toLong()
                         ) { ByteArrayInputStream(patched) }
                     )
                     continue
@@ -1978,7 +1888,9 @@ object ApkPatcher {
 
                 val forceStored = name == "resources.arsc" || name.endsWith(".so")
                 if (forceStored) {
-                    val alignment = if (name.endsWith(".so")) 4096 else 4
+                    // 16 KB alignment keeps native libraries loadable on both
+                    // 4 KB and 16 KB page-size Android devices.
+                    val alignment = if (name.endsWith(".so")) 16384 else 4
                     entries.add(
                         OutEntry(name, ZipEntry.STORED, alignment, entry.crc, entry.size, entry.size) {
                             zip.getInputStream(entry)
@@ -2047,8 +1959,9 @@ object ApkPatcher {
                     extra = ByteArray(6 + pad)
                     extra[0] = 0x35
                     extra[1] = 0xD9.toByte()
-                    extra[2] = 2
-                    extra[3] = 0
+                    val payloadLen = 2 + pad
+                    extra[2] = (payloadLen and 0xFF).toByte()
+                    extra[3] = ((payloadLen ushr 8) and 0xFF).toByte()
                     extra[4] = (e.alignment and 0xFF).toByte()
                     extra[5] = ((e.alignment ushr 8) and 0xFF).toByte()
                 }

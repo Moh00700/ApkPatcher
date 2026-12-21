@@ -223,14 +223,12 @@ object PairIpNativePatcher {
 
         val description = if (syscallPatchable) {
             "Native PairIP protection library ($abi, $arch). AUTO-PATCH rewrites ${ins.patches.size} inline " +
-                "termination syscall number(s) to getpid, redirects the PairIP manifest application wrapper " +
-                "to its app-owned superclass where present, and preserves original ZIP CRC-32 metadata for " +
-                "modified entries. The PairIP VM bytecode stays in place."
+                "termination syscall number(s) to getpid and redirects the PairIP manifest application wrapper " +
+                "to its app-owned superclass where present. The PairIP VM bytecode stays in place."
         } else if (manifestRedirect != null) {
             "Native PairIP protection library ($abi, $arch). No inline termination syscall number was matched, " +
                 "but AUTO-PATCH redirects the manifest application wrapper to the app-owned class " +
-                "`$manifestRedirect` (skipping the PairIP startup hook) and preserves original ZIP CRC-32 " +
-                "metadata for modified entries. The native library bytes stay unchanged."
+                "`$manifestRedirect` (skipping the PairIP startup hook). The native library bytes stay unchanged."
         } else {
             "Native PairIP protection library ($abi, $arch). No inline termination syscall number was matched, " +
                 "so no safe automatic .so rewrite applies." +
@@ -253,9 +251,8 @@ object PairIpNativePatcher {
                     "paths return harmlessly instead of killing the process."
             )
             steps.add(
-                "When a PairIP finding is selected, the APK rewriter also keeps the original ZIP CRC-32 value " +
-                    "in the headers of every modified entry and signs the output with APK Signature Scheme v2 " +
-                    "(PairIP reads these CRC fields to notice repacking)."
+                "The APK is repacked with valid ZIP CRC-32 fields and 16 KB-aligned native libraries, " +
+                    "then signed with APK Signature Scheme v1+v2."
             )
             steps.add(
                 "If the manifest uses `com.pairip.application.Application` and that shell extends an app-owned " +
@@ -275,8 +272,8 @@ object PairIpNativePatcher {
                     "startup attachBaseContext hook."
             )
             steps.add(
-                "When a PairIP finding is selected, the APK rewriter keeps the original ZIP CRC-32 value in " +
-                    "the headers of every modified entry and signs the output with APK Signature Scheme v2."
+                "The APK is repacked with valid ZIP CRC-32 fields and 16 KB-aligned native libraries, " +
+                    "then signed with APK Signature Scheme v1+v2."
             )
             steps.add(
                 "If the app still invokes PairIP's native checks from its own code, inspect libpairipcore.so " +
@@ -294,7 +291,7 @@ object PairIpNativePatcher {
             )
         }
         steps.add(
-            "Keep lib/*/libpairipcore.so entry names unchanged and 4 KB aligned; ApkPatcher handles both when " +
+            "Keep lib/*/libpairipcore.so entry names unchanged and 16 KB aligned; ApkPatcher handles both when " +
                 "repacking and signing. Native VM bytecode and server-side license decisions are not modified."
         )
 
@@ -326,11 +323,9 @@ object PairIpNativePatcher {
             description = description,
             patchHint = when {
                 syscallPatchable ->
-                    "Rewrite ${ins.patches.size} termination syscall number(s) to getpid in libpairipcore.so " +
-                        "and keep the original ZIP CRC metadata."
+                    "Rewrite ${ins.patches.size} termination syscall number(s) to getpid in libpairipcore.so."
                 manifestRedirect != null ->
-                    "Redirect the manifest PairIP Application wrapper to $manifestRedirect and keep the " +
-                        "original ZIP CRC metadata."
+                    "Redirect the manifest PairIP Application wrapper to $manifestRedirect."
                 else ->
                     "Manual native analysis needed; the syscall dispatch is dynamic or this ABI is unsupported."
             },
