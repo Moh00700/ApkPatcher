@@ -38,6 +38,12 @@ object ManifestRenamer {
         val to: String
     )
 
+    data class PairIpManifestCleanup(
+        val bytes: ByteArray,
+        val removedComponents: List<String>,
+        val removedAppComponentFactory: String?
+    )
+
     fun rename(manifest: ByteArray, newLabel: String): ByteArray {
         val label = newLabel.trim()
         if (label.isEmpty()) throw IllegalStateException("New app name is empty")
@@ -385,6 +391,171 @@ object ManifestRenamer {
         return AppClassRedirect(out, current, newName)
     }
 
+    /**
+     * Removes PairIP's manifest startup components (`provider`, `activity`,
+     * `activity-alias`, `service`, `receiver` whose `android:name` starts with
+     * `com.pairip.`) and strips a PairIP `android:appComponentFactory`
+     * attribute from `<application>`.
+     *
+     * Modern PairIP declares `com.pairip.InitContextProvider` and/or
+     * `com.pairip.licensecheck.LicenseContentProvider` so its checks run
+     * before `Application.onCreate()`, and can install
+     * `com.pairip.vmencryption.KeyImportAppComponentFactory` to swap real
+     * components for placeholders. Removing those declarations leaves the
+     * app-owned components untouched. Returns null when there is nothing to
+     * remove.
+     */
+    fun stripPairIpComponents(manifest: ByteArray): PairIpManifestCleanup? {
+        if (manifest.size < 8 || u16(manifest, 0) != 0x0003) return null
+        val xmlHeaderSize = u16(manifest, 2)
+        if (xmlHeaderSize < 8 || xmlHeaderSize > manifest.size) return null
+
+        val chunks = ArrayList<Chunk>()
+        var offset = xmlHeaderSize
+        while (offset + 8 <= manifest.size) {
+            val type = u16(manifest, offset)
+            val headerSize = u16(manifest, offset + 2)
+            val size = u32(manifest, offset + 4)
+            if (headerSize < 8 || size < 8 || offset + size > manifest.size) return null
+            chunks.add(Chunk(type, offset, size))
+            offset += size
+        }
+
+        val poolIndex = chunks.indexOfFirst { it.type == CHUNK_STRING_POOL }
+        if (poolIndex < 0) return null
+        val poolChunk = manifest.copyOfRange(
+            chunks[poolIndex].start,
+            chunks[poolIndex].start + chunks[poolIndex].size
+        )
+        val strings = try {
+            decodeStrings(poolChunk)
+        } catch (_: Throwable) {
+            return null
+        }
+
+        val mapIndex = chunks.indexOfFirst { it.type == CHUNK_RESOURCE_MAP }
+        val resourceMap = if (mapIndex >= 0) {
+            val mapChunk = manifest.copyOfRange(
+                chunks[mapIndex].start,
+                chunks[mapIndex].start + chunks[mapIndex].size
+            )
+            try {
+                readResourceMap(mapChunk)
+            } catch (_: Throwable) {
+                return null
+            }
+        } else {
+            IntArray(0)
+        }
+
+        fun elementNameAt(index: Int): String? {
+            val chunk = chunks[index]
+            if (chunk.type != CHUNK_START_ELEMENT) return null
+            return strings.getOrNull(elementName(manifest, chunk))
+        }
+
+        val appIndex = chunks.indices.firstOrNull { elementNameAt(it) == "application" }
+            ?: return null
+        val appChunk = manifest.copyOfRange(
+            chunks[appIndex].start,
+            chunks[appIndex].start + chunks[appIndex].size
+        )
+
+        var removedFactory: String? = null
+        var newAppChunk = appChunk
+        val factoryAttr = findAndroidAttribute(
+            appChunk, strings, resourceMap, "appComponentFactory", 0
+        )
+        if (factoryAttr != null) {
+            val factoryValue = attributeStringValue(appChunk, factoryAttr, strings)
+            if (factoryValue != null && factoryValue.startsWith("com.pairip.")) {
+                removedFactory = factoryValue
+                newAppChunk = removeAttributeAt(appChunk, factoryAttr)
+            }
+        }
+
+        val componentTags = setOf(
+            "activity", "activity-alias", "provider", "service", "receiver"
+        )
+        val removed = BooleanArray(chunks.size)
+        val removedComponents = ArrayList<String>()
+        var depth = 0
+        var removing = false
+        var skipDepth = 0
+
+        for (index in appIndex until chunks.size) {
+            val chunk = chunks[index]
+            val isStart = chunk.type == CHUNK_START_ELEMENT
+            val isEnd = chunk.type == CHUNK_END_ELEMENT
+            if (index == appIndex) {
+                depth = 1
+                continue
+            }
+            if (removing) {
+                removed[index] = true
+                if (isStart) {
+                    skipDepth++
+                } else if (isEnd) {
+                    skipDepth--
+                    if (skipDepth == 0) removing = false
+                }
+                continue
+            }
+            if (isStart) {
+                if (depth == 1) {
+                    val tag = elementNameAt(index)
+                    if (tag != null && tag in componentTags) {
+                        val componentName = androidStringAttribute(
+                            manifest, chunk, strings, resourceMap, "name", ATTR_NAME_ID
+                        )
+                        if (componentName != null && componentName.startsWith("com.pairip.")) {
+                            removed[index] = true
+                            removedComponents.add(componentName)
+                            removing = true
+                            skipDepth = 1
+                            continue
+                        }
+                    }
+                }
+                depth++
+            } else if (isEnd) {
+                depth--
+                if (depth <= 0) break
+            }
+        }
+
+        if (removedComponents.isEmpty() && removedFactory == null) return null
+
+        val pieces = ArrayList<ByteArray>()
+        val header = manifest.copyOfRange(0, xmlHeaderSize)
+        pieces.add(header)
+        for ((index, chunk) in chunks.withIndex()) {
+            if (removed[index]) continue
+            val bytes = if (index == appIndex) {
+                newAppChunk
+            } else {
+                manifest.copyOfRange(chunk.start, chunk.start + chunk.size)
+            }
+            pieces.add(bytes)
+        }
+
+        val total = pieces.sumOf { it.size }
+        val headerOut = header.copyOf()
+        putU32(headerOut, 4, total)
+        pieces[0] = headerOut
+        val out = ByteArray(total)
+        var pos = 0
+        for (piece in pieces) {
+            piece.copyInto(out, pos)
+            pos += piece.size
+        }
+        return PairIpManifestCleanup(
+            bytes = out,
+            removedComponents = removedComponents,
+            removedAppComponentFactory = removedFactory
+        )
+    }
+
     // ---------------------------------------------------------------------
     // Manifest element / attribute editing
     // ---------------------------------------------------------------------
@@ -394,6 +565,89 @@ object ManifestRenamer {
         val nodeHeader = u16(data, base + 2)
         if (nodeHeader < 16 || nodeHeader + 8 > chunk.size) return -1
         return u32(data, base + nodeHeader + 4)
+    }
+
+    private fun androidStringAttribute(
+        data: ByteArray,
+        chunk: Chunk,
+        strings: List<String>,
+        resourceMap: IntArray,
+        name: String,
+        resId: Int
+    ): String? {
+        val bytes = data.copyOfRange(chunk.start, chunk.start + chunk.size)
+        val attr = findAndroidAttribute(bytes, strings, resourceMap, name, resId) ?: return null
+        return attributeStringValue(bytes, attr, strings)
+    }
+
+    private fun findAndroidAttribute(
+        chunk: ByteArray,
+        strings: List<String>,
+        resourceMap: IntArray,
+        name: String,
+        resId: Int
+    ): Int? {
+        val ext = chunkAttrExtOffset(chunk)
+        val attrStartRel = u16(chunk, ext + 8)
+        val attrSize = attributeSize(chunk, ext)
+        val attrCount = u16(chunk, ext + 12)
+        val attrsBase = ext + attrStartRel
+        if (attrsBase < ext || attrCount < 0) return null
+        for (i in 0 until attrCount) {
+            val p = attrsBase + i * attrSize
+            if (p + 20 > chunk.size) break
+            val nsIndex = u32(chunk, p)
+            val nameIndex = u32(chunk, p + 4)
+            val attrName = strings.getOrNull(nameIndex).orEmpty()
+            val ns = strings.getOrNull(nsIndex).orEmpty()
+            val attrResId = if (nameIndex in resourceMap.indices) resourceMap[nameIndex] else 0
+            val nameMatch = attrName == name || (resId != 0 && attrResId == resId)
+            val nsMatch = ns == ANDROID_NS || ns.isEmpty() || (resId != 0 && attrResId == resId)
+            if (nameMatch && nsMatch) return p
+        }
+        return null
+    }
+
+    private fun attributeStringValue(
+        chunk: ByteArray,
+        attrOffset: Int,
+        strings: List<String>
+    ): String? {
+        if (attrOffset < 0 || attrOffset + 20 > chunk.size) return null
+        val rawValue = u32(chunk, attrOffset + 8)
+        val valueType = chunk[attrOffset + 15].toInt() and 0xFF
+        val typedValue = u32(chunk, attrOffset + 16)
+        val valueIndex = if (valueType == TYPE_STRING) typedValue else rawValue
+        return strings.getOrNull(valueIndex)
+    }
+
+    private fun removeAttributeAt(chunk: ByteArray, attrOffset: Int): ByteArray {
+        val ext = chunkAttrExtOffset(chunk)
+        val attrStartRel = u16(chunk, ext + 8)
+        val attrSize = attributeSize(chunk, ext)
+        val attrCount = u16(chunk, ext + 12)
+        val attrsBase = ext + attrStartRel
+        if (attrSize <= 0 || attrOffset < attrsBase || attrOffset >= chunk.size) return chunk
+        val index = (attrOffset - attrsBase) / attrSize
+        if (index < 0 || index >= attrCount) return chunk
+
+        val out = ByteArray(chunk.size - attrSize)
+        chunk.copyInto(out, 0, 0, attrOffset)
+        if (attrOffset + attrSize < chunk.size) {
+            chunk.copyInto(out, attrOffset, attrOffset + attrSize, chunk.size)
+        }
+        putU16(out, ext + 12, attrCount - 1)
+        val removedIndex = index + 1
+        for (slot in intArrayOf(ext + 14, ext + 16, ext + 18)) {
+            val value = u16(out, slot)
+            if (value == removedIndex) {
+                putU16(out, slot, 0)
+            } else if (value > removedIndex) {
+                putU16(out, slot, value - 1)
+            }
+        }
+        putU32(out, 4, out.size)
+        return out
     }
 
     private fun findApplicationNameAttribute(

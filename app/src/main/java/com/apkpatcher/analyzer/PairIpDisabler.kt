@@ -23,6 +23,12 @@ import java.io.File
  *  - `LicenseClient$1.run()` / `scheduleAppShutdown()` can call `System.exit(0)`.
  *  - `LicenseActivity` displays the paywall/error screen and closes the app.
  *  - `com.pairip.SignatureCheck` verifies the APK signature / integrity.
+ *  - Modern builds add `com.pairip.StartupLauncher.launch()` (called from
+ *    static initializers before `Application.attachBaseContext`) and a
+ *    `com.pairip.InitContextProvider` ContentProvider that runs before the
+ *    Application. Both are neutralised here; manifest cleanup removes PairIP
+ *    provider/activity/service/receiver declarations and PairIP
+ *    `android:appComponentFactory` attributes.
  *
  * This scanner emits patchable findings for those entry methods:
  *
@@ -46,6 +52,8 @@ object PairIpDisabler {
     private const val LICENSE_PREFIX = "Lcom/pairip/licensecheck/"
     private const val LICENSE_V3_PREFIX = "Lcom/pairip/licensecheck3/"
     private const val SIGNATURE_CHECK_CLASS = "Lcom/pairip/SignatureCheck;"
+    private const val STARTUP_LAUNCHER_CLASS = "Lcom/pairip/StartupLauncher;"
+    private const val INIT_CONTEXT_PROVIDER_CLASS = "Lcom/pairip/InitContextProvider;"
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
 
     private val LICENSE_CLASSES = setOf(
@@ -57,6 +65,8 @@ object PairIpDisabler {
         "Lcom/pairip/licensecheck/ResponseValidator;",
         "Lcom/pairip/licensecheck3/LicenseClientV3;",
         "Lcom/pairip/licensecheck3/ResponseValidator;",
+        STARTUP_LAUNCHER_CLASS,
+        INIT_CONTEXT_PROVIDER_CLASS,
         SIGNATURE_CHECK_CLASS
     )
 
@@ -269,7 +279,7 @@ object PairIpDisabler {
             "$dotted.$name is a bundled PairIP check under `com.pairip.*` (not your app's own code).",
             action,
             "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid, keeps original ZIP CRC fields for modified entries and redirects the manifest application class when the PairIP wrapper extends an app-owned Application.",
-            "If a Play Store error dialog still appears, also apply the PairIP findings for `LicenseContentProvider.onCreate`, `LicenseClient.checkLicense`/`initializeLicenseCheck`, `LicenseClient$1.run` and `LicenseActivity.onStart`."
+            "If a Play Store error dialog still appears, also apply the PairIP findings for `LicenseContentProvider.onCreate`, `InitContextProvider.onCreate`, `StartupLauncher.launch`, `LicenseClient.checkLicense`/`initializeLicenseCheck`, `LicenseClient$1.run` and `LicenseActivity.onStart`."
         )
         return AnalysisResult(
             type = AnalysisResult.Type.PAIRIP_GUARD,

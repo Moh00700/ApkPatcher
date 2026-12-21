@@ -48,6 +48,26 @@ class PairIpDisablerTest {
     }
 
     @Test
+    fun patchesModernPairIpStartupAndInitProvider() {
+        assertEquals(
+            "neutralize",
+            PairIpDisabler.strategyFor(
+                "Lcom/pairip/StartupLauncher;",
+                "launch",
+                "V"
+            )
+        )
+        assertEquals(
+            "force_true",
+            PairIpDisabler.strategyFor(
+                "Lcom/pairip/InitContextProvider;",
+                "onCreate",
+                "Z"
+            )
+        )
+    }
+
+    @Test
     fun patchesContentProviderAndPaywallActivity() {
         val provider = "Lcom/pairip/licensecheck/LicenseContentProvider;"
         assertEquals(

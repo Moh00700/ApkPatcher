@@ -276,8 +276,8 @@ object ApkPatcher {
         val verification = ArrayList<String>()
 
         try {
-            val baseHasRedirect = anyPairIp && pairIpRedirectTarget(baseApk) != null
-            val patchBase = baseWanted.isNotEmpty() || newLabel != null || pkg != null || baseHasRedirect
+            val baseHasPairIpManifest = anyPairIp && pairIpManifestNeedsPatch(baseApk)
+            val patchBase = baseWanted.isNotEmpty() || newLabel != null || pkg != null || baseHasPairIpManifest
             val baseOut = File(outputDir, "base-$stamp.apk")
             val report: PatchReport
             if (patchBase) {
@@ -466,12 +466,22 @@ object ApkPatcher {
             } else {
                 null
             }
-            if (newLabel != null || newPackage != null || redirectTarget != null) {
+            if (newLabel != null || newPackage != null || redirectTarget != null || pairIpRequested) {
                 if (newLabel != null) onProgress("Renaming app to \"$newLabel\"…")
                 if (newPackage != null) onProgress("Changing package ID to $newPackage…")
                 if (redirectTarget != null) onProgress("Redirecting PairIP startup to $redirectTarget…")
-                val manifest = rewriteManifest(inputApk, newLabel, newPackage, redirectTarget)
-                if (newLabel != null || newPackage != null || manifest.redirectedTo != null) {
+                val manifest = rewriteManifest(
+                    inputApk,
+                    newLabel,
+                    newPackage,
+                    redirectTarget,
+                    stripPairIp = pairIpRequested
+                )
+                val manifestChanged = newLabel != null || newPackage != null ||
+                    manifest.redirectedTo != null ||
+                    manifest.removedComponents.isNotEmpty() ||
+                    manifest.removedAppComponentFactory != null
+                if (manifestChanged) {
                     patchedAssets["AndroidManifest.xml"] = manifest.bytes
                 }
                 if (newLabel != null) applied.add("App name → \"$newLabel\" (AndroidManifest.xml)")
@@ -480,6 +490,19 @@ object ApkPatcher {
                     applied.add(
                         "PairIP startup wrapper ${manifest.redirectedFrom} → " +
                             "${manifest.redirectedTo} (AndroidManifest.xml)"
+                    )
+                }
+                if (manifest.removedAppComponentFactory != null) {
+                    applied.add(
+                        "PairIP component factory ${manifest.removedAppComponentFactory} removed " +
+                            "(AndroidManifest.xml)"
+                    )
+                }
+                if (manifest.removedComponents.isNotEmpty()) {
+                    applied.add(
+                        "PairIP manifest component(s) removed: " +
+                            manifest.removedComponents.joinToString(", ") +
+                            " (AndroidManifest.xml)"
                     )
                 }
             }
@@ -520,14 +543,17 @@ object ApkPatcher {
     private data class ManifestOutcome(
         val bytes: ByteArray,
         val redirectedFrom: String? = null,
-        val redirectedTo: String? = null
+        val redirectedTo: String? = null,
+        val removedComponents: List<String> = emptyList(),
+        val removedAppComponentFactory: String? = null
     )
 
     private fun rewriteManifest(
         inputApk: File,
         newLabel: String?,
         newPackage: String?,
-        redirectPairIpTo: String? = null
+        redirectPairIpTo: String? = null,
+        stripPairIp: Boolean = false
     ): ManifestOutcome {
         val raw = readManifestBytes(inputApk)
         return try {
@@ -544,7 +570,21 @@ object ApkPatcher {
                     to = redirected.to
                 }
             }
-            ManifestOutcome(out, from, to)
+            var removedComponents: List<String> = emptyList()
+            var removedFactory: String? = null
+            if (stripPairIp) {
+                val cleanup = try {
+                    ManifestRenamer.stripPairIpComponents(out)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (cleanup != null) {
+                    out = cleanup.bytes
+                    removedComponents = cleanup.removedComponents
+                    removedFactory = cleanup.removedAppComponentFactory
+                }
+            }
+            ManifestOutcome(out, from, to, removedComponents, removedFactory)
         } catch (t: Throwable) {
             throw IllegalStateException("Could not rewrite app manifest: ${t.message}")
         }
@@ -564,6 +604,13 @@ object ApkPatcher {
         PairIpManifestRedirect.redirectTarget(apk)
     } catch (_: Throwable) {
         null
+    }
+
+    private fun pairIpManifestNeedsPatch(apk: File): Boolean = try {
+        pairIpRedirectTarget(apk) != null ||
+            ManifestRenamer.stripPairIpComponents(readManifestBytes(apk)) != null
+    } catch (_: Throwable) {
+        false
     }
 
     // ---------------------------------------------------------------------

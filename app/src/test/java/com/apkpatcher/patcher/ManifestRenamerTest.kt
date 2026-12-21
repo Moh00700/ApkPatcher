@@ -74,6 +74,202 @@ class ManifestRenamerTest {
         assertNull(ManifestRenamer.redirectPairIpApplication(manifest, "   "))
     }
 
+    @Test
+    fun stripsPairIpManifestComponentsAndComponentFactory() {
+        val manifest = syntheticPairIpManifest()
+        val cleanup = ManifestRenamer.stripPairIpComponents(manifest)
+        assertNotNull(cleanup)
+        val result = cleanup!!
+        assertEquals(
+            listOf(
+                "com.pairip.InitContextProvider",
+                "com.pairip.licensecheck.LicenseContentProvider",
+                "com.pairip.licensecheck.LicenseActivity"
+            ),
+            result.removedComponents
+        )
+        assertEquals(
+            "com.pairip.vmencryption.KeyImportAppComponentFactory",
+            result.removedAppComponentFactory
+        )
+        assertTrue(result.bytes.size < manifest.size)
+        assertValidChunkSequence(result.bytes)
+        assertEquals(1, firstStartElementAttributeCount(result.bytes))
+        // Three component start/end pairs were removed, leaving application + two app-owned components.
+        assertEquals(3, countChunks(result.bytes, 0x0102))
+        assertEquals(3, countChunks(result.bytes, 0x0103))
+        // Idempotent: nothing PairIP-owned remains to strip.
+        assertNull(ManifestRenamer.stripPairIpComponents(result.bytes))
+        // The application name attribute is preserved for the separate redirect step.
+        val redirected = ManifestRenamer.redirectPairIpApplication(
+            result.bytes,
+            "com.example.app.RealApp"
+        )
+        assertNotNull(redirected)
+        assertEquals("com.example.app.RealApp", redirected!!.to)
+    }
+
+    @Test
+    fun leavesManifestWithoutPairIpComponentsUntouched() {
+        val manifest = syntheticManifest(
+            appClass = "com.example.MyApplication",
+            extraStrings = emptyList()
+        )
+        assertNull(ManifestRenamer.stripPairIpComponents(manifest))
+    }
+
+    private fun syntheticPairIpManifest(): ByteArray {
+        val strings = listOf(
+            "http://schemas.android.com/apk/res/android", // 0
+            "application", // 1
+            "name", // 2
+            "com.pairip.application.Application", // 3
+            "appComponentFactory", // 4
+            "com.pairip.vmencryption.KeyImportAppComponentFactory", // 5
+            "provider", // 6
+            "com.pairip.InitContextProvider", // 7
+            "com.example.app.OwnProvider", // 8
+            "com.pairip.licensecheck.LicenseContentProvider", // 9
+            "activity", // 10
+            "com.pairip.licensecheck.LicenseActivity", // 11
+            "com.example.app.MainActivity", // 12
+            "com.example.app.RealApp" // 13
+        )
+
+        val poolData = ByteArrayOutputStream()
+        val offsets = IntArray(strings.size)
+        for ((i, value) in strings.withIndex()) {
+            offsets[i] = poolData.size()
+            val data = value.toByteArray(Charsets.UTF_8)
+            check(data.size < 0x80 && value.length < 0x80)
+            poolData.write(data.size)
+            poolData.write(data.size)
+            poolData.write(data)
+            poolData.write(0)
+        }
+        while (poolData.size() % 4 != 0) poolData.write(0)
+        val stringsStart = 28 + strings.size * 4
+        val poolBytes = poolData.toByteArray()
+        val poolSize = stringsStart + poolBytes.size
+        val pool = ByteArray(poolSize)
+        putU16(pool, 0, 0x0001)
+        putU16(pool, 2, 28)
+        putU32(pool, 4, poolSize)
+        putU32(pool, 8, strings.size)
+        putU32(pool, 12, 0)
+        putU32(pool, 16, 0x100)
+        putU32(pool, 20, stringsStart)
+        putU32(pool, 24, 0)
+        for (i in strings.indices) putU32(pool, 28 + i * 4, offsets[i])
+        poolBytes.copyInto(pool, stringsStart)
+
+        val mapSize = 8 + strings.size * 4
+        val map = ByteArray(mapSize)
+        putU16(map, 0, 0x0180)
+        putU16(map, 2, 8)
+        putU32(map, 4, mapSize)
+        putU32(map, 8 + 2 * 4, 0x01010003)
+        putU32(map, 8 + 4 * 4, 0x0101057a)
+
+        val chunks = listOf(
+            startElement(1, listOf(2 to 3, 4 to 5)),
+            startElement(6, listOf(2 to 7)),
+            endElement(6),
+            startElement(6, listOf(2 to 8)),
+            endElement(6),
+            startElement(6, listOf(2 to 9)),
+            endElement(6),
+            startElement(10, listOf(2 to 11)),
+            endElement(10),
+            startElement(10, listOf(2 to 12)),
+            endElement(10),
+            endElement(1)
+        )
+
+        val total = 8 + pool.size + map.size + chunks.sumOf { it.size }
+        val out = ByteArray(total)
+        putU16(out, 0, 0x0003)
+        putU16(out, 2, 8)
+        putU32(out, 4, total)
+        var pos = 8
+        pool.copyInto(out, pos); pos += pool.size
+        map.copyInto(out, pos); pos += map.size
+        for (chunk in chunks) {
+            chunk.copyInto(out, pos)
+            pos += chunk.size
+        }
+        return out
+    }
+
+    private fun startElement(tagIndex: Int, attrs: List<Pair<Int, Int>>): ByteArray {
+        val size = 36 + attrs.size * 20
+        val out = ByteArray(size)
+        putU16(out, 0, 0x0102)
+        putU16(out, 2, 16)
+        putU32(out, 4, size)
+        putU32(out, 8, 1)
+        putU32(out, 16, -1)
+        putU32(out, 20, tagIndex)
+        putU16(out, 24, 20)
+        putU16(out, 26, 20)
+        putU16(out, 28, attrs.size)
+        for ((i, attr) in attrs.withIndex()) {
+            val p = 36 + i * 20
+            putU32(out, p, 0)
+            putU32(out, p + 4, attr.first)
+            putU32(out, p + 8, attr.second)
+            putU16(out, p + 12, 8)
+            out[p + 14] = 0
+            out[p + 15] = 0x03
+            putU32(out, p + 16, attr.second)
+        }
+        return out
+    }
+
+    private fun endElement(tagIndex: Int): ByteArray {
+        val out = ByteArray(24)
+        putU16(out, 0, 0x0103)
+        putU16(out, 2, 16)
+        putU32(out, 4, 24)
+        putU32(out, 8, 1)
+        putU32(out, 16, -1)
+        putU32(out, 20, tagIndex)
+        return out
+    }
+
+    private fun assertValidChunkSequence(manifest: ByteArray) {
+        val total = u32(manifest, 4)
+        assertEquals(manifest.size, total)
+        var offset = u16(manifest, 2)
+        while (offset < manifest.size) {
+            val size = u32(manifest, offset + 4)
+            assertTrue(size >= 8)
+            offset += size
+        }
+        assertEquals(manifest.size, offset)
+    }
+
+    private fun countChunks(manifest: ByteArray, type: Int): Int {
+        var count = 0
+        var offset = u16(manifest, 2)
+        while (offset < manifest.size) {
+            if (u16(manifest, offset) == type) count++
+            offset += u32(manifest, offset + 4)
+        }
+        return count
+    }
+
+    private fun firstStartElementAttributeCount(manifest: ByteArray): Int {
+        var offset = u16(manifest, 2)
+        while (offset < manifest.size) {
+            if (u16(manifest, offset) == 0x0102) {
+                return u16(manifest, offset + 28)
+            }
+            offset += u32(manifest, offset + 4)
+        }
+        return -1
+    }
+
     /**
      * Minimal compiled AndroidManifest.xml with a string pool, resource map,
      * <application android:name="..."> and an end-element chunk.
@@ -160,6 +356,13 @@ class ManifestRenamerTest {
         end.copyInto(out, pos)
         return out
     }
+
+    private fun u16(data: ByteArray, offset: Int): Int =
+        (data[offset].toInt() and 0xFF) or
+            ((data[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun u32(data: ByteArray, offset: Int): Int =
+        u16(data, offset) or (u16(data, offset + 2) shl 16)
 
     private fun putU16(data: ByteArray, offset: Int, value: Int) {
         data[offset] = (value and 0xFF).toByte()

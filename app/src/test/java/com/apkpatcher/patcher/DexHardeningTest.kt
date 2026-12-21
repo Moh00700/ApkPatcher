@@ -151,6 +151,43 @@ class DexHardeningTest {
     }
 
     @Test
+    fun pairIpStartupLauncherAndInitProviderUseExpectedStrategies() {
+        val voidImpl = MutableMethodImplementation(1)
+        voidImpl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val startupLaunch = ImmutableMethod(
+            "Lcom/pairip/StartupLauncher;",
+            "launch",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            voidImpl
+        )
+        assertEquals(
+            ApkPatcher.Strategy.NEUTRALIZE,
+            ApkPatcher.chooseStrategy(startupLaunch, AnalysisResult.Type.PAIRIP_GUARD).first
+        )
+
+        val initOnCreate = ImmutableMethod(
+            "Lcom/pairip/InitContextProvider;",
+            "onCreate",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            twoZeroReturns()
+        )
+        assertEquals(
+            ApkPatcher.Strategy.EARLY_TRUE,
+            ApkPatcher.chooseStrategy(initOnCreate, AnalysisResult.Type.PAIRIP_GUARD).first
+        )
+    }
+
+    @Test
     fun pairIpBooleanCheckUsesEarlyReturnEvenWhenBodyAlreadyReturnsTrue() {
         val impl = MutableMethodImplementation(1)
         impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
