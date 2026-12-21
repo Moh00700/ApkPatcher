@@ -95,6 +95,16 @@ object ApkAnalyzer {
 
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
 
+    /** InstallSourceInfo getters that expose an install-source signal. */
+    private val INSTALL_SOURCE_INFO_GETTERS = setOf(
+        "getInstallingPackageName",
+        "getInitiatingPackageName",
+        "getOriginatingPackageName",
+        "getOriginalInstallerPackageName",
+        "getUpdateOwnerPackageName",
+        "getPackageSource"
+    )
+
     /** Field names that are strong evidence of a premium flag (mIsVip, isPremium, isPro…). */
     private val PREMIUM_FIELD = Regex(
         "(?i)(premium|vip|subscri|licen[cs]|purchas|entitle|paywall|unlock|" +
@@ -415,10 +425,17 @@ object ApkAnalyzer {
                                     if (evidence.size < 6) evidence.add("Signature.${ref.name}")
                                 }
                                 if (dc == "Landroid/content/pm/PackageManager;" &&
-                                    ref.name == "getInstallerPackageName"
+                                    (ref.name == "getInstallerPackageName" ||
+                                        ref.name == "getInstallSourceInfo")
                                 ) {
                                     installerCall = true
-                                    if (evidence.size < 6) evidence.add("PackageManager.getInstallerPackageName")
+                                    if (evidence.size < 6) evidence.add("PackageManager.${ref.name}")
+                                }
+                                if (dc == "Landroid/content/pm/InstallSourceInfo;" &&
+                                    ref.name in INSTALL_SOURCE_INFO_GETTERS
+                                ) {
+                                    installerCall = true
+                                    if (evidence.size < 6) evidence.add("InstallSourceInfo.${ref.name}")
                                 }
                                 if (dc.startsWith("Lcom/android/billingclient/")) {
                                     billingTouch = true
@@ -454,6 +471,12 @@ object ApkAnalyzer {
                                 }
                             }
                             is FieldReference -> {
+                                if (ref.definingClass == "Landroid/content/pm/PackageInfo;" &&
+                                    ref.name == "installerPackageName"
+                                ) {
+                                    installerCall = true
+                                    if (evidence.size < 6) evidence.add("PackageInfo.installerPackageName")
+                                }
                                 if (ref.definingClass == "Landroid/content/pm/PackageInfo;" &&
                                     (ref.name == "signatures" || ref.name == "signingInfo")
                                 ) {
@@ -520,14 +543,15 @@ object ApkAnalyzer {
                         (strongSignatureRef || weakSignatureRef)
 
                     // Installer check: String wrappers around
-                    // PackageManager.getInstallerPackageName, plus boolean /
-                    // boxed-boolean checks whose name is not negative. Apps
-                    // often gate features on "installed from Play Store".
+                    // PackageManager.getInstallerPackageName / getInstallSourceInfo /
+                    // PackageInfo.installerPackageName, plus boolean / boxed-boolean /
+                    // int checks whose name is not negative. Apps often gate features
+                    // on "installed from Play Store".
                     val installerSpoof = impl != null &&
                         installerCall &&
                         method.parameterTypes.size <= 2 &&
                         when (method.returnType.toString()) {
-                            "Ljava/lang/String;" -> true
+                            "Ljava/lang/String;", "I" -> true
                             "Z", BOXED_BOOLEAN ->
                                 !NEGATIVE_INSTALLER_NAME.containsMatchIn(method.name)
                             else -> false
@@ -1226,9 +1250,9 @@ object ApkAnalyzer {
                 "Ad / analytics / tracking wrapper. $callerTrace. Its only non-framework calls go to an ad or analytics SDK (Firebase Analytics/Performance, ads, attribution). Neutralising it makes this method a no-op so the SDK call never runs."
             AnalysisResult.Type.INSTALL_SOURCE ->
                 if (candidate.returnType == "Ljava/lang/String;") {
-                    "Reads PackageManager.getInstallerPackageName. $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces the installer package to com.android.vending."
+                    "Reads the install source (PackageManager.getInstallerPackageName / getInstallSourceInfo / PackageInfo.installerPackageName). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces the installer package to com.android.vending."
                 } else {
-                    "Checks PackageManager.getInstallerPackageName (install-source check). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces this check to return true."
+                    "Checks the install source (PackageManager.getInstallerPackageName / getInstallSourceInfo / PackageInfo.installerPackageName). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces this check to pass."
                 }
             AnalysisResult.Type.TAMPER_CHECK ->
                 "Signature/tamper check in app code. $callerTrace. Best-effort: force it to the success value. Play Integrity and server-side checks cannot be bypassed locally and may re-lock the app."
@@ -1284,6 +1308,8 @@ object ApkAnalyzer {
             AnalysisResult.Type.INSTALL_SOURCE ->
                 if (candidate.returnType == "Ljava/lang/String;") {
                     "Make ${candidate.methodName} return \"com.android.vending\" (the Play Store package)."
+                } else if (candidate.returnType == "I") {
+                    "Force ${candidate.methodName} to return 1 (Play Store package source)."
                 } else {
                     "Force ${candidate.methodName} to return true (Play Store install-source check)."
                 }
@@ -1430,13 +1456,15 @@ object ApkAnalyzer {
                 steps += "Event tracking and ad requests from this call site stop. The rest of the app is untouched."
             }
             AnalysisResult.Type.INSTALL_SOURCE -> {
-                steps += "This method wraps PackageManager.getInstallerPackageName, which returns the installer package set when the APK was installed (null for sideloads)."
+                steps += "This method checks the install source through PackageManager.getInstallerPackageName, PackageManager.getInstallSourceInfo, InstallSourceInfo getters or PackageInfo.installerPackageName."
                 if (candidate.returnType == "Ljava/lang/String;") {
                     steps += "Force every String return to \"com.android.vending\": const-string vX, \"com.android.vending\" followed by return-object vX; AUTO-PATCH performs this rewrite."
+                } else if (candidate.returnType == "I") {
+                    steps += "Force the install-source check to return 1 (the Play Store package source); AUTO-PATCH performs this rewrite."
                 } else {
                     steps += "Force the install-source check to return true (Boolean.TRUE for a boxed boolean); AUTO-PATCH performs this rewrite."
                 }
-                steps += "Only what the app sees changes; the system installer record is untouched. Server-side checks may still disagree."
+                steps += "Only what the app sees changes; the system installer record is untouched. Server-side checks and PairIP's own wrapper may still block the app; also apply the PairIP Guard/Native findings."
             }
             AnalysisResult.Type.TAMPER_CHECK -> {
                 steps += "This method compares the installed APK signature (PackageManager / Signature / PackageInfo.signatures) or integrity state, so it fails after re-signing."

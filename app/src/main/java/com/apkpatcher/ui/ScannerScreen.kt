@@ -84,8 +84,8 @@ private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
 
 /**
  * Installer-source findings are opt-in through the "Spoof install source" card:
- * the toggle force-includes every detected getInstallerPackageName wrapper, and
- * an explicit checkbox selection still works when the toggle is off.
+ * the toggle force-includes every detected install-source check, and an explicit
+ * checkbox selection still works when the toggle is off.
  */
 private fun isFindingSelected(
     r: AnalysisResult,
@@ -1655,9 +1655,9 @@ private fun InstallSourceCard(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         if (detected > 0) {
-                            "$detected getInstallerPackageName check(s) detected in this app"
+                            "$detected app-owned installer-source check(s) detected in this scan"
                         } else {
-                            "No getInstallerPackageName check was detected in this scan"
+                            "No app-owned installer-source check detected in this scan"
                         },
                         color = if (detected > 0) scheme.onSurfaceVariant else Orange,
                         fontSize = 11.sp,
@@ -1690,9 +1690,13 @@ private fun InstallSourceCard(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "Target store: Google Play (com.android.vending)\n" +
-                        "Patches app-owned methods that call PackageManager.getInstallerPackageName " +
-                        "so they return the Play Store package. Inline boolean checks, code outside the " +
-                        "APK, and server-side checks are not changed.",
+                        "Patches app-owned methods that call PackageManager.getInstallerPackageName, " +
+                        "PackageManager.getInstallSourceInfo / InstallSourceInfo getters, or read " +
+                        "PackageInfo.installerPackageName so they report the Play Store package. " +
+                        "Inline boolean checks, code outside the APK, and server-side checks are not changed.\n\n" +
+                        "PairIP-protected APKs also enforce their own local installer, signature and " +
+                        "licensing checks in bundled com.pairip.* classes. Select the PairIP Guard and " +
+                        "PairIP Native findings (or keep Select all on) to patch those too.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
