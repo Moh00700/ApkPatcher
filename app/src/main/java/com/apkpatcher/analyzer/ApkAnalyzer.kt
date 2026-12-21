@@ -39,7 +39,9 @@ data class AnalysisResult(
     /** Non-null when an engine-specific binary patcher rewrites this finding: "dotnet" or "elf". */
     val patchEngine: String? = null,
     /** True when the opt-in third-party scan included a library/SDK class. Always manual-only. */
-    val thirdParty: Boolean = false
+    val thirdParty: Boolean = false,
+    /** Simple model getter whose forced value may make the app dereference missing companion data. */
+    val risky: Boolean = false
 ) {
     enum class Type {
         ROOT_GATE,
@@ -86,7 +88,6 @@ data class AnalysisResult(
  */
 object ApkAnalyzer {
     private const val MAX_RESULTS = 40
-    private const val MAX_WEAK_RESULTS = 6
     private const val MAX_CANDIDATES = 4000
     private const val MIN_CONFIDENCE = 45
     private const val ROOT_GATE_MIN_CALLERS = 2
@@ -124,7 +125,7 @@ object ApkAnalyzer {
 
     /** Method names that suggest a signature / integrity check. */
     private val SIGNATURE_CHECK_NAME = Regex(
-        "(?i)(signature|signing|certificate|cert\\b|integrity|tamper|trusted|verif|validate|valid\\b|check)"
+        "(?i)(signature|signing|certificate|cert\\b|integrity|tamper|trusted|apk.?sig)"
     )
 
     /** String literals that suggest a signature / certificate comparison. */
@@ -199,10 +200,26 @@ object ApkAnalyzer {
         "checkEntitlement", "hasFeatureAccess", "canAccessPremium", "isMonetizedUser"
     )
 
-    private val CONTEXT_WORDS = listOf(
-        "premium", "vip", "subscription", "license", "licence", "billing",
-        "purchase", "entitlement", "paywall", "iap", "store", "unlock", "pro"
+    private val CONTEXT_TOKENS = setOf(
+        "premium", "vip", "subscription", "subscriptions", "subscribed", "subscribe",
+        "license", "licence", "licensing", "billing", "purchase", "purchases",
+        "purchased", "entitlement", "entitlements", "paywall", "iap", "unlock",
+        "unlocked", "pro", "sku"
     )
+
+    /** UI/entry class markers that make a premium-sounding class name a false positive. */
+    private val UI_CLASS_MARKERS = listOf(
+        "Activity", "Fragment", "Service", "Application", "Receiver", "Provider",
+        "View", "Adapter", "Dialog", "BottomSheet", "Popup", "Window", "Widget", "Layout"
+    )
+
+    /** Companion nullable state (expiry/token) that a forced boolean getter may dereference. */
+    private val RISKY_COMPANION_FIELD = Regex(
+        "(?i)(expir|valid.?until|valid.?to|end.?date|renew|purchase.?token|" +
+            "receipt|entitlement.?token|subscri.*(?:date|expir))"
+    )
+
+    private val NEWSLETTER_HINT = Regex("(?i)news ?letter")
 
     /** Class-name markers that identify UI / process entry points. */
     private val ENTRY_CLASS_MARKERS = listOf(
@@ -268,7 +285,8 @@ object ApkAnalyzer {
         val fieldWrite: BooleanFieldWrite?,
         val tamperCheck: Boolean = false,
         val installerSpoof: Boolean = false,
-        val trackerInit: Boolean = false
+        val trackerInit: Boolean = false,
+        val riskyGetter: Boolean = false
     )
 
     private data class Body(
@@ -315,6 +333,7 @@ object ApkAnalyzer {
         // ---- Pass 1: class list + evidence-bearing candidates ----
         val allClassTypes = ArrayList<String>()
         val classSuper = HashMap<String, String?>()
+        val dispatchTypes = HashSet<String>()
         val fieldWrites = HashMap<String, MutableList<Pair<String, String>>>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
 
@@ -329,18 +348,23 @@ object ApkAnalyzer {
                 val classType = cls.type
                 allClassTypes.add(classType)
                 classSuper[classType] = cls.superclass
+                if ((cls.accessFlags and 0x600) != 0) dispatchTypes.add(classType)
 
                 val dotted = classType.replace('/', '.').removePrefix("L").removeSuffix(";")
                 val simple = dotted.substringAfterLast('.')
-                val classContext = CONTEXT_WORDS.any { simple.contains(it, ignoreCase = true) }
                 val obfuscatedClass = isObfuscatedClass(classType)
+                val classContext = !obfuscatedClass && !isUiLikeClass(simple) && classHasContext(simple)
+                val riskyCompanionField = cls.fields.any { field ->
+                    val t = field.type
+                    (t.startsWith("L") || t.startsWith("[")) &&
+                        RISKY_COMPANION_FIELD.containsMatchIn(field.name)
+                }
 
                 for (method: Method in cls.methods) {
                     if (method.name.startsWith("access$")) continue
 
                     val isBoolRet = isBooleanReturn(method.returnType)
                     val strong = strongNameMatch(method.name, method.returnType)
-                    val weakName = classContext && isBoolRet
 
                     val impl = method.implementation
                     val instructions: List<Instruction> = try {
@@ -536,8 +560,7 @@ object ApkAnalyzer {
                         signatureClassRef || checkSignaturesCall
                     val weakSignatureRef = packageInfoCall &&
                         (signatureLiteralHit ||
-                            SIGNATURE_CHECK_NAME.containsMatchIn(method.name) ||
-                            classContext)
+                            SIGNATURE_CHECK_NAME.containsMatchIn(method.name))
                     val tamperCheck = isBoolRet && impl != null &&
                         !NEGATIVE_CHECK_NAME.containsMatchIn(method.name) &&
                         (strongSignatureRef || weakSignatureRef)
@@ -577,7 +600,7 @@ object ApkAnalyzer {
 
                     val structural = isGetter && (
                         stringHit || classContext || billingTouch || prefTouch ||
-                            remoteConfigTouch || licenseTouch || obfuscatedClass
+                            remoteConfigTouch || licenseTouch
                         )
 
                     val fieldGate = fieldWrite != null &&
@@ -594,13 +617,13 @@ object ApkAnalyzer {
                         (strong || coroutineNamed ||
                             ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(method.name)))
 
-                    if (!strong && !weakName && !structural &&
+                    if (!strong && !structural &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
-                    if (!strong && !weakName && !tamperCheck && !installerSpoof && !trackerInit &&
+                    if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -634,7 +657,8 @@ object ApkAnalyzer {
                         fieldWrite = fieldWrite,
                         tamperCheck = tamperCheck,
                         installerSpoof = installerSpoof,
-                        trackerInit = trackerInit
+                        trackerInit = trackerInit,
+                        riskyGetter = isGetter && strong && riskyCompanionField
                     )
                 }
             }
@@ -706,6 +730,12 @@ object ApkAnalyzer {
 
                         if (targetIsCandidate) continue
                         if (!refAppOwn && !includeThirdParty) continue
+                        // Interface/abstract dispatch fallback only for app-owned,
+                        // readable method names called from app code. Tiny obfuscated
+                        // names like a0() collide with Room/SQLite/UI methods.
+                        if (!refAppOwn || ref.definingClass !in dispatchTypes) continue
+                        if (!isAppOwn(cls.type, appRoots)) continue
+                        if (ref.name.length < 3) continue
                         val mk = memberKey(
                             ref.name,
                             ref.parameterTypes.joinToString("") { it.toString() },
@@ -744,24 +774,19 @@ object ApkAnalyzer {
                 (c.suspendMethod || c.flowReturn) &&
                 isCoroutineGateName(c.methodName) &&
                 n >= 1
+            val appCaller = callerList.any { isAppOwn(it.substringBefore("->"), appRoots) }
             val coroutineFlowGate = c.coroutineTouch &&
                 (c.suspendMethod || c.flowReturn) &&
                 (c.classContext || c.stringHit || c.nameMatch) &&
                 n >= 1
 
-            val medium = (c.classContext && boolRet && n >= 2 && !c.writesField) ||
+            val medium = (c.classContext && boolRet && c.paramCount == 0 && n >= 2 &&
+                    appCaller && !c.writesField && !c.invokesAnything && c.body.instrCount <= 24) ||
                 coroutineFlowGate ||
                 coroutineNamedGate ||
                 (c.cryptoTouch && c.classContext && n >= 1)
 
-            val weak = boolRet &&
-                n >= 4 &&
-                isObfuscatedClass(c.classType) &&
-                !c.invokesAnything &&
-                !c.writesField &&
-                c.body.instrCount <= 24
-
-            if (!strong && !medium && !weak && !fieldGate) return@mapNotNull null
+            if (!strong && !medium && !fieldGate) return@mapNotNull null
 
             val tier = when {
                 strong -> 0
@@ -786,13 +811,14 @@ object ApkAnalyzer {
                 n >= 5 -> 20
                 n >= 2 -> 14
                 n == 1 -> 6
+                c.tamperCheck -> 0
                 else -> -20
             }
             if (c.body.hasConstTrue || c.body.hasConstFalse) score += 6
             if (c.body.hasNetworkCall) score += 4
             if (c.body.instrCount in 1..24) score += 4
             if (c.writesField && !fieldGate) score -= 15
-            if (c.tamperCheck) score += 6
+            if (c.tamperCheck) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -839,12 +865,7 @@ object ApkAnalyzer {
         }
 
         val top = ArrayList<Scored>()
-        var weakCount = 0
         for (s in unique) {
-            if (s.tier == 2) {
-                if (weakCount >= MAX_WEAK_RESULTS) continue
-                weakCount++
-            }
             top.add(s)
             if (top.size >= MAX_RESULTS) break
         }
@@ -943,12 +964,32 @@ object ApkAnalyzer {
         return isObfuscatedClass(classType)
     }
 
-    /** Obfuscated app classes look like La/a/b; while SDKs keep readable packages. */
+    /** Obfuscated app classes look like La/a/b or Lo/release; SDKs keep readable packages. */
     private fun isObfuscatedClass(classType: String): Boolean {
         val parts = classType.removePrefix("L").removeSuffix(";").split('/')
         if (parts.isEmpty() || parts.any { it.isEmpty() }) return false
-        return parts.all { it.length <= 2 }
+        if (parts.all { it.length <= 2 }) return true
+        return parts.size <= 3 && parts[0].length <= 1
     }
+
+    private fun classHasContext(simple: String): Boolean {
+        val tokens = Regex("[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+")
+            .findAll(simple)
+            .map { it.value.lowercase() }
+            .toList()
+        return tokens.any { token ->
+            token in CONTEXT_TOKENS ||
+                token.startsWith("subscri") ||
+                token.startsWith("purchas") ||
+                token.startsWith("licen") ||
+                token.startsWith("billing") ||
+                token.startsWith("premium") ||
+                token.startsWith("entitle")
+        }
+    }
+
+    private fun isUiLikeClass(simple: String): Boolean =
+        UI_CLASS_MARKERS.any { simple.contains(it) }
 
     private fun isKnownLibraryPackage(pkg: String): Boolean {
         val prefixes = listOf(
@@ -1060,6 +1101,7 @@ object ApkAnalyzer {
 
     private fun isPremiumString(s: String): Boolean {
         if (s.length < 3 || s.length > 160) return false
+        if (NEWSLETTER_HINT.containsMatchIn(s)) return false
         return PREMIUM_STRING.containsMatchIn(s)
     }
 
@@ -1382,6 +1424,11 @@ object ApkAnalyzer {
         } else {
             ""
         }
+        val riskNote = if (candidate.riskyGetter) {
+            "Risky model getter: forcing it true can make the app dereference missing companion expiry/token data and crash. It is excluded by default; enable only after testing. "
+        } else {
+            ""
+        }
         val evidence = ArrayList<String>(candidate.evidence)
         if (entryReach > 0) evidence.add("reachable from $entryReach UI entry point(s)")
         if (type == AnalysisResult.Type.TAMPER_CHECK && originalCertSha256 != null) {
@@ -1399,7 +1446,7 @@ object ApkAnalyzer {
             line = writtenField?.constIndex
                 ?: body.constLine.takeIf { body.hasConstTrue || body.hasConstFalse },
             confidence = confidence,
-            description = scopeNote + description,
+            description = scopeNote + riskNote + description,
             patchHint = if (thirdParty) "Manual-only SDK finding: $hint" else hint,
             className = candidate.dottedClass,
             classType = candidate.classType,
@@ -1409,7 +1456,8 @@ object ApkAnalyzer {
             patchable = patchable,
             callerCount = callers.size,
             evidence = evidence,
-            thirdParty = thirdParty
+            thirdParty = thirdParty,
+            risky = candidate.riskyGetter
         )
     }
 

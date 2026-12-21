@@ -103,6 +103,7 @@ private fun isFindingSelected(
     if (r.type == AnalysisResult.Type.INSTALL_SOURCE) {
         return spoofInstallSource || selected[r.methodSignature] == true
     }
+    if (r.risky) return selected[r.methodSignature] == true
     return selected[r.methodSignature] ?: autoSelectAll
 }
 
@@ -336,7 +337,9 @@ fun ScannerScreen(
                             onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                             onSelectAll = { include ->
                                 results.forEach { r ->
-                                    if (isAutoPatchable(r, profile)) selected[r.methodSignature] = include
+                                    if (isAutoPatchable(r, profile) && (!include || !r.risky)) {
+                                        selected[r.methodSignature] = include
+                                    }
                                 }
                             },
                             onRequestPatch = requestPatch,
@@ -2657,7 +2660,11 @@ private fun ResultCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (selected) "Included in auto-patch" else "Excluded — tap to include",
+                        when {
+                            selected -> "Included in auto-patch"
+                            r.risky -> "Risky — excluded; tap to include"
+                            else -> "Excluded — tap to include"
+                        },
                         color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.5.sp
                     )

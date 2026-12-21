@@ -44,7 +44,10 @@ object TamperDetector {
     private const val MAX_RISKS = 12
 
     private val SIGNATURE_STRING = Regex(
-        "(signature|signing certificate|sha-?256|message ?digest)",
+        "(\\bsignature\\b|\\bsigning certificate\\b|\\bsigning cert\\b|" +
+            "\\b(?:apk|app|package|signing) (?:signature|certificate)\\b|" +
+            "\\b(?:sha-?256|sha-?1)\\s*(?:cert|certificate|signature|fingerprint)\\b|" +
+            "\\bmessage ?digest\\b)",
         RegexOption.IGNORE_CASE
     )
     private val INTEGRITY_STRING = Regex(
@@ -72,8 +75,9 @@ object TamperDetector {
     )
 
     private val SIGNATURE_NAME = Regex(
-        "(signature|signing|certificate|checksignature|verifysignature|getsignature|validatecert)",
-        RegexOption.IGNORE_CASE
+        "(?i)(^|_)(check|verify|validate|is|has|ensure|confirm|compare|assert|detect)" +
+            "[a-z0-9_]*(signature|signing|certificate|cert)|" +
+            "(signature|signing|certificate|cert)[a-z0-9_]*(check|verify|valid|match|mismatch|fail|invalid)"
     )
     private val INTEGRITY_NAME = Regex(
         "(integrity|attest|safetynet|recaptcha)",
@@ -205,6 +209,8 @@ object TamperDetector {
         var checkSignaturesCall = false
         var signatureClassRef = false
         var signatureFieldRef = false
+        var signatureStringInCheck = false
+        var signatureNameInCheck = false
         var debuggerCall = false
         var execCall = false
         var fileExistsCall = false
@@ -220,6 +226,10 @@ object TamperDetector {
 
         for (method in cls.methods) {
             val name = method.name
+            val checkReturn = method.returnType == "Z" ||
+                method.returnType == "Ljava/lang/Boolean;" ||
+                method.returnType == "I" ||
+                method.returnType == "V"
             if (SIGNATURE_NAME.containsMatchIn(name) ||
                 INTEGRITY_NAME.containsMatchIn(name) ||
                 LICENSE_NAME.containsMatchIn(name) ||
@@ -229,6 +239,9 @@ object TamperDetector {
                 HOOK_NAME.containsMatchIn(name)
             ) {
                 methodNames.add(name)
+            }
+            if (checkReturn && SIGNATURE_NAME.containsMatchIn(name)) {
+                signatureNameInCheck = true
             }
 
             val impl = method.implementation ?: continue
@@ -244,6 +257,9 @@ object TamperDetector {
                 when (val ref = instruction.reference) {
                     is StringReference -> {
                         val s = ref.string
+                        if (checkReturn && SIGNATURE_STRING.containsMatchIn(s)) {
+                            signatureStringInCheck = true
+                        }
                         if (SIGNATURE_STRING.containsMatchIn(s) ||
                             INTEGRITY_STRING.containsMatchIn(s) ||
                             LICENSE_STRING.containsMatchIn(s) ||
@@ -262,12 +278,14 @@ object TamperDetector {
                         when {
                             dc == "Landroid/content/pm/PackageManager;" &&
                                 n in PACKAGE_SIGNATURE_METHODS -> {
-                                if (n == "checkSignatures") checkSignaturesCall = true
-                                packageInfoCall = true
+                                if (checkReturn) {
+                                    if (n == "checkSignatures") checkSignaturesCall = true
+                                    packageInfoCall = true
+                                }
                                 methodRefs.add("PackageManager.$n")
                             }
                             dc == "Landroid/content/pm/Signature;" -> {
-                                signatureClassRef = true
+                                if (checkReturn) signatureClassRef = true
                                 methodRefs.add("Signature.$n")
                             }
                             dc == "Landroid/os/Debug;" &&
@@ -308,7 +326,7 @@ object TamperDetector {
                         if (dc == "Landroid/content/pm/PackageInfo;" &&
                             (n == "signatures" || n == "signingInfo")
                         ) {
-                            signatureFieldRef = true
+                            if (checkReturn) signatureFieldRef = true
                             fieldRefs.add("PackageInfo.$n")
                         }
                         if (dc == "Landroid/os/Build;" && n in BUILD_FIELDS) {
@@ -318,7 +336,7 @@ object TamperDetector {
                         if (dc == "Landroid/content/pm/PackageManager;" &&
                             (n == "GET_SIGNATURES" || n == "GET_SIGNING_CERTIFICATES")
                         ) {
-                            signatureFieldRef = true
+                            if (checkReturn) signatureFieldRef = true
                             fieldRefs.add("PackageManager.$n")
                         }
                     }
@@ -326,7 +344,6 @@ object TamperDetector {
             }
         }
 
-        val signatureString = stringHits.any { SIGNATURE_STRING.containsMatchIn(it) }
         val integrityString = stringHits.any { INTEGRITY_STRING.containsMatchIn(it) }
         val licenseString = stringHits.any { LICENSE_STRING.containsMatchIn(it) }
         val rootString = stringHits.any {
@@ -335,7 +352,6 @@ object TamperDetector {
         val emulatorString = stringHits.any { EMULATOR_STRING.containsMatchIn(it) }
         val hookString = stringHits.any { HOOK_STRING.containsMatchIn(it) }
 
-        val signatureName = methodNames.any { SIGNATURE_NAME.containsMatchIn(it) }
         val integrityName = methodNames.any { INTEGRITY_NAME.containsMatchIn(it) }
         val licenseName = methodNames.any { LICENSE_NAME.containsMatchIn(it) }
         val rootName = methodNames.any { ROOT_NAME.containsMatchIn(it) }
@@ -351,7 +367,7 @@ object TamperDetector {
         if (evidence.isEmpty()) evidence.add("class $dotted")
 
         val signatureCheck = checkSignaturesCall || signatureClassRef || signatureFieldRef ||
-            (packageInfoCall && signatureString) || signatureName
+            (packageInfoCall && (signatureStringInCheck || signatureNameInCheck))
         if (signatureCheck) {
             add(risks, makeRisk(TamperRisk.Kind.SIGNATURE_CHECK, dotted, evidence))
         }
