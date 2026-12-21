@@ -371,7 +371,12 @@ class MainActivity : ComponentActivity() {
                         versionCode = appInfo.versionCode,
                         findingCount = snapshot.size,
                         patchableCount = snapshot.count {
-                            it.patchable && (it.patchEngine != null || (profile?.dexPatchable ?: true))
+                            it.patchable && (
+                                it.patchEngine != null ||
+                                    it.type == AnalysisResult.Type.PAIRIP_GUARD ||
+                                    it.type == AnalysisResult.Type.PAIRIP_NATIVE ||
+                                    (profile?.dexPatchable ?: true)
+                            )
                         },
                         rootCount = snapshot.count { it.type == AnalysisResult.Type.ROOT_GATE },
                         appInfoJson = gson.toJson(appInfo),

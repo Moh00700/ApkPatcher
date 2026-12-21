@@ -80,7 +80,12 @@ import kotlinx.coroutines.flow.first
 
 /** True when this finding has an auto-patcher that can run for the detected engine. */
 private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
-    r.patchable && !r.thirdParty && (r.patchEngine != null || (profile?.dexPatchable ?: true))
+    r.patchable && !r.thirdParty && (
+        r.patchEngine != null ||
+            r.type == AnalysisResult.Type.PAIRIP_GUARD ||
+            r.type == AnalysisResult.Type.PAIRIP_NATIVE ||
+            (profile?.dexPatchable ?: true)
+    )
 
 /**
  * Installer-source findings are opt-in through the "Spoof install source" card:

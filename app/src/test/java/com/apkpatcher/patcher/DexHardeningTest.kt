@@ -149,4 +149,93 @@ class DexHardeningTest {
         )
         assertEquals(ApkPatcher.Strategy.CONST_FLIP, strategy)
     }
+
+    @Test
+    fun pairIpBooleanCheckUsesEarlyReturnEvenWhenBodyAlreadyReturnsTrue() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val method = ImmutableMethod(
+            "Lcom/pairip/licensecheck/LicenseContentProvider;",
+            "onCreate",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.PAIRIP_GUARD
+        )
+        assertEquals(ApkPatcher.Strategy.EARLY_TRUE, strategy)
+    }
+
+    @Test
+    fun pairIpVoidCheckUsesNeutralizeAndPaywallOnStartUsesFinishActivity() {
+        val voidImpl = MutableMethodImplementation(1)
+        voidImpl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val check = ImmutableMethod(
+            "Lcom/pairip/licensecheck/LicenseClient;",
+            "checkLicense",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            voidImpl
+        )
+        assertEquals(
+            ApkPatcher.Strategy.NEUTRALIZE,
+            ApkPatcher.chooseStrategy(check, AnalysisResult.Type.PAIRIP_GUARD).first
+        )
+        val onStart = ImmutableMethod(
+            "Lcom/pairip/licensecheck/LicenseActivity;",
+            "onStart",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            voidImpl
+        )
+        assertEquals(
+            ApkPatcher.Strategy.FINISH_ACTIVITY,
+            ApkPatcher.chooseStrategy(onStart, AnalysisResult.Type.PAIRIP_GUARD).first
+        )
+    }
+
+    @Test
+    fun pairIpBoxedBooleanCheckUsesEarlyBoxedTrue() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT,
+                0,
+                org.jf.dexlib2.immutable.reference.ImmutableFieldReference(
+                    "Ljava/lang/Boolean;",
+                    "FALSE",
+                    "Ljava/lang/Boolean;"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        val method = ImmutableMethod(
+            "Lcom/pairip/licensecheck/LicenseClient;",
+            "isLicensed",
+            emptyList(),
+            "Ljava/lang/Boolean;",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        assertEquals(
+            ApkPatcher.Strategy.EARLY_BOXED_TRUE,
+            ApkPatcher.chooseStrategy(method, AnalysisResult.Type.PAIRIP_GUARD).first
+        )
+    }
 }

@@ -14,20 +14,25 @@ import java.io.File
  * `com.pairip.licensecheck3.*`) classes:
  *
  *  - `LicenseContentProvider.onCreate()` creates a `LicenseClient` and calls
- *    `initializeLicenseCheck()` before `Application.onCreate()`.
+ *    `checkLicense()` / `initializeLicenseCheck()` before `Application.onCreate()`.
  *  - `performLocalInstallerCheck()` checks whether the APK was installed by
  *    the Play Store; on failure it calls `handleError()` and opens
  *    `LicenseActivity` ("Get this app from Play").
  *  - `connectToLicensingService()` / `validateResponse()` / `verifySignature()`
  *    talk to the Play licensing service and validate its response.
+ *  - `LicenseClient$1.run()` / `scheduleAppShutdown()` can call `System.exit(0)`.
+ *  - `LicenseActivity` displays the paywall/error screen and closes the app.
  *  - `com.pairip.SignatureCheck` verifies the APK signature / integrity.
  *
  * This scanner emits patchable findings for those entry methods:
  *
  *  - void check methods -> body becomes `return-void` (NEUTRALIZE)
- *  - boolean / int checks (`performLocalInstallerCheck`, `verifySignatureMatches`,
- *    positive license-state getters, ...) -> every return is redirected to
- *    true / 1
+ *  - boolean / int checks -> body becomes an early `const/4 v0, 1; return v0`
+ *  - boxed boolean checks -> body becomes `Boolean.TRUE; return-object`
+ *  - `LicenseActivity.onStart()` -> calls `super.onStart()` then `finish()`
+ *
+ * Early returns replace the whole body, so even checks with side effects
+ * (`LicenseContentProvider.onCreate`, installer checks) never run.
  *
  * It does not touch `com.pairip.VMRunner` or lifecycle methods of
  * `com.pairip.application.Application`. Native patching is handled separately
@@ -57,19 +62,23 @@ object PairIpDisabler {
 
     /** Void methods that should become `return-void`. */
     private val NEUTRALIZE_NAMES = setOf(
-        "initialize", "connect", "checklicense", "checklicensestate",
-        "requestlicensecheck", "startlicensecheck", "verifylicense",
-        "validatelicense", "launch", "start", "retry", "startupcheck",
-        "initializelicensecheck", "connecttolicensingservice",
-        "startpaywallactivity", "handleerror", "processresponse",
-        "validateresponse", "verifysignature", "verifyintegrity"
+        "initialize", "connect", "checklicense", "checklicensev2", "checklicensev3",
+        "checklicensestate", "requestlicensecheck", "startlicensecheck",
+        "verifylicense", "validatelicense", "launch", "start", "retry",
+        "startupcheck", "initializelicensecheck", "connecttolicensingservice",
+        "bindtolicensingservice", "startpaywallactivity", "starterrordialogactivity",
+        "showpaywallandcloseapp", "showerrordialog", "logandshowerrordialog",
+        "closeapp", "exitapp", "handleerror", "processresponse",
+        "validateresponse", "verifysignature", "verifyintegrity",
+        "scheduleappshutdown", "closealltasks", "onserviceconnected",
+        "onservicedisconnected", "run"
     )
 
     /** Boolean / int methods whose success value should be forced. */
     private val FORCE_TRUE_NAMES = setOf(
         "islicensed", "islicensevalid", "isvalid", "haslicense",
         "islicensechecksuccessful", "islicensecheckpassed", "ispaid", "ispremium",
-        "performlocalinstallercheck", "verifysignaturematches"
+        "performlocalinstallercheck", "verifysignaturematches", "oncreate"
     )
 
     /**
@@ -77,28 +86,92 @@ object PairIpDisabler {
      * boolean/int/boxed -> force true/1. Covers both old and new PairIP builds.
      */
     private val RETURN_TYPE_DRIVEN_NAMES = setOf(
-        "checklicense", "initializelicensecheck", "connecttolicensingservice",
-        "startpaywallactivity", "handleerror", "processresponse",
+        "checklicense", "checklicensev2", "checklicensev3",
+        "initializelicensecheck", "connecttolicensingservice",
+        "bindtolicensingservice", "startpaywallactivity",
+        "starterrordialogactivity", "handleerror", "processresponse",
         "validateresponse", "verifysignature", "verifyintegrity",
         "performlocalinstallercheck", "verifysignaturematches"
     )
 
     private fun isTargetClass(classType: String): Boolean =
         classType in LICENSE_CLASSES ||
-            ((classType.startsWith(LICENSE_PREFIX) ||
-                classType.startsWith(LICENSE_V3_PREFIX)) &&
-                !classType.endsWith("LicenseActivity;"))
+            classType.startsWith(LICENSE_PREFIX) ||
+            classType.startsWith(LICENSE_V3_PREFIX)
 
     internal fun strategyFor(classType: String, methodName: String, returnType: String): String? {
         if (!isTargetClass(classType)) return null
         val lower = methodName.lowercase()
+        if (classType.endsWith("/LicenseActivity;") && lower == "onstart" && returnType == "V") {
+            return "finish_activity"
+        }
+
+        // Newer PairIP builds add `SignatureCheck.initAndVerify(Context)` next
+        // to the older `verifyIntegrity` / `verifySignatureMatches` pair.
+        // Treat every verification entry point in SignatureCheck as a guard.
+        if (classType == SIGNATURE_CHECK_CLASS) {
+            val signatureCheckName = lower.contains("verify") ||
+                lower.contains("integrity") ||
+                lower.contains("signature") ||
+                lower.contains("initandverify")
+            return when {
+                returnType == "V" && signatureCheckName -> "neutralize"
+                (returnType == "Z" || returnType == "I" || returnType == BOXED_BOOLEAN) &&
+                    signatureCheckName -> "force_true"
+                else -> null
+            }
+        }
+
+        val installerName = lower.contains("installer")
+        val voidGuard = lower in NEUTRALIZE_NAMES ||
+            lower in RETURN_TYPE_DRIVEN_NAMES ||
+            lower.startsWith("checklicense") ||
+            lower.contains("licensecheck") ||
+            installerName ||
+            lower.startsWith("initializelicense") ||
+            lower.startsWith("connectto") ||
+            lower.startsWith("bindto") ||
+            lower.contains("retryorthrow") ||
+            lower.startsWith("retry") ||
+            lower.contains("handleerror") ||
+            lower.contains("showerror") ||
+            lower.contains("paywall") ||
+            lower.contains("starterrordialog") ||
+            lower.contains("startpaywall") ||
+            lower.contains("scheduleappshutdown") ||
+            lower.contains("shutdown") ||
+            lower.contains("closealltasks") ||
+            lower.contains("closeapp") ||
+            lower.contains("exitapp") ||
+            lower.contains("validateresponse") ||
+            lower.contains("processresponse") ||
+            lower.contains("verifysignature") ||
+            lower.contains("verifyintegrity") ||
+            lower.contains("verifylicense") ||
+            lower.contains("validatelicense") ||
+            (lower.contains("report") && lower.contains("license")) ||
+            lower.contains("onserviceconnected") ||
+            lower.contains("onservicedisconnected")
+        val positiveInstaller = installerName &&
+            (lower.startsWith("is") || lower.startsWith("has") ||
+                lower.startsWith("check") || lower.startsWith("perform") ||
+                lower.startsWith("verify") || lower.startsWith("can") ||
+                lower.contains("valid") || lower.contains("passed"))
+        val trueGuard = lower in FORCE_TRUE_NAMES ||
+            lower in RETURN_TYPE_DRIVEN_NAMES ||
+            positiveInstaller ||
+            lower.contains("verifysignaturematches") ||
+            lower.contains("verifylicense") ||
+            lower.contains("validatelicense") ||
+            lower.contains("islicense") ||
+            lower.contains("haslicense") ||
+            (lower == "oncreate" && classType.contains("LicenseContentProvider")) ||
+            (lower.contains("check") &&
+                (lower.contains("license") || installerName))
         return when {
-            returnType == "V" &&
-                (lower in NEUTRALIZE_NAMES || lower in RETURN_TYPE_DRIVEN_NAMES) ->
-                "neutralize"
+            returnType == "V" && voidGuard -> "neutralize"
             (returnType == "Z" || returnType == "I" || returnType == BOXED_BOOLEAN) &&
-                (lower in FORCE_TRUE_NAMES || lower in RETURN_TYPE_DRIVEN_NAMES) ->
-                "force_true"
+                trueGuard -> "force_true"
             else -> null
         }
     }
@@ -166,30 +239,37 @@ object PairIpDisabler {
         kind: String
     ): AnalysisResult {
         val neutralize = kind == "neutralize"
+        val finishActivity = kind == "finish_activity"
         val lower = name.lowercase()
         val isInstallerCheck = lower.contains("installer")
         val isSignatureCheck = classType == SIGNATURE_CHECK_CLASS ||
             lower.contains("signature") || lower.contains("integrity")
-        val action = if (neutralize) {
-            "AUTO-PATCH replaces the body with a single `return-void`, so this PairIP check never runs."
-        } else if (returnType == "I") {
-            "AUTO-PATCH redirects every int return to 1 (the success value)."
-        } else {
-            "AUTO-PATCH redirects every boolean return to true (Boolean.TRUE for a boxed boolean)."
+        val isActivity = classType.endsWith("/LicenseActivity;")
+        val action = when {
+            finishActivity ->
+                "AUTO-PATCH replaces `onStart` with `super.onStart(); finish();` so PairIP's paywall/error screen closes immediately."
+            neutralize ->
+                "AUTO-PATCH replaces the body with a single `return-void`, so this PairIP check never runs."
+            returnType == "I" ->
+                "AUTO-PATCH replaces the body with `const/4 v0, 1; return v0` (success value) without running any side effects."
+            else ->
+                "AUTO-PATCH replaces the body with an immediate success return (Boolean.TRUE for a boxed boolean) without running any side effects."
         }
         val description = when {
+            finishActivity || isActivity ->
+                "PairIP license/paywall screen (bundled `com.pairip` wrapper). Making it finish immediately stops the 'Get this app from Play' dialog and the app-close path it triggers."
             isInstallerCheck ->
                 "PairIP local installer-source check (bundled `com.pairip` wrapper). Forcing it to pass stops the 'Get this app from Play' prompt for a sideloaded build; the app's own checks and the system install record are untouched."
             isSignatureCheck ->
                 "PairIP signature/integrity check (bundled `com.pairip` wrapper). Neutralising/forcing it stops the re-signing rejection path."
             else ->
-                "PairIP license-check entry point (bundled `com.pairip` wrapper). Neutralising it stops the local license verification and retry path; native VM checks and server-side licensing are not bypassed."
+                "PairIP license-check entry point (bundled `com.pairip` wrapper). Neutralising it stops the local license verification, provider bootstrap and retry/exit path; native VM checks and server-side licensing are not bypassed."
         }
         val steps = listOf(
             "$dotted.$name is a bundled PairIP check under `com.pairip.*` (not your app's own code).",
             action,
             "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid, keeps original ZIP CRC fields for modified entries and redirects the manifest application class when the PairIP wrapper extends an app-owned Application.",
-            "If you still see `com.pairip.licensecheck.LicenseActivity` or a Play Store error dialog, inspect the remaining `com.pairip.*` methods in jadx and disable the callback/retry path manually."
+            "If a Play Store error dialog still appears, also apply the PairIP findings for `LicenseContentProvider.onCreate`, `LicenseClient.checkLicense`/`initializeLicenseCheck`, `LicenseClient$1.run` and `LicenseActivity.onStart`."
         )
         return AnalysisResult(
             type = AnalysisResult.Type.PAIRIP_GUARD,
@@ -197,10 +277,13 @@ object PairIpDisabler {
             method = name,
             confidence = 96,
             description = description,
-            patchHint = if (neutralize) {
-                "Replace $name with `return-void` so this PairIP check never runs."
-            } else {
-                "Force $name to return the success value (true / 1)."
+            patchHint = when {
+                finishActivity ->
+                    "Call `super.onStart()` then `finish()` in `onStart` so the PairIP paywall closes immediately."
+                neutralize ->
+                    "Replace $name with `return-void` so this PairIP check never runs."
+                else ->
+                    "Force $name to return success immediately (true / 1 / Boolean.TRUE) without side effects."
             },
             className = dotted,
             classType = classType,

@@ -21,6 +21,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
 import org.jf.dexlib2.builder.instruction.BuilderInstruction30t
+import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.dexbacked.DexBackedDexFile
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
@@ -34,6 +35,7 @@ import org.jf.dexlib2.iface.reference.StringReference
 import org.jf.dexlib2.immutable.ImmutableClassDef
 import org.jf.dexlib2.immutable.ImmutableMethod
 import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
+import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
 import org.jf.dexlib2.immutable.reference.ImmutableStringReference
 import org.jf.dexlib2.writer.pool.DexPool
 import java.io.ByteArrayInputStream
@@ -86,7 +88,8 @@ object ApkPatcher {
 
     enum class Strategy {
         CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, RETURN_STRING, FIELD_TRUE,
-        NEUTRALIZE, ASSET_REWRITE, DOTNET_TRUE, SKIP
+        NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
+        ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
     data class PlannedPatch(
@@ -1097,9 +1100,36 @@ object ApkPatcher {
             return Strategy.NEUTRALIZE to
                 "replace body with return-void so the tracker/ad call is skipped"
         }
-        if (method.returnType == "V" && type == AnalysisResult.Type.PAIRIP_GUARD) {
-            return Strategy.NEUTRALIZE to
-                "replace body with return-void so the PairIP license check never runs"
+        if (type == AnalysisResult.Type.PAIRIP_GUARD) {
+            val cls = method.definingClass
+            val lowerName = method.name.lowercase(Locale.US)
+            if (cls.endsWith("/LicenseActivity;") && lowerName == "onstart" &&
+                method.returnType == "V"
+            ) {
+                if (impl.registerCount < 1) {
+                    return Strategy.SKIP to "onStart has no register for `this`"
+                }
+                return Strategy.FINISH_ACTIVITY to
+                    "call super.onStart() then finish() so the PairIP paywall closes immediately"
+            }
+            when (method.returnType) {
+                "V" -> return Strategy.NEUTRALIZE to
+                    "replace body with return-void so this PairIP check never runs"
+                "Z", "I" -> {
+                    if (impl.registerCount < 1) {
+                        return Strategy.SKIP to "PairIP check has no register for the success value"
+                    }
+                    return Strategy.EARLY_TRUE to
+                        "replace body with const/4 v0, 1; return v0 so this PairIP check passes immediately"
+                }
+                BOXED_BOOLEAN -> {
+                    if (impl.registerCount < 1) {
+                        return Strategy.SKIP to "PairIP check has no register for Boolean.TRUE"
+                    }
+                    return Strategy.EARLY_BOXED_TRUE to
+                        "replace body with Boolean.TRUE; return-object v0 so this PairIP check passes immediately"
+                }
+            }
         }
 
         if (method.returnType == "V") {
@@ -1310,6 +1340,9 @@ object ApkPatcher {
             Strategy.BOXED_TRUE -> overrideBoxedTrue(impl)
             Strategy.RETURN_STRING -> overrideReturnsString(impl, INSTALLER_PACKAGE)
             Strategy.NEUTRALIZE -> neutralize(impl)
+            Strategy.EARLY_TRUE -> earlyReturnTrue(impl)
+            Strategy.EARLY_BOXED_TRUE -> earlyReturnBoxedTrue(impl)
+            Strategy.FINISH_ACTIVITY -> finishActivity(method, impl)
             Strategy.FIELD_TRUE -> flipFieldConst(impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
@@ -1459,23 +1492,90 @@ object ApkPatcher {
     }
 
     /**
-     * Tracker/ad wrapper: replace the whole body with `return-void`. Remaining
-     * instructions become `nop` so indices, branch offsets and try ranges stay
-     * valid; label positions do not move.
+     * Tracker/ad/PairIP wrapper: replace the whole body with `return-void`.
+     * Building a fresh implementation also drops the original try/catch
+     * ranges, so ART never sees a catch handler whose `move-exception` was
+     * turned into a nop.
      */
     private fun neutralize(impl: MethodImplementation): MethodImplementation? {
-        val mutable = MutableMethodImplementation(impl)
-        val count = mutable.instructions.size
-        if (count <= 0) return null
-        mutable.replaceInstruction(0, BuilderInstruction10x(Opcode.RETURN_VOID))
-        // Also end with return-void so any branch / exception handler that
-        // lands on a later index flows through the nop padding and still
-        // terminates validly.
-        mutable.replaceInstruction(count - 1, BuilderInstruction10x(Opcode.RETURN_VOID))
-        for (i in 1 until count - 1) {
-            mutable.replaceInstruction(i, BuilderInstruction10x(Opcode.NOP))
-        }
-        return mutable
+        if (impl.instructions.none()) return null
+        val out = MutableMethodImplementation(impl.registerCount)
+        out.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        return out
+    }
+
+    /** PairIP boolean/int guard: body becomes `const/4 v0, 1; return v0`. */
+    private fun earlyReturnTrue(impl: MethodImplementation): MethodImplementation? {
+        if (impl.registerCount < 1) return null
+        val out = MutableMethodImplementation(impl.registerCount)
+        out.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
+        out.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        return out
+    }
+
+    /** PairIP boxed-boolean guard: body becomes `Boolean.TRUE; return-object v0`. */
+    private fun earlyReturnBoxedTrue(impl: MethodImplementation): MethodImplementation? {
+        if (impl.registerCount < 1) return null
+        val out = MutableMethodImplementation(impl.registerCount)
+        val trueField = ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+        out.addInstruction(BuilderInstruction21c(Opcode.SGET_OBJECT, 0, trueField))
+        out.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        return out
+    }
+
+    /**
+     * PairIP paywall Activity: replace `onStart` with
+     * `super.onStart(); finish(); return-void` so the superclass contract is
+     * still satisfied (no SuperNotCalledException) and the dialog closes.
+     */
+    private fun finishActivity(
+        method: Method,
+        impl: MethodImplementation
+    ): MethodImplementation? {
+        val isStatic = (method.accessFlags and 0x8) != 0
+        if (isStatic) return null
+        val paramCount = method.parameterTypes.size + 1
+        val thisReg = impl.registerCount - paramCount
+        if (thisReg < 0 || thisReg > 15) return null
+        val out = MutableMethodImplementation(impl.registerCount)
+        val superOnStart = ImmutableMethodReference(
+            "Landroid/app/Activity;",
+            "onStart",
+            emptyList(),
+            "V"
+        )
+        out.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_SUPER,
+                1,
+                thisReg,
+                0,
+                0,
+                0,
+                0,
+                superOnStart
+            )
+        )
+        val finish = ImmutableMethodReference(
+            "Landroid/app/Activity;",
+            "finish",
+            emptyList(),
+            "V"
+        )
+        out.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                1,
+                thisReg,
+                0,
+                0,
+                0,
+                0,
+                finish
+            )
+        )
+        out.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        return out
     }
 
     /**
@@ -1549,6 +1649,9 @@ object ApkPatcher {
             Strategy.BOXED_TRUE -> allBoxedReturnsTrue(impl)
             Strategy.RETURN_STRING -> allReturnsConstString(impl, INSTALLER_PACKAGE)
             Strategy.NEUTRALIZE -> neutralized(impl)
+            Strategy.EARLY_TRUE -> earlyReturnsTrue(impl)
+            Strategy.EARLY_BOXED_TRUE -> earlyBoxedTrue(impl)
+            Strategy.FINISH_ACTIVITY -> finishedActivity(impl)
             Strategy.FIELD_TRUE -> {
                 val expected = target.fieldName ?: return false
                 findFieldConst(impl.instructions.toList(), 1, expected) != null
@@ -1569,16 +1672,62 @@ object ApkPatcher {
         return returns > 0
     }
 
-    /** The body now starts with `return-void` (rest is nop padding). */
+    /** The body is now a single `return-void`. */
     private fun neutralized(impl: MethodImplementation): Boolean {
         val instructions = try {
             impl.instructions.toList()
         } catch (_: Throwable) {
             return false
         }
-        return instructions.isNotEmpty() &&
-            instructions[0].opcode == Opcode.RETURN_VOID &&
-            instructions[instructions.size - 1].opcode == Opcode.RETURN_VOID
+        return instructions.size == 1 && instructions[0].opcode == Opcode.RETURN_VOID
+    }
+
+    /** The body is now exactly `const/4 v0, 1; return v0`. */
+    private fun earlyReturnsTrue(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        if (instructions.size != 2) return false
+        val const = instructions[0]
+        val ret = instructions[1]
+        if (const.opcode != Opcode.CONST_4 || ret.opcode != Opcode.RETURN) return false
+        val literal = (const as? NarrowLiteralInstruction)?.narrowLiteral ?: return false
+        val constReg = (const as? OneRegisterInstruction)?.registerA ?: return false
+        val retReg = (ret as? OneRegisterInstruction)?.registerA ?: return false
+        return literal == 1 && constReg == retReg
+    }
+
+    /** The body is now exactly `sget-object v0, Boolean.TRUE; return-object v0`. */
+    private fun earlyBoxedTrue(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        if (instructions.size != 2) return false
+        val get = instructions[0]
+        val ret = instructions[1]
+        if (get.opcode != Opcode.SGET_OBJECT || ret.opcode != Opcode.RETURN_OBJECT) return false
+        val field = (get as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+        if (field.definingClass != BOXED_BOOLEAN || field.name != "TRUE") return false
+        val getReg = (get as? OneRegisterInstruction)?.registerA ?: return false
+        val retReg = (ret as? OneRegisterInstruction)?.registerA ?: return false
+        return getReg == retReg
+    }
+
+    /** The body is now `invoke-super onStart; invoke-virtual finish; return-void`. */
+    private fun finishedActivity(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        if (instructions.size != 3) return false
+        if (instructions[0].opcode != Opcode.INVOKE_SUPER) return false
+        if (instructions[1].opcode != Opcode.INVOKE_VIRTUAL) return false
+        return instructions[2].opcode == Opcode.RETURN_VOID
     }
 
     /** Every return-object must be preceded by `const-string vX, value` into the same register. */
