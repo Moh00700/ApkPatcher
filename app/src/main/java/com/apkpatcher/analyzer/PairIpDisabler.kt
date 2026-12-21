@@ -42,7 +42,7 @@ import java.io.File
  *
  * It does not touch `com.pairip.VMRunner` or lifecycle methods of
  * `com.pairip.application.Application`. Because the plain-dex license flow is
- * neutralised here, builds that bundle `com/pairip/licensecheck/*` keep their
+ * neutralised here, builds that bundle `com/pairip/licensecheck` keep their
  * AndroidManifest.xml untouched: the manifest wrapper becomes a harmless
  * pass-through. Native patching is handled separately by [PairIpNativePatcher],
  * which inspects `libpairipcore.so`; the manifest application-class redirect

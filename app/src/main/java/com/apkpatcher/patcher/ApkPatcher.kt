@@ -461,7 +461,7 @@ object ApkPatcher {
                 patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped, verification))
             }
 
-            // Legacy PairIP builds (plain-dex com/pairip/licensecheck/* flow)
+            // Legacy PairIP builds (plain-dex com/pairip/licensecheck flow)
             // are fully neutralised by the DEX patch: the manifest wrapper
             // becomes a harmless pass-through, so the binary manifest is left
             // untouched to avoid launch-breaking manifest rewrites.
@@ -615,7 +615,7 @@ object ApkPatcher {
     /**
      * True when the PairIP manifest edits (wrapper redirect and PairIP
      * component cleanup) should apply to this APK. Legacy builds with the
-     * plain-dex `com/pairip/licensecheck/*` flow and VM-encryption key-import
+     * plain-dex `com/pairip/licensecheck` flow and VM-encryption key-import
      * builds must keep their manifest untouched: the former is neutralised in
      * the DEX and the latter needs its PairIP startup components to load.
      */

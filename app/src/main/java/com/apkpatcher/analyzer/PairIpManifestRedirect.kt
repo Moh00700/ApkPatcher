@@ -18,7 +18,7 @@ import java.util.zip.ZipFile
  * When the shell directly extends `android.app.Application` there is no app
  * class to redirect to and this returns null.
  *
- * Builds that bundle the plain-dex `com/pairip/licensecheck/*` flow are NOT
+ * Builds that bundle the plain-dex `com/pairip/licensecheck` flow are NOT
  * redirected: [com.apkpatcher.analyzer.PairIpDisabler] neutralises
  * `LicenseClient.checkLicense` and the rest of the license flow in the DEX,
  * which turns the wrapper into a harmless pass-through (`checkLicense` no-op
@@ -35,7 +35,7 @@ object PairIpManifestRedirect {
     )
 
     /**
-     * True when the APK bundles the plain-dex `com/pairip/licensecheck/*`
+     * True when the APK bundles the plain-dex `com/pairip/licensecheck`
      * license flow. Such builds are handled entirely by DEX patching
      * ([PairIpDisabler]); their manifest must stay untouched.
      */
@@ -71,7 +71,7 @@ object PairIpManifestRedirect {
      * Returns the app-owned Application class only when the APK manifest still
      * names `com.pairip.application.Application`, the bundled shell extends
      * an app-owned Application implementation, and no plain-dex
-     * `com/pairip/licensecheck/*` classes exist (those are neutralised in the
+     * `com/pairip/licensecheck` classes exist (those are neutralised in the
      * DEX instead). Returns null otherwise.
      */
     fun redirectTarget(apk: File): String? {
