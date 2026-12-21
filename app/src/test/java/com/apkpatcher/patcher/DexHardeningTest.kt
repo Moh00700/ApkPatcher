@@ -1,16 +1,22 @@
 package com.apkpatcher.patcher
 
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.OriginalCertificate
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.builder.MutableMethodImplementation
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.immutable.ImmutableMethod
+import org.jf.dexlib2.immutable.ImmutableMethodImplementation
+import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
+import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
 import org.jf.dexlib2.immutable.reference.ImmutableStringReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -243,6 +249,171 @@ class DexHardeningTest {
             ApkPatcher.Strategy.FINISH_ACTIVITY,
             ApkPatcher.chooseStrategy(onStart, AnalysisResult.Type.PAIRIP_GUARD).first
         )
+    }
+
+    private fun certificate(): OriginalCertificate = OriginalCertificate(
+        sha256 = "aa",
+        sha256Base64 = "BASE64SHA256",
+        sha1Base64 = "BASE64SHA1",
+        subject = "CN=Test",
+        issuer = "CN=Test",
+        scheme = "v2"
+    )
+
+    private fun stringMethod(impl: MutableMethodImplementation): ImmutableMethod =
+        ImmutableMethod(
+            "Ltest/SignatureHelper;",
+            "signatureHash",
+            emptyList(),
+            "Ljava/lang/String;",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+    private fun signatureHashMethod(flags: Int?, trim: Boolean): MutableMethodImplementation {
+        val impl = MutableMethodImplementation(4)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                0,
+                ImmutableStringReference("SHA")
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                1,
+                0, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Ljava/security/MessageDigest;",
+                    "getInstance",
+                    listOf("Ljava/lang/String;"),
+                    "Ljava/security/MessageDigest;"
+                )
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                1,
+                1, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Landroid/content/pm/Signature;",
+                    "toByteArray",
+                    emptyList(),
+                    "[B"
+                )
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                1,
+                1, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Ljava/security/MessageDigest;",
+                    "update",
+                    listOf("[B"),
+                    "V"
+                )
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                1,
+                1, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Ljava/security/MessageDigest;",
+                    "digest",
+                    emptyList(),
+                    "[B"
+                )
+            )
+        )
+        if (flags != null) {
+            impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 2, flags))
+        }
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                if (flags == null) 1 else 2,
+                1,
+                if (flags == null) 0 else 2,
+                0, 0, 0,
+                ImmutableMethodReference(
+                    "Landroid/util/Base64;",
+                    "encodeToString",
+                    listOf("[B", "I"),
+                    "Ljava/lang/String;"
+                )
+            )
+        )
+        if (trim) {
+            impl.addInstruction(
+                BuilderInstruction35c(
+                    Opcode.INVOKE_VIRTUAL,
+                    1,
+                    1, 0, 0, 0, 0,
+                    ImmutableMethodReference(
+                        "Ljava/lang/String;",
+                        "trim",
+                        emptyList(),
+                        "Ljava/lang/String;"
+                    )
+                )
+            )
+        }
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 1))
+        return impl
+    }
+
+    @Test
+    fun signatureHashDefaultBase64KeepsTrailingNewline() {
+        val value = ApkPatcher.signatureHashReplacement(
+            stringMethod(signatureHashMethod(0, trim = false)),
+            certificate()
+        )
+        assertEquals("BASE64SHA1\n", value)
+    }
+
+    @Test
+    fun signatureHashNoWrapAndTrimDropTrailingNewline() {
+        assertEquals(
+            "BASE64SHA1",
+            ApkPatcher.signatureHashReplacement(
+                stringMethod(signatureHashMethod(2, trim = false)),
+                certificate()
+            )
+        )
+        assertEquals(
+            "BASE64SHA1",
+            ApkPatcher.signatureHashReplacement(
+                stringMethod(signatureHashMethod(0, trim = true)),
+                certificate()
+            )
+        )
+    }
+
+    @Test
+    fun signatureHashWithoutSignatureOrDigestIsSkipped() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        assertNull(ApkPatcher.signatureHashReplacement(stringMethod(impl), certificate()))
+    }
+
+    @Test
+    fun signatureHashStringFindingRedirectsReturnsToOriginalHash() {
+        val method = stringMethod(signatureHashMethod(0, trim = false))
+        val (strategy, detail) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.TAMPER_CHECK,
+            "BASE64SHA1\n"
+        )
+        assertEquals(ApkPatcher.Strategy.RETURN_STRING, strategy)
+        assertEquals(true, detail.contains("original APK signature hash"))
     }
 
     @Test

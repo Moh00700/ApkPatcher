@@ -12,6 +12,8 @@ import java.security.MessageDigest
  */
 data class OriginalCertificate(
     val sha256: String,
+    val sha256Base64: String,
+    val sha1Base64: String,
     val subject: String,
     val issuer: String,
     val scheme: String
@@ -24,8 +26,9 @@ object CertificateReader {
         if (cert == null) {
             null
         } else {
-            val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
-            val sha = digest.joinToString("") { "%02x".format(it) }
+            val sha256Digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+            val sha1Digest = MessageDigest.getInstance("SHA-1").digest(cert.encoded)
+            val sha = sha256Digest.joinToString("") { "%02x".format(it) }
             val scheme = when {
                 result.isVerifiedUsingV3Scheme -> "v3"
                 result.isVerifiedUsingV2Scheme -> "v2"
@@ -34,6 +37,12 @@ object CertificateReader {
             }
             OriginalCertificate(
                 sha256 = sha,
+                // java.util.Base64 does not wrap; APK signature digests are short
+                // enough that Android's Base64.DEFAULT output differs only by the
+                // trailing newline, which callers append when the target method
+                // used the default flags.
+                sha256Base64 = java.util.Base64.getEncoder().encodeToString(sha256Digest),
+                sha1Base64 = java.util.Base64.getEncoder().encodeToString(sha1Digest),
                 subject = cert.subjectX500Principal.name,
                 issuer = cert.issuerX500Principal.name,
                 scheme = scheme

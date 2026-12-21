@@ -4,10 +4,12 @@ import android.content.Context
 import com.android.apksig.ApkSigner
 import com.android.apksig.ApkVerifier
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.CertificateReader
 import com.apkpatcher.analyzer.DotNetAssemblyPatcher
 import com.apkpatcher.analyzer.JsGatePatcher
 import com.apkpatcher.analyzer.PairIpManifestRedirect
 import com.apkpatcher.analyzer.PairIpNativePatcher
+import com.apkpatcher.analyzer.OriginalCertificate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
@@ -26,11 +28,15 @@ import org.jf.dexlib2.dexbacked.DexBackedDexFile
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.MethodImplementation
+import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.instruction.RegisterRangeInstruction
+import org.jf.dexlib2.iface.instruction.VariableRegisterInstruction
 import org.jf.dexlib2.iface.reference.FieldReference
+import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
 import org.jf.dexlib2.immutable.ImmutableClassDef
 import org.jf.dexlib2.immutable.ImmutableMethod
@@ -151,7 +157,8 @@ object ApkPatcher {
         val signature: String,
         val strategy: Strategy,
         val detail: String,
-        val fieldName: String? = null
+        val fieldName: String? = null,
+        val stringValue: String? = null
     )
 
     /** Describes what would happen without touching the APK. */
@@ -171,11 +178,12 @@ object ApkPatcher {
 
         val tempDir = File(context.cacheDir, "plan_${System.currentTimeMillis()}")
         tempDir.mkdirs()
+        val originalCert = certificateForSignatureHash(dexWanted, inputApk)
         val out = ArrayList<PlannedPatch>()
         try {
             if (dexWanted.isNotEmpty()) {
                 eachDex(inputApk, tempDir) { dex, _ ->
-                    for (t in inspectDex(dex, dexWanted)) {
+                    for (t in inspectDex(dex, dexWanted, originalCert)) {
                         out.add(
                             PlannedPatch(
                                 signature = t.signature,
@@ -419,12 +427,14 @@ object ApkPatcher {
         val dexWanted = wanted.filterValues { !hasNestedAsset(it) }
         val assetWanted = wanted.values.filter { hasNestedAsset(it) }
 
+        val originalCert = certificateForSignatureHash(dexWanted, inputApk)
+
         try {
             onProgress("Planning surgical patches…")
 
             if (dexWanted.isNotEmpty()) {
                 eachDex(inputApk, tempDir) { dex, entryName ->
-                    val targets = inspectDex(dex, dexWanted)
+                    val targets = inspectDex(dex, dexWanted, originalCert)
                     if (targets.isEmpty()) return@eachDex
 
                     for (t in targets) {
@@ -1030,9 +1040,32 @@ object ApkPatcher {
         return Opcodes.forApi(28)
     }
 
+    /**
+     * Reads the input APK's signing certificate when a selected finding is a
+     * String-returning tamper/signature-hash check. The original digest is used
+     * to restore the value the app sends before it is re-signed.
+     */
+    private fun certificateForSignatureHash(
+        wanted: Map<String, AnalysisResult>,
+        apk: File
+    ): OriginalCertificate? = try {
+        if (wanted.values.any {
+                it.type == AnalysisResult.Type.TAMPER_CHECK &&
+                    it.returnType == "Ljava/lang/String;"
+            }
+        ) {
+            CertificateReader.read(apk)
+        } else {
+            null
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
     private fun inspectDex(
         dex: DexBackedDexFile,
-        wanted: Map<String, AnalysisResult>
+        wanted: Map<String, AnalysisResult>,
+        originalCert: OriginalCertificate? = null
     ): List<Target> {
         val out = ArrayList<Target>()
         val seen = HashSet<String>()
@@ -1040,7 +1073,16 @@ object ApkPatcher {
             for (method in cls.methods) {
                 val sig = signatureOf(cls.type, method)
                 if (sig !in wanted || !seen.add(sig)) continue
-                val (strategy, detail) = chooseStrategy(method, wanted[sig]?.type)
+                val finding = wanted[sig]
+                val hashValue = if (finding?.type == AnalysisResult.Type.TAMPER_CHECK &&
+                    method.returnType == "Ljava/lang/String;" &&
+                    originalCert != null
+                ) {
+                    signatureHashReplacement(method, originalCert)
+                } else {
+                    null
+                }
+                val (strategy, detail) = chooseStrategy(method, finding?.type, hashValue)
                 val fieldName = if (strategy == Strategy.FIELD_TRUE) {
                     val impl = method.implementation
                     if (impl == null) null else try {
@@ -1051,7 +1093,7 @@ object ApkPatcher {
                 } else {
                     null
                 }
-                out.add(Target(method, sig, strategy, detail, fieldName))
+                out.add(Target(method, sig, strategy, detail, fieldName, hashValue))
             }
         }
         return out
@@ -1066,15 +1108,19 @@ object ApkPatcher {
 
     internal fun chooseStrategy(
         method: Method,
-        type: AnalysisResult.Type? = null
+        type: AnalysisResult.Type? = null,
+        signatureHash: String? = null
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
         val installerSpoof = method.returnType == "Ljava/lang/String;" &&
             type == AnalysisResult.Type.INSTALL_SOURCE
+        val signatureHashSpoof = signatureHash != null &&
+            method.returnType == "Ljava/lang/String;" &&
+            type == AnalysisResult.Type.TAMPER_CHECK
         if (method.returnType != "Z" && method.returnType != "I" &&
             method.returnType != BOXED_BOOLEAN && method.returnType != "V" &&
-            !installerSpoof
+            !installerSpoof && !signatureHashSpoof
         ) {
             return Strategy.SKIP to "return type ${method.returnType} is not auto-patchable"
         }
@@ -1093,6 +1139,17 @@ object ApkPatcher {
             if (returns == 0) return Strategy.SKIP to "no return-object instruction to redirect"
             return Strategy.RETURN_STRING to
                 "redirect $returns return-object site(s) to \"$INSTALLER_PACKAGE\""
+        }
+
+        if (signatureHashSpoof) {
+            val hash = signatureHash
+                ?: return Strategy.SKIP to "original certificate digest unavailable"
+            val returns = instructions.count {
+                it.opcode == Opcode.RETURN_OBJECT && it is OneRegisterInstruction
+            }
+            if (returns == 0) return Strategy.SKIP to "no return-object instruction to redirect"
+            return Strategy.RETURN_STRING to
+                "redirect $returns return-object site(s) to the original APK signature hash"
         }
 
         if (method.returnType == "V" && type == AnalysisResult.Type.TRACKER_CALL) {
@@ -1199,6 +1256,131 @@ object ApkPatcher {
             opcode == Opcode.PACKED_SWITCH || opcode == Opcode.SPARSE_SWITCH
     }
 
+    /**
+     * Computes the exact string a signature-hash helper should return after the
+     * APK is re-signed: the original certificate digest, encoded the same way the
+     * method encoded it (Android `Base64.DEFAULT` adds a trailing newline, while
+     * `NO_WRAP` does not; a final `trim()` also removes it).
+     */
+    internal fun signatureHashReplacement(
+        method: Method,
+        cert: OriginalCertificate
+    ): String? {
+        val impl = method.implementation ?: return null
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return null
+        }
+
+        var digestCall = false
+        var base64Call = false
+        var signatureRead = false
+        var trimCall = false
+        var sha1Literal = false
+        var sha256Literal = false
+        var otherDigestLiteral = false
+
+        for (instr in instructions) {
+            if (instr is ReferenceInstruction) {
+                when (val ref = instr.reference) {
+                    is MethodReference -> {
+                        if (ref.definingClass == "Ljava/security/MessageDigest;" &&
+                            ref.name == "getInstance"
+                        ) {
+                            digestCall = true
+                        }
+                        if (ref.definingClass == "Landroid/util/Base64;" &&
+                            ref.name == "encodeToString"
+                        ) {
+                            base64Call = true
+                        }
+                        if ((ref.definingClass == "Ljava/lang/String;" ||
+                                ref.definingClass == "Lkotlin/text/StringsKt;") &&
+                            ref.name == "trim"
+                        ) {
+                            trimCall = true
+                        }
+                        if (ref.definingClass == "Landroid/content/pm/Signature;" &&
+                            ref.name == "toByteArray"
+                        ) {
+                            signatureRead = true
+                        }
+                    }
+                    is FieldReference -> {
+                        if (ref.definingClass == "Landroid/content/pm/PackageInfo;" &&
+                            (ref.name == "signatures" || ref.name == "signingInfo")
+                        ) {
+                            signatureRead = true
+                        }
+                    }
+                    is StringReference -> {
+                        when (ref.string.uppercase()) {
+                            "SHA", "SHA-1", "SHA1" -> sha1Literal = true
+                            "SHA-256", "SHA256" -> sha256Literal = true
+                            "MD5", "MD2", "MD5-OPENSSL" -> otherDigestLiteral = true
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+
+        if (!digestCall || !base64Call || !signatureRead) return null
+        if (otherDigestLiteral) return null
+        if (sha1Literal && sha256Literal) return null
+
+        val base = if (sha256Literal) cert.sha256Base64 else cert.sha1Base64
+        val noWrap = base64NoWrap(instructions) == true || trimCall
+        return if (noWrap) base else base + "\n"
+    }
+
+    /** True when a `Base64.encodeToString` call passes NO_WRAP (or URL_SAFE|NO_WRAP). */
+    private fun base64NoWrap(instructions: List<Instruction>): Boolean? {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Landroid/util/Base64;" || ref.name != "encodeToString") continue
+            val flagsReg = lastArgumentRegister(ins) ?: return null
+            for (j in (i - 1) downTo maxOf(0, i - 16)) {
+                val prev = instructions[j]
+                if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
+                if (prev.registerA != flagsReg) continue
+                if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+                val flags = prev.narrowLiteral
+                return when {
+                    (flags and 2) != 0 -> true   // NO_WRAP
+                    (flags and 4) != 0 -> false  // CRLF
+                    flags == 0 -> false          // DEFAULT
+                    else -> null
+                }
+            }
+            return null
+        }
+        return null
+    }
+
+    /** Last register used as an invoke argument (the flags int of encodeToString). */
+    private fun lastArgumentRegister(ins: Instruction): Int? {
+        val count = (ins as? VariableRegisterInstruction)?.registerCount ?: return null
+        if (count <= 0) return null
+        if (ins is RegisterRangeInstruction) {
+            return ins.startRegister + count - 1
+        }
+        if (ins is FiveRegisterInstruction) {
+            return when (count) {
+                1 -> ins.registerC
+                2 -> ins.registerD
+                3 -> ins.registerE
+                4 -> ins.registerF
+                5 -> ins.registerG
+                else -> null
+            }
+        }
+        return null
+    }
+
     private fun findFieldConst(
         instructions: List<Instruction>,
         literal: Int,
@@ -1289,7 +1471,7 @@ object ApkPatcher {
             }
 
             val impl = try {
-                applyStrategy(method, target.strategy)
+                applyStrategy(method, target.strategy, target.stringValue)
             } catch (t: Throwable) {
                 null
             }
@@ -1331,13 +1513,17 @@ object ApkPatcher {
         )
     }
 
-    private fun applyStrategy(method: Method, strategy: Strategy): MethodImplementation? {
+    private fun applyStrategy(
+        method: Method,
+        strategy: Strategy,
+        stringValue: String? = null
+    ): MethodImplementation? {
         val impl = method.implementation ?: return null
         return when (strategy) {
             Strategy.CONST_FLIP -> flipConst(impl)
             Strategy.RETURN_OVERRIDE -> overrideReturns(impl)
             Strategy.BOXED_TRUE -> overrideBoxedTrue(impl)
-            Strategy.RETURN_STRING -> overrideReturnsString(impl, INSTALLER_PACKAGE)
+            Strategy.RETURN_STRING -> overrideReturnsString(impl, stringValue ?: INSTALLER_PACKAGE)
             Strategy.NEUTRALIZE -> neutralize(impl)
             Strategy.EARLY_TRUE -> earlyReturnTrue(impl)
             Strategy.EARLY_BOXED_TRUE -> earlyReturnBoxedTrue(impl)
@@ -1647,7 +1833,7 @@ object ApkPatcher {
         return when (target.strategy) {
             Strategy.CONST_FLIP, Strategy.RETURN_OVERRIDE -> allReturnsConstOne(impl)
             Strategy.BOXED_TRUE -> allBoxedReturnsTrue(impl)
-            Strategy.RETURN_STRING -> allReturnsConstString(impl, INSTALLER_PACKAGE)
+            Strategy.RETURN_STRING -> allReturnsConstString(impl, target.stringValue ?: INSTALLER_PACKAGE)
             Strategy.NEUTRALIZE -> neutralized(impl)
             Strategy.EARLY_TRUE -> earlyReturnsTrue(impl)
             Strategy.EARLY_BOXED_TRUE -> earlyBoxedTrue(impl)

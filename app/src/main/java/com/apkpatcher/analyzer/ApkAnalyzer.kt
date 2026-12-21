@@ -286,6 +286,7 @@ object ApkAnalyzer {
         val tamperCheck: Boolean = false,
         val installerSpoof: Boolean = false,
         val trackerInit: Boolean = false,
+        val signatureHash: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -390,6 +391,11 @@ object ApkAnalyzer {
                     var signatureLiteralHit = false
                     var installerCall = false
                     var trackerCall = false
+                    var digestGetInstanceCall = false
+                    var base64EncodeCall = false
+                    var trimCall = false
+                    var sha1Literal = false
+                    var sha256Literal = false
                     var foreignCall = false
                     val evidence = ArrayList<String>()
 
@@ -412,6 +418,10 @@ object ApkAnalyzer {
                                     if (evidence.size < 6) {
                                         evidence.add("string \"${s.take(60)}\"")
                                     }
+                                }
+                                when (s.uppercase()) {
+                                    "SHA", "SHA-1", "SHA1" -> sha1Literal = true
+                                    "SHA-256", "SHA256" -> sha256Literal = true
                                 }
                             }
                             is MethodReference -> {
@@ -486,6 +496,21 @@ object ApkAnalyzer {
                                 ) {
                                     cryptoTouch = true
                                     if (evidence.size < 6) evidence.add("crypto ${ref.name}")
+                                }
+                                if (dc == "Ljava/security/MessageDigest;" &&
+                                    ref.name == "getInstance"
+                                ) {
+                                    digestGetInstanceCall = true
+                                }
+                                if (dc == "Landroid/util/Base64;" &&
+                                    ref.name == "encodeToString"
+                                ) {
+                                    base64EncodeCall = true
+                                }
+                                if ((dc == "Ljava/lang/String;" || dc == "Lkotlin/text/StringsKt;") &&
+                                    ref.name == "trim"
+                                ) {
+                                    trimCall = true
                                 }
                                 if (dc.startsWith("Lkotlinx/coroutines/") ||
                                     dc == "Lkotlin/coroutines/Continuation;"
@@ -580,6 +605,20 @@ object ApkAnalyzer {
                             else -> false
                         }
 
+                    // Signature-hash helper: a String method that digests the APK
+                    // signing certificate and Base64-encodes it. Many servers
+                    // compare that value with the official Play certificate and
+                    // serve a "this build is not official" payload when it differs
+                    // after re-signing. Patching it back to the original digest
+                    // keeps the request identity intact without touching the real
+                    // signature.
+                    val signatureHash = impl != null &&
+                        method.returnType.toString() == "Ljava/lang/String;" &&
+                        (signatureFieldRef || signatureClassRef || signatureFlagRef) &&
+                        digestGetInstanceCall && base64EncodeCall &&
+                        method.name !in LIFECYCLE_NAMES &&
+                        instructions.size in 6..220
+
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
                     // deactivates Firebase Analytics / Performance, ads, etc.
@@ -619,12 +658,12 @@ object ApkAnalyzer {
 
                     if (!strong && !structural &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
-                        !tamperCheck && !installerSpoof && !trackerInit
+                        !tamperCheck && !installerSpoof && !trackerInit && !signatureHash
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
                     if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
-                        candidates.size >= MAX_CANDIDATES
+                        !signatureHash && candidates.size >= MAX_CANDIDATES
                     ) continue
 
                     val signature = signatureOf(classType, method)
@@ -658,6 +697,7 @@ object ApkAnalyzer {
                         tamperCheck = tamperCheck,
                         installerSpoof = installerSpoof,
                         trackerInit = trackerInit,
+                        signatureHash = signatureHash,
                         riskyGetter = isGetter && strong && riskyCompanionField
                     )
                 }
@@ -765,6 +805,7 @@ object ApkAnalyzer {
                 fieldGate ||
                 c.tamperCheck ||
                 c.installerSpoof ||
+                c.signatureHash ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -819,6 +860,7 @@ object ApkAnalyzer {
             if (c.body.instrCount in 1..24) score += 4
             if (c.writesField && !fieldGate) score -= 15
             if (c.tamperCheck) score += 18
+            if (c.signatureHash) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -876,6 +918,7 @@ object ApkAnalyzer {
             it.tier == 0 &&
                 !it.candidate.tamperCheck &&
                 !it.candidate.installerSpoof &&
+                !it.candidate.signatureHash &&
                 !it.candidate.trackerInit &&
                 it.candidate.signature !in thirdPartySignatures &&
                 it.candidate.hasImplementation &&
@@ -893,7 +936,7 @@ object ApkAnalyzer {
             )
             ?.candidate?.signature
 
-        val originalCertSha256 = if (top.any { it.candidate.tamperCheck }) {
+        val originalCertSha256 = if (top.any { it.candidate.tamperCheck || it.candidate.signatureHash }) {
             CertificateReader.read(apkFile)?.sha256
         } else {
             null
@@ -1249,6 +1292,7 @@ object ApkAnalyzer {
         val type = when {
             candidate.trackerInit -> AnalysisResult.Type.TRACKER_CALL
             candidate.installerSpoof -> AnalysisResult.Type.INSTALL_SOURCE
+            candidate.signatureHash -> AnalysisResult.Type.TAMPER_CHECK
             candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
             isRoot -> AnalysisResult.Type.ROOT_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
@@ -1297,7 +1341,11 @@ object ApkAnalyzer {
                     "Checks the install source (PackageManager.getInstallerPackageName / getInstallSourceInfo / PackageInfo.installerPackageName). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces this check to pass."
                 }
             AnalysisResult.Type.TAMPER_CHECK ->
-                "Signature/tamper check in app code. $callerTrace. Best-effort: force it to the success value. Play Integrity and server-side checks cannot be bypassed locally and may re-lock the app."
+                if (candidate.returnType == "Ljava/lang/String;") {
+                    "Signature-hash helper in app code. $callerTrace. It digests the APK signing certificate and sends/compares the Base64 value, so servers can tell a re-signed build from the official Play build. Patching it restores the original certificate digest the app was shipped with."
+                } else {
+                    "Signature/tamper check in app code. $callerTrace. Best-effort: force it to the success value. Play Integrity and server-side checks cannot be bypassed locally and may re-lock the app."
+                }
             AnalysisResult.Type.ROOT_GATE ->
                 "Central gate for this app. $entryTrace$callerTrace. Patch this method first — the other findings usually route through it."
             AnalysisResult.Type.BILLING_GATE ->
@@ -1356,7 +1404,11 @@ object ApkAnalyzer {
                     "Force ${candidate.methodName} to return true (Play Store install-source check)."
                 }
             AnalysisResult.Type.TAMPER_CHECK ->
-                "Force ${candidate.methodName} to return the success value (true for validity checks)."
+                if (candidate.returnType == "Ljava/lang/String;") {
+                    "Make ${candidate.methodName} return the original APK certificate's Base64 digest instead of the re-signed certificate's digest."
+                } else {
+                    "Force ${candidate.methodName} to return the success value (true for validity checks)."
+                }
             AnalysisResult.Type.ROOT_GATE ->
                 "Force ${candidate.methodName} to return true (0x1)."
             AnalysisResult.Type.BILLING_GATE ->
@@ -1414,6 +1466,7 @@ object ApkAnalyzer {
         val patchable = !thirdParty && candidate.hasImplementation && (
             fieldPatch ||
                 (candidate.installerSpoof && candidate.returnType == "Ljava/lang/String;") ||
+                (candidate.signatureHash && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.trackerInit && candidate.returnType == "V") ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
@@ -1515,9 +1568,15 @@ object ApkAnalyzer {
                 steps += "Only what the app sees changes; the system installer record is untouched. Server-side checks and PairIP's own wrapper may still block the app; also apply the PairIP Guard/Native findings."
             }
             AnalysisResult.Type.TAMPER_CHECK -> {
-                steps += "This method compares the installed APK signature (PackageManager / Signature / PackageInfo.signatures) or integrity state, so it fails after re-signing."
-                steps += "Force the boolean success value: `const/4 v0, 0x1` followed by `return v0`, or redirect every return to Boolean.TRUE; AUTO-PATCH performs this rewrite."
-                steps += "Play Integrity verdicts and server-side checks are not bypassed by this local patch; the app may re-lock later."
+                if (candidate.returnType == "Ljava/lang/String;") {
+                    steps += "This method digests the installed APK signing certificate (PackageManager / Signature / PackageInfo.signatures) and Base64-encodes it, so servers see a different value after re-signing."
+                    steps += "AUTO-PATCH redirects every return to the original certificate's Base64 digest, preserving the exact encoding the method used (wrapped / unwrapped / trimmed)."
+                    steps += "This restores the app's request identity; it does not forge Play Integrity verdicts or bypass server-side checks that use something other than this value."
+                } else {
+                    steps += "This method compares the installed APK signature (PackageManager / Signature / PackageInfo.signatures) or integrity state, so it fails after re-signing."
+                    steps += "Force the boolean success value: `const/4 v0, 0x1` followed by `return v0`, or redirect every return to Boolean.TRUE; AUTO-PATCH performs this rewrite."
+                    steps += "Play Integrity verdicts and server-side checks are not bypassed by this local patch; the app may re-lock later."
+                }
             }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
