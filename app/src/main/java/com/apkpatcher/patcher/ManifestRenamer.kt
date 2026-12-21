@@ -20,6 +20,7 @@ object ManifestRenamer {
     private const val CHUNK_STRING_POOL = 0x0001
     private const val CHUNK_RESOURCE_MAP = 0x0180
     private const val CHUNK_START_ELEMENT = 0x0102
+    private const val CHUNK_END_ELEMENT = 0x0103
     private const val TYPE_STRING = 0x03
     private const val ATTR_LABEL_ID = 0x01010001
     private const val ATTR_NAME_ID = 0x01010003
