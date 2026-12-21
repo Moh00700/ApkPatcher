@@ -41,11 +41,14 @@ import java.io.File
  * (`LicenseContentProvider.onCreate`, installer checks) never run.
  *
  * It does not touch `com.pairip.VMRunner` or lifecycle methods of
- * `com.pairip.application.Application`. Native patching is handled separately
- * by [PairIpNativePatcher], which inspects `libpairipcore.so` and can redirect
- * the manifest application class when the PairIP wrapper extends an app-owned
- * Application. If a build performs its checks purely in server-side or VM
- * code, the advisory finding explains that.
+ * `com.pairip.application.Application`. Because the plain-dex license flow is
+ * neutralised here, builds that bundle `com/pairip/licensecheck/*` keep their
+ * AndroidManifest.xml untouched: the manifest wrapper becomes a harmless
+ * pass-through. Native patching is handled separately by [PairIpNativePatcher],
+ * which inspects `libpairipcore.so`; the manifest application-class redirect
+ * only applies to PairIP builds without the plain-dex license flow. If a build
+ * performs its checks purely in server-side or VM code, the advisory finding
+ * explains that.
  */
 object PairIpDisabler {
     private const val PAIRIP_PREFIX = "Lcom/pairip/"
@@ -200,6 +203,7 @@ object PairIpDisabler {
         }
 
         var detected = false
+        var keyImportGate = false
         val seen = HashSet<String>()
         val emitted = ArrayList<AnalysisResult>()
 
@@ -213,6 +217,7 @@ object PairIpDisabler {
             for (cls in dex.classes) {
                 if (!cls.type.startsWith(PAIRIP_PREFIX)) continue
                 detected = true
+                if (cls.type.startsWith("Lcom/pairip/vmencryption/")) keyImportGate = true
 
                 val targetClass = isTargetClass(cls.type)
                 if (!targetClass) continue
@@ -232,8 +237,22 @@ object PairIpDisabler {
             }
         }
 
-        if (emitted.isNotEmpty()) {
-            emitted.forEach(onResult)
+        // VM-encryption key-import variants need PairIP's startup program and
+        // manifest component factory to load the app's AES-GCM-encrypted
+        // bytecode. Neutralising StartupLauncher / InitContextProvider or
+        // stripping the factory here makes the app fail to launch instead of
+        // bypassing the key gate, which is enforced by Play/Keystore.
+        val safeEmitted = if (keyImportGate) {
+            emitted.filterNot {
+                it.classType == STARTUP_LAUNCHER_CLASS ||
+                    it.classType == INIT_CONTEXT_PROVIDER_CLASS
+            }
+        } else {
+            emitted
+        }
+
+        if (safeEmitted.isNotEmpty()) {
+            safeEmitted.forEach(onResult)
         } else if (detected) {
             onResult(advisory())
         }
@@ -278,7 +297,7 @@ object PairIpDisabler {
         val steps = listOf(
             "$dotted.$name is a bundled PairIP check under `com.pairip.*` (not your app's own code).",
             action,
-            "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid, keeps original ZIP CRC fields for modified entries and redirects the manifest application class when the PairIP wrapper extends an app-owned Application.",
+            "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid and keeps original ZIP CRC fields for modified entries. The manifest application-class redirect only applies to PairIP builds without the plain-dex licensecheck flow; this build's manifest stays untouched.",
             "If a Play Store error dialog still appears, also apply the PairIP findings for `LicenseContentProvider.onCreate`, `InitContextProvider.onCreate`, `StartupLauncher.launch`, `LicenseClient.checkLicense`/`initializeLicenseCheck`, `LicenseClient$1.run` and `LicenseActivity.onStart`."
         )
         return AnalysisResult(

@@ -461,7 +461,13 @@ object ApkPatcher {
                 patchedAssets.putAll(patchAssets(inputApk, assetWanted, applied, skipped, verification))
             }
 
-            val redirectTarget = if (pairIpRequested) {
+            // Legacy PairIP builds (plain-dex com/pairip/licensecheck/* flow)
+            // are fully neutralised by the DEX patch: the manifest wrapper
+            // becomes a harmless pass-through, so the binary manifest is left
+            // untouched to avoid launch-breaking manifest rewrites.
+            val legacyPairIpDex = pairIpRequested &&
+                PairIpManifestRedirect.hasLegacyLicenseDex(inputApk)
+            val redirectTarget = if (pairIpRequested && !legacyPairIpDex) {
                 pairIpRedirectTarget(inputApk)
             } else {
                 null
@@ -475,7 +481,7 @@ object ApkPatcher {
                     newLabel,
                     newPackage,
                     redirectTarget,
-                    stripPairIp = pairIpRequested
+                    stripPairIp = pairIpRequested && !legacyPairIpDex
                 )
                 val manifestChanged = newLabel != null || newPackage != null ||
                     manifest.redirectedTo != null ||
@@ -562,7 +568,7 @@ object ApkPatcher {
             if (newPackage != null) out = ManifestRenamer.renamePackage(out, newPackage)
             var from: String? = null
             var to: String? = null
-            if (redirectPairIpTo != null) {
+            if (redirectPairIpTo != null && !hasPairIpVmEncryptionGate(out)) {
                 val redirected = ManifestRenamer.redirectPairIpApplication(out, redirectPairIpTo)
                 if (redirected != null) {
                     out = redirected.bytes
@@ -572,7 +578,7 @@ object ApkPatcher {
             }
             var removedComponents: List<String> = emptyList()
             var removedFactory: String? = null
-            if (stripPairIp) {
+            if (stripPairIp && !hasPairIpVmEncryptionGate(out)) {
                 val cleanup = try {
                     ManifestRenamer.stripPairIpComponents(out)
                 } catch (_: Throwable) {
@@ -606,11 +612,41 @@ object ApkPatcher {
         null
     }
 
+    /**
+     * True when the PairIP manifest edits (wrapper redirect and PairIP
+     * component cleanup) should apply to this APK. Legacy builds with the
+     * plain-dex `com/pairip/licensecheck/*` flow and VM-encryption key-import
+     * builds must keep their manifest untouched: the former is neutralised in
+     * the DEX and the latter needs its PairIP startup components to load.
+     */
     private fun pairIpManifestNeedsPatch(apk: File): Boolean = try {
-        pairIpRedirectTarget(apk) != null ||
-            ManifestRenamer.stripPairIpComponents(readManifestBytes(apk)) != null
+        if (PairIpManifestRedirect.hasLegacyLicenseDex(apk)) return false
+        val manifest = readManifestBytes(apk)
+        !hasPairIpVmEncryptionGate(manifest) &&
+            (pairIpRedirectTarget(apk) != null ||
+                ManifestRenamer.stripPairIpComponents(manifest) != null)
     } catch (_: Throwable) {
         false
+    }
+
+    /**
+     * Modern PairIP VM-encryption builds install
+     * `com.pairip.vmencryption.KeyImportAppComponentFactory` and keep the real
+     * app bytecode AES-GCM-encrypted behind a Play/Keystore key-import gate.
+     * Removing that factory or the startup components does not bypass the key
+     * gate; it prevents the real components from loading at all. Keep those
+     * declarations intact for such builds.
+     */
+    private fun hasPairIpVmEncryptionGate(manifest: ByteArray): Boolean {
+        val needle = "com.pairip.vmencryption.".toByteArray(Charsets.US_ASCII)
+        if (manifest.size < needle.size) return false
+        outer@ for (i in 0..manifest.size - needle.size) {
+            for (j in needle.indices) {
+                if (manifest[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
     }
 
     // ---------------------------------------------------------------------
