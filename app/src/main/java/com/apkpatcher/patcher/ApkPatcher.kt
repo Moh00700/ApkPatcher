@@ -619,14 +619,16 @@ object ApkPatcher {
      * builds must keep their manifest untouched: the former is neutralised in
      * the DEX and the latter needs its PairIP startup components to load.
      */
-    private fun pairIpManifestNeedsPatch(apk: File): Boolean = try {
+    private fun pairIpManifestNeedsPatch(apk: File): Boolean {
         if (PairIpManifestRedirect.hasLegacyLicenseDex(apk)) return false
-        val manifest = readManifestBytes(apk)
-        !hasPairIpVmEncryptionGate(manifest) &&
-            (pairIpRedirectTarget(apk) != null ||
-                ManifestRenamer.stripPairIpComponents(manifest) != null)
-    } catch (_: Throwable) {
-        false
+        return try {
+            val manifest = readManifestBytes(apk)
+            !hasPairIpVmEncryptionGate(manifest) &&
+                (pairIpRedirectTarget(apk) != null ||
+                    ManifestRenamer.stripPairIpComponents(manifest) != null)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /**
