@@ -128,6 +128,12 @@ object ApkAnalyzer {
             "debug|rooted|emulator|frida|xposed|hook)"
     )
 
+    /** Negative install-source check names (e.g. isSideloaded), where forcing true would be wrong. */
+    private val NEGATIVE_INSTALLER_NAME = Regex(
+        "(?i)(side.?load|not.?from|not.?install|not.?play|non.?play|unknown|untrusted|unofficial|" +
+            "third.?party|warn|invalid|block|error|fail|bad)"
+    )
+
     /**
      * Ad / analytics / tracking SDK packages. App-owned void wrappers that only
      * call into these can be neutralised (body -> return-void) to deactivate
@@ -513,13 +519,19 @@ object ApkAnalyzer {
                         !NEGATIVE_CHECK_NAME.containsMatchIn(method.name) &&
                         (strongSignatureRef || weakSignatureRef)
 
-                    // Installer check: a String wrapper around
-                    // PackageManager.getInstallerPackageName. Apps often gate
-                    // features on "installed from Play Store"; force Play.
+                    // Installer check: String wrappers around
+                    // PackageManager.getInstallerPackageName, plus boolean /
+                    // boxed-boolean checks whose name is not negative. Apps
+                    // often gate features on "installed from Play Store".
                     val installerSpoof = impl != null &&
                         installerCall &&
-                        method.returnType.toString() == "Ljava/lang/String;" &&
-                        method.parameterTypes.size <= 2
+                        method.parameterTypes.size <= 2 &&
+                        when (method.returnType.toString()) {
+                            "Ljava/lang/String;" -> true
+                            "Z", BOXED_BOOLEAN ->
+                                !NEGATIVE_INSTALLER_NAME.containsMatchIn(method.name)
+                            else -> false
+                        }
 
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
@@ -1213,7 +1225,11 @@ object ApkAnalyzer {
             AnalysisResult.Type.TRACKER_CALL ->
                 "Ad / analytics / tracking wrapper. $callerTrace. Its only non-framework calls go to an ad or analytics SDK (Firebase Analytics/Performance, ads, attribution). Neutralising it makes this method a no-op so the SDK call never runs."
             AnalysisResult.Type.INSTALL_SOURCE ->
-                "Reads PackageManager.getInstallerPackageName. $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces the installer package to com.android.vending."
+                if (candidate.returnType == "Ljava/lang/String;") {
+                    "Reads PackageManager.getInstallerPackageName. $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces the installer package to com.android.vending."
+                } else {
+                    "Checks PackageManager.getInstallerPackageName (install-source check). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces this check to return true."
+                }
             AnalysisResult.Type.TAMPER_CHECK ->
                 "Signature/tamper check in app code. $callerTrace. Best-effort: force it to the success value. Play Integrity and server-side checks cannot be bypassed locally and may re-lock the app."
             AnalysisResult.Type.ROOT_GATE ->
@@ -1266,7 +1282,11 @@ object ApkAnalyzer {
             AnalysisResult.Type.TRACKER_CALL ->
                 "Replace the body of ${candidate.methodName} with return-void to skip the tracker call."
             AnalysisResult.Type.INSTALL_SOURCE ->
-                "Make ${candidate.methodName} return \"com.android.vending\" (the Play Store package)."
+                if (candidate.returnType == "Ljava/lang/String;") {
+                    "Make ${candidate.methodName} return \"com.android.vending\" (the Play Store package)."
+                } else {
+                    "Force ${candidate.methodName} to return true (Play Store install-source check)."
+                }
             AnalysisResult.Type.TAMPER_CHECK ->
                 "Force ${candidate.methodName} to return the success value (true for validity checks)."
             AnalysisResult.Type.ROOT_GATE ->
@@ -1411,7 +1431,11 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.INSTALL_SOURCE -> {
                 steps += "This method wraps PackageManager.getInstallerPackageName, which returns the installer package set when the APK was installed (null for sideloads)."
-                steps += "Force every String return to \"com.android.vending\": const-string vX, \"com.android.vending\" followed by return-object vX; AUTO-PATCH performs this rewrite."
+                if (candidate.returnType == "Ljava/lang/String;") {
+                    steps += "Force every String return to \"com.android.vending\": const-string vX, \"com.android.vending\" followed by return-object vX; AUTO-PATCH performs this rewrite."
+                } else {
+                    steps += "Force the install-source check to return true (Boolean.TRUE for a boxed boolean); AUTO-PATCH performs this rewrite."
+                }
                 steps += "Only what the app sees changes; the system installer record is untouched. Server-side checks may still disagree."
             }
             AnalysisResult.Type.TAMPER_CHECK -> {

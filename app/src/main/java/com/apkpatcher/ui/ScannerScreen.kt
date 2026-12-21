@@ -34,6 +34,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,6 +82,25 @@ import kotlinx.coroutines.flow.first
 private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
     r.patchable && !r.thirdParty && (r.patchEngine != null || (profile?.dexPatchable ?: true))
 
+/**
+ * Installer-source findings are opt-in through the "Spoof install source" card:
+ * the toggle force-includes every detected getInstallerPackageName wrapper, and
+ * an explicit checkbox selection still works when the toggle is off.
+ */
+private fun isFindingSelected(
+    r: AnalysisResult,
+    profile: AppProfile?,
+    selected: Map<String, Boolean>,
+    autoSelectAll: Boolean,
+    spoofInstallSource: Boolean
+): Boolean {
+    if (!isAutoPatchable(r, profile)) return false
+    if (r.type == AnalysisResult.Type.INSTALL_SOURCE) {
+        return spoofInstallSource || selected[r.methodSignature] == true
+    }
+    return selected[r.methodSignature] ?: autoSelectAll
+}
+
 @Composable
 fun ScannerScreen(
     targetName: String?,
@@ -101,6 +122,7 @@ fun ScannerScreen(
     tamperRisks: List<TamperRisk> = emptyList(),
     history: List<ScanRecord> = emptyList(),
     autoSelectAll: Boolean = true,
+    spoofInstallSource: Boolean = false,
     saveHistory: Boolean = true,
     confettiEnabled: Boolean = true,
     appVersion: String = "",
@@ -130,6 +152,7 @@ fun ScannerScreen(
     onDeleteHistory: (Long) -> Unit = {},
     onClearHistory: () -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit = {},
+    onSpoofInstallSourceChange: (Boolean) -> Unit = {},
     onSaveHistoryChange: (Boolean) -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
@@ -147,7 +170,7 @@ fun ScannerScreen(
     val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
 
     fun isChosen(r: AnalysisResult): Boolean =
-        isAutoPatchable(r, profile) && (selected[r.methodSignature] ?: autoSelectAll)
+        isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
 
     val requestPatch: (List<AnalysisResult>) -> Unit = { chosen ->
         val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
@@ -287,6 +310,7 @@ fun ScannerScreen(
                             plan = plan,
                             selected = selected,
                             autoSelectAll = autoSelectAll,
+                            spoofInstallSource = spoofInstallSource,
                             profile = profile,
                             appInfo = appInfo,
                             targetName = targetName,
@@ -303,6 +327,7 @@ fun ScannerScreen(
                             isHistoryView = isHistoryView,
                             onRenameLabelChange = onRenameLabelChange,
                             onPackageIdChange = onPackageIdChange,
+                            onSpoofInstallSourceChange = onSpoofInstallSourceChange,
                             onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                             onSelectAll = { include ->
                                 results.forEach { r ->
@@ -358,6 +383,7 @@ fun ScannerScreen(
                         appInfo = appInfo,
                         tamperRisks = tamperRisks,
                         autoSelectAll = autoSelectAll,
+                        spoofInstallSource = spoofInstallSource,
                         selected = selected,
                         sortMode = sortMode,
                         quickFilter = quickFilter,
@@ -1229,6 +1255,7 @@ private fun ResultsContent(
     appInfo: AppInfo?,
     tamperRisks: List<TamperRisk>,
     autoSelectAll: Boolean,
+    spoofInstallSource: Boolean,
     selected: Map<String, Boolean>,
     sortMode: SortMode = SortMode.CONFIDENCE,
     quickFilter: QuickFilter = QuickFilter.ALL,
@@ -1253,7 +1280,7 @@ private fun ResultsContent(
     var findingsOffset by remember(scanKey) { mutableStateOf(0) }
 
     fun isSelected(r: AnalysisResult): Boolean =
-        isAutoPatchable(r, profile) && (selected[r.methodSignature] ?: autoSelectAll)
+        isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
 
     val canPatch = !isHistoryView
     val selectedFindings = if (canPatch) results.filter { isSelected(it) } else emptyList()
@@ -1553,11 +1580,135 @@ private fun ResultsContent(
 }
 
 @Composable
+private fun InstallSourceCard(
+    checked: Boolean,
+    detected: Int,
+    canEdit: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    var showDetails by remember { mutableStateOf(false) }
+    val accent = if (checked) scheme.primary else scheme.onSurfaceVariant
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(
+            1.dp,
+            if (checked) scheme.primary.copy(alpha = 0.70f) else scheme.outline.copy(alpha = 0.55f)
+        ),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = if (checked) scheme.primary.copy(alpha = 0.08f) else scheme.surface
+        )
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Spoof install source",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Makes the app think it was installed from a specific store (default: Google Play).",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                CircleIconButton(onClick = { showDetails = !showDetails }) {
+                    GearIcon(color = accent, modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(enabled = canEdit) { onChange(!checked) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = checked,
+                    onClick = { onChange(!checked) },
+                    enabled = canEdit,
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = scheme.primary,
+                        unselectedColor = accent
+                    )
+                )
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (checked) {
+                            "On · detected installer checks will return \"com.android.vending\""
+                        } else {
+                            "Off · leave the installer source untouched"
+                        },
+                        color = if (checked) scheme.primary else scheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (detected > 0) {
+                            "$detected getInstallerPackageName check(s) detected in this app"
+                        } else {
+                            "No getInstallerPackageName check was detected in this scan"
+                        },
+                        color = if (detected > 0) scheme.onSurfaceVariant else Orange,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Useful when an app blocks features or shows errors because it detects it was not installed from the Play Store.",
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Only affects what the app itself sees — does not change the real system install record.",
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            if (showDetails) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(scheme.outline.copy(alpha = 0.35f))
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Target store: Google Play (com.android.vending)\n" +
+                        "Patches app-owned methods that call PackageManager.getInstallerPackageName " +
+                        "so they return the Play Store package. Inline boolean checks, code outside the " +
+                        "APK, and server-side checks are not changed.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PatchContent(
     results: List<AnalysisResult>,
     plan: Map<String, ApkPatcher.PlannedPatch>,
     selected: Map<String, Boolean>,
     autoSelectAll: Boolean,
+    spoofInstallSource: Boolean,
     profile: AppProfile?,
     appInfo: AppInfo?,
     targetName: String?,
@@ -1574,6 +1725,7 @@ private fun PatchContent(
     isHistoryView: Boolean,
     onRenameLabelChange: (String) -> Unit,
     onPackageIdChange: (String) -> Unit,
+    onSpoofInstallSourceChange: (Boolean) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onSelectAll: (Boolean) -> Unit,
     onRequestPatch: (List<AnalysisResult>) -> Unit,
@@ -1589,9 +1741,10 @@ private fun PatchContent(
 ) {
     val scheme = MaterialTheme.colorScheme
     val patchable = results.filter { isAutoPatchable(it, profile) }
+    val installerFindings = patchable.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
     val manual = results.size - patchable.size
     fun isSelected(r: AnalysisResult): Boolean =
-        isAutoPatchable(r, profile) && (selected[r.methodSignature] ?: autoSelectAll)
+        isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
     val chosen = patchable.filter { isSelected(it) }
     val chosenRunnable = chosen.isNotEmpty() && chosen.all { isAutoPatchable(it, profile) }
     val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
@@ -1845,6 +1998,14 @@ private fun PatchContent(
                 }
             }
         }
+
+        Spacer(Modifier.height(18.dp))
+        InstallSourceCard(
+            checked = spoofInstallSource,
+            detected = installerFindings.size,
+            canEdit = canEdit,
+            onChange = onSpoofInstallSourceChange
+        )
 
         Spacer(Modifier.height(18.dp))
         SectionLabel("Patch app")

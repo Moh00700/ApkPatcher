@@ -1,11 +1,14 @@
 package com.apkpatcher.patcher
 
+import com.apkpatcher.analyzer.AnalysisResult
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.builder.MutableMethodImplementation
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.immutable.ImmutableMethod
+import org.jf.dexlib2.immutable.reference.ImmutableStringReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -105,5 +108,45 @@ class DexHardeningTest {
             impl
         )
         assertEquals(ApkPatcher.Strategy.SKIP, ApkPatcher.chooseStrategy(stringMethod).first)
+    }
+
+    @Test
+    fun installerSourceStringWrapperRedirectsReturnsOnlyWhenRequested() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                0,
+                ImmutableStringReference("com.other.store")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        val method = ImmutableMethod(
+            "Ltest/InstallSource;",
+            "installerPackage",
+            emptyList(),
+            "Ljava/lang/String;",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        assertEquals(ApkPatcher.Strategy.SKIP, ApkPatcher.chooseStrategy(method).first)
+        val (strategy, detail) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.INSTALL_SOURCE
+        )
+        assertEquals(ApkPatcher.Strategy.RETURN_STRING, strategy)
+        assertEquals(true, detail.contains("com.android.vending"))
+    }
+
+    @Test
+    fun installerSourceBooleanCheckForcesTrue() {
+        val method = booleanMethod(twoZeroReturns())
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.INSTALL_SOURCE
+        )
+        assertEquals(ApkPatcher.Strategy.CONST_FLIP, strategy)
     }
 }

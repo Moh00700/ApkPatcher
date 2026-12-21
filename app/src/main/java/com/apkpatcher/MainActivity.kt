@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
     private val tamperRisks = mutableStateOf<List<TamperRisk>>(emptyList())
     private val historyState = mutableStateListOf<ScanRecord>()
     private val autoSelectAll = mutableStateOf(true)
+    private val spoofInstallSource = mutableStateOf(false)
     private val themeModeState = mutableStateOf(ThemeMode.CYBER)
     private val themeStyleState = mutableStateOf(ThemeStyle.DARK)
     private val saveHistory = mutableStateOf(true)
@@ -919,6 +920,7 @@ class MainActivity : ComponentActivity() {
         )
 
         autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
+        spoofInstallSource.value = prefs.getBoolean(KEY_SPOOF_INSTALL_SOURCE, false)
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
         confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
         includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
@@ -974,6 +976,7 @@ class MainActivity : ComponentActivity() {
                     tamperRisks = tamperRisks.value,
                     history = historyState,
                     autoSelectAll = autoSelectAll.value,
+                    spoofInstallSource = spoofInstallSource.value,
                     saveHistory = saveHistory.value,
                     confettiEnabled = confettiEnabled.value,
                     appVersion = selfVersion,
@@ -1020,6 +1023,10 @@ class MainActivity : ComponentActivity() {
                         autoSelectAll.value = enabled
                         prefs.edit().putBoolean(KEY_AUTO_SELECT, enabled).apply()
                     },
+                    onSpoofInstallSourceChange = { enabled ->
+                        spoofInstallSource.value = enabled
+                        prefs.edit().putBoolean(KEY_SPOOF_INSTALL_SOURCE, enabled).apply()
+                    },
                     onSaveHistoryChange = { enabled ->
                         saveHistory.value = enabled
                         prefs.edit().putBoolean(KEY_SAVE_HISTORY, enabled).apply()
@@ -1060,6 +1067,7 @@ class MainActivity : ComponentActivity() {
         private const val ACTION_INSTALL_RESULT = "com.apkpatcher.INSTALL_RESULT"
         private const val PREFS_NAME = "apkpatcher_settings"
         private const val KEY_AUTO_SELECT = "auto_select_all"
+        private const val KEY_SPOOF_INSTALL_SOURCE = "spoof_install_source"
         private const val KEY_SAVE_HISTORY = "save_history"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_THEME_STYLE = "theme_style"
