@@ -110,7 +110,7 @@ object ApkPatcher {
     enum class Strategy {
         CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, RETURN_STRING, FIELD_TRUE,
         NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
-        FILTER_PROMOTED_LIST,
+        FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -1102,16 +1102,20 @@ object ApkPatcher {
                         method.returnType == "Ljava/lang/String;" -> "0"
                     else -> null
                 }
-                val (strategy, detail) = chooseStrategy(method, finding?.type, hashValue)
-                val fieldName = if (strategy == Strategy.FIELD_TRUE) {
-                    val impl = method.implementation
-                    if (impl == null) null else try {
-                        findFieldConst(impl.instructions.toList(), 0)?.fieldName
-                    } catch (_: Throwable) {
-                        null
+                val (strategy, detail) = chooseStrategy(
+                    method, finding?.type, hashValue, finding?.enumConstant
+                )
+                val fieldName = when (strategy) {
+                    Strategy.FIELD_TRUE -> {
+                        val impl = method.implementation
+                        if (impl == null) null else try {
+                            findFieldConst(impl.instructions.toList(), 0)?.fieldName
+                        } catch (_: Throwable) {
+                            null
+                        }
                     }
-                } else {
-                    null
+                    Strategy.RETURN_ENUM_VALUE -> finding?.enumConstant
+                    else -> null
                 }
                 out.add(Target(method, sig, strategy, detail, fieldName, hashValue))
             }
@@ -1458,7 +1462,8 @@ object ApkPatcher {
     internal fun chooseStrategy(
         method: Method,
         type: AnalysisResult.Type? = null,
-        signatureHash: String? = null
+        signatureHash: String? = null,
+        enumConstant: String? = null
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -1468,9 +1473,11 @@ object ApkPatcher {
             method.returnType == "Ljava/lang/String;" &&
             (type == AnalysisResult.Type.TAMPER_CHECK ||
                 type == AnalysisResult.Type.PROMOTED_CONTENT)
+        val enumSpoof = enumConstant != null &&
+            method.returnType.startsWith("L")
         if (method.returnType != "Z" && method.returnType != "I" &&
             method.returnType != BOXED_BOOLEAN && method.returnType != "V" &&
-            !installerSpoof && !signatureHashSpoof
+            !installerSpoof && !signatureHashSpoof && !enumSpoof
         ) {
             return Strategy.SKIP to "return type ${method.returnType} is not auto-patchable"
         }
@@ -1504,6 +1511,17 @@ object ApkPatcher {
                 } else {
                     "redirect $returns return-object site(s) to the original APK signature hash"
                 }
+        }
+
+        if (enumSpoof) {
+            val constant = enumConstant
+                ?: return Strategy.SKIP to "premium enum constant unavailable"
+            val returns = instructions.count {
+                it.opcode == Opcode.RETURN_OBJECT && it is OneRegisterInstruction
+            }
+            if (returns == 0) return Strategy.SKIP to "no return-object instruction to redirect"
+            return Strategy.RETURN_ENUM_VALUE to
+                "redirect $returns return-object site(s) to ${method.returnType}.$constant"
         }
 
         if (method.returnType == "V" && type == AnalysisResult.Type.TRACKER_CALL) {
@@ -1748,7 +1766,12 @@ object ApkPatcher {
     ): FieldConst? {
         for (i in 1 until instructions.size) {
             val put = instructions[i]
-            if (put.opcode != Opcode.IPUT_BOOLEAN && put.opcode != Opcode.SPUT_BOOLEAN) continue
+            // Boolean fields (true) and int entitlement-state fields (1) share
+            // the same const-0 -> const-1 flip.
+            val isFieldPut = put.opcode == Opcode.IPUT_BOOLEAN ||
+                put.opcode == Opcode.SPUT_BOOLEAN ||
+                put.opcode == Opcode.IPUT || put.opcode == Opcode.SPUT
+            if (!isFieldPut) continue
             val prev = instructions[i - 1]
             val prevOpcode = prev.opcode
             val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
@@ -1760,7 +1783,8 @@ object ApkPatcher {
             if (valueRegister != prevOne.registerA) continue
 
             val uses = instructions.count {
-                (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN) &&
+                (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN ||
+                    it.opcode == Opcode.IPUT || it.opcode == Opcode.SPUT) &&
                     it is OneRegisterInstruction && it.registerA == prevOne.registerA
             }
             if (uses != 1) continue
@@ -1894,6 +1918,10 @@ object ApkPatcher {
                 } else {
                     buildFilteredListSetter(method, target)
                 }
+            Strategy.RETURN_ENUM_VALUE -> {
+                val constant = target.fieldName ?: return null
+                overrideReturnsEnumValue(impl, method.returnType, constant)
+            }
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -1965,6 +1993,50 @@ object ApkPatcher {
      * Boxed Boolean gate: every `return-object vX` becomes `goto epilogue`;
      * the epilogue loads `Boolean.TRUE` into vX and returns it.
      */
+    /**
+     * Enum state getter: every `return-object vX` becomes `goto epilogue`; the
+     * epilogue loads the premium enum constant and returns it. Mirrors the
+     * boxed-boolean override, but with the enum class's own static field.
+     */
+    private fun overrideReturnsEnumValue(
+        impl: MethodImplementation,
+        enumType: String,
+        constant: String
+    ): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+
+        val returnIndices = ArrayList<Int>()
+        val registers = LinkedHashSet<Int>()
+        instructions.forEachIndexed { index, ins ->
+            if (ins.opcode == Opcode.RETURN_OBJECT && ins is OneRegisterInstruction) {
+                returnIndices.add(index)
+                registers.add(ins.registerA)
+            }
+        }
+        if (returnIndices.isEmpty()) return null
+        if (registers.any { it > 255 }) return null
+
+        val epilogues = HashMap<Int, Label>()
+        for (r in registers) {
+            epilogues[r] = mutable.newLabelForIndex(mutable.instructions.size)
+        }
+
+        for (index in returnIndices.sortedDescending()) {
+            val ins = mutable.instructions.getOrNull(index) ?: continue
+            if (ins.opcode != Opcode.RETURN_OBJECT || ins !is OneRegisterInstruction) continue
+            val label = epilogues[ins.registerA] ?: continue
+            mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
+        }
+
+        val enumField = ImmutableFieldReference(enumType, constant, enumType)
+        for (r in registers) {
+            mutable.addInstruction(BuilderInstruction21c(Opcode.SGET_OBJECT, r, enumField))
+            mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, r))
+        }
+        return mutable
+    }
+
     private fun overrideBoxedTrue(impl: MethodImplementation): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
@@ -2208,6 +2280,10 @@ object ApkPatcher {
                 findFieldConst(impl.instructions.toList(), 1, expected) != null
             }
             Strategy.FILTER_PROMOTED_LIST -> containsPromotedFilter(impl)
+            Strategy.RETURN_ENUM_VALUE -> {
+                val constant = target.fieldName ?: return false
+                allReturnsEnumValue(impl, method.returnType, constant)
+            }
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }
@@ -2297,6 +2373,29 @@ object ApkPatcher {
             if (prev.registerA != ret.registerA) return false
             val ref = (prev as? ReferenceInstruction)?.reference as? StringReference ?: return false
             if (ref.string != value) return false
+        }
+        return returns > 0
+    }
+
+    /** Every return-object must be preceded by the premium enum constant into the same register. */
+    private fun allReturnsEnumValue(
+        impl: MethodImplementation,
+        enumType: String,
+        constant: String
+    ): Boolean {
+        val instructions = impl.instructions.toList()
+        var returns = 0
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins.opcode != Opcode.RETURN_OBJECT) continue
+            returns++
+            val ret = ins as? OneRegisterInstruction ?: return false
+            if (i == 0) return false
+            val prev = instructions[i - 1]
+            if (prev.opcode != Opcode.SGET_OBJECT || prev !is OneRegisterInstruction) return false
+            if (prev.registerA != ret.registerA) return false
+            val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+            if (ref.definingClass != enumType || ref.name != constant) return false
         }
         return returns > 0
     }

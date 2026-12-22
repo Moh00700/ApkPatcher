@@ -8,6 +8,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.immutable.ImmutableMethod
@@ -106,6 +107,74 @@ class DexHardeningTest {
 
         val (strategy, _) = ApkPatcher.chooseStrategy(method)
         assertEquals(ApkPatcher.Strategy.RETURN_OVERRIDE, strategy)
+    }
+
+    @Test
+    fun enumStateGetterUsesReturnEnumValue() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                0,
+                ImmutableStringReference("FREE")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        val method = ImmutableMethod(
+            "Ltest/BillingState;",
+            "getEntitlementState",
+            emptyList(),
+            "Ltest/EntitlementState;",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        assertEquals(
+            ApkPatcher.Strategy.SKIP,
+            ApkPatcher.chooseStrategy(method).first
+        )
+        val (strategy, detail) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            "PREMIUM"
+        )
+        assertEquals(ApkPatcher.Strategy.RETURN_ENUM_VALUE, strategy)
+        assertEquals(true, detail.contains("PREMIUM"))
+    }
+
+    @Test
+    fun intEntitlementFieldWriteUsesFieldTrue() {
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+        impl.addInstruction(
+            BuilderInstruction22c(
+                Opcode.IPUT,
+                0,
+                1,
+                ImmutableFieldReference(
+                    "Ltest/BillingState;",
+                    "entitlementState",
+                    "I"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/BillingState;",
+            "resetState",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(method)
+        assertEquals(ApkPatcher.Strategy.FIELD_TRUE, strategy)
     }
 
     @Test

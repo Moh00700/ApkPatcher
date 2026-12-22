@@ -42,7 +42,9 @@ data class AnalysisResult(
     /** True when the opt-in third-party scan included a library/SDK class. Always manual-only. */
     val thirdParty: Boolean = false,
     /** Simple model getter whose forced value may make the app dereference missing companion data. */
-    val risky: Boolean = false
+    val risky: Boolean = false,
+    /** Premium enum constant for enum-state getters (for example "PREMIUM"). */
+    val enumConstant: String? = null
 ) {
     enum class Type {
         ROOT_GATE,
@@ -190,6 +192,8 @@ object ApkAnalyzer {
         "hasSubscription", "hasPremium", "hasPro", "hasUnlocked", "hasEntitlement",
         "checkLicense", "verifyPurchase", "verifyLicense", "checkBilling",
         "getSubscriptionStatus", "isTrialExpired", "isFeatureEnabled",
+        "getEntitlementState", "getSubscriptionState", "getUserTier",
+        "getAccountTier", "isPlus", "hasPlus", "isGold", "hasGold",
         "isPremiumUser", "isProUser", "isVipUser", "isPremiumMember", "isProMember",
         "getIsPremium", "getIsPro", "getIsVip", "userIsPremium", "userIsPro",
         "isUnlocked", "isSubscribedUser", "isPaidUser", "isPurchased", "hasPurchased",
@@ -226,6 +230,21 @@ object ApkAnalyzer {
     /** String getter names that mark an item as promoted/sponsored content. */
     private val PROMOTED_GETTER_NAME = Regex("(?i)(promoted|sponsored)")
 
+    /** Enum constant names that represent the paid entitlement exactly. */
+    private val PREMIUM_ENUM_CONSTANT = Regex(
+        "(?i)^(premium|pro|plus|paid|subscribed|gold|vip|full|unlocked)$"
+    )
+
+    /** Enum constant names that look like a paid tier when not exact. */
+    private val PREMIUM_ENUM_HINT = Regex(
+        "(?i)(premium|plus|paid|subscribed|gold|vip|unlocked)"
+    )
+
+    /** Names suggesting an entitlement/subscription state holder or getter. */
+    private val STATE_NAME_HINT = Regex(
+        "(?i)(entitle|premium|subscri|plus|tier|plan|access|state)"
+    )
+
     /** Class-name markers that identify UI / process entry points. */
     private val ENTRY_CLASS_MARKERS = listOf(
         "Activity", "Fragment", "Service", "Application", "Receiver", "Provider"
@@ -260,7 +279,9 @@ object ApkAnalyzer {
         val constIndex: Int,
         val register: Int,
         val fieldName: String,
-        val fieldRef: String
+        val fieldRef: String,
+        /** True for int entitlement-state fields (0 = free, 1 = premium). */
+        val isInt: Boolean = false
     )
 
     private data class CandidateInfo(
@@ -294,6 +315,8 @@ object ApkAnalyzer {
         val signatureHash: Boolean = false,
         val delegateGate: Boolean = false,
         val promotedGetter: Boolean = false,
+        val enumStateGate: Boolean = false,
+        val enumConstant: String? = null,
         val riskyGetter: Boolean = false
     )
 
@@ -336,6 +359,23 @@ object ApkAnalyzer {
             container.dexEntryNames
         } catch (_: Exception) {
             listOf("classes.dex")
+        }
+
+        // ---- Pre-pass: enum constants per enum class (for state getters) ----
+        val enumConstants = HashMap<String, List<String>>()
+        for (entryName in entryNames) {
+            val dexFile = try {
+                container.getEntry(entryName)?.dexFile
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            for (cls: ClassDef in dexFile.classes) {
+                if (cls.superclass != "Ljava/lang/Enum;") continue
+                val constants = cls.fields
+                    .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
+                    .map { it.name }
+                if (constants.isNotEmpty()) enumConstants[cls.type] = constants
+            }
         }
 
         // ---- Pass 1: class list + evidence-bearing candidates ----
@@ -668,6 +708,26 @@ object ApkAnalyzer {
                         method.name !in LIFECYCLE_NAMES &&
                         instructions.size in 1..24
 
+                    // Enum state gate: a zero-arg getter returning an enum whose
+                    // constants include a paid tier (EntitlementState.PREMIUM and
+                    // similar). Many call sites compare the enum directly and
+                    // bypass boolean helpers such as isPremium(), so forcing the
+                    // boolean alone does not unlock the feature; returning the
+                    // premium constant from this getter does.
+                    val returnTypeName = method.returnType.toString()
+                    val premiumEnumConstant = enumConstants[returnTypeName]
+                        ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it) }
+                        ?: enumConstants[returnTypeName]
+                            ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it) }
+                    val enumStateGate = impl != null &&
+                        premiumEnumConstant != null &&
+                        method.parameterTypes.isEmpty() &&
+                        (STATE_NAME_HINT.containsMatchIn(method.name) ||
+                            STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
+                            classContext) &&
+                        method.name !in LIFECYCLE_NAMES &&
+                        instructions.size in 1..40
+
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
                     // deactivates Firebase Analytics / Performance, ads, etc.
@@ -725,13 +785,14 @@ object ApkAnalyzer {
                     if (!strong && !structural &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
-                        !signatureHash && !delegateGate && !promotedGetter
+                        !signatureHash && !delegateGate && !promotedGetter &&
+                        !enumStateGate
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
                     if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
-                        candidates.size >= MAX_CANDIDATES
+                        !enumStateGate && candidates.size >= MAX_CANDIDATES
                     ) continue
 
                     val signature = signatureOf(classType, method)
@@ -768,6 +829,8 @@ object ApkAnalyzer {
                         signatureHash = signatureHash,
                         delegateGate = delegateGate,
                         promotedGetter = promotedGetter,
+                        enumStateGate = enumStateGate,
+                        enumConstant = if (enumStateGate) premiumEnumConstant else null,
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
                 }
@@ -878,6 +941,7 @@ object ApkAnalyzer {
                 c.signatureHash ||
                 c.delegateGate ||
                 c.promotedGetter ||
+                c.enumStateGate ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -935,6 +999,7 @@ object ApkAnalyzer {
             if (c.signatureHash) score += 18
             if (c.delegateGate) score += 18
             if (c.promotedGetter) score += 18
+            if (c.enumStateGate) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -1257,7 +1322,10 @@ object ApkAnalyzer {
     private fun detectBooleanFieldWrite(instructions: List<Instruction>): BooleanFieldWrite? {
         for (i in 1 until instructions.size) {
             val put = instructions[i]
-            if (put.opcode != Opcode.IPUT_BOOLEAN && put.opcode != Opcode.SPUT_BOOLEAN) continue
+            val isBoolPut = put.opcode == Opcode.IPUT_BOOLEAN ||
+                put.opcode == Opcode.SPUT_BOOLEAN
+            val isIntPut = put.opcode == Opcode.IPUT || put.opcode == Opcode.SPUT
+            if (!isBoolPut && !isIntPut) continue
             val prev = instructions[i - 1]
             val prevOpcode = prev.opcode
             val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
@@ -1269,18 +1337,30 @@ object ApkAnalyzer {
             if (valueRegister != prevOne.registerA) continue
 
             val uses = instructions.count {
-                (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN) &&
+                (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN ||
+                    it.opcode == Opcode.IPUT || it.opcode == Opcode.SPUT) &&
                     it is OneRegisterInstruction && it.registerA == prevOne.registerA
             }
             if (uses != 1) continue
 
             val ref = (put as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+            // Int writes only count for entitlement-state-like fields
+            // (entitlementState, premiumState, ...); boolean writes keep the
+            // existing behaviour. Int state 0/1 mirrors enum ordinals such as
+            // FREE(0)/PREMIUM(1), so flipping the written 0 to 1 selects the
+            // premium state until a refresh overwrites it from the server.
+            if (isIntPut && (ref.type != "I" ||
+                !PREMIUM_FIELD.containsMatchIn(ref.name))
+            ) {
+                continue
+            }
             val owner = ref.definingClass.removePrefix("L").removeSuffix(";").replace('/', '.')
             return BooleanFieldWrite(
                 constIndex = i - 1,
                 register = prevOne.registerA,
                 fieldName = ref.name,
-                fieldRef = "$owner.${ref.name}"
+                fieldRef = "$owner.${ref.name}",
+                isInt = isIntPut
             )
         }
         return null
@@ -1371,6 +1451,7 @@ object ApkAnalyzer {
             isRoot -> AnalysisResult.Type.ROOT_GATE
             candidate.delegateGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
+            candidate.enumStateGate -> AnalysisResult.Type.BILLING_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
@@ -1427,7 +1508,11 @@ object ApkAnalyzer {
             AnalysisResult.Type.ROOT_GATE ->
                 "Central gate for this app. $entryTrace$callerTrace. Patch this method first — the other findings usually route through it."
             AnalysisResult.Type.BILLING_GATE ->
-                "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
+                if (candidate.enumStateGate) {
+                    "Entitlement-state getter in app code. $callerTrace. Call sites compare this enum state directly instead of asking a boolean helper, so forcing isPremium() alone does not unlock the feature. The patch returns the premium constant ${candidate.enumConstant} instead."
+                } else {
+                    "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
+                }
             AnalysisResult.Type.PREF_GATE ->
                 "Reads a stored boolean (SharedPreferences) whose key looks premium-related. $callerTrace. Force the returned value to true."
             AnalysisResult.Type.NETWORK_VERIFY ->
@@ -1435,7 +1520,9 @@ object ApkAnalyzer {
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
-                if (writtenField != null) {
+                if (writtenField != null && writtenField.isInt) {
+                    "Writes an entitlement-state int field `${writtenField.fieldRef}` as 0. $callerTrace. Flip the written 0 to 1 so the state starts as premium (1) instead of free (0)."
+                } else if (writtenField != null) {
                     "Writes a premium boolean field `${writtenField.fieldRef}` as false. $callerTrace. Flip the default constant so the field starts true."
                 } else {
                     "Hardcoded boolean gate. $callerTrace. Flip the false constant near instruction #${body.constLine}."
@@ -1492,7 +1579,11 @@ object ApkAnalyzer {
             AnalysisResult.Type.ROOT_GATE ->
                 "Force ${candidate.methodName} to return true (0x1)."
             AnalysisResult.Type.BILLING_GATE ->
-                "Return true when the purchase state is PURCHASED (1), or force the whole method to true."
+                if (candidate.enumStateGate) {
+                    "Make ${candidate.methodName} return ${candidate.returnType}.${candidate.enumConstant} (the premium enum constant) instead of the stored state."
+                } else {
+                    "Return true when the purchase state is PURCHASED (1), or force the whole method to true."
+                }
             AnalysisResult.Type.PREF_GATE ->
                 "Force this method to return true instead of the stored preference value."
             AnalysisResult.Type.FLAG_TOGGLE -> {
@@ -1548,6 +1639,7 @@ object ApkAnalyzer {
                 (candidate.installerSpoof && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.signatureHash && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.promotedGetter && candidate.returnType == "Ljava/lang/String;") ||
+                (candidate.enumStateGate && candidate.enumConstant != null) ||
                 (candidate.trackerInit && candidate.returnType == "V") ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
@@ -1591,7 +1683,8 @@ object ApkAnalyzer {
             callerCount = callers.size,
             evidence = evidence,
             thirdParty = thirdParty,
-            risky = candidate.riskyGetter
+            risky = candidate.riskyGetter,
+            enumConstant = candidate.enumConstant
         )
     }
 
@@ -1668,7 +1761,11 @@ object ApkAnalyzer {
                 val info = candidate.fieldWrite
                 if (info != null) {
                     steps += "Locate `const/4 v${info.register}, 0x0` (instruction #${info.constIndex}) immediately before the write to `${info.fieldRef}`."
-                    steps += "Change the literal `0x0` to `0x1` so the field is initialized to true; AUTO-PATCH performs this same-size rewrite."
+                    steps += if (info.isInt) {
+                        "Change the literal `0x0` to `0x1` so the entitlement-state field starts as premium (1); AUTO-PATCH performs this same-size rewrite."
+                    } else {
+                        "Change the literal `0x0` to `0x1` so the field is initialized to true; AUTO-PATCH performs this same-size rewrite."
+                    }
                 } else {
                     val reg = if (body.constRegister >= 0) "v${body.constRegister}" else "vX"
                     steps += "Locate `const/4 $reg, 0x0` (instruction #${body.constLine})."
@@ -1678,9 +1775,15 @@ object ApkAnalyzer {
             AnalysisResult.Type.BRANCH_GATE ->
                 steps += "Find the `if-*` branch that guards the premium path and replace it with `goto` (or invert `if-eqz`/`if-nez`)."
             AnalysisResult.Type.BILLING_GATE -> {
-                steps += "This method consumes Play Billing state. Find the `getPurchaseState()` comparison and force the PURCHASED (1) path."
-                steps += "If the check is `state == 1`, replace the comparison with `const/4 vX, 0x1` before the branch, or patch the method to `return true`."
-                steps += "Apps with server-side receipt validation may re-lock the feature after a sync."
+                if (candidate.enumStateGate) {
+                    steps += "This getter returns the stored entitlement enum. Call sites compare it directly (`state == PREMIUM`), bypassing boolean helpers, which is why forcing isPremium() alone does not unlock this feature."
+                    steps += "AUTO-PATCH redirects every return to the premium enum constant `${candidate.enumConstant}` (sget-object + return-object), regardless of the stored field."
+                    steps += "If a later billing refresh writes the real state back, this getter still reports premium; server-side receipt validation may still re-lock features after a sync."
+                } else {
+                    steps += "This method consumes Play Billing state. Find the `getPurchaseState()` comparison and force the PURCHASED (1) path."
+                    steps += "If the check is `state == 1`, replace the comparison with `const/4 vX, 0x1` before the branch, or patch the method to `return true`."
+                    steps += "Apps with server-side receipt validation may re-lock the feature after a sync."
+                }
             }
             AnalysisResult.Type.PREF_GATE -> {
                 steps += "The gate reads a SharedPreferences boolean. Force this method to `return true`, or write the preference before the read."
