@@ -67,6 +67,7 @@ data class AnalysisResult(
         UNREAL_PAK,
         TAMPER_CHECK,
         INSTALL_SOURCE,
+        PROMOTED_CONTENT,
         TRACKER_CALL,
         PAIRIP_GUARD,
         PAIRIP_NATIVE
@@ -222,6 +223,9 @@ object ApkAnalyzer {
 
     private val NEWSLETTER_HINT = Regex("(?i)news ?letter")
 
+    /** String getter names that mark an item as promoted/sponsored content. */
+    private val PROMOTED_GETTER_NAME = Regex("(?i)(promoted|sponsored)")
+
     /** Class-name markers that identify UI / process entry points. */
     private val ENTRY_CLASS_MARKERS = listOf(
         "Activity", "Fragment", "Service", "Application", "Receiver", "Provider"
@@ -289,6 +293,7 @@ object ApkAnalyzer {
         val trackerInit: Boolean = false,
         val signatureHash: Boolean = false,
         val delegateGate: Boolean = false,
+        val promotedGetter: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -651,6 +656,18 @@ object ApkAnalyzer {
                         method.name != "<init>" && method.name != "<clinit>" &&
                         instructions.size in 2..16
 
+                    // Promoted-content marker: a simple String getter such as
+                    // Article.getPromoted() returning "1" for promoted items.
+                    // Patching it to "0" stops promoted rendering, and the
+                    // patcher additionally filters promoted items out of
+                    // adapter lists that carry this model type.
+                    val promotedGetter = impl != null &&
+                        method.returnType.toString() == "Ljava/lang/String;" &&
+                        method.parameterTypes.isEmpty() &&
+                        PROMOTED_GETTER_NAME.containsMatchIn(method.name) &&
+                        method.name !in LIFECYCLE_NAMES &&
+                        instructions.size in 1..24
+
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
                     // deactivates Firebase Analytics / Performance, ads, etc.
@@ -708,12 +725,12 @@ object ApkAnalyzer {
                     if (!strong && !structural &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
-                        !signatureHash && !delegateGate
+                        !signatureHash && !delegateGate && !promotedGetter
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
                     if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
-                        !signatureHash && !delegateGate &&
+                        !signatureHash && !delegateGate && !promotedGetter &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -750,6 +767,7 @@ object ApkAnalyzer {
                         trackerInit = trackerInit,
                         signatureHash = signatureHash,
                         delegateGate = delegateGate,
+                        promotedGetter = promotedGetter,
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
                 }
@@ -859,6 +877,7 @@ object ApkAnalyzer {
                 c.installerSpoof ||
                 c.signatureHash ||
                 c.delegateGate ||
+                c.promotedGetter ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -915,6 +934,7 @@ object ApkAnalyzer {
             if (c.tamperCheck) score += 18
             if (c.signatureHash) score += 18
             if (c.delegateGate) score += 18
+            if (c.promotedGetter) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -1350,6 +1370,7 @@ object ApkAnalyzer {
             candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
             isRoot -> AnalysisResult.Type.ROOT_GATE
             candidate.delegateGate -> AnalysisResult.Type.PREMIUM_CHECK
+            candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
@@ -1401,6 +1422,8 @@ object ApkAnalyzer {
                 } else {
                     "Signature/tamper check in app code. $callerTrace. Best-effort: force it to the success value. Play Integrity and server-side checks cannot be bypassed locally and may re-lock the app."
                 }
+            AnalysisResult.Type.PROMOTED_CONTENT ->
+                "Promoted-content marker in app code. $callerTrace. Items flagged promoted (for example a subscription promo card served inside the feed) render with a call-to-action button; returning \"0\" stops that rendering, and AUTO-PATCH also filters promoted items out of adapter lists that carry this model."
             AnalysisResult.Type.ROOT_GATE ->
                 "Central gate for this app. $entryTrace$callerTrace. Patch this method first — the other findings usually route through it."
             AnalysisResult.Type.BILLING_GATE ->
@@ -1464,6 +1487,8 @@ object ApkAnalyzer {
                 } else {
                     "Force ${candidate.methodName} to return the success value (true for validity checks)."
                 }
+            AnalysisResult.Type.PROMOTED_CONTENT ->
+                "Make ${candidate.methodName} return \"0\" so items are no longer rendered as promoted, and let AUTO-PATCH filter promoted items from adapter lists carrying this model."
             AnalysisResult.Type.ROOT_GATE ->
                 "Force ${candidate.methodName} to return true (0x1)."
             AnalysisResult.Type.BILLING_GATE ->
@@ -1522,6 +1547,7 @@ object ApkAnalyzer {
             fieldPatch ||
                 (candidate.installerSpoof && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.signatureHash && candidate.returnType == "Ljava/lang/String;") ||
+                (candidate.promotedGetter && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.trackerInit && candidate.returnType == "V") ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
@@ -1632,6 +1658,11 @@ object ApkAnalyzer {
                     steps += "Force the boolean success value: `const/4 v0, 0x1` followed by `return v0`, or redirect every return to Boolean.TRUE; AUTO-PATCH performs this rewrite."
                     steps += "Play Integrity verdicts and server-side checks are not bypassed by this local patch; the app may re-lock later."
                 }
+            }
+            AnalysisResult.Type.PROMOTED_CONTENT -> {
+                steps += "This getter marks feed/list items as promoted (for example \"1\" for a subscription promo card)."
+                steps += "AUTO-PATCH makes it return \"0\" and additionally removes promoted items from adapter lists that store this model type, so the promo card leaves the feed instead of merely losing its button."
+                steps += "Only promoted-flagged items are removed; ordinary articles are untouched. Server-driven items that are not flagged promoted can still appear."
             }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite

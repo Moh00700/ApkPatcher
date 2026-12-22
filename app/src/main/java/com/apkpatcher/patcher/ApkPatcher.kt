@@ -15,13 +15,19 @@ import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
+import org.jf.dexlib2.builder.BuilderInstruction
 import org.jf.dexlib2.builder.Label
 import org.jf.dexlib2.builder.MutableMethodImplementation
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
+import org.jf.dexlib2.builder.instruction.BuilderInstruction21t
+import org.jf.dexlib2.builder.instruction.BuilderInstruction22b
+import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction22t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction30t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.dexbacked.DexBackedDexFile
@@ -43,6 +49,7 @@ import org.jf.dexlib2.immutable.ImmutableMethod
 import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
 import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
 import org.jf.dexlib2.immutable.reference.ImmutableStringReference
+import org.jf.dexlib2.immutable.reference.ImmutableTypeReference
 import org.jf.dexlib2.writer.pool.DexPool
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -103,6 +110,7 @@ object ApkPatcher {
     enum class Strategy {
         CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, RETURN_STRING, FIELD_TRUE,
         NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
+        FILTER_PROMOTED_LIST,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -166,7 +174,10 @@ object ApkPatcher {
         val strategy: Strategy,
         val detail: String,
         val fieldName: String? = null,
-        val stringValue: String? = null
+        val stringValue: String? = null,
+        val filterField: FieldReference? = null,
+        val filterElementClass: String? = null,
+        val filterGetterName: String? = null
     )
 
     /** Describes what would happen without touching the APK. */
@@ -1082,13 +1093,14 @@ object ApkPatcher {
                 val sig = signatureOf(cls.type, method)
                 if (sig !in wanted || !seen.add(sig)) continue
                 val finding = wanted[sig]
-                val hashValue = if (finding?.type == AnalysisResult.Type.TAMPER_CHECK &&
-                    method.returnType == "Ljava/lang/String;" &&
-                    originalCert != null
-                ) {
-                    signatureHashReplacement(method, originalCert)
-                } else {
-                    null
+                val hashValue = when {
+                    finding?.type == AnalysisResult.Type.TAMPER_CHECK &&
+                        method.returnType == "Ljava/lang/String;" &&
+                        originalCert != null ->
+                        signatureHashReplacement(method, originalCert)
+                    finding?.type == AnalysisResult.Type.PROMOTED_CONTENT &&
+                        method.returnType == "Ljava/lang/String;" -> "0"
+                    else -> null
                 }
                 val (strategy, detail) = chooseStrategy(method, finding?.type, hashValue)
                 val fieldName = if (strategy == Strategy.FIELD_TRUE) {
@@ -1153,7 +1165,287 @@ object ApkPatcher {
                 )
             }
         }
+
+        // Co-patch adapter list holders for promotable model getters: when a
+        // promoted-content getter is patched to "0", promoted items would
+        // still render as ordinary rows. Removing them from lists stored by
+        // constructors/setters of classes that consume this model type hides
+        // the promo card entirely. Only classes that actually call the
+        // promoted getter and store an ArrayList field are touched.
+        val promoTargets = out.filter {
+            wanted[it.signature]?.type == AnalysisResult.Type.PROMOTED_CONTENT &&
+                it.strategy == Strategy.RETURN_STRING
+        }
+        for (pt in promoTargets) {
+            val elementClass = pt.method.definingClass
+            val getterName = pt.method.name
+            for (cls in dex.classes) {
+                if (cls.fields.none { it.type == "Ljava/util/ArrayList;" }) continue
+                if (!classReferencesGetter(cls, elementClass, getterName)) continue
+                for (method in cls.methods) {
+                    val sig = signatureOf(cls.type, method)
+                    if (!seen.add(sig)) continue
+                    val impl = method.implementation ?: continue
+                    val isListSetter = method.returnType == "V" &&
+                        method.parameterTypes.size == 1 &&
+                        method.parameterTypes[0].toString() == "Ljava/util/ArrayList;" &&
+                        (method.accessFlags and 0x8) == 0
+                    val isConstructor = method.name == "<init>"
+                    if (!isListSetter && !isConstructor) continue
+                    val field = findStoredListField(method) ?: continue
+                    if (isListSetter) {
+                        val count = try {
+                            impl.instructions.count()
+                        } catch (_: Throwable) {
+                            0
+                        }
+                        if (count > 6) continue
+                    }
+                    out.add(
+                        Target(
+                            method,
+                            sig,
+                            Strategy.FILTER_PROMOTED_LIST,
+                            "co-patch: remove promoted items (${getterName} == \"1\") " +
+                                "from the stored list",
+                            null,
+                            null,
+                            field,
+                            elementClass,
+                            getterName
+                        )
+                    )
+                }
+            }
+        }
         return out
+    }
+
+    /** True when any method of [cls] calls [getterName] on [elementClass]. */
+    private fun classReferencesGetter(
+        cls: ClassDef,
+        elementClass: String,
+        getterName: String
+    ): Boolean {
+        for (m in cls.methods) {
+            val impl = m.implementation ?: continue
+            val instructions = try {
+                impl.instructions.toList()
+            } catch (_: Throwable) {
+                continue
+            }
+            for (instr in instructions) {
+                if (instr !is ReferenceInstruction) continue
+                val ref = instr.reference as? MethodReference ?: continue
+                if (ref.definingClass == elementClass && ref.name == getterName) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** First ArrayList-typed field stored by an iput-object in [method], if any. */
+    private fun findStoredListField(method: Method): FieldReference? {
+        val impl = method.implementation ?: return null
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return null
+        }
+        for (instr in instructions) {
+            if (instr.opcode != Opcode.IPUT_OBJECT) continue
+            if (instr !is ReferenceInstruction) continue
+            val ref = instr.reference as? FieldReference ?: continue
+            if (ref.type == "Ljava/util/ArrayList;") return ref
+        }
+        return null
+    }
+
+    /** Register width of `this` plus parameters (wide types count twice). */
+    private fun parameterWidth(method: Method): Int {
+        var width = if ((method.accessFlags and 0x8) != 0) 0 else 1
+        for (p in method.parameters) {
+            width += if (p.type == "J" || p.type == "D") 2 else 1
+        }
+        return width
+    }
+
+    /**
+     * Instructions removing every element whose promoted getter equals "1"
+     * from the list in [listReg]. Layout (22 instructions):
+     * optional iget + null guard, loop head at offset 2 (setter) or 3
+     * (constructor), next at 18/19, end at 20/21. Callers pad with NOPs,
+     * create labels at those offsets, then replaceInstruction each slot.
+     */
+    private fun promotedFilterInstructions(
+        target: Target,
+        loopLabel: Label,
+        nextLabel: Label,
+        endLabel: Label,
+        thisReg: Int,
+        listReg: Int,
+        iReg: Int,
+        sizeReg: Int,
+        objReg: Int,
+        strReg: Int,
+        oneReg: Int,
+        includeLoad: Boolean
+    ): List<BuilderInstruction> {
+        val field = target.filterField ?: return emptyList()
+        val elementClass = target.filterElementClass ?: return emptyList()
+        val getterName = target.filterGetterName ?: return emptyList()
+        val listRef = ImmutableMethodReference(
+            "Ljava/util/ArrayList;", "size", emptyList(), "I"
+        )
+        val getRef = ImmutableMethodReference(
+            "Ljava/util/ArrayList;", "get", listOf("I"), "Ljava/lang/Object;"
+        )
+        val removeRef = ImmutableMethodReference(
+            "Ljava/util/ArrayList;", "remove", listOf("I"), "Ljava/lang/Object;"
+        )
+        val promotedRef = ImmutableMethodReference(
+            elementClass, getterName, emptyList(), "Ljava/lang/String;"
+        )
+        val equalsRef = ImmutableMethodReference(
+            "Ljava/lang/String;", "equals", listOf("Ljava/lang/Object;"), "Z"
+        )
+        val out = ArrayList<BuilderInstruction>()
+        if (includeLoad) {
+            out.add(BuilderInstruction22c(Opcode.IGET_OBJECT, listReg, thisReg, field))
+            out.add(BuilderInstruction21t(Opcode.IF_EQZ, listReg, endLabel))
+        } else {
+            out.add(BuilderInstruction21t(Opcode.IF_EQZ, listReg, endLabel))
+        }
+        out.add(BuilderInstruction11n(Opcode.CONST_4, iReg, 0))
+        out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 1, listReg, 0, 0, 0, 0, listRef))
+        out.add(BuilderInstruction11x(Opcode.MOVE_RESULT, sizeReg))
+        out.add(BuilderInstruction22t(Opcode.IF_GE, iReg, sizeReg, endLabel))
+        out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, listReg, iReg, 0, 0, 0, getRef))
+        out.add(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, objReg))
+        out.add(BuilderInstruction21t(Opcode.IF_EQZ, objReg, nextLabel))
+        out.add(
+            BuilderInstruction21c(
+                Opcode.CHECK_CAST, objReg, ImmutableTypeReference(elementClass)
+            )
+        )
+        out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 1, objReg, 0, 0, 0, 0, promotedRef))
+        out.add(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, strReg))
+        out.add(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING, oneReg, ImmutableStringReference("1")
+            )
+        )
+        out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, oneReg, strReg, 0, 0, 0, equalsRef))
+        out.add(BuilderInstruction11x(Opcode.MOVE_RESULT, objReg))
+        out.add(BuilderInstruction21t(Opcode.IF_EQZ, objReg, nextLabel))
+        out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, listReg, iReg, 0, 0, 0, removeRef))
+        out.add(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, objReg))
+        out.add(BuilderInstruction10t(Opcode.GOTO, loopLabel))
+        out.add(BuilderInstruction22b(Opcode.ADD_INT_LIT8, iReg, iReg, 1))
+        out.add(BuilderInstruction10t(Opcode.GOTO, loopLabel))
+        if (includeLoad) {
+            out.add(BuilderInstruction10x(Opcode.NOP))
+        } else {
+            out.add(BuilderInstruction22c(Opcode.IPUT_OBJECT, listReg, thisReg, field))
+            out.add(BuilderInstruction10x(Opcode.RETURN_VOID))
+        }
+        return out
+    }
+
+    /**
+     * Fresh setter body: filter the incoming list, store it, return. Only
+     * used for one-ArrayList-parameter void setters whose original body is a
+     * plain field store, so nothing else is lost.
+     */
+    private fun buildFilteredListSetter(
+        method: Method,
+        target: Target
+    ): MethodImplementation? {
+        if (target.filterField == null || target.filterElementClass == null ||
+            target.filterGetterName == null
+        ) {
+            return null
+        }
+        val impl = MutableMethodImplementation(8)
+        repeat(22) { impl.addInstruction(BuilderInstruction10x(Opcode.NOP)) }
+        val loopLabel = impl.newLabelForIndex(2)
+        val nextLabel = impl.newLabelForIndex(18)
+        val endLabel = impl.newLabelForIndex(20)
+        // this = v6, list param = v7, scratch v0..v4 (objReg reused for results)
+        val instructions = promotedFilterInstructions(
+            target, loopLabel, nextLabel, endLabel,
+            thisReg = 6, listReg = 7, iReg = 0, sizeReg = 1, objReg = 2,
+            strReg = 3, oneReg = 4, includeLoad = false
+        )
+        if (instructions.size != 22) return null
+        instructions.forEachIndexed { index, instruction ->
+            impl.replaceInstruction(index, instruction)
+        }
+        return impl
+    }
+
+    /**
+     * Inserts the removal loop just before a constructor's final return-void,
+     * reusing the (dead by then) parameter registers as scratch. Requires at
+     * least six parameter registers so every scratch register stays nibble
+     * addressable; otherwise the filter is skipped for this constructor.
+     */
+    private fun insertPromotedFilterIntoConstructor(
+        method: Method,
+        target: Target
+    ): MethodImplementation? {
+        if (target.filterField == null || target.filterElementClass == null ||
+            target.filterGetterName == null
+        ) {
+            return null
+        }
+        val impl = method.implementation ?: return null
+        val original = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return null
+        }
+        if (original.isEmpty() || original.last().opcode != Opcode.RETURN_VOID) return null
+        val width = parameterWidth(method)
+        val thisReg = impl.registerCount - width
+        if (width < 6 || thisReg < 0 || thisReg + 5 > 15) return null
+
+        val mutable = MutableMethodImplementation(impl)
+        val insertIndex = mutable.instructions.size - 1
+        if (insertIndex < 0) return null
+        repeat(22) {
+            mutable.addInstruction(insertIndex, BuilderInstruction10x(Opcode.NOP))
+        }
+        val loopLabel = mutable.newLabelForIndex(insertIndex + 3)
+        val nextLabel = mutable.newLabelForIndex(insertIndex + 19)
+        val endLabel = mutable.newLabelForIndex(insertIndex + 21)
+        val instructions = promotedFilterInstructions(
+            target, loopLabel, nextLabel, endLabel,
+            thisReg = thisReg, listReg = thisReg + 1, iReg = thisReg + 2,
+            sizeReg = thisReg + 3, objReg = thisReg + 4, strReg = thisReg + 5,
+            oneReg = thisReg, includeLoad = true
+        )
+        if (instructions.size != 22) return null
+        instructions.forEachIndexed { offset, instruction ->
+            mutable.replaceInstruction(insertIndex + offset, instruction)
+        }
+        return mutable
+    }
+
+    /** True when the body calls ArrayList.remove, i.e. the filter loop landed. */
+    private fun containsPromotedFilter(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        return instructions.any { instr ->
+            instr is ReferenceInstruction &&
+                (instr.reference as? MethodReference)?.let { ref ->
+                    ref.definingClass == "Ljava/util/ArrayList;" && ref.name == "remove"
+                } == true
+        }
     }
 
     private data class FieldConst(
@@ -1174,7 +1466,8 @@ object ApkPatcher {
             type == AnalysisResult.Type.INSTALL_SOURCE
         val signatureHashSpoof = signatureHash != null &&
             method.returnType == "Ljava/lang/String;" &&
-            type == AnalysisResult.Type.TAMPER_CHECK
+            (type == AnalysisResult.Type.TAMPER_CHECK ||
+                type == AnalysisResult.Type.PROMOTED_CONTENT)
         if (method.returnType != "Z" && method.returnType != "I" &&
             method.returnType != BOXED_BOOLEAN && method.returnType != "V" &&
             !installerSpoof && !signatureHashSpoof
@@ -1206,7 +1499,11 @@ object ApkPatcher {
             }
             if (returns == 0) return Strategy.SKIP to "no return-object instruction to redirect"
             return Strategy.RETURN_STRING to
-                "redirect $returns return-object site(s) to the original APK signature hash"
+                if (type == AnalysisResult.Type.PROMOTED_CONTENT) {
+                    "redirect $returns return-object site(s) to \"0\" (not promoted)"
+                } else {
+                    "redirect $returns return-object site(s) to the original APK signature hash"
+                }
         }
 
         if (method.returnType == "V" && type == AnalysisResult.Type.TRACKER_CALL) {
@@ -1534,7 +1831,7 @@ object ApkPatcher {
             }
 
             val impl = try {
-                applyStrategy(method, target.strategy, target.stringValue)
+                applyStrategy(method, target)
             } catch (t: Throwable) {
                 null
             }
@@ -1578,20 +1875,25 @@ object ApkPatcher {
 
     private fun applyStrategy(
         method: Method,
-        strategy: Strategy,
-        stringValue: String? = null
+        target: Target
     ): MethodImplementation? {
         val impl = method.implementation ?: return null
-        return when (strategy) {
+        return when (target.strategy) {
             Strategy.CONST_FLIP -> flipConst(impl)
             Strategy.RETURN_OVERRIDE -> overrideReturns(impl)
             Strategy.BOXED_TRUE -> overrideBoxedTrue(impl)
-            Strategy.RETURN_STRING -> overrideReturnsString(impl, stringValue ?: INSTALLER_PACKAGE)
+            Strategy.RETURN_STRING -> overrideReturnsString(impl, target.stringValue ?: INSTALLER_PACKAGE)
             Strategy.NEUTRALIZE -> neutralize(impl)
             Strategy.EARLY_TRUE -> earlyReturnTrue(impl)
             Strategy.EARLY_BOXED_TRUE -> earlyReturnBoxedTrue(impl)
             Strategy.FINISH_ACTIVITY -> finishActivity(method, impl)
             Strategy.FIELD_TRUE -> flipFieldConst(impl)
+            Strategy.FILTER_PROMOTED_LIST ->
+                if (method.name == "<init>") {
+                    insertPromotedFilterIntoConstructor(method, target)
+                } else {
+                    buildFilteredListSetter(method, target)
+                }
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -1905,6 +2207,7 @@ object ApkPatcher {
                 val expected = target.fieldName ?: return false
                 findFieldConst(impl.instructions.toList(), 1, expected) != null
             }
+            Strategy.FILTER_PROMOTED_LIST -> containsPromotedFilter(impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }

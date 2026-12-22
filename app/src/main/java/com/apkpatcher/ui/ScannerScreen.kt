@@ -475,7 +475,11 @@ private val PATCH_GROUPS = listOf(
     PatchGroup("License", Blue, setOf(AnalysisResult.Type.LICENSE_GATE)),
     PatchGroup("Tamper / signature", Red, setOf(AnalysisResult.Type.TAMPER_CHECK)),
     PatchGroup("Install source", Teal, setOf(AnalysisResult.Type.INSTALL_SOURCE)),
-    PatchGroup("Trackers / ads", Indigo, setOf(AnalysisResult.Type.TRACKER_CALL)),
+    PatchGroup(
+        "Trackers / ads",
+        Indigo,
+        setOf(AnalysisResult.Type.TRACKER_CALL, AnalysisResult.Type.PROMOTED_CONTENT)
+    ),
     PatchGroup(
         "Premium gates",
         Gold,
@@ -3040,6 +3044,7 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.TRACKER_CALL -> "TRACKER / ADS"
     AnalysisResult.Type.INSTALL_SOURCE -> "INSTALL SOURCE"
     AnalysisResult.Type.TAMPER_CHECK -> "TAMPER CHECK"
+    AnalysisResult.Type.PROMOTED_CONTENT -> "PROMOTED CONTENT"
     AnalysisResult.Type.ROOT_GATE -> "ROOT GATE"
     AnalysisResult.Type.BILLING_GATE -> "BILLING GATE"
     AnalysisResult.Type.PREF_GATE -> "PREFS GATE"
@@ -3068,6 +3073,7 @@ private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.TRACKER_CALL -> Blue
     AnalysisResult.Type.INSTALL_SOURCE -> Teal
     AnalysisResult.Type.TAMPER_CHECK -> Red
+    AnalysisResult.Type.PROMOTED_CONTENT -> Pink
     AnalysisResult.Type.ROOT_GATE -> Gold
     AnalysisResult.Type.BILLING_GATE -> Purple
     AnalysisResult.Type.PREF_GATE -> Teal
