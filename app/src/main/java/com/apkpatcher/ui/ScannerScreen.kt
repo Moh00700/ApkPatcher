@@ -193,6 +193,25 @@ fun ScannerScreen(
         }
     }
 
+    // Select or clear a whole defense layer with one tap. The install-source
+    // group is driven by the master "Spoof install source" switch, so tapping
+    // that chip flips the switch instead of individual cards. Risky model
+    // getters are never auto-selected, matching the "Select all" behaviour.
+    val toggleGroup: (List<AnalysisResult>) -> Unit = { group ->
+        when {
+            group.isEmpty() -> {}
+            group.all { it.type == AnalysisResult.Type.INSTALL_SOURCE } ->
+                onSpoofInstallSourceChange(!spoofInstallSource)
+            else -> {
+                val allOn = group.all { isChosen(it) }
+                val target = !allOn
+                group.forEach { r ->
+                    if (!target || !r.risky) selected[r.methodSignature] = target
+                }
+            }
+        }
+    }
+
     val hasLoaded = targetName != null || results.isNotEmpty() || isScanning || isImporting ||
         isHistoryView || appInfo != null || profile != null || tamperRisks.isNotEmpty() ||
         patchReport != null || patchedApkPath != null
@@ -342,6 +361,7 @@ fun ScannerScreen(
                                     }
                                 }
                             },
+                            onToggleGroup = toggleGroup,
                             onRequestPatch = requestPatch,
                             onInstall = onInstall,
                             onShareReport = onShareReport,
@@ -436,6 +456,41 @@ fun ScannerScreen(
 private enum class SortMode { CONFIDENCE, NAME, TYPE }
 
 private enum class QuickFilter { ALL, PATCHABLE, MANUAL, ROOT }
+
+/** A named bundle of finding types the user can select/patch with a single tap. */
+private data class PatchGroup(
+    val label: String,
+    val color: Color,
+    val types: Set<AnalysisResult.Type>
+)
+
+private val PATCH_GROUPS = listOf(
+    PatchGroup(
+        "PairIP",
+        Purple,
+        setOf(AnalysisResult.Type.PAIRIP_GUARD, AnalysisResult.Type.PAIRIP_NATIVE)
+    ),
+    PatchGroup("License", Blue, setOf(AnalysisResult.Type.LICENSE_GATE)),
+    PatchGroup("Tamper / signature", Red, setOf(AnalysisResult.Type.TAMPER_CHECK)),
+    PatchGroup("Install source", Teal, setOf(AnalysisResult.Type.INSTALL_SOURCE)),
+    PatchGroup("Trackers / ads", Indigo, setOf(AnalysisResult.Type.TRACKER_CALL)),
+    PatchGroup(
+        "Premium gates",
+        Gold,
+        setOf(
+            AnalysisResult.Type.ROOT_GATE,
+            AnalysisResult.Type.BILLING_GATE,
+            AnalysisResult.Type.PREMIUM_CHECK,
+            AnalysisResult.Type.PREF_GATE,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            AnalysisResult.Type.BRANCH_GATE,
+            AnalysisResult.Type.NETWORK_VERIFY,
+            AnalysisResult.Type.COROUTINE_GATE,
+            AnalysisResult.Type.ENCRYPTED_CONFIG,
+            AnalysisResult.Type.OBSCURED_LOGIC
+        )
+    )
+)
 
 private fun SortMode.next(): SortMode = when (this) {
     SortMode.CONFIDENCE -> SortMode.NAME
@@ -1740,6 +1795,7 @@ private fun PatchContent(
     onSpoofInstallSourceChange: (Boolean) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onSelectAll: (Boolean) -> Unit,
+    onToggleGroup: (List<AnalysisResult>) -> Unit,
     onRequestPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
     onShareReport: () -> Unit,
@@ -1758,6 +1814,12 @@ private fun PatchContent(
     fun isSelected(r: AnalysisResult): Boolean =
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
     val chosen = patchable.filter { isSelected(it) }
+    // Group the patchable findings by category so the user can select a whole
+    // defense layer (PairIP, license, tamper checks, …) with one tap instead of
+    // ticking every individual card.
+    val patchGroups = PATCH_GROUPS
+        .map { group -> group to patchable.filter { it.type in group.types } }
+        .filter { it.second.isNotEmpty() }
     val chosenRunnable = chosen.isNotEmpty() && chosen.all { isAutoPatchable(it, profile) }
     val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
     val trimmedRename = renameLabel.trim()
@@ -2115,6 +2177,31 @@ private fun PatchContent(
                     Text("Clear", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                 }
             }
+            if (patchGroups.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Quick groups · tap to select a whole layer, then patch",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    patchGroups.forEach { (group, findings) ->
+                        PatchGroupChip(
+                            label = group.label,
+                            color = group.color,
+                            total = findings.size,
+                            selectedCount = findings.count { isSelected(it) },
+                            enabled = canEdit,
+                            onClick = { onToggleGroup(findings) }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 patchable.forEach { r ->
                     val planned = plan[r.methodSignature]
@@ -2291,6 +2378,58 @@ private fun FilterChipBox(label: String, color: Color, active: Boolean, onClick:
             fontWeight = FontWeight.Bold,
             fontSize = 10.sp,
             letterSpacing = 0.5.sp
+        )
+    }
+}
+
+/**
+ * A tappable chip for one patch group. Shows how many findings in the group are
+ * selected (e.g. "2/3") and is filled once the whole group is selected, so the
+ * user can toggle an entire defense layer with one tap.
+ */
+@Composable
+private fun PatchGroupChip(
+    label: String,
+    color: Color,
+    total: Int,
+    selectedCount: Int,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val allSelected = total > 0 && selectedCount == total
+    val anySelected = selectedCount > 0
+    val active = allSelected || anySelected
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50.dp))
+            .background(
+                when {
+                    allSelected -> color.copy(alpha = 0.30f)
+                    anySelected -> color.copy(alpha = 0.16f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                }
+            )
+            .border(
+                width = 1.dp,
+                color = if (active) color.copy(alpha = 0.6f) else Color.Transparent,
+                shape = RoundedCornerShape(50.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.5.sp
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "$selectedCount/$total",
+            color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.5.sp
         )
     }
 }
