@@ -55,7 +55,13 @@ data class AnalysisResult(
     /** Field name or prefs key written by the setter. */
     val setterFieldName: String? = null,
     /** This finding flips a literal false SharedPreferences putBoolean write. */
-    val prefWrite: Boolean = false
+    val prefWrite: Boolean = false,
+    /** This finding detects an isExpired/isTrialExpired gate that should be forced false (not-expired side). */
+    val expiryGate: Boolean = false,
+    /** This finding flips a JSONObject.optBoolean/optInt premium-key default from false/0 to true/1. */
+    val jsonDefaultFlip: Boolean = false,
+    /** This finding detects a feature-flag SDK boolean wrapper over a premium key. */
+    val featureFlagSdk: Boolean = false
 ) {
     enum class Type {
         ROOT_GATE,
@@ -160,6 +166,22 @@ object ApkAnalyzer {
             "third.?party|warn|invalid|block|error|fail|bad)"
     )
 
+    /** JSONObject.optBoolean / optInt / optString / optLong default-value calls on premium keys. */
+    private val JSON_OPT_METHOD = Regex(
+        "(?i)(optBoolean|optInt|optLong|optString|optDouble|optFloat|opt\\$default)"
+    )
+
+    /** Feature-flag / remote-config SDK packages whose String-keyed boolean getter is a premium gate. */
+    private val FEATURE_FLAG_SDK = setOf(
+        "com/google/firebase/remoteconfig/",
+        "com/launchdarkly/",
+        "com/optimizely/",
+        "com/splitsoftware/",
+        "com/posthog/",
+        "io/flagsmith/",
+        "io/launchdarkly/"
+    )
+
     /**
      * Ad / analytics / tracking SDK packages. App-owned void wrappers that only
      * call into these can be neutralised (body -> return-void) to deactivate
@@ -259,6 +281,9 @@ object ApkAnalyzer {
     /** Class-name markers for entitlement/billing state holders. */
     private val ENTITLEMENT_CLASS = Regex("(?i)(entitle|premium|subscription|billing)")
 
+    /** Method names meaning "this entitlement has ended" (force the false side). */
+    private val NEGATIVE_EXPIRY_NAME = Regex("(?i)(expired|expir)")
+
     /** Config-style getter prefixes excluded from the entitlement-flag rule. */
     private val CONFIG_GETTER_NAME = Regex("(?i)^(getCheck|getShow|isCheck|getEnable)")
 
@@ -341,6 +366,9 @@ object ApkAnalyzer {
         val setterIsPrefs: Boolean = false,
         val setterFieldName: String? = null,
         val prefWrite: Boolean = false,
+        val expiryGate: Boolean = false,
+        val jsonDefaultFlip: Boolean = false,
+        val featureFlagSdk: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -687,6 +715,27 @@ object ApkAnalyzer {
                         }
                     }
 
+                    // Negative expiry gate: isExpired/isTrialExpired/hasExpired -> force the
+                    // NOT-expired side (false), so the feature stays unlocked past the stored date.
+                    val expiryGate = detectExpiryGate(method)
+                    if (expiryGate && evidence.size < 6) {
+                        evidence.add("negative expiry gate ${method.name}")
+                    }
+
+                    // JSONObject.optBoolean/optInt default flip on a premium key.
+                    val jsonDefaultKey = detectJsonDefaultFlip(instructions)
+                    val jsonDefaultFlip = jsonDefaultKey != null
+                    if (jsonDefaultFlip && evidence.size < 6) {
+                        evidence.add("JSON default flip on key `$jsonDefaultKey`")
+                    }
+
+                    // Feature-flag / remote-config SDK boolean wrapper over a premium key.
+                    val featureFlagKey = detectFeatureFlagSdkWrapper(method, instructions)
+                    val featureFlagSdk = featureFlagKey != null
+                    if (featureFlagSdk && evidence.size < 6) {
+                        evidence.add("feature-flag SDK wrapper on key `$featureFlagKey`")
+                    }
+
                     val body = analyzeBody(instructions)
 
                     // Signature / integrity check in app code: after re-signing it
@@ -862,7 +911,8 @@ object ApkAnalyzer {
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
-                        !setterForce && !prefWrite
+                        !setterForce && !prefWrite &&
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
@@ -870,6 +920,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -916,6 +967,13 @@ object ApkAnalyzer {
                         setterIsPrefs = setterInfo?.isPrefs ?: false,
                         setterFieldName = setterInfo?.name ?: prefWriteInfo?.fieldName,
                         prefWrite = prefWrite,
+                        expiryGate = expiryGate,
+                        jsonDefaultFlip = jsonDefaultFlip,
+                        featureFlagSdk = featureFlagSdk,
+                        setterFieldName = setterInfo?.name
+                            ?: prefWriteInfo?.fieldName
+                            ?: (if (jsonDefaultFlip) jsonDefaultKey else null)
+                            ?: (if (featureFlagSdk) featureFlagKey else null),
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
                 }
@@ -1031,6 +1089,9 @@ object ApkAnalyzer {
                 c.featureGate ||
                 c.setterForce ||
                 c.prefWrite ||
+                c.expiryGate ||
+                c.jsonDefaultFlip ||
+                c.featureFlagSdk ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -1091,6 +1152,9 @@ object ApkAnalyzer {
             if (c.enumStateGate) score += 18
             if (c.entitlementFlag) score += 18
             if (c.featureGate) score += 18
+            if (c.expiryGate) score += 18
+            if (c.jsonDefaultFlip) score += 18
+            if (c.featureFlagSdk) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -1583,6 +1647,90 @@ object ApkAnalyzer {
         return null
     }
 
+    /**
+     * Detects an `isExpired` / `isTrialExpired` / `hasExpired`-style gate whose boolean means
+     * "the entitlement has ended". Forcing it to the NOT-expired side (false) keeps the feature
+     * unlocked even when the stored expiry date passes.
+     */
+    private fun detectExpiryGate(method: Method): Boolean {
+        val ret = method.returnType.toString()
+        if (ret != "Z" && ret != BOXED_BOOLEAN) return false
+        if (!method.parameterTypes.isEmpty()) return false
+        return NEGATIVE_EXPIRY_NAME.containsMatchIn(method.name)
+    }
+
+    /**
+     * Detects `JSONObject.optBoolean(key, default)` / `optInt(key, default)` / ... where the
+     * default literal is false/0 and the key looks premium-related. Flipping that default to
+     * true/1 makes the local JSON parse start entitled even if the server field is missing.
+     */
+    private fun detectJsonDefaultFlip(instructions: List<Instruction>): String? {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Lorg/json/JSONObject;" ||
+                !JSON_OPT_METHOD.containsMatchIn(ref.name)
+            ) {
+                continue
+            }
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+            // The default-value register is registerG for optBoolean(key, default),
+            // the same layout as SharedPreferences.Editor.putBoolean(key, value).
+            val defaultReg = five.registerG
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
+            if (prevOne.registerA != defaultReg) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            if (prevNarrow.narrowLiteral != 0) continue
+            return key
+        }
+        return null
+    }
+
+    /**
+     * Detects a String-keyed boolean wrapper over a feature-flag / remote-config SDK
+     * (`getBoolean(key)`) where the key looks premium-related. Forcing it true unlocks the
+     * feature behind that flag even when the server flag is off.
+     */
+    private fun detectFeatureFlagSdkWrapper(
+        method: Method,
+        instructions: List<Instruction>
+    ): String? {
+        val ret = method.returnType.toString()
+        if (ret != "Z" && ret != BOXED_BOOLEAN) return null
+        // Only single String-keyed getters: getBoolean(key) -> boolean
+        if (method.parameterTypes.size != 1 ||
+            method.parameterTypes[0].toString() != "Ljava/lang/String;")
+        {
+            return null
+        }
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (!FEATURE_FLAG_SDK.any { ref.definingClass.startsWith(it) }) continue
+            if (ref.name != "getBoolean" && ref.name != "getValue") continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 2) continue
+            // The key register is whichever of C/D/E carries the String argument.
+            var key: String? = null
+            for (reg in intArrayOf(five.registerC, five.registerD, five.registerE)) {
+                key = stringKeyBefore(instructions, i, reg)
+                if (key != null) break
+            }
+            if (key == null) continue
+            if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+            return key
+        }
+        return null
+    }
+
     private fun strongNameMatch(name: String, returnType: String): Boolean {
         for (pattern in STRONG_NAMES) {
             if (name.equals(pattern, ignoreCase = true)) return true
@@ -1673,6 +1821,9 @@ object ApkAnalyzer {
             candidate.featureGate -> AnalysisResult.Type.BILLING_GATE
             candidate.setterForce -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.prefWrite -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.expiryGate -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.jsonDefaultFlip -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.featureFlagSdk -> AnalysisResult.Type.BILLING_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
@@ -1735,6 +1886,8 @@ object ApkAnalyzer {
                     "Feature-set gate in app code. $callerTrace. This checks a server-provided feature set for a named feature; every feature checked through it stays locked while the set does not contain it. Force this method to return true to unlock all of them."
                 } else if (candidate.entitlementFlag) {
                     "Entitlement flag getter in app code. $callerTrace. Each flag on this state object gates its own feature (plus, ads-free, tipster, ...), so forcing isPremium() alone leaves the others locked. The patch forces this flag to true."
+                } else if (candidate.featureFlagSdk) {
+                    "Feature-flag SDK wrapper in app code. $callerTrace. It reads a String-keyed boolean flag from a remote-config/feature-flag SDK under key `${candidate.setterFieldName}`, so forcing it true unlocks the feature behind that flag even when the server flag is off."
                 } else {
                     "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
                 }
@@ -1745,7 +1898,11 @@ object ApkAnalyzer {
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
-                if (candidate.setterForce) {
+                if (candidate.expiryGate) {
+                    "Negative expiry gate `${candidate.methodName}()`. $callerTrace. Its boolean means \"the entitlement/trial has ended\", so forcing it to false keeps the feature unlocked past the stored expiry date."
+                } else if (candidate.jsonDefaultFlip) {
+                    "JSON default flip under key `${candidate.setterFieldName}`. $callerTrace. The app parses `JSONObject.optBoolean/optInt(key, default)` with a false/0 default, so the local parse starts unentitled when the server field is missing. Flip the default to true/1 so the parse starts entitled."
+                } else if (candidate.setterForce) {
                     "Boolean setter in app code. $callerTrace. It stores its argument into `${candidate.setterFieldName}`, so a billing/server refresh calling it with false re-locks the feature. The patch forces the stored value to true regardless of the argument."
                 } else if (candidate.prefWrite) {
                     "Writes a premium flag to SharedPreferences as false under key `${candidate.setterFieldName}`. $callerTrace. Flip the written false to true so the stored preference starts entitled."
@@ -1814,6 +1971,8 @@ object ApkAnalyzer {
                     "Force ${candidate.methodName} to return true for every feature name, instead of checking the server-provided feature set."
                 } else if (candidate.entitlementFlag) {
                     "Force ${candidate.methodName} to return true (this flag gates its own feature)."
+                } else if (candidate.featureFlagSdk) {
+                    "Force ${candidate.methodName} to return true for key `${candidate.setterFieldName}`, instead of asking the feature-flag SDK."
                 } else {
                     "Return true when the purchase state is PURCHASED (1), or force the whole method to true."
                 }
@@ -1821,7 +1980,11 @@ object ApkAnalyzer {
                 "Force this method to return true instead of the stored preference value."
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (candidate.setterForce) {
+                if (candidate.expiryGate) {
+                    "Force ${candidate.methodName} to return false (the NOT-expired side) — its boolean means the entitlement/trial has ended."
+                } else if (candidate.jsonDefaultFlip) {
+                    "Change the `JSONObject.optBoolean/optInt(key, default)` default literal at instruction #${info?.constIndex ?: 0} from `0x0` to `0x1` so the `${candidate.setterFieldName}` parse starts entitled."
+                } else if (candidate.setterForce) {
                     "Insert `const/4 vX, 0x1` immediately before instruction #${candidate.setterIndex} so `${candidate.setterFieldName}` is always stored true, whatever argument the caller passes."
                 } else if (candidate.prefWrite) {
                     "Change `const/4 v${info?.register ?: 0}, 0x0` at instruction #${info?.constIndex ?: 0} to `0x1` so the `${candidate.setterFieldName}` preference is written true."
@@ -1878,6 +2041,9 @@ object ApkAnalyzer {
                 (candidate.promotedGetter && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.enumStateGate && candidate.enumConstant != null) ||
                 (candidate.trackerInit && candidate.returnType == "V") ||
+                candidate.expiryGate ||
+                candidate.jsonDefaultFlip ||
+                candidate.featureFlagSdk ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
@@ -1926,7 +2092,10 @@ object ApkAnalyzer {
             setterIndex = candidate.setterIndex,
             setterIsPrefs = candidate.setterIsPrefs,
             setterFieldName = candidate.setterFieldName,
-            prefWrite = candidate.prefWrite
+            prefWrite = candidate.prefWrite,
+            expiryGate = candidate.expiryGate,
+            jsonDefaultFlip = candidate.jsonDefaultFlip,
+            featureFlagSdk = candidate.featureFlagSdk
         )
     }
 
@@ -2001,7 +2170,13 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (candidate.setterForce) {
+                if (candidate.expiryGate) {
+                    steps += "This is a negative expiry gate (`isExpired`/`isTrialExpired`). Force it to return `false` (the NOT-expired side)."
+                    steps += "Replace the body with `const/4 v0, 0x0` followed by `return v0` (or `return Boolean.FALSE` for boxed booleans)."
+                } else if (candidate.jsonDefaultFlip) {
+                    steps += "Locate `const/4 v${info?.register ?: 0}, 0x0` (instruction #${info?.constIndex ?: 0}) immediately before the `JSONObject.optBoolean/optInt(key, default)` call."
+                    steps += "Change the literal `0x0` to `0x1` so the `${candidate.setterFieldName}` parse starts entitled; AUTO-PATCH performs this same-size rewrite."
+                } else if (candidate.setterForce) {
                     steps += "Locate the store at instruction #${candidate.setterIndex} (`${candidate.setterFieldName}`)."
                     steps += "AUTO-PATCH inserts `const/4 vX, 0x1` immediately before it, overwriting the passed boolean register, so the stored value is always true even when a refresh passes false."
                 } else if (candidate.prefWrite) {
@@ -2030,6 +2205,9 @@ object ApkAnalyzer {
                 } else if (candidate.entitlementFlag) {
                     steps += "This getter returns one entitlement flag stored on the state object; each flag gates a different feature, which is why forcing isPremium() alone is not enough."
                     steps += "AUTO-PATCH forces this getter to return true. Patch every entitlement flag getter on the class (plus, ads-free, tipster, ...) plus isPremium() for the full unlock."
+                } else if (candidate.featureFlagSdk) {
+                    steps += "This getter reads a String-keyed boolean flag from a feature-flag / remote-config SDK under key `${candidate.setterFieldName}`."
+                    steps += "AUTO-PATCH forces it to return true for that key, unlocking the feature behind the flag even when the server flag is off."
                 } else if (candidate.enumStateGate) {
                     steps += "This getter returns the stored entitlement enum. Call sites compare it directly (`state == PREMIUM`), bypassing boolean helpers, which is why forcing isPremium() alone does not unlock this feature."
                     steps += "AUTO-PATCH redirects every return to the premium enum constant `${candidate.enumConstant}` (sget-object + return-object), regardless of the stored field."

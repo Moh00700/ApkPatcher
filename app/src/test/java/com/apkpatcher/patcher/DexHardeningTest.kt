@@ -259,6 +259,103 @@ class DexHardeningTest {
     }
 
     @Test
+    fun negativeExpiryGateUsesForceFalse() {
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "isExpired",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            expiryGate = true
+        )
+        assertEquals(ApkPatcher.Strategy.FORCE_FALSE, strategy)
+    }
+
+    @Test
+    fun jsonDefaultFlipUsesJsonDefaultTrue() {
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                0,
+                ImmutableStringReference("is_premium")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                3,
+                2, 0, 1, 0, 0,
+                ImmutableMethodReference(
+                    "Lorg/json/JSONObject;",
+                    "optBoolean",
+                    listOf("Ljava/lang/String;", "Z"),
+                    "Z"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN)
+        )
+        val method = ImmutableMethod(
+            "Ltest/PremiumGate;",
+            "isPremium",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            jsonDefaultFlip = true
+        )
+        assertEquals(ApkPatcher.Strategy.JSON_DEFAULT_TRUE, strategy)
+    }
+
+    @Test
+    fun featureFlagSdkWrapperFallsThroughToBooleanOverride() {
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val method = ImmutableMethod(
+            "Ltest/FeatureGate;",
+            "isPremium",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            null,
+            featureFlagSdk = true
+        )
+        assertEquals(ApkPatcher.Strategy.CONST_FLIP, strategy)
+    }
+
+    @Test
     fun intReturnUsesConstFlipAndObjectReturnIsSkipped() {
         val impl = twoZeroReturns()
         val intMethod = ImmutableMethod(

@@ -112,6 +112,7 @@ object ApkPatcher {
         NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
         FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE,
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
+        FORCE_FALSE, JSON_DEFAULT_TRUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -1108,7 +1109,10 @@ object ApkPatcher {
                 val (strategy, detail) = chooseStrategy(
                     method, finding?.type, hashValue, finding?.enumConstant,
                     setterForce = finding?.setterForce == true,
-                    prefWrite = finding?.prefWrite == true
+                    prefWrite = finding?.prefWrite == true,
+                    expiryGate = finding?.expiryGate == true,
+                    jsonDefaultFlip = finding?.jsonDefaultFlip == true,
+                    featureFlagSdk = finding?.featureFlagSdk == true
                 )
                 val fieldName = when (strategy) {
                     Strategy.FIELD_TRUE -> {
@@ -1120,8 +1124,8 @@ object ApkPatcher {
                         }
                     }
                     Strategy.RETURN_ENUM_VALUE -> finding?.enumConstant
-                    Strategy.SETTER_FORCE_TRUE, Strategy.PREF_WRITE_TRUE ->
-                        finding?.setterFieldName
+                    Strategy.SETTER_FORCE_TRUE, Strategy.PREF_WRITE_TRUE,
+                    Strategy.JSON_DEFAULT_TRUE -> finding?.setterFieldName
                     else -> null
                 }
                 out.add(
@@ -1478,7 +1482,10 @@ object ApkPatcher {
         signatureHash: String? = null,
         enumConstant: String? = null,
         setterForce: Boolean = false,
-        prefWrite: Boolean = false
+        prefWrite: Boolean = false,
+        expiryGate: Boolean = false,
+        jsonDefaultFlip: Boolean = false,
+        featureFlagSdk: Boolean = false
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -1596,6 +1603,35 @@ object ApkPatcher {
             }
             return Strategy.PREF_WRITE_TRUE to
                 "flip the literal false putBoolean write to true"
+        }
+
+        if (expiryGate) {
+            if (method.returnType != "Z" && method.returnType != BOXED_BOOLEAN) {
+                return Strategy.SKIP to
+                    "expiry gate must return boolean (Z) or boxed boolean"
+            }
+            val returns = instructions.count {
+                it.opcode == Opcode.RETURN ||
+                    it.opcode == Opcode.RETURN_OBJECT
+            }
+            if (returns == 0) return Strategy.SKIP to "no return instruction to redirect"
+            return Strategy.FORCE_FALSE to
+                "force expiry gate to the NOT-expired side (false)"
+        }
+
+        if (jsonDefaultFlip) {
+            val hasOpt = instructions.any { ins ->
+                ins is ReferenceInstruction &&
+                    (ins.reference as? MethodReference)?.let { ref ->
+                        ref.definingClass == "Lorg/json/JSONObject;" &&
+                            ref.name.startsWith("opt")
+                    } == true
+            }
+            if (!hasOpt) {
+                return Strategy.SKIP to "no JSONObject.opt* call to flip"
+            }
+            return Strategy.JSON_DEFAULT_TRUE to
+                "flip the literal false/0 JSON default to true/1"
         }
 
         if (method.returnType == "V") {
@@ -1963,6 +1999,8 @@ object ApkPatcher {
             Strategy.SETTER_FORCE_TRUE -> forceSetterValueTrue(method, target)
             Strategy.PREF_WRITE_TRUE ->
                 flipPrefWriteTrue(impl, target.fieldName)
+            Strategy.FORCE_FALSE -> forceFalseValue(impl, method)
+            Strategy.JSON_DEFAULT_TRUE -> flipJsonDefaultTrue(impl, target.fieldName)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -2312,6 +2350,127 @@ object ApkPatcher {
     }
 
     /**
+     * Negative expiry gate force: every return becomes `goto epilogue`, and the
+     * epilogue loads the NOT-expired side (0x0 for a primitive boolean,
+     * Boolean.FALSE for a boxed boolean) and returns it. Mirrors overrideReturns /
+     * overrideBoxedTrue but with the false side.
+     */
+    private fun forceFalseValue(impl: MethodImplementation, method: Method): MethodImplementation? {
+        return if (method.returnType == BOXED_BOOLEAN) {
+            overrideBoxedFalse(impl)
+        } else {
+            overrideReturnsFalse(impl)
+        }
+    }
+
+    private fun overrideReturnsFalse(impl: MethodImplementation): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        val returnIndices = ArrayList<Int>()
+        val registers = LinkedHashSet<Int>()
+        instructions.forEachIndexed { index, ins ->
+            if (ins.opcode == Opcode.RETURN && ins is OneRegisterInstruction) {
+                returnIndices.add(index)
+                registers.add(ins.registerA)
+            }
+        }
+        if (returnIndices.isEmpty()) return null
+        if (registers.any { it > 255 }) return null
+
+        val epilogues = HashMap<Int, Label>()
+        for (r in registers) {
+            epilogues[r] = mutable.newLabelForIndex(mutable.instructions.size)
+        }
+        for (index in returnIndices.sortedDescending()) {
+            val ins = mutable.instructions.getOrNull(index) ?: continue
+            if (ins.opcode != Opcode.RETURN || ins !is OneRegisterInstruction) continue
+            val label = epilogues[ins.registerA] ?: continue
+            mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
+        }
+        for (r in registers) {
+            mutable.addInstruction(BuilderInstruction21s(Opcode.CONST_16, r, 0))
+            mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN, r))
+        }
+        return mutable
+    }
+
+    private fun overrideBoxedFalse(impl: MethodImplementation): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        val returnIndices = ArrayList<Int>()
+        val registers = LinkedHashSet<Int>()
+        instructions.forEachIndexed { index, ins ->
+            if (ins.opcode == Opcode.RETURN_OBJECT && ins is OneRegisterInstruction) {
+                returnIndices.add(index)
+                registers.add(ins.registerA)
+            }
+        }
+        if (returnIndices.isEmpty()) return null
+        if (registers.any { it > 255 }) return null
+
+        val epilogues = HashMap<Int, Label>()
+        for (r in registers) {
+            epilogues[r] = mutable.newLabelForIndex(mutable.instructions.size)
+        }
+        for (index in returnIndices.sortedDescending()) {
+            val ins = mutable.instructions.getOrNull(index) ?: continue
+            if (ins.opcode != Opcode.RETURN_OBJECT || ins !is OneRegisterInstruction) continue
+            val label = epilogues[ins.registerA] ?: continue
+            mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
+        }
+
+        val falseField = ImmutableFieldReference(BOXED_BOOLEAN, "FALSE", BOXED_BOOLEAN)
+        for (r in registers) {
+            mutable.addInstruction(BuilderInstruction21c(Opcode.SGET_OBJECT, r, falseField))
+            mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, r))
+        }
+        return mutable
+    }
+
+    /**
+     * JSONObject.optBoolean/optInt default flip: the literal `const 0x0` loaded
+     * into the default-value slot before the `opt*` call becomes `0x1`,
+     * same-size replacement.
+     */
+    private fun flipJsonDefaultTrue(
+        impl: MethodImplementation,
+        key: String?
+    ): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        var changed = false
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Lorg/json/JSONObject;" || !ref.name.startsWith("opt")) {
+                continue
+            }
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            if (key != null &&
+                stringKeyBeforePatcher(instructions, i, five.registerD) != key
+            ) {
+                continue
+            }
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
+            if (prev.registerA != five.registerG) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            if (prev.narrowLiteral != 0) continue
+            val replacement = if (prev.opcode == Opcode.CONST_4) {
+                BuilderInstruction11n(Opcode.CONST_4, prev.registerA, 1)
+            } else {
+                BuilderInstruction21s(Opcode.CONST_16, prev.registerA, 1)
+            }
+            mutable.replaceInstruction(i - 1, replacement)
+            changed = true
+        }
+        return if (changed) mutable else null
+    }
+
+    /**
      * Boolean setter force: insert `const/4 vVal, 0x1` immediately before the
      * stored write (field iput or prefs putBoolean) identified by
      * [Target.targetIndex], overwriting the passed boolean register.
@@ -2487,6 +2646,14 @@ object ApkPatcher {
                 val key = target.fieldName ?: return false
                 verifiedPrefWrite(impl, key)
             }
+            Strategy.FORCE_FALSE -> {
+                if (method.returnType == BOXED_BOOLEAN) allBoxedReturnsFalse(impl)
+                else allReturnsConstZero(impl)
+            }
+            Strategy.JSON_DEFAULT_TRUE -> {
+                val key = target.fieldName
+                verifiedJsonDefault(impl, key)
+            }
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }
@@ -2501,6 +2668,69 @@ object ApkPatcher {
             if (directReturnLiteral(instructions, i) != 1) return false
         }
         return returns > 0
+    }
+
+    /** Every return must be a direct `const/16|4 vX, 0x0; return vX` pair. */
+    private fun allReturnsConstZero(impl: MethodImplementation): Boolean {
+        val instructions = impl.instructions.toList()
+        var returns = 0
+        for (i in instructions.indices) {
+            if (instructions[i].opcode != Opcode.RETURN) continue
+            returns++
+            if (directReturnLiteral(instructions, i) != 0) return false
+        }
+        return returns > 0
+    }
+
+    /** Every return-object must be Boolean.FALSE (sget-object FALSE + return-object). */
+    private fun allBoxedReturnsFalse(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        var returns = 0
+        for (i in instructions.indices) {
+            if (instructions[i].opcode != Opcode.RETURN_OBJECT) continue
+            returns++
+            if (i == 0) return false
+            val prev = instructions[i - 1]
+            if (prev.opcode != Opcode.SGET_OBJECT) return false
+            val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+            if (ref.definingClass != BOXED_BOOLEAN || ref.name != "FALSE") return false
+        }
+        return returns > 0
+    }
+
+    /** A putBoolean/opt* call for [key] whose immediately preceding default load is const 1. */
+    private fun verifiedJsonDefault(impl: MethodImplementation, key: String?): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Lorg/json/JSONObject;" || !ref.name.startsWith("opt")) {
+                continue
+            }
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            if (key != null &&
+                stringKeyBeforePatcher(instructions, i, five.registerD) != key
+            ) {
+                continue
+            }
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
+            if (prev.registerA != five.registerG) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            if (prev.narrowLiteral == 1) return true
+        }
+        return false
     }
 
     /** The body is now a single `return-void`. */
