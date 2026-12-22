@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import android.provider.Settings
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -21,7 +23,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.platform.LocalAnimations
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.util.Random
 import kotlin.math.PI
@@ -325,22 +327,32 @@ fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
             close()
         }
     }
-    // Honor the system "Remove animations" setting: when it is on, freeze the
-    // pieces instead of looping. phase 1f is visually identical to 0f (the drift
-    // and spin are periodic over a full cycle), so the confetti stays as a
-    // static texture with no motion and no per-frame work.
-    val animationsEnabled = LocalAnimations.current.areAnimationsEnabled
+    // Honor the system "Remove animations" setting: when the animator duration
+    // scale is 0, freeze the pieces instead of looping. phase 1f is visually
+    // identical to 0f (the drift and spin are periodic over a full cycle), so
+    // the confetti stays as a static texture with no motion and no per-frame work.
+    val context = LocalContext.current
+    val animationsEnabled = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) > 0f
+        }.getOrDefault(true)
+    }
     val transition = rememberInfiniteTransition(label = "confetti")
+    val phaseSpec: AnimationSpec<Float> = if (animationsEnabled) {
+        infiniteRepeatable(
+            animation = tween<Float>(durationMillis = 16000, easing = LinearEasing)
+        )
+    } else {
+        snap<Float>()
+    }
     val phase by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = if (animationsEnabled) {
-            infiniteRepeatable(
-                animation = tween(durationMillis = 16000, easing = LinearEasing)
-            )
-        } else {
-            snap()
-        },
+        animationSpec = phaseSpec,
         label = "confetti-phase"
     )
     Canvas(modifier) {
