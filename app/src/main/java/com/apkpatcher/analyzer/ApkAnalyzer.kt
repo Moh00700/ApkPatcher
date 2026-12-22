@@ -15,6 +15,7 @@ import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
 import java.io.File
+import java.util.Locale
 import java.util.zip.ZipFile
 
 data class AnalysisResult(
@@ -287,6 +288,7 @@ object ApkAnalyzer {
         val installerSpoof: Boolean = false,
         val trackerInit: Boolean = false,
         val signatureHash: Boolean = false,
+        val delegateGate: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -396,12 +398,15 @@ object ApkAnalyzer {
                     var trimCall = false
                     var sha1Literal = false
                     var sha256Literal = false
+                    var delegateStrongCall = false
                     var foreignCall = false
                     val evidence = ArrayList<String>()
 
                     for (instr in instructions) {
-                        val op = instr.opcode.name
-                        if (op.startsWith("IPUT") || op.startsWith("SPUT")) writesField = true
+                        // Opcode.name is the smali name ("invoke-virtual",
+                        // "iput-boolean", ...), so compare lowercase here.
+                        val op = instr.opcode.name.lowercase(Locale.US)
+                        if (op.startsWith("iput") || op.startsWith("sput")) writesField = true
                         if (instr !is ReferenceInstruction) continue
 
                         when (val ref = instr.reference) {
@@ -425,9 +430,21 @@ object ApkAnalyzer {
                                 }
                             }
                             is MethodReference -> {
-                                if (op.startsWith("INVOKE")) invokesAnything = true
+                                if (op.startsWith("invoke")) invokesAnything = true
                                 val dc = ref.definingClass
-                                if (op.startsWith("INVOKE")) {
+                                if (op.startsWith("invoke")) {
+                                    if (isBooleanReturn(ref.returnType.toString()) &&
+                                        strongNameMatch(ref.name, ref.returnType.toString())
+                                    ) {
+                                        delegateStrongCall = true
+                                        if (evidence.size < 6) {
+                                            evidence.add(
+                                                "delegates to " +
+                                                    dc.substringAfterLast('/').removeSuffix(";") +
+                                                    "." + ref.name
+                                            )
+                                        }
+                                    }
                                     if (TRACKER_PREFIXES.any { dc.startsWith(it) }) {
                                         trackerCall = true
                                         if (evidence.size < 6) {
@@ -619,6 +636,21 @@ object ApkAnalyzer {
                         method.name !in LIFECYCLE_NAMES &&
                         instructions.size in 6..220
 
+                    // Delegate wrapper: a tiny boolean method whose whole job is
+                    // to return a strong-named premium getter on another object
+                    // (for example `return repo.getSubscription().isSubscribed()`).
+                    // This is often the check the UI and ad code actually branch
+                    // on, while the model getter itself is unsafe to force
+                    // because internal expiry logic dereferences its companion
+                    // fields. Forcing the wrapper cannot trigger that logic.
+                    val delegateGate = impl != null &&
+                        isBoolRet &&
+                        delegateStrongCall &&
+                        !writesField &&
+                        method.name !in LIFECYCLE_NAMES &&
+                        method.name != "<init>" && method.name != "<clinit>" &&
+                        instructions.size in 2..16
+
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
                     // deactivates Firebase Analytics / Performance, ads, etc.
@@ -675,12 +707,14 @@ object ApkAnalyzer {
 
                     if (!strong && !structural &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
-                        !tamperCheck && !installerSpoof && !trackerInit && !signatureHash
+                        !tamperCheck && !installerSpoof && !trackerInit &&
+                        !signatureHash && !delegateGate
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
                     if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
-                        !signatureHash && candidates.size >= MAX_CANDIDATES
+                        !signatureHash && !delegateGate &&
+                        candidates.size >= MAX_CANDIDATES
                     ) continue
 
                     val signature = signatureOf(classType, method)
@@ -715,6 +749,7 @@ object ApkAnalyzer {
                         installerSpoof = installerSpoof,
                         trackerInit = trackerInit,
                         signatureHash = signatureHash,
+                        delegateGate = delegateGate,
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
                 }
@@ -823,6 +858,7 @@ object ApkAnalyzer {
                 c.tamperCheck ||
                 c.installerSpoof ||
                 c.signatureHash ||
+                c.delegateGate ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -878,6 +914,7 @@ object ApkAnalyzer {
             if (c.writesField && !fieldGate) score -= 15
             if (c.tamperCheck) score += 18
             if (c.signatureHash) score += 18
+            if (c.delegateGate) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -1312,6 +1349,7 @@ object ApkAnalyzer {
             candidate.signatureHash -> AnalysisResult.Type.TAMPER_CHECK
             candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
             isRoot -> AnalysisResult.Type.ROOT_GATE
+            candidate.delegateGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
