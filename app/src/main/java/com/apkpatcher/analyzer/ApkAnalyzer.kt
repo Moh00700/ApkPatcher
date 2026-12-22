@@ -1533,7 +1533,7 @@ object ApkAnalyzer {
             ""
         }
         val riskNote = if (candidate.riskyGetter) {
-            "Risky model getter: forcing its success value can make the app dereference missing companion expiry/token data and crash. It is excluded by default; enable only after testing. "
+            "Risky model getter: forcing its success value can make the app dereference missing companion expiry/token data and crash. It is excluded by default; if you enable it, ApkPatcher also returns a far-future date from the same model's expiry getter so expiry checks do not read a null date. "
         } else {
             ""
         }
