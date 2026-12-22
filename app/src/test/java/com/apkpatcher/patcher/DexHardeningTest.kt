@@ -96,12 +96,12 @@ class DexHardeningTest {
         // must be chosen instead. Opcode.name is the smali name (for example
         // "goto"), which isBranch has to recognise.
         val impl = MutableMethodImplementation(1)
-        val label = impl.newLabelForIndex(3)
-        impl.addInstruction(BuilderInstruction10t(Opcode.GOTO, label))
         impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
         impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val label = impl.newLabelForIndex(2)
         impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
         impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        impl.addInstruction(BuilderInstruction10t(Opcode.GOTO, label))
         val method = booleanMethod(impl)
 
         val (strategy, _) = ApkPatcher.chooseStrategy(method)
