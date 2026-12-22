@@ -1251,8 +1251,14 @@ object ApkPatcher {
     }
 
     private fun isBranch(opcode: Opcode): Boolean {
-        val name = opcode.name
-        return name.startsWith("IF_") || name.startsWith("GOTO") ||
+        // Opcode.name is the smali name (for example "if-eqz" or "goto/16"),
+        // not the enum constant name, so compare case-insensitively against
+        // both spellings. Missing a branch here makes CONST_FLIP rewrite a
+        // branched method where a branch can jump straight to `return vX`
+        // and bypass the flipped constant.
+        val name = opcode.name.lowercase(Locale.US)
+        return name.startsWith("if-") || name.startsWith("if_") ||
+            name.startsWith("goto") ||
             opcode == Opcode.PACKED_SWITCH || opcode == Opcode.SPARSE_SWITCH
     }
 

@@ -6,6 +6,7 @@ import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.builder.MutableMethodImplementation
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
@@ -86,6 +87,25 @@ class DexHardeningTest {
         )
         val (strategy, _) = ApkPatcher.chooseStrategy(method)
         assertEquals(ApkPatcher.Strategy.SKIP, strategy)
+    }
+
+    @Test
+    fun branchedDirectReturnsUseReturnOverrideNotConstFlip() {
+        // A branch can jump straight to `return vX`, bypassing the constant
+        // before it, so CONST_FLIP is unsafe here and the epilogue override
+        // must be chosen instead. Opcode.name is the smali name (for example
+        // "goto"), which isBranch has to recognise.
+        val impl = MutableMethodImplementation(1)
+        val label = impl.newLabelForIndex(3)
+        impl.addInstruction(BuilderInstruction10t(Opcode.GOTO, label))
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val method = booleanMethod(impl)
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(method)
+        assertEquals(ApkPatcher.Strategy.RETURN_OVERRIDE, strategy)
     }
 
     @Test

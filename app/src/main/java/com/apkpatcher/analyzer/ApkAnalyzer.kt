@@ -215,7 +215,7 @@ object ApkAnalyzer {
 
     /** Companion nullable state (expiry/token) that a forced boolean getter may dereference. */
     private val RISKY_COMPANION_FIELD = Regex(
-        "(?i)(expir|valid.?until|valid.?to|end.?date|renew|purchase.?token|" +
+        "(?i)(expir|valid.?until|valid.?to|end.?date|renew|purchase.?token|token|" +
             "receipt|entitlement.?token|subscri.*(?:date|expir))"
     )
 
@@ -357,7 +357,7 @@ object ApkAnalyzer {
                 val classContext = !obfuscatedClass && !isUiLikeClass(simple) && classHasContext(simple)
                 val riskyCompanionField = cls.fields.any { field ->
                     val t = field.type
-                    (t.startsWith("L") || t.startsWith("[")) &&
+                    (t.startsWith("L") || t.startsWith("[") || t == "J") &&
                         RISKY_COMPANION_FIELD.containsMatchIn(field.name)
                 }
 
@@ -637,6 +637,23 @@ object ApkAnalyzer {
                         !writesField &&
                         !suspendMethod
 
+                    // Simple zero-arg model getters of any forced-success type
+                    // (boolean, int state, boxed boolean). Forcing one on a
+                    // class that also carries expiry/token state can make its
+                    // callers dereference the missing companion data, so these
+                    // are marked risky and excluded by default.
+                    val isSimpleGetter = (
+                        isBoolRet ||
+                            method.returnType.toString() == "I" ||
+                            method.returnType.toString() == BOXED_BOOLEAN
+                        ) &&
+                        method.parameterTypes.isEmpty() &&
+                        impl != null &&
+                        instructions.size in 1..40 &&
+                        !invokesAnything &&
+                        !writesField &&
+                        !suspendMethod
+
                     val structural = isGetter && (
                         stringHit || classContext || billingTouch || prefTouch ||
                             remoteConfigTouch || licenseTouch
@@ -698,7 +715,7 @@ object ApkAnalyzer {
                         installerSpoof = installerSpoof,
                         trackerInit = trackerInit,
                         signatureHash = signatureHash,
-                        riskyGetter = isGetter && strong && riskyCompanionField
+                        riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
                 }
             }
@@ -1478,7 +1495,7 @@ object ApkAnalyzer {
             ""
         }
         val riskNote = if (candidate.riskyGetter) {
-            "Risky model getter: forcing it true can make the app dereference missing companion expiry/token data and crash. It is excluded by default; enable only after testing. "
+            "Risky model getter: forcing its success value can make the app dereference missing companion expiry/token data and crash. It is excluded by default; enable only after testing. "
         } else {
             ""
         }
