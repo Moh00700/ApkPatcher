@@ -245,6 +245,12 @@ object ApkAnalyzer {
         "(?i)(entitle|premium|subscri|plus|tier|plan|access|state)"
     )
 
+    /** Class-name markers for entitlement/billing state holders. */
+    private val ENTITLEMENT_CLASS = Regex("(?i)(entitle|premium|subscription|billing)")
+
+    /** Config-style getter prefixes excluded from the entitlement-flag rule. */
+    private val CONFIG_GETTER_NAME = Regex("(?i)^(getCheck|getShow|isCheck|getEnable)")
+
     /** Class-name markers that identify UI / process entry points. */
     private val ENTRY_CLASS_MARKERS = listOf(
         "Activity", "Fragment", "Service", "Application", "Receiver", "Provider"
@@ -317,6 +323,8 @@ object ApkAnalyzer {
         val promotedGetter: Boolean = false,
         val enumStateGate: Boolean = false,
         val enumConstant: String? = null,
+        val entitlementFlag: Boolean = false,
+        val featureGate: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -444,6 +452,7 @@ object ApkAnalyzer {
                     var sha1Literal = false
                     var sha256Literal = false
                     var delegateStrongCall = false
+                    var setContainsCall = false
                     var foreignCall = false
                     val evidence = ArrayList<String>()
 
@@ -573,6 +582,11 @@ object ApkAnalyzer {
                                     ref.name == "trim"
                                 ) {
                                     trimCall = true
+                                }
+                                if ((dc == "Ljava/util/Set;" && ref.name == "contains") ||
+                                    (dc == "Ljava/util/Map;" && ref.name == "containsKey")
+                                ) {
+                                    setContainsCall = true
                                 }
                                 if (dc.startsWith("Lkotlinx/coroutines/") ||
                                     dc == "Lkotlin/coroutines/Continuation;"
@@ -763,6 +777,28 @@ object ApkAnalyzer {
                         !writesField &&
                         !suspendMethod
 
+                    // Entitlement flag getter: a simple boolean getter on an
+                    // entitlement/billing state class (for example a data class
+                    // with plus/adsFree/tipster fields). Each flag gates its own
+                    // feature, so forcing isPremium() alone leaves them locked;
+                    // these getters often have very few callers, which used to
+                    // filter them out entirely. Config-style getters are excluded.
+                    val entitlementFlag = isGetter &&
+                        ENTITLEMENT_CLASS.containsMatchIn(simple) &&
+                        !CONFIG_GETTER_NAME.containsMatchIn(method.name) &&
+                        !method.name.startsWith("component")
+
+                    // Feature-set gate: hasFeature(String) backed by a Set/Map
+                    // lookup (for example rawFeatures.contains(feature)).
+                    // Forcing it true unlocks every feature checked through it.
+                    val featureGate = impl != null &&
+                        isBoolRet &&
+                        method.parameterTypes.size == 1 &&
+                        method.parameterTypes[0].toString() == "Ljava/lang/String;" &&
+                        setContainsCall &&
+                        method.name !in LIFECYCLE_NAMES &&
+                        instructions.size in 2..24
+
                     val structural = isGetter && (
                         stringHit || classContext || billingTouch || prefTouch ||
                             remoteConfigTouch || licenseTouch
@@ -786,13 +822,14 @@ object ApkAnalyzer {
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
-                        !enumStateGate
+                        !enumStateGate && !entitlementFlag && !featureGate
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
                     if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
-                        !enumStateGate && candidates.size >= MAX_CANDIDATES
+                        !enumStateGate && !entitlementFlag && !featureGate &&
+                        candidates.size >= MAX_CANDIDATES
                     ) continue
 
                     val signature = signatureOf(classType, method)
@@ -831,6 +868,8 @@ object ApkAnalyzer {
                         promotedGetter = promotedGetter,
                         enumStateGate = enumStateGate,
                         enumConstant = if (enumStateGate) premiumEnumConstant else null,
+                        entitlementFlag = entitlementFlag,
+                        featureGate = featureGate,
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
                 }
@@ -942,6 +981,8 @@ object ApkAnalyzer {
                 c.delegateGate ||
                 c.promotedGetter ||
                 c.enumStateGate ||
+                c.entitlementFlag ||
+                c.featureGate ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -957,7 +998,7 @@ object ApkAnalyzer {
                 (c.classContext || c.stringHit || c.nameMatch) &&
                 n >= 1
 
-            val medium = (c.classContext && boolRet && c.paramCount == 0 && n >= 2 &&
+            val medium = (c.classContext && boolRet && c.paramCount == 0 && n >= 1 &&
                     appCaller && !c.writesField && !c.invokesAnything && c.body.instrCount <= 24) ||
                 coroutineFlowGate ||
                 coroutineNamedGate ||
@@ -1000,6 +1041,8 @@ object ApkAnalyzer {
             if (c.delegateGate) score += 18
             if (c.promotedGetter) score += 18
             if (c.enumStateGate) score += 18
+            if (c.entitlementFlag) score += 18
+            if (c.featureGate) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -1452,6 +1495,8 @@ object ApkAnalyzer {
             candidate.delegateGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
             candidate.enumStateGate -> AnalysisResult.Type.BILLING_GATE
+            candidate.entitlementFlag -> AnalysisResult.Type.BILLING_GATE
+            candidate.featureGate -> AnalysisResult.Type.BILLING_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
@@ -1510,6 +1555,10 @@ object ApkAnalyzer {
             AnalysisResult.Type.BILLING_GATE ->
                 if (candidate.enumStateGate) {
                     "Entitlement-state getter in app code. $callerTrace. Call sites compare this enum state directly instead of asking a boolean helper, so forcing isPremium() alone does not unlock the feature. The patch returns the premium constant ${candidate.enumConstant} instead."
+                } else if (candidate.featureGate) {
+                    "Feature-set gate in app code. $callerTrace. This checks a server-provided feature set for a named feature; every feature checked through it stays locked while the set does not contain it. Force this method to return true to unlock all of them."
+                } else if (candidate.entitlementFlag) {
+                    "Entitlement flag getter in app code. $callerTrace. Each flag on this state object gates its own feature (plus, ads-free, tipster, ...), so forcing isPremium() alone leaves the others locked. The patch forces this flag to true."
                 } else {
                     "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
                 }
@@ -1581,6 +1630,10 @@ object ApkAnalyzer {
             AnalysisResult.Type.BILLING_GATE ->
                 if (candidate.enumStateGate) {
                     "Make ${candidate.methodName} return ${candidate.returnType}.${candidate.enumConstant} (the premium enum constant) instead of the stored state."
+                } else if (candidate.featureGate) {
+                    "Force ${candidate.methodName} to return true for every feature name, instead of checking the server-provided feature set."
+                } else if (candidate.entitlementFlag) {
+                    "Force ${candidate.methodName} to return true (this flag gates its own feature)."
                 } else {
                     "Return true when the purchase state is PURCHASED (1), or force the whole method to true."
                 }
@@ -1775,7 +1828,14 @@ object ApkAnalyzer {
             AnalysisResult.Type.BRANCH_GATE ->
                 steps += "Find the `if-*` branch that guards the premium path and replace it with `goto` (or invert `if-eqz`/`if-nez`)."
             AnalysisResult.Type.BILLING_GATE -> {
-                if (candidate.enumStateGate) {
+                if (candidate.featureGate) {
+                    steps += "This method answers from a feature set delivered by the server (contains/containsKey on a Set or Map field)."
+                    steps += "AUTO-PATCH forces it to return true for every feature name, so features checked through it unlock without the server list containing them."
+                    steps += "Features the server enforces again on its side may still stay locked."
+                } else if (candidate.entitlementFlag) {
+                    steps += "This getter returns one entitlement flag stored on the state object; each flag gates a different feature, which is why forcing isPremium() alone is not enough."
+                    steps += "AUTO-PATCH forces this getter to return true. Patch every entitlement flag getter on the class (plus, ads-free, tipster, ...) plus isPremium() for the full unlock."
+                } else if (candidate.enumStateGate) {
                     steps += "This getter returns the stored entitlement enum. Call sites compare it directly (`state == PREMIUM`), bypassing boolean helpers, which is why forcing isPremium() alone does not unlock this feature."
                     steps += "AUTO-PATCH redirects every return to the premium enum constant `${candidate.enumConstant}` (sget-object + return-object), regardless of the stored field."
                     steps += "If a later billing refresh writes the real state back, this getter still reports premium; server-side receipt validation may still re-lock features after a sync."
