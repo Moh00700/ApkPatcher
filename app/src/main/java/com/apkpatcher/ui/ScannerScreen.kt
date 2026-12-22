@@ -566,11 +566,10 @@ private fun BrandingHeader() {
 @Composable
 fun SectionLabel(text: String) {
     Text(
-        text.uppercase(),
+        text,
         color = MaterialTheme.colorScheme.primary,
         fontWeight = FontWeight.Bold,
-        fontSize = 12.5.sp,
-        letterSpacing = 1.2.sp
+        fontSize = 13.sp
     )
 }
 
@@ -1229,11 +1228,10 @@ private fun ScanActionCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text(
-                "SCAN & ANALYZE",
+                "Scan & analyze",
                 color = scheme.primary,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.5.sp,
-                letterSpacing = 1.1.sp
+                fontSize = 12.sp
             )
             Spacer(Modifier.height(6.dp))
             Text(
