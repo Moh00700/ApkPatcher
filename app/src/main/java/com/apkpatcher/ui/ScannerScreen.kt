@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1389,6 +1391,7 @@ private fun ResultsContent(
     Column(
         Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
     ) {
@@ -1737,7 +1740,7 @@ private fun InstallSourceCard(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Only affects what the app itself sees — does not change the real system install record.",
+                "Only affects what the app itself sees. It does not change the real system install record.",
                 color = scheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
@@ -1837,6 +1840,7 @@ private fun PatchContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
@@ -2269,7 +2273,7 @@ private fun PatchContent(
             if (manual > 0) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "$manual finding(s) need manual steps — see the Scan tab.",
+                    "$manual finding(s) need manual steps. See the Scan tab.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp
                 )
@@ -2463,7 +2467,7 @@ private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
                 }
             } else {
                 Text(
-                    "No saved file link for this scan — tap NEW and select it again.",
+                    "No saved file link for this scan. Tap NEW and select it again.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.5.sp
                 )
@@ -2769,7 +2773,7 @@ private fun ResultCard(
                             "THIRD-PARTY · MANUAL",
                             color = Orange,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 8.5.sp,
+                            fontSize = 10.5.sp,
                             letterSpacing = 0.4.sp
                         )
                     }
@@ -2783,6 +2787,7 @@ private fun ResultCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onToggleSelect() },
                     verticalAlignment = Alignment.CenterVertically
@@ -2801,8 +2806,8 @@ private fun ResultCard(
                     Text(
                         when {
                             selected -> "Included in auto-patch"
-                            r.risky -> "Risky — excluded; tap to include"
-                            else -> "Excluded — tap to include"
+                            r.risky -> "Risky, excluded; tap to include"
+                            else -> "Excluded, tap to include"
                         },
                         color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.5.sp

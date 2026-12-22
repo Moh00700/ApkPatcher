@@ -115,7 +115,7 @@ private fun RiskRow(risk: TamperRisk) {
                     risk.severity.name,
                     color = color,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 8.5.sp,
+                    fontSize = 10.5.sp,
                     letterSpacing = 0.5.sp
                 )
             }

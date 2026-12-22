@@ -4,6 +4,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalAnimations
 import androidx.compose.ui.unit.dp
 import java.util.Random
 import kotlin.math.PI
@@ -323,13 +325,22 @@ fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
             close()
         }
     }
+    // Honor the system "Remove animations" setting: when it is on, freeze the
+    // pieces instead of looping. phase 1f is visually identical to 0f (the drift
+    // and spin are periodic over a full cycle), so the confetti stays as a
+    // static texture with no motion and no per-frame work.
+    val animationsEnabled = LocalAnimations.current.areAnimationsEnabled
     val transition = rememberInfiniteTransition(label = "confetti")
     val phase by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing)
-        ),
+        animationSpec = if (animationsEnabled) {
+            infiniteRepeatable(
+                animation = tween(durationMillis = 16000, easing = LinearEasing)
+            )
+        } else {
+            snap()
+        },
         label = "confetti-phase"
     )
     Canvas(modifier) {
