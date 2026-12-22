@@ -111,6 +111,7 @@ object ApkPatcher {
         CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, RETURN_STRING, FIELD_TRUE,
         NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
         FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE,
+        SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -177,7 +178,9 @@ object ApkPatcher {
         val stringValue: String? = null,
         val filterField: FieldReference? = null,
         val filterElementClass: String? = null,
-        val filterGetterName: String? = null
+        val filterGetterName: String? = null,
+        val targetIndex: Int = -1,
+        val isPrefsSetter: Boolean = false
     )
 
     /** Describes what would happen without touching the APK. */
@@ -1103,7 +1106,9 @@ object ApkPatcher {
                     else -> null
                 }
                 val (strategy, detail) = chooseStrategy(
-                    method, finding?.type, hashValue, finding?.enumConstant
+                    method, finding?.type, hashValue, finding?.enumConstant,
+                    setterForce = finding?.setterForce == true,
+                    prefWrite = finding?.prefWrite == true
                 )
                 val fieldName = when (strategy) {
                     Strategy.FIELD_TRUE -> {
@@ -1115,9 +1120,17 @@ object ApkPatcher {
                         }
                     }
                     Strategy.RETURN_ENUM_VALUE -> finding?.enumConstant
+                    Strategy.SETTER_FORCE_TRUE, Strategy.PREF_WRITE_TRUE ->
+                        finding?.setterFieldName
                     else -> null
                 }
-                out.add(Target(method, sig, strategy, detail, fieldName, hashValue))
+                out.add(
+                    Target(
+                        method, sig, strategy, detail, fieldName, hashValue,
+                        targetIndex = finding?.setterIndex ?: -1,
+                        isPrefsSetter = finding?.setterIsPrefs == true
+                    )
+                )
             }
         }
 
@@ -1463,7 +1476,9 @@ object ApkPatcher {
         method: Method,
         type: AnalysisResult.Type? = null,
         signatureHash: String? = null,
-        enumConstant: String? = null
+        enumConstant: String? = null,
+        setterForce: Boolean = false,
+        prefWrite: Boolean = false
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -1558,6 +1573,29 @@ object ApkPatcher {
                         "replace body with Boolean.TRUE; return-object v0 so this PairIP check passes immediately"
                 }
             }
+        }
+
+        if (setterForce &&
+            (method.returnType == "V" || method.returnType == method.definingClass)
+        ) {
+            return Strategy.SETTER_FORCE_TRUE to
+                "insert const/4 vX, 0x1 before the boolean store so the passed " +
+                    "value is always stored as true"
+        }
+
+        if (prefWrite) {
+            val hasPut = instructions.any { ins ->
+                ins is ReferenceInstruction &&
+                    (ins.reference as? MethodReference)?.let { ref ->
+                        ref.definingClass == "Landroid/content/SharedPreferences\$Editor;" &&
+                            ref.name == "putBoolean"
+                    } == true
+            }
+            if (!hasPut) {
+                return Strategy.SKIP to "no SharedPreferences.putBoolean call to flip"
+            }
+            return Strategy.PREF_WRITE_TRUE to
+                "flip the literal false putBoolean write to true"
         }
 
         if (method.returnType == "V") {
@@ -1922,6 +1960,9 @@ object ApkPatcher {
                 val constant = target.fieldName ?: return null
                 overrideReturnsEnumValue(impl, method.returnType, constant)
             }
+            Strategy.SETTER_FORCE_TRUE -> forceSetterValueTrue(method, target)
+            Strategy.PREF_WRITE_TRUE ->
+                flipPrefWriteTrue(impl, target.fieldName)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -2205,6 +2246,163 @@ object ApkPatcher {
      * `iput-boolean` / `sput-boolean` becomes `const/4 vX, 0x1`.
      * Same instruction size, so branch offsets do not move.
      */
+    /** Nearest preceding const-string loaded into [keyRegister], if the first touch of that register is one. */
+    private fun stringKeyBeforePatcher(
+        instructions: List<Instruction>,
+        invokeIndex: Int,
+        keyRegister: Int
+    ): String? {
+        for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
+            val ins = instructions[j]
+            if (ins !is OneRegisterInstruction || ins.registerA != keyRegister) continue
+            if (ins.opcode != Opcode.CONST_STRING) return null
+            val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
+                ?: return null
+            return ref.string
+        }
+        return null
+    }
+
+    private fun isPutBooleanInvoke(ins: Instruction): MethodReference? {
+        if (ins !is ReferenceInstruction) return null
+        val ref = ins.reference as? MethodReference ?: return null
+        if (ref.definingClass != "Landroid/content/SharedPreferences\$Editor;" ||
+            ref.name != "putBoolean"
+        ) {
+            return null
+        }
+        return ref
+    }
+
+    /**
+     * SharedPreferences write flip: the literal `const 0x0` loaded into the
+     * putBoolean value register becomes `0x1`, same-size replacement.
+     */
+    private fun flipPrefWriteTrue(
+        impl: MethodImplementation,
+        key: String?
+    ): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        var changed = false
+        for (i in instructions.indices) {
+            isPutBooleanInvoke(instructions[i]) ?: continue
+            val five = instructions[i] as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            if (key != null &&
+                stringKeyBeforePatcher(instructions, i, five.registerD) != key
+            ) {
+                continue
+            }
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
+            if (prev.registerA != five.registerG) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            if (prev.narrowLiteral != 0) continue
+            val replacement = if (prev.opcode == Opcode.CONST_4) {
+                BuilderInstruction11n(Opcode.CONST_4, prev.registerA, 1)
+            } else {
+                BuilderInstruction21s(Opcode.CONST_16, prev.registerA, 1)
+            }
+            mutable.replaceInstruction(i - 1, replacement)
+            changed = true
+        }
+        return if (changed) mutable else null
+    }
+
+    /**
+     * Boolean setter force: insert `const/4 vVal, 0x1` immediately before the
+     * stored write (field iput or prefs putBoolean) identified by
+     * [Target.targetIndex], overwriting the passed boolean register.
+     */
+    private fun forceSetterValueTrue(
+        method: Method,
+        target: Target
+    ): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        val index = target.targetIndex
+        if (index !in instructions.indices) return null
+        val ins = instructions[index]
+        val valueRegister: Int = if (target.isPrefsSetter) {
+            val five = ins as? FiveRegisterInstruction ?: return null
+            if (five.registerCount < 3) return null
+            five.registerG
+        } else {
+            (ins as? OneRegisterInstruction)?.registerA ?: return null
+        }
+        mutable.addInstruction(index, BuilderInstruction11n(Opcode.CONST_4, valueRegister, 1))
+        return mutable
+    }
+
+    /** The store is now immediately preceded by a const 1 into its value register. */
+    private fun verifiedSetterForce(impl: MethodImplementation, target: Target): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (target.isPrefsSetter) {
+                isPutBooleanInvoke(ins) ?: continue
+                val five = ins as? FiveRegisterInstruction ?: continue
+                if (five.registerCount < 3) continue
+                val key = target.fieldName
+                if (key != null &&
+                    stringKeyBeforePatcher(instructions, i, five.registerD) != key
+                ) {
+                    continue
+                }
+                if (constOneBefore(instructions, i, five.registerG)) return true
+            } else {
+                if (ins.opcode != Opcode.IPUT_BOOLEAN &&
+                    ins.opcode != Opcode.SPUT_BOOLEAN
+                ) {
+                    continue
+                }
+                if (ins !is ReferenceInstruction) continue
+                val ref = ins.reference as? FieldReference ?: continue
+                if (target.fieldName != null && ref.name != target.fieldName) continue
+                val valueReg = (ins as? OneRegisterInstruction)?.registerA ?: continue
+                if (constOneBefore(instructions, i, valueReg)) return true
+            }
+        }
+        return false
+    }
+
+    private fun constOneBefore(
+        instructions: List<Instruction>,
+        index: Int,
+        register: Int
+    ): Boolean {
+        if (index <= 0) return false
+        val prev = instructions[index - 1]
+        if (prev !is OneRegisterInstruction || prev.registerA != register) return false
+        if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) return false
+        val narrow = prev as? NarrowLiteralInstruction ?: return false
+        return narrow.narrowLiteral == 1
+    }
+
+    /** A putBoolean for [key] whose immediately preceding value load is const 1. */
+    private fun verifiedPrefWrite(impl: MethodImplementation, key: String): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        for (i in instructions.indices) {
+            isPutBooleanInvoke(instructions[i]) ?: continue
+            val five = instructions[i] as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            if (stringKeyBeforePatcher(instructions, i, five.registerD) != key) continue
+            if (constOneBefore(instructions, i, five.registerG)) return true
+        }
+        return false
+    }
+
     private fun flipFieldConst(impl: MethodImplementation): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val field = findFieldConst(mutable.instructions.toList(), 0) ?: return null
@@ -2283,6 +2481,11 @@ object ApkPatcher {
             Strategy.RETURN_ENUM_VALUE -> {
                 val constant = target.fieldName ?: return false
                 allReturnsEnumValue(impl, method.returnType, constant)
+            }
+            Strategy.SETTER_FORCE_TRUE -> verifiedSetterForce(impl, target)
+            Strategy.PREF_WRITE_TRUE -> {
+                val key = target.fieldName ?: return false
+                verifiedPrefWrite(impl, key)
             }
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }

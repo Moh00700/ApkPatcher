@@ -7,6 +7,7 @@ import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
+import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
@@ -44,7 +45,17 @@ data class AnalysisResult(
     /** Simple model getter whose forced value may make the app dereference missing companion data. */
     val risky: Boolean = false,
     /** Premium enum constant for enum-state getters (for example "PREMIUM"). */
-    val enumConstant: String? = null
+    val enumConstant: String? = null,
+    /** This finding is a boolean setter whose stored value can be forced true. */
+    val setterForce: Boolean = false,
+    /** Instruction index of the field write / prefs put inside the setter. */
+    val setterIndex: Int = -1,
+    /** True when the setter writes SharedPreferences instead of a field. */
+    val setterIsPrefs: Boolean = false,
+    /** Field name or prefs key written by the setter. */
+    val setterFieldName: String? = null,
+    /** This finding flips a literal false SharedPreferences putBoolean write. */
+    val prefWrite: Boolean = false
 ) {
     enum class Type {
         ROOT_GATE,
@@ -325,6 +336,11 @@ object ApkAnalyzer {
         val enumConstant: String? = null,
         val entitlementFlag: Boolean = false,
         val featureGate: Boolean = false,
+        val setterForce: Boolean = false,
+        val setterIndex: Int = -1,
+        val setterIsPrefs: Boolean = false,
+        val setterFieldName: String? = null,
+        val prefWrite: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -636,7 +652,30 @@ object ApkAnalyzer {
                             )
                         }
                     }
-                    val fieldWrite = detectBooleanFieldWrite(instructions)
+                    var fieldWrite = detectBooleanFieldWrite(instructions)
+                    // SharedPreferences write of a literal false under a
+                    // premium-looking key: flipping that write survives even
+                    // when the reading gate lives in another class.
+                    val prefWriteInfo = detectPrefWrite(instructions)
+                    val prefWrite = prefWriteInfo != null
+                    if (prefWrite && fieldWrite == null) {
+                        fieldWrite = prefWriteInfo
+                    }
+                    // Boolean setter storing its parameter into a premium
+                    // field (or prefs): forcing the stored value to true
+                    // survives refreshes that call the setter with false.
+                    val setterInfo = detectSetterForce(
+                        method, classType, classContext, instructions, impl
+                    )
+                    val setterForce = setterInfo != null
+                    if (setterForce && fieldWrite == null && setterInfo != null) {
+                        fieldWrite = BooleanFieldWrite(
+                            constIndex = setterInfo.index,
+                            register = setterInfo.paramRegister,
+                            fieldName = setterInfo.name,
+                            fieldRef = setterInfo.fieldRef
+                        )
+                    }
                     if (fieldWrite != null) {
                         fieldWrites.getOrPut(fieldWrite.fieldRef) { ArrayList() }
                             .add(classType to signatureOf(classType, method))
@@ -822,13 +861,15 @@ object ApkAnalyzer {
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
-                        !enumStateGate && !entitlementFlag && !featureGate
+                        !enumStateGate && !entitlementFlag && !featureGate &&
+                        !setterForce && !prefWrite
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
                     if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
+                        !setterForce && !prefWrite &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -870,6 +911,11 @@ object ApkAnalyzer {
                         enumConstant = if (enumStateGate) premiumEnumConstant else null,
                         entitlementFlag = entitlementFlag,
                         featureGate = featureGate,
+                        setterForce = setterForce,
+                        setterIndex = setterInfo?.index ?: -1,
+                        setterIsPrefs = setterInfo?.isPrefs ?: false,
+                        setterFieldName = setterInfo?.name ?: prefWriteInfo?.fieldName,
+                        prefWrite = prefWrite,
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
                 }
@@ -983,6 +1029,8 @@ object ApkAnalyzer {
                 c.enumStateGate ||
                 c.entitlementFlag ||
                 c.featureGate ||
+                c.setterForce ||
+                c.prefWrite ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -1409,6 +1457,132 @@ object ApkAnalyzer {
         return null
     }
 
+    private data class SetterInfo(
+        val index: Int,
+        val paramRegister: Int,
+        val name: String,
+        val fieldRef: String,
+        val isPrefs: Boolean
+    )
+
+    /** Nearest preceding const-string loaded into [keyRegister], if the first touch of that register is one. */
+    private fun stringKeyBefore(
+        instructions: List<Instruction>,
+        invokeIndex: Int,
+        keyRegister: Int
+    ): String? {
+        for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
+            val ins = instructions[j]
+            if (ins !is OneRegisterInstruction || ins.registerA != keyRegister) continue
+            if (ins.opcode != Opcode.CONST_STRING) return null
+            val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
+                ?: return null
+            return ref.string
+        }
+        return null
+    }
+
+    /**
+     * Literal-false SharedPreferences write under a premium-looking key:
+     * `const-string vKey, "is_premium"; const/4 vVal, 0x0; putBoolean(vKey, vVal)`.
+     */
+    private fun detectPrefWrite(instructions: List<Instruction>): BooleanFieldWrite? {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Landroid/content/SharedPreferences\$Editor;" ||
+                ref.name != "putBoolean"
+            ) {
+                continue
+            }
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
+            if (prevOne.registerA != five.registerG) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            if (prevNarrow.narrowLiteral != 0) continue
+            return BooleanFieldWrite(
+                constIndex = i - 1,
+                register = five.registerG,
+                fieldName = key,
+                fieldRef = "SharedPreferences.$key"
+            )
+        }
+        return null
+    }
+
+    /**
+     * Boolean setter storing its parameter into a premium field or prefs key.
+     * Forcing the stored value to true survives refreshes that call the
+     * setter with false (billing/server sync), unlike a one-time field flip.
+     */
+    private fun detectSetterForce(
+        method: Method,
+        classType: String,
+        classContext: Boolean,
+        instructions: List<Instruction>,
+        impl: org.jf.dexlib2.iface.MethodImplementation?
+    ): SetterInfo? {
+        if (impl == null || instructions.size > 60) return null
+        val ret = method.returnType.toString()
+        if (ret != "V" && ret != classType) return null
+        val isStatic = (method.accessFlags and 0x8) != 0
+        var totalWidth = if (isStatic) 0 else 1
+        for (p in method.parameterTypes) {
+            val t = p.toString()
+            totalWidth += if (t == "J" || t == "D") 2 else 1
+        }
+        var reg = impl.registerCount - totalWidth
+        if (reg < 0) return null
+        if (!isStatic) reg++
+        var paramRegister = -1
+        for (p in method.parameterTypes) {
+            val t = p.toString()
+            if (t == "Z") paramRegister = reg
+            reg += if (t == "J" || t == "D") 2 else 1
+        }
+        if (paramRegister < 0) return null
+
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if ((ins.opcode == Opcode.IPUT_BOOLEAN || ins.opcode == Opcode.SPUT_BOOLEAN) &&
+                ins is OneRegisterInstruction && ins.registerA == paramRegister &&
+                ins is ReferenceInstruction
+            ) {
+                val ref = ins.reference as? FieldReference ?: continue
+                if (ref.type != "Z") continue
+                if (!PREMIUM_FIELD.containsMatchIn(ref.name) &&
+                    !(classContext && GENERIC_GATE_FIELD.matches(ref.name))
+                ) {
+                    continue
+                }
+                val owner = ref.definingClass.removePrefix("L").removeSuffix(";")
+                    .replace('/', '.')
+                return SetterInfo(i, paramRegister, ref.name, "$owner.${ref.name}", false)
+            }
+            if (ins is ReferenceInstruction) {
+                val ref = ins.reference as? MethodReference ?: continue
+                if (ref.definingClass != "Landroid/content/SharedPreferences\$Editor;" ||
+                    ref.name != "putBoolean"
+                ) {
+                    continue
+                }
+                val five = ins as? FiveRegisterInstruction ?: continue
+                if (five.registerCount < 3 || five.registerG != paramRegister) continue
+                val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+                if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+                return SetterInfo(i, paramRegister, key, "SharedPreferences.$key", true)
+            }
+        }
+        return null
+    }
+
     private fun strongNameMatch(name: String, returnType: String): Boolean {
         for (pattern in STRONG_NAMES) {
             if (name.equals(pattern, ignoreCase = true)) return true
@@ -1497,6 +1671,8 @@ object ApkAnalyzer {
             candidate.enumStateGate -> AnalysisResult.Type.BILLING_GATE
             candidate.entitlementFlag -> AnalysisResult.Type.BILLING_GATE
             candidate.featureGate -> AnalysisResult.Type.BILLING_GATE
+            candidate.setterForce -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.prefWrite -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
@@ -1569,7 +1745,11 @@ object ApkAnalyzer {
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
-                if (writtenField != null && writtenField.isInt) {
+                if (candidate.setterForce) {
+                    "Boolean setter in app code. $callerTrace. It stores its argument into `${candidate.setterFieldName}`, so a billing/server refresh calling it with false re-locks the feature. The patch forces the stored value to true regardless of the argument."
+                } else if (candidate.prefWrite) {
+                    "Writes a premium flag to SharedPreferences as false under key `${candidate.setterFieldName}`. $callerTrace. Flip the written false to true so the stored preference starts entitled."
+                } else if (writtenField != null && writtenField.isInt) {
                     "Writes an entitlement-state int field `${writtenField.fieldRef}` as 0. $callerTrace. Flip the written 0 to 1 so the state starts as premium (1) instead of free (0)."
                 } else if (writtenField != null) {
                     "Writes a premium boolean field `${writtenField.fieldRef}` as false. $callerTrace. Flip the default constant so the field starts true."
@@ -1641,7 +1821,11 @@ object ApkAnalyzer {
                 "Force this method to return true instead of the stored preference value."
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (info != null) {
+                if (candidate.setterForce) {
+                    "Insert `const/4 vX, 0x1` immediately before instruction #${candidate.setterIndex} so `${candidate.setterFieldName}` is always stored true, whatever argument the caller passes."
+                } else if (candidate.prefWrite) {
+                    "Change `const/4 v${info?.register ?: 0}, 0x0` at instruction #${info?.constIndex ?: 0} to `0x1` so the `${candidate.setterFieldName}` preference is written true."
+                } else if (info != null) {
                     "Change `const/4 v${info.register}, 0x0` at instruction #${info.constIndex} to `0x1` so `${info.fieldRef}` is written true."
                 } else {
                     val reg = if (body.constRegister >= 0) "v${body.constRegister}" else "vX"
@@ -1737,7 +1921,12 @@ object ApkAnalyzer {
             evidence = evidence,
             thirdParty = thirdParty,
             risky = candidate.riskyGetter,
-            enumConstant = candidate.enumConstant
+            enumConstant = candidate.enumConstant,
+            setterForce = candidate.setterForce,
+            setterIndex = candidate.setterIndex,
+            setterIsPrefs = candidate.setterIsPrefs,
+            setterFieldName = candidate.setterFieldName,
+            prefWrite = candidate.prefWrite
         )
     }
 
@@ -1812,7 +2001,13 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (info != null) {
+                if (candidate.setterForce) {
+                    steps += "Locate the store at instruction #${candidate.setterIndex} (`${candidate.setterFieldName}`)."
+                    steps += "AUTO-PATCH inserts `const/4 vX, 0x1` immediately before it, overwriting the passed boolean register, so the stored value is always true even when a refresh passes false."
+                } else if (candidate.prefWrite) {
+                    steps += "Locate `const/4 v${info?.register ?: 0}, 0x0` (instruction #${info?.constIndex ?: 0}) immediately before the putBoolean call."
+                    steps += "Change the literal `0x0` to `0x1` so the `${candidate.setterFieldName}` preference is written true; AUTO-PATCH performs this same-size rewrite."
+                } else if (info != null) {
                     steps += "Locate `const/4 v${info.register}, 0x0` (instruction #${info.constIndex}) immediately before the write to `${info.fieldRef}`."
                     steps += if (info.isInt) {
                         "Change the literal `0x0` to `0x1` so the entitlement-state field starts as premium (1); AUTO-PATCH performs this same-size rewrite."

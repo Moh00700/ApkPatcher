@@ -178,6 +178,87 @@ class DexHardeningTest {
     }
 
     @Test
+    fun booleanSetterUsesSetterForceTrue() {
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(
+            BuilderInstruction22c(
+                Opcode.IPUT_BOOLEAN,
+                1,
+                0,
+                ImmutableFieldReference("Ltest/State;", "isPremium", "Z")
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "setPremium",
+            listOf("Z"),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            setterForce = true
+        )
+        assertEquals(ApkPatcher.Strategy.SETTER_FORCE_TRUE, strategy)
+    }
+
+    @Test
+    fun literalFalsePrefsWriteUsesPrefWriteTrue() {
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                0,
+                ImmutableStringReference("is_premium")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_INTERFACE,
+                3,
+                2, 0, 1, 0, 0,
+                ImmutableMethodReference(
+                    "Landroid/content/SharedPreferences\$Editor;",
+                    "putBoolean",
+                    listOf("Ljava/lang/String;", "Z"),
+                    "Landroid/content/SharedPreferences\$Editor;"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/PrefsWriter;",
+            "savePremium",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            prefWrite = true
+        )
+        assertEquals(ApkPatcher.Strategy.PREF_WRITE_TRUE, strategy)
+    }
+
+    @Test
     fun intReturnUsesConstFlipAndObjectReturnIsSkipped() {
         val impl = twoZeroReturns()
         val intMethod = ImmutableMethod(
