@@ -314,7 +314,7 @@ class DexHardeningTest {
             )
         )
         impl.addInstruction(
-            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN)
+            org.jf.dexlib2.builder.instruction.BuilderInstruction11x(Opcode.RETURN, 0)
         )
         val method = ImmutableMethod(
             "Ltest/PremiumGate;",
