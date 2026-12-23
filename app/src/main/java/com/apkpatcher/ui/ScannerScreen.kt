@@ -112,7 +112,7 @@ private fun isFindingSelected(
 }
 
 /** Enum saver for rememberSaveable: persists the constant name across rotation/process recreation. */
-private fun <E : Enum<E>> enumStateSaver(values: Array<E>): Saver<E, String> =
+private fun <E : Enum<E>> enumStateSaver(values: Iterable<E>): Saver<E, String> =
     Saver(save = { it.name }, restore = { name -> values.firstOrNull { it.name == name } })
 
 @Composable
@@ -190,7 +190,7 @@ fun ScannerScreen(
     var pendingPackage by remember(scanKey) { mutableStateOf<String?>(null) }
     // Selection lives in the ViewModel (survives rotation); the ViewModel
     // clears it whenever scanKey advances for a new scan/session.
-    val selected: Map<String, Boolean> = selectedFindings
+    val selected: MutableMap<String, Boolean> = selectedFindings
 
     fun isChosen(r: AnalysisResult): Boolean =
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)

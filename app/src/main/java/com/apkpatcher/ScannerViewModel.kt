@@ -1,5 +1,6 @@
 package com.apkpatcher
 
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.ApkAnalyzer
 import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppInfoReader
 import com.apkpatcher.analyzer.AppProfile
