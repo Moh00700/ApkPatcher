@@ -180,7 +180,7 @@ object ApkAnalyzer {
     )
 
     /** Feature-flag / remote-config SDK packages whose String-keyed boolean getter is a premium gate. */
-    private val FEATURE_FLAG_SDK = setOf(
+    internal val FEATURE_FLAG_SDK = setOf(
         "com/google/firebase/remoteconfig/",
         "com/launchdarkly/",
         "com/optimizely/",

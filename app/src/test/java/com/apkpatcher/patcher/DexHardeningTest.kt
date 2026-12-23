@@ -337,29 +337,127 @@ class DexHardeningTest {
         assertEquals(ApkPatcher.Strategy.JSON_DEFAULT_TRUE, strategy)
     }
 
-    @Test
-    fun featureFlagSdkWrapperFallsThroughToBooleanOverride() {
-        val impl = MutableMethodImplementation(2)
-        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
-        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
-        val method = ImmutableMethod(
+    /** `return rc.getBoolean("<keyLiteral>")` shaped wrapper body (v0=receiver, v1=key, v2=result). */
+    private fun featureFlagImpl(keyLiteral: String, boxed: Boolean): MutableMethodImplementation {
+        val impl = MutableMethodImplementation(4)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                1,
+                ImmutableStringReference(keyLiteral)
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                2,
+                0, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lcom/google/firebase/remoteconfig/FirebaseRemoteConfig;",
+                    if (boxed) "getValue" else "getBoolean",
+                    listOf("Ljava/lang/String;"),
+                    if (boxed) "Ljava/lang/Object;" else "Z"
+                )
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction11x(
+                if (boxed) Opcode.MOVE_RESULT_OBJECT else Opcode.MOVE_RESULT,
+                2
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction11x(
+                if (boxed) Opcode.RETURN_OBJECT else Opcode.RETURN,
+                2
+            )
+        )
+        return impl
+    }
+
+    private fun featureFlagMethod(
+        impl: MutableMethodImplementation,
+        returnType: String
+    ): ImmutableMethod =
+        ImmutableMethod(
             "Ltest/FeatureGate;",
             "isPremium",
             emptyList(),
-            "Z",
+            returnType,
             0,
             emptySet(),
             emptySet(),
             impl
         )
+
+    @Test
+    fun featureFlagSdkWrapperUsesKeyScopedTrueStrategy() {
+        val impl = featureFlagImpl("is_premium", boxed = false)
+        val method = featureFlagMethod(impl, "Z")
+
         val (strategy, _) = ApkPatcher.chooseStrategy(
             method,
             AnalysisResult.Type.BILLING_GATE,
             null,
             null,
-            featureFlagSdk = true
+            featureFlagKey = "is_premium"
         )
-        assertEquals(ApkPatcher.Strategy.CONST_FLIP, strategy)
+        assertEquals(ApkPatcher.Strategy.FEATURE_FLAG_KEY_TRUE, strategy)
+
+        // Only the premium-key invoke result is overwritten; the rest of the
+        // body (and therefore every other key flowing through this wrapper)
+        // is untouched.
+        val patched = ApkPatcher.forceFeatureFlagKeyTrue(impl, "is_premium")
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(5, instructions.size)
+        assertEquals(Opcode.CONST_16, instructions[3].opcode)
+        assertEquals(
+            2,
+            (instructions[3] as org.jf.dexlib2.iface.instruction.OneRegisterInstruction).registerA
+        )
+        assertEquals(1, (instructions[3] as NarrowLiteralInstruction).narrowLiteral)
+        assertEquals(Opcode.RETURN, instructions[4].opcode)
+    }
+
+    @Test
+    fun featureFlagSdkBoxedResultForcesBooleanTrueAtPremiumSite() {
+        val impl = featureFlagImpl("is_premium", boxed = true)
+        val method = featureFlagMethod(impl, "Ljava/lang/Boolean;")
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            null,
+            featureFlagKey = "is_premium"
+        )
+        assertEquals(ApkPatcher.Strategy.FEATURE_FLAG_KEY_TRUE, strategy)
+
+        val patched = ApkPatcher.forceFeatureFlagKeyTrue(impl, "is_premium")
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(Opcode.SGET_OBJECT, instructions[3].opcode)
+        val ref = (instructions[3] as org.jf.dexlib2.iface.instruction.ReferenceInstruction)
+            .reference as org.jf.dexlib2.iface.reference.FieldReference
+        assertEquals("TRUE", ref.name)
+        assertEquals("Ljava/lang/Boolean;", ref.definingClass)
+    }
+
+    @Test
+    fun featureFlagKeyWithoutMatchingSdkInvokeSkips() {
+        val impl = featureFlagImpl("ads_enabled", boxed = false)
+        val method = featureFlagMethod(impl, "Z")
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            null,
+            featureFlagKey = "is_premium"
+        )
+        assertEquals(ApkPatcher.Strategy.SKIP, strategy)
+        assertNull(ApkPatcher.forceFeatureFlagKeyTrue(impl, "is_premium"))
     }
 
     @Test

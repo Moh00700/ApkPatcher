@@ -3,6 +3,7 @@ package com.apkpatcher.patcher
 import android.content.Context
 import com.android.apksig.ApkVerifier
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.ApkAnalyzer
 import com.apkpatcher.analyzer.CertificateReader
 import com.apkpatcher.analyzer.DotNetAssemblyPatcher
 import com.apkpatcher.analyzer.JsGatePatcher
@@ -107,7 +108,7 @@ object ApkPatcher {
         NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
         FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE,
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
-        FORCE_FALSE, JSON_DEFAULT_TRUE,
+        FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -1185,7 +1186,7 @@ object ApkPatcher {
                     prefWrite = finding?.prefWrite == true,
                     expiryGate = finding?.expiryGate == true,
                     jsonDefaultFlip = finding?.jsonDefaultFlip == true,
-                    featureFlagSdk = finding?.featureFlagSdk == true
+                    featureFlagKey = if (finding?.featureFlagSdk == true) finding.setterFieldName else null
                 )
                 val fieldName = when (strategy) {
                     Strategy.FIELD_TRUE -> {
@@ -1198,7 +1199,7 @@ object ApkPatcher {
                     }
                     Strategy.RETURN_ENUM_VALUE -> finding?.enumConstant
                     Strategy.SETTER_FORCE_TRUE, Strategy.PREF_WRITE_TRUE,
-                    Strategy.JSON_DEFAULT_TRUE -> finding?.setterFieldName
+                    Strategy.JSON_DEFAULT_TRUE, Strategy.FEATURE_FLAG_KEY_TRUE -> finding?.setterFieldName
                     else -> null
                 }
                 out.add(
@@ -1569,7 +1570,7 @@ object ApkPatcher {
         prefWrite: Boolean = false,
         expiryGate: Boolean = false,
         jsonDefaultFlip: Boolean = false,
-        featureFlagSdk: Boolean = false
+        featureFlagKey: String? = null
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -1716,6 +1717,21 @@ object ApkPatcher {
             }
             return Strategy.JSON_DEFAULT_TRUE to
                 "flip the literal false/0 JSON default to true/1"
+        }
+
+        if (featureFlagKey != null) {
+            if (method.returnType != "Z" && method.returnType != BOXED_BOOLEAN) {
+                return Strategy.SKIP to
+                    "feature-flag gate must return boolean (Z) or boxed boolean"
+            }
+            val sites = featureFlagSdkSites(instructions, featureFlagKey)
+            if (sites.isEmpty()) {
+                return Strategy.SKIP to
+                    "no feature-flag SDK invoke with premium key \"$featureFlagKey\" to gate"
+            }
+            return Strategy.FEATURE_FLAG_KEY_TRUE to
+                "force the SDK result to true only at the \"$featureFlagKey\" lookup " +
+                    "(${sites.size} site(s)); every other key keeps its server value"
         }
 
         if (method.returnType == "V") {
@@ -2085,6 +2101,7 @@ object ApkPatcher {
                 flipPrefWriteTrue(impl, target.fieldName)
             Strategy.FORCE_FALSE -> forceFalseValue(impl, method)
             Strategy.JSON_DEFAULT_TRUE -> flipJsonDefaultTrue(impl, target.fieldName)
+            Strategy.FEATURE_FLAG_KEY_TRUE -> forceFeatureFlagKeyTrue(impl, target.fieldName)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -2556,6 +2573,110 @@ object ApkPatcher {
         return if (changed) mutable else null
     }
 
+    private data class FeatureFlagSite(
+        val resultIndex: Int,
+        val resultRegister: Int,
+        val boxed: Boolean
+    )
+
+    /**
+     * Feature-flag SDK invoke sites whose key argument register was loaded
+     * with the literal premium [key] (the same shape the analyzer detects):
+     * an SDK `getBoolean`/`getValue` call immediately followed by its
+     * `move-result`. Gating at these sites — instead of forcing the whole
+     * wrapper method to true — leaves every other flag key flowing through
+     * the same wrapper untouched.
+     */
+    private fun featureFlagSdkSites(
+        instructions: List<Instruction>,
+        key: String
+    ): List<FeatureFlagSite> {
+        val sites = ArrayList<FeatureFlagSite>()
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (!ApkAnalyzer.FEATURE_FLAG_SDK.any { ref.definingClass.startsWith(it) }) continue
+            if (ref.name != "getBoolean" && ref.name != "getValue") continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 2) continue
+            val hasKey = intArrayOf(five.registerC, five.registerD, five.registerE)
+                .any { stringKeyBeforePatcher(instructions, i, it) == key }
+            if (!hasKey) continue
+            val next = instructions.getOrNull(i + 1) ?: continue
+            val boxed = when (next.opcode) {
+                Opcode.MOVE_RESULT -> false
+                Opcode.MOVE_RESULT_OBJECT -> true
+                else -> continue
+            }
+            val resultRegister = (next as? OneRegisterInstruction)?.registerA ?: continue
+            sites.add(FeatureFlagSite(i + 1, resultRegister, boxed))
+        }
+        return sites
+    }
+
+    /**
+     * Key-scoped feature-flag force: immediately after each matching SDK
+     * `move-result`, overwrite the result register with `1` (or
+     * `sget-object Boolean.TRUE` for object results). Insertions run in
+     * descending index order so earlier sites keep their indices. `const/16`
+     * is used unconditionally for the primitive case: `move-result` registers
+     * are byte-wide (up to v255), beyond `const/4`'s nibble range.
+     */
+    internal fun forceFeatureFlagKeyTrue(
+        impl: MethodImplementation,
+        key: String?
+    ): MethodImplementation? {
+        if (key.isNullOrBlank()) return null
+        val mutable = MutableMethodImplementation(impl)
+        val sites = featureFlagSdkSites(mutable.instructions.toList(), key)
+        if (sites.isEmpty()) return null
+        for (site in sites.sortedByDescending { it.resultIndex }) {
+            val instruction: BuilderInstruction = if (site.boxed) {
+                BuilderInstruction21c(
+                    Opcode.SGET_OBJECT,
+                    site.resultRegister,
+                    ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+                )
+            } else {
+                BuilderInstruction21s(Opcode.CONST_16, site.resultRegister, 1)
+            }
+            mutable.addInstruction(site.resultIndex + 1, instruction)
+        }
+        return mutable
+    }
+
+    /** Every gated site is now immediately followed by its forced-true load into the result register. */
+    private fun verifiedFeatureFlagKey(impl: MethodImplementation, key: String?): Boolean {
+        if (key.isNullOrBlank()) return false
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        val sites = featureFlagSdkSites(instructions, key)
+        if (sites.isEmpty()) return false
+        return sites.all { site ->
+            val next = instructions.getOrNull(site.resultIndex + 1) ?: return@all false
+            val one = next as? OneRegisterInstruction ?: return@all false
+            if (one.registerA != site.resultRegister) {
+                false
+            } else if (site.boxed) {
+                next.opcode == Opcode.SGET_OBJECT &&
+                    (next as? ReferenceInstruction)?.let { instr ->
+                        (instr.reference as? FieldReference)?.let { ref ->
+                            ref.definingClass == BOXED_BOOLEAN &&
+                                ref.name == "TRUE" &&
+                                ref.type == BOXED_BOOLEAN
+                        } == true
+                    } == true
+            } else {
+                (next.opcode == Opcode.CONST_4 || next.opcode == Opcode.CONST_16) &&
+                    (next as? NarrowLiteralInstruction)?.narrowLiteral == 1
+            }
+        }
+    }
+
     /**
      * Boolean setter force: insert `const vVal, 0x1` immediately before the
      * stored write (field iput or prefs putBoolean), overwriting the passed
@@ -2781,6 +2902,7 @@ object ApkPatcher {
                 val key = target.fieldName
                 verifiedJsonDefault(impl, key)
             }
+            Strategy.FEATURE_FLAG_KEY_TRUE -> verifiedFeatureFlagKey(impl, target.fieldName)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }
