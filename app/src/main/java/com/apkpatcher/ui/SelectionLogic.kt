@@ -27,6 +27,7 @@ internal fun groupToggleTarget(
     group: List<AnalysisResult>,
     isChosen: (AnalysisResult) -> Boolean
 ): Boolean {
+    if (group.isEmpty()) return true
     val toggleable = group.filter { !it.risky }
     return if (toggleable.isEmpty()) {
         !group.all(isChosen)
