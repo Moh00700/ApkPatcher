@@ -1578,12 +1578,12 @@ object ApkAnalyzer {
             val prev = instructions[i - 1]
             val prevOne = prev as? OneRegisterInstruction ?: continue
             val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
-            if (prevOne.registerA != five.registerG) continue
+            if (prevOne.registerA != five.registerE) continue
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
             if (prevNarrow.narrowLiteral != 0) continue
             return BooleanFieldWrite(
                 constIndex = i - 1,
-                register = five.registerG,
+                register = five.registerE,
                 fieldName = key,
                 fieldRef = "SharedPreferences.$key"
             )
@@ -1648,7 +1648,7 @@ object ApkAnalyzer {
                     continue
                 }
                 val five = ins as? FiveRegisterInstruction ?: continue
-                if (five.registerCount < 3 || five.registerG != paramRegister) continue
+                if (five.registerCount < 3 || five.registerE != paramRegister) continue
                 val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
                 if (!PREMIUM_FIELD.containsMatchIn(key)) continue
                 return SetterInfo(i, paramRegister, key, "SharedPreferences.$key", true)
@@ -1688,9 +1688,11 @@ object ApkAnalyzer {
             if (five.registerCount < 3) continue
             val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
-            // The default-value register is registerG for optBoolean(key, default),
-            // the same layout as SharedPreferences.Editor.putBoolean(key, value).
-            val defaultReg = five.registerG
+            // The default-value register is registerE (the third invoke
+            // argument: receiver, key, default), the same layout as
+            // SharedPreferences.Editor.putBoolean(key, value). registerG is
+            // the fifth argument slot and is zero for 3-register invokes.
+            val defaultReg = five.registerE
             if (i == 0) continue
             val prev = instructions[i - 1]
             val prevOne = prev as? OneRegisterInstruction ?: continue

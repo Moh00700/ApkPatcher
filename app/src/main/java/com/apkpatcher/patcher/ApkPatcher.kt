@@ -2421,7 +2421,7 @@ object ApkPatcher {
             if (i == 0) continue
             val prev = instructions[i - 1]
             if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
-            if (prev.registerA != five.registerG) continue
+            if (prev.registerA != five.registerE) continue
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
             if (prev.narrowLiteral != 0) continue
             val replacement = if (prev.opcode == Opcode.CONST_4) {
@@ -2542,7 +2542,7 @@ object ApkPatcher {
             if (i == 0) continue
             val prev = instructions[i - 1]
             if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
-            if (prev.registerA != five.registerG) continue
+            if (prev.registerA != five.registerE) continue
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
             if (prev.narrowLiteral != 0) continue
             val replacement = if (prev.opcode == Opcode.CONST_4) {
@@ -2567,8 +2567,11 @@ object ApkPatcher {
      * matches, fall back to the single matching store in the method; with zero
      * or several matches there is no safe guess, so the patch is skipped.
      *
-     * `const/4` (11n) only addresses registers v0-v15. Higher value registers
-     * use `const/16` (21s), matching every other flip helper in this file.
+     * `const/4` (11n) only addresses registers v0-v15. Stores handled here
+     * are nibble-addressed (22c field writes, 35c invoke arguments), so the
+     * value register is v0-v15 in any valid dex and `const/4` applies; the
+     * `const/16` (21s) branch is a defensive fallback for any other
+     * instruction shape, matching every other flip helper in this file.
      */
     internal fun forceSetterValueTrue(
         method: Method,
@@ -2590,7 +2593,7 @@ object ApkPatcher {
                 ) {
                     return null
                 }
-                return five.registerG
+                return five.registerE
             }
             if (ins.opcode != Opcode.IPUT_BOOLEAN && ins.opcode != Opcode.SPUT_BOOLEAN) {
                 return null
@@ -2639,7 +2642,7 @@ object ApkPatcher {
                 ) {
                     continue
                 }
-                if (constOneBefore(instructions, i, five.registerG)) return true
+                if (constOneBefore(instructions, i, five.registerE)) return true
             } else {
                 if (ins.opcode != Opcode.IPUT_BOOLEAN &&
                     ins.opcode != Opcode.SPUT_BOOLEAN
@@ -2681,7 +2684,7 @@ object ApkPatcher {
             val five = instructions[i] as? FiveRegisterInstruction ?: continue
             if (five.registerCount < 3) continue
             if (stringKeyBeforePatcher(instructions, i, five.registerD) != key) continue
-            if (constOneBefore(instructions, i, five.registerG)) return true
+            if (constOneBefore(instructions, i, five.registerE)) return true
         }
         return false
     }
@@ -2850,7 +2853,7 @@ object ApkPatcher {
             if (i == 0) continue
             val prev = instructions[i - 1]
             if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
-            if (prev.registerA != five.registerG) continue
+            if (prev.registerA != five.registerE) continue
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
             if (prev.narrowLiteral == 1) return true
         }

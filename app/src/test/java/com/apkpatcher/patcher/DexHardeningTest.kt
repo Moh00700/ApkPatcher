@@ -788,13 +788,18 @@ class DexHardeningTest {
         )
 
     @Test
-    fun setterForceUsesConst16ForHighRegisterAndRecoversStaleIndex() {
-        val impl = MutableMethodImplementation(18)
+    fun setterForceRecoversStaleIndexByFindingTheMatchingStore() {
+        // 22c field writes are nibble-addressed, so the value register of a
+        // real iput-boolean is always v0-v15 (BuilderInstruction22c rejects
+        // higher registers). The stale targetIndex (7, out of range) must not
+        // be trusted: the single matching iput-boolean is located instead and
+        // preceded by const/4 v1, 0x1.
+        val impl = MutableMethodImplementation(2)
         impl.addInstruction(
             BuilderInstruction22c(
                 Opcode.IPUT_BOOLEAN,
-                17,
-                16,
+                1,
+                0,
                 ImmutableFieldReference("Ltest/State;", "isPremium", "Z")
             )
         )
@@ -814,9 +819,9 @@ class DexHardeningTest {
         val patched = ApkPatcher.forceSetterValueTrue(method, target)
         assertNotNull(patched)
         val instructions = patched!!.instructions.toList()
-        assertEquals(Opcode.CONST_16, instructions[0].opcode)
+        assertEquals(Opcode.CONST_4, instructions[0].opcode)
         assertEquals(
-            17,
+            1,
             (instructions[0] as org.jf.dexlib2.iface.instruction.OneRegisterInstruction).registerA
         )
         assertEquals(1, (instructions[0] as NarrowLiteralInstruction).narrowLiteral)
@@ -882,6 +887,68 @@ class DexHardeningTest {
         assertNotNull(patched)
         val instructions = patched!!.instructions.toList()
         assertEquals(1, (instructions[1] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
+    fun setterForcePrefsUsesThirdInvokeArgumentAsValueRegister() {
+        // putBoolean(key, value) is a 3-register invoke: C=editor, D=key,
+        // E=value. The inserted const must target registerE (v1 here), not
+        // registerG, which is the fifth argument slot and zero for 3-arg
+        // invokes.
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                0,
+                ImmutableStringReference("is_premium")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_INTERFACE,
+                3,
+                2, 0, 1, 0, 0,
+                ImmutableMethodReference(
+                    "Landroid/content/SharedPreferences\$Editor;",
+                    "putBoolean",
+                    listOf("Ljava/lang/String;", "Z"),
+                    "Landroid/content/SharedPreferences\$Editor;"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/PrefsWriter;",
+            "savePremium",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val target = ApkPatcher.Target(
+            method = method,
+            signature = "Ltest/PrefsWriter;->savePremium(Z)V",
+            strategy = ApkPatcher.Strategy.SETTER_FORCE_TRUE,
+            detail = "test",
+            fieldName = "is_premium",
+            targetIndex = 2,
+            isPrefsSetter = true
+        )
+
+        val patched = ApkPatcher.forceSetterValueTrue(method, target)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(Opcode.CONST_4, instructions[2].opcode)
+        assertEquals(
+            1,
+            (instructions[2] as org.jf.dexlib2.iface.instruction.OneRegisterInstruction).registerA
+        )
+        assertEquals(Opcode.INVOKE_INTERFACE, instructions[3].opcode)
     }
 
     @Test
