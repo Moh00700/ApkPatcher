@@ -2937,19 +2937,41 @@ object ApkPatcher {
             val five = ins as? FiveRegisterInstruction ?: continue
             if (five.registerCount < 2) continue
             val params = ref.parameterTypes.map { it.toString() }
+            // Erased generics: StateFlow<Boolean>/LiveData<Boolean> take the
+            // boxed Boolean as Object (sget FALSE), primitive forms a const 0.
             val isStateFlowInit = ref.name == "<init>" &&
-                ref.definingClass.contains("StateFlow") && params == listOf("Z")
-            if (isStateFlowInit && prevConstNarrowInto(instructions, i, five.registerD, constWanted)) {
-                sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
-                continue
+                ref.definingClass.contains("StateFlow") &&
+                (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
+            if (isStateFlowInit) {
+                if (params == listOf("Z") &&
+                    prevConstNarrowInto(instructions, i, five.registerD, constWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
+                    continue
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetBooleanInto(instructions, i, five.registerD, sgetWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 1))
+                    continue
+                }
             }
             val isLiveDataSet = ref.definingClass == "Landroidx/lifecycle/LiveData;" &&
-                (ref.name == "setValue" || ref.name == "postValue") && params == listOf("Z")
-            if (isLiveDataSet && prevConstNarrowInto(instructions, i, five.registerD, constWanted) &&
-                receiverFieldIsPremiumPatcher(instructions, i, five.registerC)
-            ) {
-                sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
-                continue
+                (ref.name == "setValue" || ref.name == "postValue") &&
+                (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
+            if (isLiveDataSet && receiverFieldIsPremiumPatcher(instructions, i, five.registerC)) {
+                if (params == listOf("Z") &&
+                    prevConstNarrowInto(instructions, i, five.registerD, constWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
+                    continue
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetBooleanInto(instructions, i, five.registerD, sgetWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 1))
+                    continue
+                }
             }
             val isRxOnNext = ref.name == "onNext" &&
                 (ref.definingClass.contains("subjects/BehaviorSubject") ||
@@ -3080,7 +3102,7 @@ object ApkPatcher {
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
             if (!ApkAnalyzer.FEATURE_FLAG_SDK.any { ref.definingClass.startsWith(it) }) continue
-            if (ref.name != "getBoolean" && ref.name != "getValue") continue
+            if (ref.name !in ApkAnalyzer.FEATURE_FLAG_METHODS) continue
             val five = ins as? FiveRegisterInstruction ?: continue
             if (five.registerCount < 2) continue
             val hasKey = intArrayOf(five.registerC, five.registerD, five.registerE)

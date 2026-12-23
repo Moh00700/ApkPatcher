@@ -199,7 +199,16 @@ object ApkAnalyzer {
         "Lcom/splitsoftware/",
         "Lcom/posthog/",
         "Lio/flagsmith/",
-        "Lio/launchdarkly/"
+        "Lio/launchdarkly/",
+        "Lcom/statsig/",
+        "Lio/getunleash/",
+        "Lcom/getunleash/"
+    )
+
+    /** Boolean flag getter names across the SDKs above (prefix-restricted, so generic names are safe here). */
+    internal val FEATURE_FLAG_METHODS = setOf(
+        "getBoolean", "getValue", "checkGate", "isEnabled", "isFeatureEnabled",
+        "boolVariation", "hasFeatureFlag", "getFlag"
     )
 
     /**
@@ -631,6 +640,23 @@ object ApkAnalyzer {
                                 if (dc.startsWith("Lcom/adapty/")) {
                                     adaptyTouch = true
                                     if (evidence.size < 6) evidence.add("Adapty ${ref.name}")
+                                }
+                                val paywallSdkLabel = when {
+                                    dc.startsWith("Lcom/superwall/") -> "Superwall"
+                                    dc.startsWith("Lcom/qonversion/") -> "Qonversion"
+                                    dc.startsWith("Lcom/purchasely/") -> "Purchasely"
+                                    dc.startsWith("Lcom/nami") -> "Nami"
+                                    dc.startsWith("Lcom/unity/purchasing/") ||
+                                        dc.startsWith("Lcom/unity/services/purchasing/") -> "Unity IAP"
+                                    dc.startsWith("Lcom/huawei/hms/iap/") -> "Huawei IAP"
+                                    dc.startsWith("Lcom/amazon/device/iap/") ||
+                                        dc.startsWith("Lcom/amazon/iap/") -> "Amazon IAP"
+                                    dc.startsWith("Lcom/samsung/android/iap/") -> "Samsung IAP"
+                                    else -> null
+                                }
+                                if (paywallSdkLabel != null) {
+                                    billingTouch = true
+                                    if (evidence.size < 6) evidence.add("$paywallSdkLabel ${ref.name}")
                                 }
                                 if (dc == "Landroid/content/SharedPreferences;" && ref.name == "getBoolean") {
                                     prefTouch = true
@@ -1874,17 +1900,34 @@ object ApkAnalyzer {
             val five = ins as? FiveRegisterInstruction ?: continue
             if (five.registerCount < 2) continue
             val params = ref.parameterTypes.map { it.toString() }
+            // Erased generics: StateFlow<Boolean>/LiveData<Boolean> take the
+            // boxed Boolean as Object (sget FALSE), primitive Z forms take a
+            // const 0. Both shapes are gated false sites.
             val isStateFlowInit = ref.name == "<init>" &&
-                ref.definingClass.contains("StateFlow") && params == listOf("Z")
-            if (isStateFlowInit && classContext && prevConstZeroInto(instructions, i, five.registerD)) {
-                return true
+                ref.definingClass.contains("StateFlow") &&
+                (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
+            if (isStateFlowInit && classContext) {
+                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+                    return true
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetFalseInto(instructions, i, five.registerD)
+                ) {
+                    return true
+                }
             }
             val isLiveDataSet = ref.definingClass == "Landroidx/lifecycle/LiveData;" &&
-                (ref.name == "setValue" || ref.name == "postValue") && params == listOf("Z")
-            if (isLiveDataSet && prevConstZeroInto(instructions, i, five.registerD) &&
-                receiverFieldIsPremium(instructions, i, five.registerC)
-            ) {
-                return true
+                (ref.name == "setValue" || ref.name == "postValue") &&
+                (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
+            if (isLiveDataSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
+                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+                    return true
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetFalseInto(instructions, i, five.registerD)
+                ) {
+                    return true
+                }
             }
             val isRxOnNext = ref.name == "onNext" &&
                 (ref.definingClass.contains("subjects/BehaviorSubject") ||
@@ -1945,8 +1988,9 @@ object ApkAnalyzer {
     ): String? {
         val ret = method.returnType.toString()
         if (ret != "Z" && ret != BOXED_BOOLEAN) return null
-        // Only single String-keyed getters: getBoolean(key) -> boolean
-        if (method.parameterTypes.size != 1 ||
+        // String-keyed getters: getBoolean(key), checkGate(key),
+        // boolVariation(key, default), ... — the key is the first parameter.
+        if (method.parameterTypes.isEmpty() ||
             method.parameterTypes[0].toString() != "Ljava/lang/String;")
         {
             return null
@@ -1956,7 +2000,7 @@ object ApkAnalyzer {
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
             if (!FEATURE_FLAG_SDK.any { ref.definingClass.startsWith(it) }) continue
-            if (ref.name != "getBoolean" && ref.name != "getValue") continue
+            if (ref.name !in FEATURE_FLAG_METHODS) continue
             val five = ins as? FiveRegisterInstruction ?: continue
             if (five.registerCount < 2) continue
             // The key register is whichever of C/D/E carries the String argument.

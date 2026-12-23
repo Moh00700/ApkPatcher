@@ -1263,6 +1263,182 @@ class DexHardeningTest {
     }
 
     @Test
+    fun reactiveFlipStateFlowInitBoxedFlipsSgetFalseToTrue() {
+        // Real MutableStateFlow<Boolean>(false) erases to StateFlowImpl.<init>(Object)
+        // with Boolean.FALSE loaded via sget-object, not a primitive const.
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT,
+                1,
+                ImmutableFieldReference("Ljava/lang/Boolean;", "FALSE", "Ljava/lang/Boolean;")
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_DIRECT,
+                2,
+                0, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lkotlinx/coroutines/flow/StateFlowImpl;",
+                    "<init>",
+                    listOf("Ljava/lang/Object;"),
+                    "V"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "<init>",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            reactiveFlip = true
+        )
+        assertEquals(ApkPatcher.Strategy.REACTIVE_FLIP_TRUE, strategy)
+
+        val patched = ApkPatcher.flipReactiveTrue(impl)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(Opcode.SGET_OBJECT, instructions[0].opcode)
+        val ref = (instructions[0] as org.jf.dexlib2.iface.instruction.ReferenceInstruction)
+            .reference as org.jf.dexlib2.iface.reference.FieldReference
+        assertEquals("TRUE", ref.name)
+    }
+
+    @Test
+    fun reactiveFlipLiveDataSetBoxedFlipsSgetFalseToTrue() {
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction22c(
+                Opcode.IGET_OBJECT,
+                2,
+                0,
+                ImmutableFieldReference(
+                    "Ltest/State;",
+                    "isPremiumLiveData",
+                    "Landroidx/lifecycle/MutableLiveData;"
+                )
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT,
+                1,
+                ImmutableFieldReference("Ljava/lang/Boolean;", "FALSE", "Ljava/lang/Boolean;")
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                2,
+                2, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Landroidx/lifecycle/LiveData;",
+                    "setValue",
+                    listOf("Ljava/lang/Object;"),
+                    "V"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "refreshPremium",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            reactiveFlip = true
+        )
+        assertEquals(ApkPatcher.Strategy.REACTIVE_FLIP_TRUE, strategy)
+
+        val patched = ApkPatcher.flipReactiveTrue(impl)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(Opcode.SGET_OBJECT, instructions[1].opcode)
+        val ref = (instructions[1] as org.jf.dexlib2.iface.instruction.ReferenceInstruction)
+            .reference as org.jf.dexlib2.iface.reference.FieldReference
+        assertEquals("TRUE", ref.name)
+    }
+
+    @Test
+    fun featureFlagStatsigCheckGateUsesKeyScopedStrategy() {
+        val impl = MutableMethodImplementation(4)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                1,
+                ImmutableStringReference("premium_enabled")
+            )
+        )
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                2,
+                0, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lcom/statsig/androidsdk/Statsig;",
+                    "checkGate",
+                    listOf("Ljava/lang/String;"),
+                    "Z"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 2))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 2))
+        val method = ImmutableMethod(
+            "Ltest/FeatureGate;",
+            "isPremium",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            null,
+            featureFlagKey = "premium_enabled"
+        )
+        assertEquals(ApkPatcher.Strategy.FEATURE_FLAG_KEY_TRUE, strategy)
+
+        val patched = ApkPatcher.forceFeatureFlagKeyTrue(impl, "premium_enabled")
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(Opcode.CONST_16, instructions[3].opcode)
+        assertEquals(1, (instructions[3] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
     fun promotedFilterGuardsWithInstanceOfNotCheckCast() {
         val method = ImmutableMethod(
             "Ltest/Feed;",
