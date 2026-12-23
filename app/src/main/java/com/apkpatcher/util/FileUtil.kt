@@ -97,6 +97,28 @@ object FileUtil {
         }
     }
 
+    /** Total size in bytes of a directory tree (0 when unreadable). */
+    fun directorySizeBytes(dir: File): Long = try {
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    } catch (_: Throwable) {
+        0L
+    }
+
+    /**
+     * Deletes every child of [cacheDir] (imported picks, extracted bundles and
+     * patcher temp work). Returns the approximate bytes freed. Callers holding
+     * an extracted bundle from the cache must drop their reference first.
+     */
+    fun clearCacheContents(cacheDir: File): Long {
+        val before = directorySizeBytes(cacheDir)
+        try {
+            cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        } catch (_: Throwable) {
+            // Best-effort: report whatever was actually freed.
+        }
+        return (before - directorySizeBytes(cacheDir)).coerceAtLeast(0L)
+    }
+
     /** Keeps only the newest [keep] patch runs in the output directory. */
     fun pruneOldOutputs(dir: File, keep: Int = 3) {
         try {

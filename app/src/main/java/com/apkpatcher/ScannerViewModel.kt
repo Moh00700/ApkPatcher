@@ -35,6 +35,7 @@ import com.apkpatcher.analyzer.encodeAppIconBase64
 import com.apkpatcher.data.local.ScanHistoryDao
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
+import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
 import com.apkpatcher.ui.ThemeMode
 import com.apkpatcher.ui.ThemeStyle
@@ -57,6 +58,8 @@ import java.lang.reflect.Type
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 
 internal const val ACTION_INSTALL_RESULT = "com.apkpatcher.INSTALL_RESULT"
@@ -69,6 +72,8 @@ private const val KEY_THEME = "theme_mode"
 private const val KEY_THEME_STYLE = "theme_style"
 private const val KEY_CONFETTI = "confetti_enabled"
 private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
+private const val KEY_INSTALLER_TARGET = "installer_target_package"
+private const val KEY_KEYSTORE_LABEL = "keystore_file_label"
 
 /**
  * Session state and operations for the scanner screen.
@@ -81,6 +86,13 @@ private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
  * Activity-only work (activity-result launchers, the install BroadcastReceiver,
  * setContent) stays in MainActivity and delegates here.
  */
+/** One launchable installed app offered by the installed-app picker. */
+internal data class InstalledAppItem(
+    val label: String,
+    val packageName: String,
+    val sizeBytes: Long
+)
+
 @HiltViewModel
 class ScannerViewModel @Inject constructor(
     private val historyDao: ScanHistoryDao,
@@ -109,6 +121,13 @@ class ScannerViewModel @Inject constructor(
     val historyState = mutableStateListOf<ScanRecord>()
     val autoSelectAll = mutableStateOf(true)
     val spoofInstallSource = mutableStateOf(false)
+    val installerTarget = mutableStateOf("com.android.vending")
+    val cacheSizeBytes = mutableStateOf(0L)
+    val keystoreFileName = mutableStateOf<String?>(null)
+    val keystoreActive = mutableStateOf(false)
+    private var pendingKeystoreFile: File? = null
+    val installedApps = mutableStateListOf<InstalledAppItem>()
+    val isLoadingInstalledApps = mutableStateOf(false)
     val themeModeState = mutableStateOf(ThemeMode.CYBER)
     val themeStyleState = mutableStateOf(ThemeStyle.DARK)
     val saveHistory = mutableStateOf(true)
@@ -134,6 +153,8 @@ class ScannerViewModel @Inject constructor(
     init {
         autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
         spoofInstallSource.value = prefs.getBoolean(KEY_SPOOF_INSTALL_SOURCE, false)
+        installerTarget.value = prefs.getString(KEY_INSTALLER_TARGET, "com.android.vending")
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: "com.android.vending"
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
         confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
         includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
@@ -151,6 +172,17 @@ class ScannerViewModel @Inject constructor(
         } catch (_: Throwable) {
             ThemeStyle.DARK
         }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            cacheSizeBytes.value = FileUtil.directorySizeBytes(appContext.cacheDir)
+        }
+
+        val storedKeystore = File(appContext.filesDir, "keystores/imported.p12")
+        if (storedKeystore.isFile) {
+            keystoreFileName.value =
+                prefs.getString(KEY_KEYSTORE_LABEL, null) ?: storedKeystore.name
+        }
+        keystoreActive.value = DeviceApkSigner.isImportedActive
 
         viewModelScope.launch {
             historyDao.observeRecent().collect { records ->
@@ -280,6 +312,13 @@ class ScannerViewModel @Inject constructor(
         prefs.edit().putBoolean(KEY_AUTO_SELECT, enabled).apply()
     }
 
+    fun onInstallerTargetChange(target: String) {
+        val clean = target.trim()
+        if (clean.isEmpty()) return
+        installerTarget.value = clean
+        prefs.edit().putString(KEY_INSTALLER_TARGET, clean).apply()
+    }
+
     fun onSpoofInstallSourceChange(enabled: Boolean) {
         spoofInstallSource.value = enabled
         prefs.edit().putBoolean(KEY_SPOOF_INSTALL_SOURCE, enabled).apply()
@@ -300,6 +339,106 @@ class ScannerViewModel @Inject constructor(
         prefs.edit().putBoolean(KEY_INCLUDE_THIRD_PARTY, enabled).apply()
     }
 
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            cacheSizeBytes.value = FileUtil.directorySizeBytes(appContext.cacheDir)
+        }
+    }
+
+    /**
+     * Manual cache clear from Settings. The active extracted bundle (if any)
+     * lives in the cache, so it is invalidated along with loaded results;
+     * saved history and settings are stored outside the cache and survive.
+     */
+    fun clearCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            FileUtil.clearCacheContents(appContext.cacheDir)
+            withContext(Dispatchers.Main) {
+                cacheSizeBytes.value = FileUtil.directorySizeBytes(appContext.cacheDir)
+                if (activeBundle != null) {
+                    activeBundle = null
+                    activeSourceUri = null
+                    targetName.value = null
+                    results.clear()
+                    plans.value = emptyMap()
+                    hasScanned.value = false
+                    scanKey.value++
+                    selectedFindings.clear()
+                }
+            }
+        }
+    }
+
+    /**
+     * Copies a picked .p12/.pfx into private storage (filesDir/keystores, so
+     * cache cleanup cannot delete it). Signing only happens after
+     * [importKeystoreWithPassword] unlocks it in memory.
+     */
+    fun onKeystoreFilePicked(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val dir = File(appContext.filesDir, "keystores").apply { mkdirs() }
+                val dest = File(dir, "imported.p12")
+                val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not open the selected keystore file")
+                dest.writeBytes(bytes)
+                val label = displayNameOf(uri) ?: dest.name
+                withContext(Dispatchers.Main) {
+                    pendingKeystoreFile = dest
+                    keystoreFileName.value = label
+                    prefs.edit().putString(KEY_KEYSTORE_LABEL, label).apply()
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    errorMessage.value = "Keystore import failed: ${t.message ?: t.toString()}"
+                }
+            }
+        }
+    }
+
+    /** Unlocks the stored/picked PKCS12 with [password] as the active signer. */
+    fun importKeystoreWithPassword(password: String) {
+        val file = pendingKeystoreFile ?: File(appContext.filesDir, "keystores/imported.p12")
+        if (!file.isFile) {
+            errorMessage.value = "Pick a .p12/.pfx keystore file first."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                DeviceApkSigner.importPkcs12(file.readBytes(), password)
+                withContext(Dispatchers.Main) {
+                    keystoreActive.value = true
+                    errorMessage.value = null
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    errorMessage.value = "Keystore unlock failed: ${t.message ?: t.toString()}"
+                }
+            }
+        }
+    }
+
+    /** Stops using the imported keystore; signing falls back to the device key. */
+    fun clearImportedKeystore() {
+        DeviceApkSigner.clearImported()
+        keystoreActive.value = false
+    }
+
+    private fun displayNameOf(uri: Uri): String? = try {
+        appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+    } catch (_: Throwable) {
+        null
+    }
+
     fun deleteHistory(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { historyDao.deleteById(id) }
@@ -309,6 +448,81 @@ class ScannerViewModel @Inject constructor(
     fun clearHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { historyDao.clear() }
+        }
+    }
+
+    /** Loads launchable installed apps for the picker (label, package, APK size). */
+    fun loadInstalledApps() {
+        if (isLoadingInstalledApps.value) return
+        isLoadingInstalledApps.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val items = try {
+                val pm = appContext.packageManager
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
+                val resolved = pm.queryIntentActivities(intent, 0)
+                val byPackage = LinkedHashMap<String, InstalledAppItem>()
+                for (ri in resolved) {
+                    val pkg = ri.activityInfo.packageName
+                    if (byPackage.containsKey(pkg)) continue
+                    val ai = try {
+                        @Suppress("DEPRECATION")
+                        pm.getApplicationInfo(pkg, 0)
+                    } catch (_: Throwable) {
+                        continue
+                    }
+                    val size = (ai.sourceDir?.let { File(it).length() } ?: 0L) +
+                        (ai.splitSourceDirs?.sumOf { File(it).length() } ?: 0L)
+                    byPackage[pkg] = InstalledAppItem(
+                        label = ri.loadLabel(pm).toString(),
+                        packageName = pkg,
+                        sizeBytes = size
+                    )
+                }
+                byPackage.values.sortedBy { it.label.lowercase() }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            withContext(Dispatchers.Main) {
+                installedApps.clear()
+                installedApps.addAll(items)
+                isLoadingInstalledApps.value = false
+            }
+        }
+    }
+
+    /**
+     * Imports an installed app by zipping its base/split APKs from their
+     * installed locations into a temporary .apks bundle and feeding it
+     * through the normal import path (container extraction included).
+     */
+    fun importInstalledApp(packageName: String) {
+        if (isImporting.value || isScanning.value) return
+        isLoadingInstalledApps.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val ai = appContext.packageManager.getApplicationInfo(packageName, 0)
+                val sources = listOfNotNull(ai.sourceDir) + (ai.splitSourceDirs?.toList() ?: emptyList())
+                if (sources.isEmpty()) throw IllegalStateException("Installed APK files not found for $packageName")
+                val zipFile = File(appContext.cacheDir, "installed-${System.currentTimeMillis()}.apks")
+                ZipOutputStream(java.io.FileOutputStream(zipFile)).use { zos ->
+                    sources.forEachIndexed { index, path ->
+                        val entryName = if (index == 0) "base.apk" else "split$index.apk"
+                        zos.putNextEntry(ZipEntry(entryName))
+                        File(path).inputStream().use { it.copyTo(zos) }
+                        zos.closeEntry()
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    isLoadingInstalledApps.value = false
+                    processUri(Uri.fromFile(zipFile))
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    isLoadingInstalledApps.value = false
+                    errorMessage.value = t.message ?: t.toString()
+                }
+            }
         }
     }
 
@@ -469,7 +683,7 @@ class ScannerViewModel @Inject constructor(
                 }
                 if (currentJob !== thisJob) return@launch
                 val planned = try {
-                    ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.splits)
+                    ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.splits, installerTarget.value)
                 } catch (t: CancellationException) {
                     throw t
                 } catch (_: Throwable) {
@@ -644,7 +858,12 @@ class ScannerViewModel @Inject constructor(
         }
     }
 
-    fun autoPatch(selected: List<AnalysisResult>, renameTo: String?, newPackage: String?) {
+    fun autoPatch(
+        selected: List<AnalysisResult>,
+        renameTo: String?,
+        newPackage: String?,
+        installerTargetValue: String
+    ) {
         val bundle = activeBundle ?: return
         if (isPatching.value) return
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
@@ -680,7 +899,8 @@ class ScannerViewModel @Inject constructor(
                         outDir,
                         findings,
                         newLabel,
-                        pkg
+                        pkg,
+                        installerTarget = installerTargetValue
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) patchStatus.value = msg
@@ -703,7 +923,8 @@ class ScannerViewModel @Inject constructor(
                         out,
                         findings,
                         newLabel,
-                        pkg
+                        pkg,
+                        installerTarget = installerTargetValue
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) patchStatus.value = msg

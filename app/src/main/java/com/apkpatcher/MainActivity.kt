@@ -43,6 +43,10 @@ class MainActivity : ComponentActivity() {
         viewModel.onApkPicked(uri)
     }
 
+    private val pickKeystore = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        viewModel.onKeystoreFilePicked(uri)
+    }
+
     private val installReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent != null) viewModel.handleInstallResult(intent)
@@ -93,6 +97,7 @@ class MainActivity : ComponentActivity() {
                     history = viewModel.historyState,
                     autoSelectAll = viewModel.autoSelectAll.value,
                     spoofInstallSource = viewModel.spoofInstallSource.value,
+                    installerTarget = viewModel.installerTarget.value,
                     saveHistory = viewModel.saveHistory.value,
                     confettiEnabled = viewModel.confettiEnabled.value,
                     appVersion = selfVersion,
@@ -124,10 +129,25 @@ class MainActivity : ComponentActivity() {
                     onClearHistory = viewModel::clearHistory,
                     onAutoSelectAllChange = viewModel::onAutoSelectAllChange,
                     onSpoofInstallSourceChange = viewModel::onSpoofInstallSourceChange,
+                    onInstallerTargetChange = viewModel::onInstallerTargetChange,
                     onSaveHistoryChange = viewModel::onSaveHistoryChange,
                     onConfettiChange = viewModel::onConfettiChange,
                     onIncludeThirdPartyChange = viewModel::onIncludeThirdPartyChange,
-                    onOpenInstallSettings = viewModel::requestInstallPermission
+                    onOpenInstallSettings = viewModel::requestInstallPermission,
+                    cacheSizeBytes = viewModel.cacheSizeBytes.value,
+                    installedApps = viewModel.installedApps,
+                    isLoadingInstalledApps = viewModel.isLoadingInstalledApps.value,
+                    onClearCache = viewModel::clearCache,
+                    onRefreshCacheSize = viewModel::refreshCacheSize,
+                    onLoadInstalledApps = viewModel::loadInstalledApps,
+                    onPickInstalledApp = viewModel::importInstalledApp,
+                    keystoreFileName = viewModel.keystoreFileName.value,
+                    keystoreActive = viewModel.keystoreActive.value,
+                    onPickKeystoreFile = {
+                        pickKeystore.launch(arrayOf("application/x-pkcs12", "application/octet-stream", "*/*"))
+                    },
+                    onUnlockKeystore = viewModel::importKeystoreWithPassword,
+                    onClearKeystore = viewModel::clearImportedKeystore
                 )
             }
         }

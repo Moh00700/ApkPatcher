@@ -1954,7 +1954,7 @@ object ApkAnalyzer {
                 "Ad / analytics / tracking wrapper. $callerTrace. Its only non-framework calls go to an ad or analytics SDK (Firebase Analytics/Performance, ads, attribution). Neutralising it makes this method a no-op so the SDK call never runs."
             AnalysisResult.Type.INSTALL_SOURCE ->
                 if (candidate.returnType == "Ljava/lang/String;") {
-                    "Reads the install source (PackageManager.getInstallerPackageName / getInstallSourceInfo / PackageInfo.installerPackageName). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces the installer package to com.android.vending."
+                    "Reads the install source (PackageManager.getInstallerPackageName / getInstallSourceInfo / PackageInfo.installerPackageName). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces the installer package to the configured target store package (Google Play by default)."
                 } else {
                     "Checks the install source (PackageManager.getInstallerPackageName / getInstallSourceInfo / PackageInfo.installerPackageName). $callerTrace. Apps often gate features or show warnings unless they think the app came from the Play Store; the patch forces this check to pass."
                 }
@@ -2043,7 +2043,7 @@ object ApkAnalyzer {
                 "Replace the body of ${candidate.methodName} with return-void to skip the tracker call."
             AnalysisResult.Type.INSTALL_SOURCE ->
                 if (candidate.returnType == "Ljava/lang/String;") {
-                    "Make ${candidate.methodName} return \"com.android.vending\" (the Play Store package)."
+                    "Make ${candidate.methodName} return the configured installer target package (Google Play's com.android.vending by default)."
                 } else if (candidate.returnType == "I") {
                     "Force ${candidate.methodName} to return 1 (Play Store package source)."
                 } else {
@@ -2250,7 +2250,7 @@ object ApkAnalyzer {
             AnalysisResult.Type.INSTALL_SOURCE -> {
                 steps += "This method checks the install source through PackageManager.getInstallerPackageName, PackageManager.getInstallSourceInfo, InstallSourceInfo getters or PackageInfo.installerPackageName."
                 if (candidate.returnType == "Ljava/lang/String;") {
-                    steps += "Force every String return to \"com.android.vending\": const-string vX, \"com.android.vending\" followed by return-object vX; AUTO-PATCH performs this rewrite."
+                    steps += "Force every String return to the configured installer target package: const-string vX, that package name followed by return-object vX; AUTO-PATCH performs this rewrite."
                 } else if (candidate.returnType == "I") {
                     steps += "Force the install-source check to return 1 (the Play Store package source); AUTO-PATCH performs this rewrite."
                 } else {

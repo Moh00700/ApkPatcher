@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,9 +25,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -34,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,13 +50,18 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.decodeAppIcon
 import com.apkpatcher.data.local.ScanRecord
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,6 +76,18 @@ fun HistoryContent(
 ) {
     val scheme = MaterialTheme.colorScheme
     var showClearConfirm by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var compareBaselineId by remember { mutableStateOf<Long?>(null) }
+    var diffPair by remember { mutableStateOf<Pair<ScanRecord, ScanRecord>?>(null) }
+    val gson = remember { Gson() }
+    val visibleRecords = records.filter { historyRecordMatches(it, query) }
+
+    fun parsedFindings(rec: ScanRecord): List<AnalysisResult> = try {
+        gson.fromJson(rec.findingsJson, object : TypeToken<List<AnalysisResult>>() {}.type)
+            ?: emptyList()
+    } catch (_: Throwable) {
+        emptyList()
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -102,6 +125,17 @@ fun HistoryContent(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                if (records.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Search label, package, file…", fontSize = 12.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
 
                 if (records.isEmpty()) {
                     Column(
@@ -131,12 +165,36 @@ fun HistoryContent(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(records, key = { it.id }) { rec ->
+                        if (visibleRecords.isEmpty()) {
+                            item {
+                                Text(
+                                    "No saved scans match \"$query\".",
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                        items(visibleRecords, key = { it.id }) { rec ->
                             HistoryRow(
                                 rec = rec,
                                 onOpen = { onOpen(rec) },
                                 onRescan = { onRescan(rec) },
-                                onDelete = { onDelete(rec.id) }
+                                onDelete = { onDelete(rec.id) },
+                                isCompareBaseline = compareBaselineId == rec.id,
+                                onToggleCompare = {
+                                    val baselineId = compareBaselineId
+                                    when {
+                                        baselineId == null -> compareBaselineId = rec.id
+                                        baselineId == rec.id -> compareBaselineId = null
+                                        else -> {
+                                            val baseline = records.firstOrNull { it.id == baselineId }
+                                            compareBaselineId = null
+                                            if (baseline != null) diffPair = baseline to rec
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
@@ -170,6 +228,81 @@ fun HistoryContent(
             }
         )
     }
+
+    diffPair?.let { (before, after) ->
+        val diff = diffFindings(parsedFindings(before), parsedFindings(after))
+        AlertDialog(
+            onDismissRequest = { diffPair = null },
+            title = {
+                Text(
+                    "Scan diff: ${before.appLabel ?: before.fileName} → " +
+                        (after.appLabel ?: after.fileName)
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        "${diff.added.size} added · ${diff.removed.size} removed · ${diff.changed.size} changed",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    DiffSection("Added", Green(), diff.added.map { it.location })
+                    DiffSection("Removed", Red(), diff.removed.map { it.location })
+                    DiffSection(
+                        "Changed",
+                        Gold(),
+                        diff.changed.map { (old, new) ->
+                            "${new.location}: ${old.confidence}%/${old.type} → ${new.confidence}%/${new.type}"
+                        }
+                    )
+                    if (diff.added.isEmpty() && diff.removed.isEmpty() && diff.changed.isEmpty()) {
+                        Text(
+                            "No finding differences between these scans.",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { diffPair = null }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DiffSection(title: String, color: Color, lines: List<String>) {
+    if (lines.isEmpty()) return
+    Text(title, color = color, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.5.sp)
+    Spacer(Modifier.height(4.dp))
+    lines.forEach { line ->
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(color.copy(alpha = 0.10f))
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+        ) {
+            Text(
+                line,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    Spacer(Modifier.height(8.dp))
 }
 
 @Composable
@@ -177,7 +310,9 @@ private fun HistoryRow(
     rec: ScanRecord,
     onOpen: () -> Unit,
     onRescan: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    isCompareBaseline: Boolean = false,
+    onToggleCompare: () -> Unit = {}
 ) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onOpen),
@@ -250,6 +385,18 @@ private fun HistoryRow(
                 )
             }
             Spacer(Modifier.width(4.dp))
+            TextButton(onClick = onToggleCompare) {
+                Text(
+                    if (isCompareBaseline) "Selected" else "Compare",
+                    color = if (isCompareBaseline) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             if (!rec.sourceUri.isNullOrBlank()) {
                 TextButton(onClick = onRescan) {
                     Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -277,7 +424,14 @@ fun SettingsContent(
     onSaveHistoryChange: (Boolean) -> Unit,
     onConfettiChange: (Boolean) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
-    onOpenInstallSettings: () -> Unit
+    onOpenInstallSettings: () -> Unit,
+    cacheSizeLabel: String = "0 B",
+    onClearCache: () -> Unit = {},
+    keystoreFileName: String? = null,
+    keystoreActive: Boolean = false,
+    onPickKeystoreFile: () -> Unit = {},
+    onUnlockKeystore: (String) -> Unit = {},
+    onClearKeystore: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -414,6 +568,89 @@ fun SettingsContent(
                     actionLabel = "Open",
                     onClick = onOpenInstallSettings
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Signing keystore")
+        Spacer(Modifier.height(10.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Text(
+                    "Patched APK signing",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    when {
+                        keystoreActive ->
+                            "Using imported keystore${keystoreFileName?.let { " ($it)" } ?: ""} for patched APKs. " +
+                                "The key is held only in memory until the app process ends."
+                        keystoreFileName != null ->
+                            "Saved keystore: $keystoreFileName. Enter its password to use it for signing patched APKs."
+                        else ->
+                            "Using the on-device Android Keystore key (created on first patch; survives app updates, lost on uninstall or data clear). Import a .p12/.pfx to sign patched APKs with your own stable key."
+                    },
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                var keystorePassword by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    value = keystorePassword,
+                    onValueChange = { keystorePassword = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Keystore password", fontSize = 12.sp) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = RoundedCornerShape(16.dp)
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPickKeystoreFile) {
+                        Text("Pick .p12/.pfx", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = { onUnlockKeystore(keystorePassword) },
+                        enabled = keystorePassword.isNotBlank()
+                    ) {
+                        Text("Use imported keystore", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+                if (keystoreActive) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(onClick = onClearKeystore) {
+                        Text("Stop using imported keystore (use device key)", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Storage")
+        Spacer(Modifier.height(10.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                PreferenceActionRow(
+                    title = "Cache",
+                    subtitle = "Imported APK copies, extracted bundles and patcher work files currently use $cacheSizeLabel. Clearing also unloads the currently imported app; saved history and settings are kept.",
+                    actionLabel = "Clear",
+                    onClick = onClearCache
+                ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }
 

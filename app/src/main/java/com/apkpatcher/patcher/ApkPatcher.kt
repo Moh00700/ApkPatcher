@@ -125,7 +125,11 @@ object ApkPatcher {
         val returnType: String,
         val strategy: Strategy,
         val applicable: Boolean,
-        val detail: String
+        val detail: String,
+        /** Short instruction listing before patching (empty for asset findings). */
+        val before: String = "",
+        /** Short instruction listing after applying the planned strategy. */
+        val after: String = ""
     )
 
     data class PatchReport(
@@ -191,7 +195,8 @@ object ApkPatcher {
         context: Context,
         inputApk: File,
         findings: List<AnalysisResult>,
-        splits: List<File> = emptyList()
+        splits: List<File> = emptyList(),
+        installerTarget: String = INSTALLER_PACKAGE
     ): List<PlannedPatch> = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         if (wanted.isEmpty()) return@withContext emptyList()
@@ -210,7 +215,8 @@ object ApkPatcher {
                 // DEX findings can live in a dynamic-feature split, not just
                 // the base, so plan against every APK in the bundle.
                 for (planApk in listOf(inputApk) + splits) eachDex(planApk, tempDir) { dex, _ ->
-                    for (t in inspectDex(dex, dexWanted, originalCert)) {
+                    for (t in inspectDex(dex, dexWanted, originalCert, installerTarget)) {
+                        val (before, after) = patchPreview(t)
                         out.add(
                             PlannedPatch(
                                 signature = t.signature,
@@ -220,7 +226,9 @@ object ApkPatcher {
                                 returnType = t.method.returnType,
                                 strategy = t.strategy,
                                 applicable = t.strategy != Strategy.SKIP,
-                                detail = t.detail
+                                detail = t.detail,
+                                before = before,
+                                after = after
                             )
                         )
                     }
@@ -242,6 +250,7 @@ object ApkPatcher {
         findings: List<AnalysisResult>,
         renameTo: String? = null,
         newPackage: String? = null,
+        installerTarget: String = INSTALLER_PACKAGE,
         onProgress: (String) -> Unit
     ): PatchReport {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
@@ -251,7 +260,7 @@ object ApkPatcher {
         if (wanted.isEmpty() && newLabel == null && pkg == null) {
             throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
-        return patchSingle(context, inputApk, outputApk, wanted, newLabel, pkg, onProgress)
+        return patchSingle(context, inputApk, outputApk, wanted, newLabel, pkg, onProgress, installerTarget = installerTarget)
     }
 
     /**
@@ -266,6 +275,7 @@ object ApkPatcher {
         findings: List<AnalysisResult>,
         renameTo: String? = null,
         newPackage: String? = null,
+        installerTarget: String = INSTALLER_PACKAGE,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
@@ -364,6 +374,7 @@ object ApkPatcher {
                     newLabel,
                     pkg,
                     onProgress,
+                    installerTarget = installerTarget,
                     pairIpRequested = anyPairIp
                 )
                 applied.addAll(report.applied)
@@ -413,6 +424,7 @@ object ApkPatcher {
                         null,
                         pkg,
                         onProgress,
+                        installerTarget = installerTarget,
                         pairIpRequested = anyPairIp
                     )
                     val tag = "split ${split.name}"
@@ -512,7 +524,8 @@ object ApkPatcher {
         newLabel: String?,
         newPackage: String?,
         onProgress: (String) -> Unit,
-        pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) }
+        pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) },
+        installerTarget: String = INSTALLER_PACKAGE
     ): PatchReport = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
         tempDir.mkdirs()
@@ -1193,7 +1206,8 @@ object ApkPatcher {
     private fun inspectDex(
         dex: DexBackedDexFile,
         wanted: Map<String, AnalysisResult>,
-        originalCert: OriginalCertificate? = null
+        originalCert: OriginalCertificate? = null,
+        installerTarget: String = INSTALLER_PACKAGE
     ): List<Target> {
         val out = ArrayList<Target>()
         val seen = HashSet<String>()
@@ -1209,6 +1223,8 @@ object ApkPatcher {
                         signatureHashReplacement(method, originalCert)
                     finding?.type == AnalysisResult.Type.PROMOTED_CONTENT &&
                         method.returnType == "Ljava/lang/String;" -> "0"
+                    finding?.type == AnalysisResult.Type.INSTALL_SOURCE &&
+                        method.returnType == "Ljava/lang/String;" -> installerTarget
                     else -> null
                 }
                 val (strategy, detail) = chooseStrategy(
@@ -1639,7 +1655,7 @@ object ApkPatcher {
             }
             if (returns == 0) return Strategy.SKIP to "no return-object instruction to redirect"
             return Strategy.RETURN_STRING to
-                "redirect $returns return-object site(s) to \"$INSTALLER_PACKAGE\""
+                "redirect $returns return-object site(s) to \"${signatureHash ?: INSTALLER_PACKAGE}\""
         }
 
         if (signatureHashSpoof) {
@@ -2134,6 +2150,64 @@ object ApkPatcher {
             cls.fields,
             newMethods
         )
+    }
+
+    /**
+     * Before/after instruction listing for the plan preview: renders the
+     * original body and the body produced by [applyStrategy] (first lines
+     * only) so the user can see exactly what the rewrite will do.
+     */
+    private fun patchPreview(target: Target): Pair<String, String> {
+        if (target.strategy == Strategy.SKIP) return "" to ""
+        val impl = target.method.implementation ?: return "" to ""
+        val before = instructionPreview(impl)
+        val patched = try {
+            applyStrategy(target.method, target)
+        } catch (_: Throwable) {
+            null
+        } ?: return before to ""
+        return before to instructionPreview(patched)
+    }
+
+    private fun instructionPreview(impl: MethodImplementation?, maxLines: Int = 10): String {
+        if (impl == null) return ""
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return ""
+        }
+        if (instructions.isEmpty()) return ""
+        val shown = instructions.take(maxLines)
+        val text = shown.joinToString("\n") { describeInstruction(it) }
+        return if (instructions.size > maxLines) {
+            text + "\n… (+${instructions.size - maxLines} more)"
+        } else {
+            text
+        }
+    }
+
+    private fun describeInstruction(ins: Instruction): String {
+        val sb = StringBuilder(ins.opcode.name)
+        when (ins) {
+            is FiveRegisterInstruction -> sb.append(" {")
+                .append(
+                    listOf(ins.registerC, ins.registerD, ins.registerE, ins.registerF, ins.registerG)
+                        .take(ins.registerCount)
+                        .joinToString(",") { "v$it" }
+                )
+                .append("}")
+            is OneRegisterInstruction -> sb.append(" v").append(ins.registerA)
+        }
+        if (ins is ReferenceInstruction) {
+            sb.append(" ").append(ins.reference.toString())
+        }
+        if (ins is NarrowLiteralInstruction) {
+            sb.append(", #").append(ins.narrowLiteral)
+        }
+        if (ins is WideLiteralInstruction) {
+            sb.append(", #").append(ins.wideLiteral)
+        }
+        return sb.toString()
     }
 
     private fun applyStrategy(

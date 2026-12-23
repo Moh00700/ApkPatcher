@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -71,11 +72,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apkpatcher.InstalledAppItem
 import com.apkpatcher.R
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
+import com.apkpatcher.analyzer.FridaHookGenerator
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
@@ -137,6 +140,10 @@ fun ScannerScreen(
     history: List<ScanRecord> = emptyList(),
     autoSelectAll: Boolean = true,
     spoofInstallSource: Boolean = false,
+    installerTarget: String = "com.android.vending",
+    cacheSizeBytes: Long = 0,
+    installedApps: List<InstalledAppItem> = emptyList(),
+    isLoadingInstalledApps: Boolean = false,
     saveHistory: Boolean = true,
     confettiEnabled: Boolean = true,
     appVersion: String = "",
@@ -153,7 +160,7 @@ fun ScannerScreen(
     onCancelScan: () -> Unit,
     onRenameLabelChange: (String) -> Unit = {},
     onPackageIdChange: (String) -> Unit = {},
-    onAutoPatch: (List<AnalysisResult>, String?, String?) -> Unit,
+    onAutoPatch: (List<AnalysisResult>, String?, String?, String) -> Unit,
     onInstall: () -> Unit,
     onShareReport: () -> Unit = {},
     onExportReport: () -> Unit = {},
@@ -168,10 +175,20 @@ fun ScannerScreen(
     onClearHistory: () -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit = {},
     onSpoofInstallSourceChange: (Boolean) -> Unit = {},
+    onInstallerTargetChange: (String) -> Unit = {},
     onSaveHistoryChange: (Boolean) -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
-    onOpenInstallSettings: () -> Unit = {}
+    onOpenInstallSettings: () -> Unit = {},
+    onClearCache: () -> Unit = {},
+    onRefreshCacheSize: () -> Unit = {},
+    onLoadInstalledApps: () -> Unit = {},
+    onPickInstalledApp: (String) -> Unit = {},
+    keystoreFileName: String? = null,
+    keystoreActive: Boolean = false,
+    onPickKeystoreFile: () -> Unit = {},
+    onUnlockKeystore: (String) -> Unit = {},
+    onClearKeystore: () -> Unit = {}
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var sortMode by rememberSaveable(stateSaver = enumStateSaver(SortMode.entries)) {
@@ -188,6 +205,7 @@ fun ScannerScreen(
     var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
     var pendingRename by remember(scanKey) { mutableStateOf<String?>(null) }
     var pendingPackage by remember(scanKey) { mutableStateOf<String?>(null) }
+    var pendingInstallerTarget by remember(scanKey) { mutableStateOf<String?>(null) }
     // Selection lives in the ViewModel (survives rotation); the ViewModel
     // clears it whenever scanKey advances for a new scan/session.
     val selected: MutableMap<String, Boolean> = selectedFindings
@@ -204,8 +222,9 @@ fun ScannerScreen(
                 pendingPatch = chosen
                 pendingRename = newName
                 pendingPackage = newPkg
+                pendingInstallerTarget = installerTarget
             } else {
-                onAutoPatch(chosen, newName, newPkg)
+                onAutoPatch(chosen, newName, newPkg, installerTarget)
             }
         }
     }
@@ -238,6 +257,9 @@ fun ScannerScreen(
         patchReport != null || patchedApkPath != null
     val noScan = !hasLoaded
 
+    LaunchedEffect(showSettings) {
+        if (showSettings) onRefreshCacheSize()
+    }
     LaunchedEffect(isScanning) {
         if (isScanning) {
             currentTab = BottomTab.SCAN
@@ -337,7 +359,14 @@ fun ScannerScreen(
                         onSaveHistoryChange = onSaveHistoryChange,
                         onConfettiChange = onConfettiChange,
                         onIncludeThirdPartyChange = onIncludeThirdPartyChange,
-                        onOpenInstallSettings = onOpenInstallSettings
+                        onOpenInstallSettings = onOpenInstallSettings,
+                        cacheSizeLabel = if (cacheSizeBytes <= 0) "0 B" else workflowSizeLabel(cacheSizeBytes),
+                        onClearCache = onClearCache,
+                        keystoreFileName = keystoreFileName,
+                        keystoreActive = keystoreActive,
+                        onPickKeystoreFile = onPickKeystoreFile,
+                        onUnlockKeystore = onUnlockKeystore,
+                        onClearKeystore = onClearKeystore
                     )
                     currentTab == BottomTab.START -> StartContent(
                         targetName = targetName,
@@ -352,7 +381,11 @@ fun ScannerScreen(
                         isHistoryView = isHistoryView,
                         onPickApk = onPickApk,
                         onDismissError = onDismissError,
-                        onOpenCurrent = { currentTab = BottomTab.SCAN }
+                        onOpenCurrent = { currentTab = BottomTab.SCAN },
+                        installedApps = installedApps,
+                        isLoadingInstalledApps = isLoadingInstalledApps,
+                        onLoadInstalledApps = onLoadInstalledApps,
+                        onPickInstalledApp = onPickInstalledApp
                     )
                     currentTab == BottomTab.PATCH -> if (noScan) {
                         NoScanContent(
@@ -387,6 +420,8 @@ fun ScannerScreen(
                             onRenameLabelChange = onRenameLabelChange,
                             onPackageIdChange = onPackageIdChange,
                             onSpoofInstallSourceChange = onSpoofInstallSourceChange,
+                            installerTarget = installerTarget,
+                            onInstallerTargetChange = onInstallerTargetChange,
                             onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                             onSelectAll = { include ->
                                 // Clear must also turn the install-source
@@ -478,14 +513,16 @@ fun ScannerScreen(
             risks = tamperRisks,
             onConfirm = {
                 pendingPatch = null
-                onAutoPatch(chosen, pendingRename, pendingPackage)
+                onAutoPatch(chosen, pendingRename, pendingPackage, pendingInstallerTarget ?: installerTarget)
                 pendingRename = null
                 pendingPackage = null
+                pendingInstallerTarget = null
             },
             onDismiss = {
                 pendingPatch = null
                 pendingRename = null
                 pendingPackage = null
+                pendingInstallerTarget = null
             }
         )
     }
@@ -675,8 +712,13 @@ private fun StartContent(
     isHistoryView: Boolean,
     onPickApk: () -> Unit,
     onDismissError: () -> Unit,
-    onOpenCurrent: () -> Unit
+    onOpenCurrent: () -> Unit,
+    installedApps: List<InstalledAppItem> = emptyList(),
+    isLoadingInstalledApps: Boolean = false,
+    onLoadInstalledApps: () -> Unit = {},
+    onPickInstalledApp: (String) -> Unit = {}
 ) {
+    var showInstalledPicker by rememberSaveable { mutableStateOf(false) }
     val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
         isImporting || isScanning || isHistoryView
     Column(
@@ -685,7 +727,13 @@ private fun StartContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        ImportCard(onPickApk = onPickApk)
+        ImportCard(
+            onPickApk = onPickApk,
+            onPickInstalled = {
+                showInstalledPicker = true
+                onLoadInstalledApps()
+            }
+        )
         if (errorMessage != null) {
             Spacer(Modifier.height(10.dp))
             ErrorCard(errorMessage, onDismissError)
@@ -720,6 +768,17 @@ private fun StartContent(
         Spacer(Modifier.height(10.dp))
         CapabilityMatrixCard()
         Spacer(Modifier.height(24.dp))
+    }
+    if (showInstalledPicker) {
+        InstalledAppPickerDialog(
+            apps = installedApps,
+            loading = isLoadingInstalledApps,
+            onDismiss = { showInstalledPicker = false },
+            onPick = { pkg ->
+                showInstalledPicker = false
+                onPickInstalledApp(pkg)
+            }
+        )
     }
 }
 
@@ -794,7 +853,7 @@ private fun NoScanContent(
 }
 
 @Composable
-private fun ImportCard(onPickApk: () -> Unit) {
+private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -830,8 +889,135 @@ private fun ImportCard(onPickApk: () -> Unit) {
             ) {
                 Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
             }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onPickInstalled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(24.dp)
+            ) {
+                Text("Pick installed app", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+            }
         }
     }
+}
+
+@Composable
+private fun InstalledAppPickerDialog(
+    apps: List<InstalledAppItem>,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val visible = apps.filter { app ->
+        val q = query.trim().lowercase()
+        q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q)
+    }
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pick installed app") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Search label or package…", fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp)
+                )
+                Spacer(Modifier.height(10.dp))
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Loading installed apps…",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                } else if (visible.isEmpty()) {
+                    Text(
+                        if (apps.isEmpty()) {
+                            "No launchable apps were found on this device."
+                        } else {
+                            "No installed apps match \"$query\"."
+                        },
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(visible, key = { it.packageName }) { app ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onPick(app.packageName) }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(scheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        app.label.take(1).uppercase(java.util.Locale.getDefault()),
+                                        color = scheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        app.label,
+                                        color = scheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        app.packageName,
+                                        color = scheme.onSurfaceVariant,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    workflowSizeLabel(app.sizeBytes),
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -1734,6 +1920,8 @@ private fun InstallSourceCard(
     checked: Boolean,
     detected: Int,
     canEdit: Boolean,
+    targetPackage: String,
+    onTargetChange: (String) -> Unit,
     onChange: (Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1801,7 +1989,7 @@ private fun InstallSourceCard(
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (checked) {
-                            "On · detected installer checks will return \"com.android.vending\""
+                            "On · detected installer checks will return \"$targetPackage\""
                         } else {
                             "Off · leave the installer source untouched"
                         },
@@ -1847,7 +2035,57 @@ private fun InstallSourceCard(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Target store: Google Play (com.android.vending)\n" +
+                    "Target store package",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val presets = listOf(
+                        "Play Store" to "com.android.vending",
+                        "Amazon Appstore" to "com.amazon.venezia",
+                        "Samsung Galaxy" to "com.sec.android.app.samsungapps",
+                        "F-Droid" to "org.fdroid.fdroid"
+                    )
+                    presets.forEachIndexed { index, (label, pkg) ->
+                        if (index > 0) Spacer(Modifier.width(6.dp))
+                        FilterChipBox(
+                            label = label,
+                            color = scheme.primary,
+                            active = targetPackage == pkg
+                        ) { onTargetChange(pkg) }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                var customTarget by remember(targetPackage) { mutableStateOf(targetPackage) }
+                OutlinedTextField(
+                    value = customTarget,
+                    onValueChange = { text ->
+                        customTarget = text
+                        if (text.isNotBlank()) onTargetChange(text)
+                    },
+                    enabled = canEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Custom store package", fontSize = 12.sp) },
+                    placeholder = { Text("com.android.vending", fontSize = 12.5.sp) },
+                    shape = RoundedCornerShape(16.dp),
+                    textStyle = TextStyle(color = scheme.onSurface, fontSize = 13.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                        cursorColor = scheme.primary,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent
+                    )
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Reports the target store package above. " +
                         "Patches app-owned methods that call PackageManager.getInstallerPackageName, " +
                         "PackageManager.getInstallSourceInfo / InstallSourceInfo getters, or read " +
                         "PackageInfo.installerPackageName so they report the Play Store package. " +
@@ -1889,6 +2127,8 @@ private fun PatchContent(
     onRenameLabelChange: (String) -> Unit,
     onPackageIdChange: (String) -> Unit,
     onSpoofInstallSourceChange: (Boolean) -> Unit,
+    installerTarget: String,
+    onInstallerTargetChange: (String) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onSelectAll: (Boolean) -> Unit,
     onToggleGroup: (List<AnalysisResult>) -> Unit,
@@ -2214,6 +2454,8 @@ private fun PatchContent(
             checked = spoofInstallSource,
             detected = installerFindings.size,
             canEdit = canEdit,
+            targetPackage = installerTarget,
+            onTargetChange = onInstallerTargetChange,
             onChange = onSpoofInstallSourceChange
         )
 
@@ -3043,6 +3285,38 @@ private fun ResultCard(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.5.sp
                             )
+                            if (plan.before.isNotBlank() && plan.after.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "Before",
+                                    color = pColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.5.sp
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    plan.before,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "After",
+                                    color = pColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.5.sp
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    plan.after,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -3154,6 +3428,18 @@ private fun ResultCard(
                 }) {
                     Text(
                         "Copy steps",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                }
+
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(FridaHookGenerator.generate(r)))
+                    Toast.makeText(context, "Copied Frida hook", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text(
+                        "Copy Frida hook",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
