@@ -197,8 +197,8 @@ class DexHardeningTest {
             listOf("Z"),
             "V",
             0,
-            emptySet(),
-            emptySet(),
+            emptySet<org.jf.dexlib2.iface.Annotation>(),
+            emptySet<org.jf.dexlib2.HiddenApiRestriction>(),
             impl
         )
         val (strategy, _) = ApkPatcher.chooseStrategy(
