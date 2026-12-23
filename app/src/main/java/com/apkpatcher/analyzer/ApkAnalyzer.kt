@@ -168,7 +168,7 @@ object ApkAnalyzer {
 
     /** JSONObject.optBoolean / optInt / optString / optLong default-value calls on premium keys. */
     private val JSON_OPT_METHOD = Regex(
-        "(?i)(optBoolean|optInt|optLong|optString|optDouble|optFloat|opt\\$default)"
+        "(?i)(optBoolean|optInt|optLong|optString|optDouble|optFloat|opt\\\$default)"
     )
 
     /** Feature-flag / remote-config SDK packages whose String-keyed boolean getter is a premium gate. */
@@ -965,7 +965,6 @@ object ApkAnalyzer {
                         setterForce = setterForce,
                         setterIndex = setterInfo?.index ?: -1,
                         setterIsPrefs = setterInfo?.isPrefs ?: false,
-                        setterFieldName = setterInfo?.name ?: prefWriteInfo?.fieldName,
                         prefWrite = prefWrite,
                         expiryGate = expiryGate,
                         jsonDefaultFlip = jsonDefaultFlip,

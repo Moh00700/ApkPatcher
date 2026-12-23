@@ -2,6 +2,8 @@
 name: Android CI
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
@@ -35,6 +37,38 @@ jobs:
           gradle-version: '8.9'
           cache-read-only: false
           cache-write-only: false
+
+      - name: Prepare private release signing key
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/apkpatcher-release.p12"
+          if [[ -n "$RELEASE_KEYSTORE_BASE64" ]]; then
+            : "${RELEASE_STORE_PASSWORD:?Missing RELEASE_STORE_PASSWORD secret}"
+            : "${RELEASE_KEY_ALIAS:?Missing RELEASE_KEY_ALIAS secret}"
+            : "${RELEASE_KEY_PASSWORD:?Missing RELEASE_KEY_PASSWORD secret}"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          else
+            echo "::warning::Persistent release signing secrets are not configured. This run uses a temporary key; its APK cannot update APKs signed by a previous run."
+            RELEASE_STORE_PASSWORD="$(openssl rand -hex 24)"
+            RELEASE_KEY_PASSWORD="$RELEASE_STORE_PASSWORD"
+            RELEASE_KEY_ALIAS="apkpatcher-ci"
+            keytool -genkeypair -noprompt -storetype PKCS12 \
+              -keystore "$KEYSTORE" -storepass "$RELEASE_STORE_PASSWORD" \
+              -keypass "$RELEASE_KEY_PASSWORD" -alias "$RELEASE_KEY_ALIAS" \
+              -keyalg RSA -keysize 3072 -validity 10000 \
+              -dname "CN=ApkPatcher CI Release"
+          fi
+          {
+            echo "RELEASE_STORE_FILE=$KEYSTORE"
+            echo "RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS"
+            echo "RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
 
       - name: Test and Assemble APKs
         # One Gradle invocation: configuration runs once and the debug

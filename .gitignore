@@ -12,3 +12,8 @@ captures/
 # OS / editor
 .DS_Store
 *.swp
+
+# Private signing material (never commit signing keys)
+*.p12
+*.jks
+*.keystore

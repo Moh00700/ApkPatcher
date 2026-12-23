@@ -1,7 +1,6 @@
 package com.apkpatcher.patcher
 
 import android.content.Context
-import com.android.apksig.ApkSigner
 import com.android.apksig.ApkVerifier
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.CertificateReader
@@ -59,9 +58,6 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,10 +88,6 @@ import java.util.zip.ZipOutputStream
  * signed output is verified with apksig.
  */
 object ApkPatcher {
-    private const val KEYSTORE_ASSET = "apkpatcher.p12"
-    private const val KEYSTORE_PASS = "apkpatcher123"
-    private const val KEY_ALIAS = "apkpatcher"
-    private const val MIN_SDK = 26
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
     private const val INSTALLER_PACKAGE = "com.android.vending"
 
@@ -554,7 +546,7 @@ object ApkPatcher {
 
             onProgress("Signing APK…")
             outputApk.parentFile?.mkdirs()
-            signApk(context, unsigned, outputApk)
+            signApk(unsigned, outputApk)
 
             onProgress("Verifying signature…")
             verifyApk(outputApk, verification)
@@ -2909,7 +2901,7 @@ object ApkPatcher {
             repack(input, unsigned, emptyMap(), assets, tempDir)
             output.parentFile?.mkdirs()
             try {
-                signApk(context, unsigned, output)
+                signApk(unsigned, output)
             } catch (t: Throwable) {
                 output.delete()
                 throw t
@@ -3136,30 +3128,12 @@ object ApkPatcher {
     // ---------------------------------------------------------------------
 
     private fun signApk(
-        context: Context,
         input: File,
         output: File,
         useV1: Boolean = true
     ) {
-        val keyStore = KeyStore.getInstance("PKCS12")
-        context.assets.open(KEYSTORE_ASSET).use { stream ->
-            keyStore.load(stream, KEYSTORE_PASS.toCharArray())
-        }
-
-        val key = keyStore.getKey(KEY_ALIAS, KEYSTORE_PASS.toCharArray()) as PrivateKey
-        val cert = keyStore.getCertificate(KEY_ALIAS) as X509Certificate
-
-        val signerConfig = ApkSigner.SignerConfig.Builder(KEY_ALIAS, key, listOf(cert)).build()
-
-        ApkSigner.Builder(listOf(signerConfig))
-            .setInputApk(input)
-            .setOutputApk(output)
-            .setV1SigningEnabled(useV1)
-            .setV2SigningEnabled(true)
-            .setV3SigningEnabled(false)
-            .setMinSdkVersion(MIN_SDK)
-            .build()
-            .sign()
+        // The private key stays inside Android Keystore and is never bundled in the APK.
+        DeviceApkSigner.sign(input, output, useV1)
     }
 
     private fun signatureOf(classType: String, method: Method): String {
