@@ -61,7 +61,15 @@ data class AnalysisResult(
     /** This finding flips a JSONObject.optBoolean/optInt premium-key default from false/0 to true/1. */
     val jsonDefaultFlip: Boolean = false,
     /** This finding detects a feature-flag SDK boolean wrapper over a premium key. */
-    val featureFlagSdk: Boolean = false
+    val featureFlagSdk: Boolean = false,
+    /**
+     * File name of the APK/split that owns this DEX finding (for example
+     * "base.apk" or "split_config.arm64_v8a.apk"). Bundle patching uses it to
+     * route each finding to the APK that actually carries the method; null for
+     * legacy findings saved before this field existed, in which case the
+     * patcher falls back to locating the class across the bundle.
+     */
+    val sourceApkName: String? = null
 ) {
     enum class Type {
         ROOT_GATE,
@@ -1246,7 +1254,8 @@ object ApkAnalyzer {
                     entryReach = s.entryReach,
                     entryPath = s.entryPath,
                     fieldWriter = s.fieldWriter,
-                    originalCertSha256 = originalCertSha256
+                    originalCertSha256 = originalCertSha256,
+                    sourceApkName = apkFile.name
                 )
             )
         }
@@ -1537,7 +1546,9 @@ object ApkAnalyzer {
         for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
             val ins = instructions[j]
             if (ins !is OneRegisterInstruction || ins.registerA != keyRegister) continue
-            if (ins.opcode != Opcode.CONST_STRING) return null
+            // Strings whose index exceeds 0xFFFF are loaded with
+            // const-string/jumbo (31c); both forms carry a StringReference.
+            if (ins.opcode != Opcode.CONST_STRING && ins.opcode != Opcode.CONST_STRING_JUMBO) return null
             val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
                 ?: return null
             return ref.string
@@ -1766,7 +1777,9 @@ object ApkAnalyzer {
 
             if (code.startsWith("return")) body.hasReturn = true
             if (code.startsWith("if")) body.hasBranch = true
-            if (code == "move_exception" || code.startsWith("goto")) body.hasObfuscation = true
+            // Opcode.name is the smali spelling ("move-exception", hyphen),
+            // not the enum constant name, so compare against the hyphen form.
+            if (code == "move-exception" || code.startsWith("goto")) body.hasObfuscation = true
 
             if (body.boolFieldRead == null &&
                 (instr.opcode == Opcode.IGET_BOOLEAN || instr.opcode == Opcode.SGET_BOOLEAN) &&
@@ -1803,7 +1816,8 @@ object ApkAnalyzer {
         entryReach: Int = 0,
         entryPath: List<String>? = null,
         fieldWriter: String? = null,
-        originalCertSha256: String? = null
+        originalCertSha256: String? = null,
+        sourceApkName: String? = null
     ): AnalysisResult {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
@@ -2094,7 +2108,8 @@ object ApkAnalyzer {
             prefWrite = candidate.prefWrite,
             expiryGate = candidate.expiryGate,
             jsonDefaultFlip = candidate.jsonDefaultFlip,
-            featureFlagSdk = candidate.featureFlagSdk
+            featureFlagSdk = candidate.featureFlagSdk,
+            sourceApkName = sourceApkName
         )
     }
 

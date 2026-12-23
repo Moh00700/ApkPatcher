@@ -232,7 +232,7 @@ object PairIpDisabler {
                     if (!seen.add(signature)) continue
 
                     val kind = strategyFor(cls.type, name, ret) ?: continue
-                    emitted.add(result(cls.type, dotted, name, params, ret, signature, kind))
+                    emitted.add(result(cls.type, dotted, name, params, ret, signature, kind, apkFile.name))
                 }
             }
         }
@@ -265,7 +265,8 @@ object PairIpDisabler {
         params: String,
         returnType: String,
         signature: String,
-        kind: String
+        kind: String,
+        sourceApkName: String? = null
     ): AnalysisResult {
         val neutralize = kind == "neutralize"
         val finishActivity = kind == "finish_activity"
@@ -324,7 +325,8 @@ object PairIpDisabler {
                 "PairIP wrapper class $dotted",
                 "check method $name",
                 "scope: bundled guard (not app-owned code)"
-            )
+            ),
+            sourceApkName = sourceApkName
         )
     }
 

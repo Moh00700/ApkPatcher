@@ -99,6 +99,9 @@ object ApkPatcher {
         "(?i)(expir|valid.?until|valid.?to|end.?date)"
     )
 
+    /** Archive-root dex entries Android actually loads: classes.dex, classes2.dex, … */
+    private val ROOT_DEX_ENTRY = Regex("classes\\d*\\.dex")
+
     enum class Strategy {
         CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, RETURN_STRING, FIELD_TRUE,
         NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
@@ -162,7 +165,7 @@ object ApkPatcher {
         val report: PatchReport
     )
 
-    private data class Target(
+    internal data class Target(
         val method: Method,
         val signature: String,
         val strategy: Strategy,
@@ -197,7 +200,9 @@ object ApkPatcher {
         val out = ArrayList<PlannedPatch>()
         try {
             if (dexWanted.isNotEmpty()) {
-                eachDex(inputApk, tempDir) { dex, _ ->
+                // DEX findings can live in a dynamic-feature split, not just
+                // the base, so plan against every APK in the bundle.
+                for (planApk in listOf(inputApk) + splits) eachDex(planApk, tempDir) { dex, _ ->
                     for (t in inspectDex(dex, dexWanted, originalCert)) {
                         out.add(
                             PlannedPatch(
@@ -270,15 +275,54 @@ object ApkPatcher {
         val created = ArrayList<File>()
         val anyPairIp = wanted.values.any { isPairIpFinding(it) }
 
-        // Put each asset / native-library finding in the APK that actually owns
-        // it. ABI splits commonly carry libpairipcore.so while the PairIP dex
-        // classes and manifest live in the base APK.
+        // Put each finding in the APK that actually owns it. ABI splits
+        // commonly carry libpairipcore.so while the PairIP dex classes and
+        // manifest live in the base APK, and dynamic-feature splits can carry
+        // whole DEX gates of their own — those must be patched in the split
+        // that contains their class, not silently skipped against the base.
+        val allBundleApks = listOf(baseApk) + splits
+        val dexFindings = wanted.values.filter {
+            it.assetPath.isNullOrEmpty() && it.patchEngine == null
+        }
+        fun hasUnambiguousOwner(f: AnalysisResult): Boolean {
+            val named = f.sourceApkName ?: return false
+            return allBundleApks.count { it.name == named } == 1
+        }
+        // Class-presence fallback is only needed for owner-less findings
+        // (saved histories from before the owner stamp existed); scanning
+        // every dex in the bundle for a stamp that is already present would
+        // be wasted work on large bundles.
+        val classTypesByApk: Map<File, Set<String>> =
+            if (splits.isEmpty() || dexFindings.all { hasUnambiguousOwner(it) }) {
+                emptyMap()
+            } else {
+                val routeTempDir = File(context.cacheDir, "route_$stamp")
+                try {
+                    routeTempDir.mkdirs()
+                    allBundleApks.associateWith { apk ->
+                        val types = HashSet<String>()
+                        runCatching {
+                            eachDex(apk, routeTempDir) { dex, _ ->
+                                dex.classes.forEach { types.add(it.type) }
+                            }
+                        }
+                        types
+                    }
+                } finally {
+                    routeTempDir.deleteRecursively()
+                }
+            }
         val baseWanted = LinkedHashMap<String, AnalysisResult>()
         val splitWanted = HashMap<File, LinkedHashMap<String, AnalysisResult>>()
         for ((sig, f) in wanted) {
             val assetPath = f.assetPath
             if (assetPath.isNullOrEmpty() && f.patchEngine == null) {
-                baseWanted[sig] = f
+                val owner = bundleDexOwner(f, baseApk, splits, classTypesByApk)
+                if (owner == baseApk) {
+                    baseWanted[sig] = f
+                } else {
+                    splitWanted.getOrPut(owner) { LinkedHashMap() }[sig] = f
+                }
             } else if (!assetPath.isNullOrEmpty() && apkHasEntry(baseApk, assetPath)) {
                 baseWanted[sig] = f
             } else {
@@ -393,6 +437,35 @@ object ApkPatcher {
 
     private fun isPairIpFinding(f: AnalysisResult): Boolean =
         f.type == AnalysisResult.Type.PAIRIP_GUARD || f.type == AnalysisResult.Type.PAIRIP_NATIVE
+
+    /**
+     * Which APK in a bundle owns a DEX finding. The scanner stamps each
+     * finding with the file it was found in ([AnalysisResult.sourceApkName]),
+     * which is authoritative when it matches exactly one bundle entry.
+     * Findings saved by older builds have no owner stamp; for those, fall back
+     * to locating the finding's class type across the bundle. Anything still
+     * unresolved stays with the base APK, whose patch report records the skip.
+     */
+    internal fun bundleDexOwner(
+        finding: AnalysisResult,
+        baseApk: File,
+        splits: List<File>,
+        classTypesByApk: Map<File, Set<String>> = emptyMap()
+    ): File {
+        val allApks = listOf(baseApk) + splits
+        val named = finding.sourceApkName
+        if (!named.isNullOrBlank()) {
+            val byName = allApks.filter { it.name == named }
+            if (byName.size == 1) return byName[0]
+        }
+        val classType = finding.classType
+        if (!classType.isNullOrBlank()) {
+            if (classTypesByApk[baseApk]?.contains(classType) == true) return baseApk
+            val inSplit = splits.firstOrNull { classTypesByApk[it]?.contains(classType) == true }
+            if (inSplit != null) return inSplit
+        }
+        return baseApk
+    }
 
     private fun apkHasEntry(apk: File, path: String): Boolean = try {
         ZipFile(apk).use { it.getEntry(path) != null }
@@ -1007,9 +1080,17 @@ object ApkPatcher {
     // Dex scanning + surgical rewriting
     // ---------------------------------------------------------------------
 
+    /**
+     * True only for archive-root `classes*.dex` entries. A `.dex` under a
+     * subdirectory (for example `assets/payload.dex` or an embedded plugin dex)
+     * is data for the app to load itself, not code the class loader runs at
+     * this level, so it must never be rewritten as a top-level dex here.
+     */
+    internal fun isRootDexEntry(name: String): Boolean = ROOT_DEX_ENTRY.matches(name)
+
     private inline fun eachDex(apk: File, tempDir: File, block: (DexBackedDexFile, String) -> Unit) {
         ZipFile(apk).use { zip ->
-            val entries = zip.entries().asSequence().filter { it.name.endsWith(".dex") }.toList()
+            val entries = zip.entries().asSequence().filter { isRootDexEntry(it.name) }.toList()
             for (entry in entries) {
                 val tmp = File(tempDir, "src_${entry.name.replace('/', '_')}")
                 zip.getInputStream(entry).use { input ->
@@ -1286,10 +1367,16 @@ object ApkPatcher {
 
     /**
      * Instructions removing every element whose promoted getter equals "1"
-     * from the list in [listReg]. Layout (22 instructions):
+     * from the list in [listReg]. Layout (23 instructions):
      * optional iget + null guard, loop head at offset 2 (setter) or 3
-     * (constructor), next at 18/19, end at 20/21. Callers pad with NOPs,
+     * (constructor), next at 19/20, end at 21/22. Callers pad with NOPs,
      * create labels at those offsets, then replaceInstruction each slot.
+     *
+     * Elements are guarded with `instance-of` + skip instead of a bare
+     * `check-cast`: a list typed as the element class can still carry other
+     * runtime types (from JSON deserialisation or raw Android bundles), and
+     * casting those would crash the patched app with a ClassCastException
+     * before the getter ever runs. Non-matching elements are simply kept.
      */
     private fun promotedFilterInstructions(
         target: Target,
@@ -1337,11 +1424,16 @@ object ApkPatcher {
         out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, listReg, iReg, 0, 0, 0, getRef))
         out.add(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, objReg))
         out.add(BuilderInstruction21t(Opcode.IF_EQZ, objReg, nextLabel))
+        // instance-of into the (still dead) strReg scratch, then skip this
+        // element unless it really is an elementClass instance. strReg is
+        // overwritten by the getter result below, so no extra register or
+        // cast is needed.
         out.add(
-            BuilderInstruction21c(
-                Opcode.CHECK_CAST, objReg, ImmutableTypeReference(elementClass)
+            BuilderInstruction22c(
+                Opcode.INSTANCE_OF, strReg, objReg, ImmutableTypeReference(elementClass)
             )
         )
+        out.add(BuilderInstruction21t(Opcode.IF_EQZ, strReg, nextLabel))
         out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 1, objReg, 0, 0, 0, 0, promotedRef))
         out.add(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, strReg))
         out.add(
@@ -1371,7 +1463,7 @@ object ApkPatcher {
      * used for one-ArrayList-parameter void setters whose original body is a
      * plain field store, so nothing else is lost.
      */
-    private fun buildFilteredListSetter(
+    internal fun buildFilteredListSetter(
         method: Method,
         target: Target
     ): MethodImplementation? {
@@ -1381,17 +1473,17 @@ object ApkPatcher {
             return null
         }
         val impl = MutableMethodImplementation(8)
-        repeat(22) { impl.addInstruction(BuilderInstruction10x(Opcode.NOP)) }
+        repeat(23) { impl.addInstruction(BuilderInstruction10x(Opcode.NOP)) }
         val loopLabel = impl.newLabelForIndex(2)
-        val nextLabel = impl.newLabelForIndex(18)
-        val endLabel = impl.newLabelForIndex(20)
+        val nextLabel = impl.newLabelForIndex(19)
+        val endLabel = impl.newLabelForIndex(21)
         // this = v6, list param = v7, scratch v0..v4 (objReg reused for results)
         val instructions = promotedFilterInstructions(
             target, loopLabel, nextLabel, endLabel,
             thisReg = 6, listReg = 7, iReg = 0, sizeReg = 1, objReg = 2,
             strReg = 3, oneReg = 4, includeLoad = false
         )
-        if (instructions.size != 22) return null
+        if (instructions.size != 23) return null
         instructions.forEachIndexed { index, instruction ->
             impl.replaceInstruction(index, instruction)
         }
@@ -1427,19 +1519,19 @@ object ApkPatcher {
         val mutable = MutableMethodImplementation(impl)
         val insertIndex = mutable.instructions.size - 1
         if (insertIndex < 0) return null
-        repeat(22) {
+        repeat(23) {
             mutable.addInstruction(insertIndex, BuilderInstruction10x(Opcode.NOP))
         }
         val loopLabel = mutable.newLabelForIndex(insertIndex + 3)
-        val nextLabel = mutable.newLabelForIndex(insertIndex + 19)
-        val endLabel = mutable.newLabelForIndex(insertIndex + 21)
+        val nextLabel = mutable.newLabelForIndex(insertIndex + 20)
+        val endLabel = mutable.newLabelForIndex(insertIndex + 22)
         val instructions = promotedFilterInstructions(
             target, loopLabel, nextLabel, endLabel,
             thisReg = thisReg, listReg = thisReg + 1, iReg = thisReg + 2,
             sizeReg = thisReg + 3, objReg = thisReg + 4, strReg = thisReg + 5,
             oneReg = thisReg, includeLoad = true
         )
-        if (instructions.size != 22) return null
+        if (instructions.size != 23) return null
         instructions.forEachIndexed { offset, instruction ->
             mutable.replaceInstruction(insertIndex + offset, instruction)
         }
@@ -2285,7 +2377,9 @@ object ApkPatcher {
         for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
             val ins = instructions[j]
             if (ins !is OneRegisterInstruction || ins.registerA != keyRegister) continue
-            if (ins.opcode != Opcode.CONST_STRING) return null
+            // Strings whose index exceeds 0xFFFF use const-string/jumbo (31c);
+            // both forms carry a StringReference in the same register slot.
+            if (ins.opcode != Opcode.CONST_STRING && ins.opcode != Opcode.CONST_STRING_JUMBO) return null
             val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
                 ?: return null
             return ref.string
@@ -2308,7 +2402,7 @@ object ApkPatcher {
      * SharedPreferences write flip: the literal `const 0x0` loaded into the
      * putBoolean value register becomes `0x1`, same-size replacement.
      */
-    private fun flipPrefWriteTrue(
+    internal fun flipPrefWriteTrue(
         impl: MethodImplementation,
         key: String?
     ): MethodImplementation? {
@@ -2463,28 +2557,66 @@ object ApkPatcher {
     }
 
     /**
-     * Boolean setter force: insert `const/4 vVal, 0x1` immediately before the
-     * stored write (field iput or prefs putBoolean) identified by
-     * [Target.targetIndex], overwriting the passed boolean register.
+     * Boolean setter force: insert `const vVal, 0x1` immediately before the
+     * stored write (field iput or prefs putBoolean), overwriting the passed
+     * boolean register.
+     *
+     * [Target.targetIndex] comes from the separate analyzer pass, so it is
+     * treated only as a hint: the instruction there is re-verified (store
+     * opcode, field name / prefs key) before it is trusted. If it no longer
+     * matches, fall back to the single matching store in the method; with zero
+     * or several matches there is no safe guess, so the patch is skipped.
+     *
+     * `const/4` (11n) only addresses registers v0-v15. Higher value registers
+     * use `const/16` (21s), matching every other flip helper in this file.
      */
-    private fun forceSetterValueTrue(
+    internal fun forceSetterValueTrue(
         method: Method,
         target: Target
     ): MethodImplementation? {
         val impl = method.implementation ?: return null
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
-        val index = target.targetIndex
-        if (index !in instructions.indices) return null
-        val ins = instructions[index]
-        val valueRegister: Int = if (target.isPrefsSetter) {
-            val five = ins as? FiveRegisterInstruction ?: return null
-            if (five.registerCount < 3) return null
-            five.registerG
-        } else {
-            (ins as? OneRegisterInstruction)?.registerA ?: return null
+
+        fun storeValueRegisterAt(index: Int): Int? {
+            val ins = instructions.getOrNull(index) ?: return null
+            if (target.isPrefsSetter) {
+                isPutBooleanInvoke(ins) ?: return null
+                val five = ins as? FiveRegisterInstruction ?: return null
+                if (five.registerCount < 3) return null
+                val key = target.fieldName
+                if (key != null &&
+                    stringKeyBeforePatcher(instructions, index, five.registerD) != key
+                ) {
+                    return null
+                }
+                return five.registerG
+            }
+            if (ins.opcode != Opcode.IPUT_BOOLEAN && ins.opcode != Opcode.SPUT_BOOLEAN) {
+                return null
+            }
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: return null
+            if (target.fieldName != null && ref.name != target.fieldName) return null
+            return (ins as? OneRegisterInstruction)?.registerA
         }
-        mutable.addInstruction(index, BuilderInstruction11n(Opcode.CONST_4, valueRegister, 1))
+
+        val match = target.targetIndex
+            .takeIf { it in instructions.indices }
+            ?.let { idx -> storeValueRegisterAt(idx)?.let { idx to it } }
+            ?: run {
+                val matches = instructions.indices.mapNotNull { idx ->
+                    storeValueRegisterAt(idx)?.let { idx to it }
+                }
+                if (matches.size != 1) return null
+                matches[0]
+            }
+        val (index, valueRegister) = match
+        val constOne: BuilderInstruction = when (valueRegister) {
+            in 0..15 -> BuilderInstruction11n(Opcode.CONST_4, valueRegister, 1)
+            in 16..255 -> BuilderInstruction21s(Opcode.CONST_16, valueRegister, 1)
+            else -> return null
+        }
+        mutable.addInstruction(index, constOne)
         return mutable
     }
 
@@ -2794,7 +2926,11 @@ object ApkPatcher {
             val ret = ins as? OneRegisterInstruction ?: return false
             if (i == 0) return false
             val prev = instructions[i - 1]
-            if (prev.opcode != Opcode.CONST_STRING || prev !is OneRegisterInstruction) return false
+            if ((prev.opcode != Opcode.CONST_STRING && prev.opcode != Opcode.CONST_STRING_JUMBO) ||
+                prev !is OneRegisterInstruction
+            ) {
+                return false
+            }
             if (prev.registerA != ret.registerA) return false
             val ref = (prev as? ReferenceInstruction)?.reference as? StringReference ?: return false
             if (ref.string != value) return false

@@ -9,6 +9,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction31c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.immutable.ImmutableMethod
@@ -718,5 +719,202 @@ class DexHardeningTest {
             ApkPatcher.Strategy.EARLY_BOXED_TRUE,
             ApkPatcher.chooseStrategy(method, AnalysisResult.Type.PAIRIP_GUARD).first
         )
+    }
+
+    @Test
+    fun rootDexEntryOnlyMatchesArchiveRootClassesDex() {
+        assertEquals(true, ApkPatcher.isRootDexEntry("classes.dex"))
+        assertEquals(true, ApkPatcher.isRootDexEntry("classes2.dex"))
+        assertEquals(true, ApkPatcher.isRootDexEntry("classes10.dex"))
+        assertEquals(false, ApkPatcher.isRootDexEntry("assets/payload.dex"))
+        assertEquals(false, ApkPatcher.isRootDexEntry("assets/classes.dex"))
+        assertEquals(false, ApkPatcher.isRootDexEntry("foo.dex"))
+        assertEquals(false, ApkPatcher.isRootDexEntry("classes.dex.bak"))
+    }
+
+    private fun dexFinding(sourceApkName: String?, classType: String): AnalysisResult =
+        AnalysisResult(
+            type = AnalysisResult.Type.FLAG_TOGGLE,
+            location = "$classType.isPremium()",
+            method = "isPremium",
+            confidence = 90,
+            description = "test",
+            patchHint = "test",
+            classType = classType,
+            methodSignature = "$classType->isPremium()Z",
+            patchable = true,
+            sourceApkName = sourceApkName
+        )
+
+    @Test
+    fun bundleDexOwnerUsesSourceStampThenClassFallback() {
+        val base = java.io.File("base.apk")
+        val split = java.io.File("split_feature.apk")
+        val splits = listOf(split)
+
+        assertEquals(
+            split,
+            ApkPatcher.bundleDexOwner(dexFinding("split_feature.apk", "Ltest/Feature;"), base, splits)
+        )
+        assertEquals(
+            base,
+            ApkPatcher.bundleDexOwner(dexFinding("base.apk", "Ltest/Base;"), base, splits)
+        )
+        assertEquals(
+            split,
+            ApkPatcher.bundleDexOwner(
+                dexFinding(null, "Ltest/Feature;"),
+                base,
+                splits,
+                mapOf(base to setOf("Ltest/Base;"), split to setOf("Ltest/Feature;"))
+            )
+        )
+        assertEquals(
+            base,
+            ApkPatcher.bundleDexOwner(dexFinding(null, "Ltest/Missing;"), base, splits)
+        )
+    }
+
+    private fun booleanSetterMethod(impl: MutableMethodImplementation): ImmutableMethod =
+        ImmutableMethod(
+            "Ltest/State;",
+            "setPremium",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+    @Test
+    fun setterForceUsesConst16ForHighRegisterAndRecoversStaleIndex() {
+        val impl = MutableMethodImplementation(18)
+        impl.addInstruction(
+            BuilderInstruction22c(
+                Opcode.IPUT_BOOLEAN,
+                17,
+                16,
+                ImmutableFieldReference("Ltest/State;", "isPremium", "Z")
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = booleanSetterMethod(impl)
+        val target = ApkPatcher.Target(
+            method = method,
+            signature = "Ltest/State;->setPremium(Z)V",
+            strategy = ApkPatcher.Strategy.SETTER_FORCE_TRUE,
+            detail = "test",
+            fieldName = "isPremium",
+            targetIndex = 7
+        )
+
+        val patched = ApkPatcher.forceSetterValueTrue(method, target)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(Opcode.CONST_16, instructions[0].opcode)
+        assertEquals(
+            17,
+            (instructions[0] as org.jf.dexlib2.iface.instruction.OneRegisterInstruction).registerA
+        )
+        assertEquals(1, (instructions[0] as NarrowLiteralInstruction).narrowLiteral)
+        assertEquals(Opcode.IPUT_BOOLEAN, instructions[1].opcode)
+    }
+
+    @Test
+    fun setterForceSkipsWhenNoStoreMatchesField() {
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(
+            BuilderInstruction22c(
+                Opcode.IPUT_BOOLEAN,
+                1,
+                0,
+                ImmutableFieldReference("Ltest/State;", "showAds", "Z")
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = booleanSetterMethod(impl)
+        val target = ApkPatcher.Target(
+            method = method,
+            signature = "Ltest/State;->setPremium(Z)V",
+            strategy = ApkPatcher.Strategy.SETTER_FORCE_TRUE,
+            detail = "test",
+            fieldName = "isPremium",
+            targetIndex = 0
+        )
+
+        assertNull(ApkPatcher.forceSetterValueTrue(method, target))
+    }
+
+    @Test
+    fun jumboStringKeyFlipsPrefWrite() {
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction31c(
+                Opcode.CONST_STRING_JUMBO,
+                0,
+                ImmutableStringReference("is_premium")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_INTERFACE,
+                3,
+                2, 0, 1, 0, 0,
+                ImmutableMethodReference(
+                    "Landroid/content/SharedPreferences\$Editor;",
+                    "putBoolean",
+                    listOf("Ljava/lang/String;", "Z"),
+                    "Landroid/content/SharedPreferences\$Editor;"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+
+        val patched = ApkPatcher.flipPrefWriteTrue(impl, "is_premium")
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(1, (instructions[1] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
+    fun promotedFilterGuardsWithInstanceOfNotCheckCast() {
+        val method = ImmutableMethod(
+            "Ltest/Feed;",
+            "setArticles",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            MutableMethodImplementation(8)
+        )
+        val target = ApkPatcher.Target(
+            method = method,
+            signature = "Ltest/Feed;->setArticles(Ljava/util/ArrayList;)V",
+            strategy = ApkPatcher.Strategy.FILTER_PROMOTED_LIST,
+            detail = "test",
+            filterField = ImmutableFieldReference(
+                "Ltest/Feed;",
+                "articles",
+                "Ljava/util/ArrayList;"
+            ),
+            filterElementClass = "Ltest/Article;",
+            filterGetterName = "getPromoted"
+        )
+
+        val patched = ApkPatcher.buildFilteredListSetter(method, target)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(23, instructions.size)
+        assertEquals(false, instructions.any { it.opcode == Opcode.CHECK_CAST })
+        assertEquals(true, instructions.any { it.opcode == Opcode.INSTANCE_OF })
     }
 }
