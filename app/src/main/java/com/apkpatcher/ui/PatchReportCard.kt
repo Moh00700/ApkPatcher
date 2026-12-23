@@ -1,5 +1,6 @@
 package com.apkpatcher.ui
 
+import android.widget.Toast
 import androidx.compose.material3.OutlinedCard
 
 import androidx.compose.foundation.BorderStroke
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +50,7 @@ fun PatchReportCard(
 ) {
     var expanded by remember(report.output) { mutableStateOf(true) }
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -62,7 +65,7 @@ fun PatchReportCard(
             ) {
                 Text(
                     "Patch report",
-                    color = Gold,
+                    color = Gold(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                     letterSpacing = 1.sp
@@ -74,7 +77,7 @@ fun PatchReportCard(
                     fontSize = 10.sp
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (expanded) "▲" else "▼", color = Gold, fontSize = 10.sp)
+                Text(if (expanded) "▲" else "▼", color = Gold(), fontSize = 10.sp)
             }
 
             if (expanded) {
@@ -85,7 +88,10 @@ fun PatchReportCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
-                        onClick = { clipboard.setText(AnnotatedString(report.toText())) }
+                        onClick = {
+                            clipboard.setText(AnnotatedString(report.toText()))
+                            Toast.makeText(context, "Copied report", Toast.LENGTH_SHORT).show()
+                        }
                     ) {
                         Text(
                             "Copy report",
@@ -114,14 +120,14 @@ fun PatchReportCard(
                 Spacer(Modifier.height(4.dp))
                 ReportSection(
                     title = "Applied",
-                    color = Green,
+                    color = Green(),
                     lines = report.applied,
                     emptyText = "No rewrites were applied."
                 )
                 Spacer(Modifier.height(9.dp))
                 ReportSection(
                     title = "Skipped",
-                    color = Orange,
+                    color = Orange(),
                     lines = report.skipped,
                     emptyText = "Nothing was skipped."
                 )

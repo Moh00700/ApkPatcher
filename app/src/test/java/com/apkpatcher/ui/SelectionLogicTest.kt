@@ -1,0 +1,63 @@
+package com.apkpatcher.ui
+
+import com.apkpatcher.analyzer.AnalysisResult
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Pure-JVM tests for the patch-group toggle target and copy-command extraction. */
+class SelectionLogicTest {
+
+    private fun finding(name: String, risky: Boolean = false): AnalysisResult =
+        AnalysisResult(
+            type = AnalysisResult.Type.FLAG_TOGGLE,
+            location = "Ltest/State;.$name()Z",
+            method = name,
+            confidence = 90,
+            description = "test",
+            patchHint = "test",
+            methodSignature = "Ltest/State;->$name()Z",
+            risky = risky
+        )
+
+    @Test
+    fun extractBacktickCommandsPullsOnlyTheCodeSegments() {
+        assertEquals(
+            listOf("adb shell dumpsys package com.example"),
+            extractBacktickCommands("Run `adb shell dumpsys package com.example` and check the output.")
+        )
+        assertEquals(
+            listOf("first", "second --flag"),
+            extractBacktickCommands("Run `first`, then `second --flag`, then stop.")
+        )
+        assertEquals(emptyList<String>(), extractBacktickCommands("No commands here."))
+        assertEquals(emptyList<String>(), extractBacktickCommands("Run `` nothing."))
+    }
+
+    @Test
+    fun mixedGroupTogglesOffWhenNonRiskyMembersAreAllOn() {
+        val normal = finding("isPremium")
+        val risky = finding("isSubscribed", risky = true)
+        val group = listOf(normal, risky)
+
+        // Risky member is off (the default), normal member is on: the group
+        // must be able to toggle OFF. Previously counting the risky member
+        // in "all on" made this permanently return "turn on".
+        assertEquals(false, groupToggleTarget(group) { it == normal })
+        // Normal member off -> turn on.
+        assertEquals(true, groupToggleTarget(group) { false })
+        // Everything on -> turn off.
+        assertEquals(false, groupToggleTarget(group) { true })
+    }
+
+    @Test
+    fun riskyOnlyGroupTogglesTheRiskyFindingsDirectly() {
+        val risky = finding("isSubscribed", risky = true)
+        assertEquals(true, groupToggleTarget(listOf(risky)) { false })
+        assertEquals(false, groupToggleTarget(listOf(risky)) { true })
+    }
+
+    @Test
+    fun emptyGroupToggleIsHarmlessOnTarget() {
+        assertEquals(true, groupToggleTarget(emptyList()) { false })
+    }
+}

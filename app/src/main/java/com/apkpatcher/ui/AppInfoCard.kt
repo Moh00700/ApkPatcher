@@ -152,7 +152,7 @@ fun AppInfoCard(
                     !hasScanned -> "Info loaded · tap Scan & analyze to find gates"
                     else -> "$patchable patchable · $root root gates"
                 },
-                color = if (root > 0) Gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (root > 0) Gold() else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )
         }

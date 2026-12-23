@@ -1,0 +1,36 @@
+package com.apkpatcher.ui
+
+import com.apkpatcher.analyzer.AnalysisResult
+
+/**
+ * Extracts the `` `code` `` segments from a manual-patch step sentence, for
+ * copying the actual command instead of the whole prose step. Returns an
+ * empty list when the step contains no backtick-quoted segment.
+ */
+internal fun extractBacktickCommands(text: String): List<String> =
+    Regex("`([^`]+)`").findAll(text)
+        .map { it.groupValues[1].trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
+
+/**
+ * Target state for a one-tap patch-group toggle: `true` selects the group,
+ * `false` clears it.
+ *
+ * Risky findings are never part of the "all on" calculation (they are excluded
+ * from Select-all, so they are normally unselected): counting them made a
+ * mixed group permanently incapable of toggling off, because the risky member
+ * stayed unselected no matter how often the chip was tapped. A group made up
+ * only of risky findings toggles those findings directly.
+ */
+internal fun groupToggleTarget(
+    group: List<AnalysisResult>,
+    isChosen: (AnalysisResult) -> Boolean
+): Boolean {
+    val toggleable = group.filter { !it.risky }
+    return if (toggleable.isEmpty()) {
+        !group.all(isChosen)
+    } else {
+        !toggleable.all(isChosen)
+    }
+}

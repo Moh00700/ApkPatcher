@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -20,18 +21,70 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.apkpatcher.R
 
-// Semantic badge colors for finding types \u2014 constant across themes.
-internal val Accent = Color(0xFF00E5FF)
-internal val Gold = Color(0xFFFFD54F)
-internal val Red = Color(0xFFFF5370)
-internal val Green = Color(0xFF00E676)
-internal val Blue = Color(0xFF448AFF)
-internal val Orange = Color(0xFFFF9100)
-internal val Purple = Color(0xFF7C4DFF)
-internal val Teal = Color(0xFF26A69A)
-internal val Pink = Color(0xFFFF4081)
-internal val Indigo = Color(0xFF7986CB)
-internal val Lime = Color(0xFFCDDC39)
+// Semantic badge colors for finding types (theme-aware, see below).
+// Each semantic color has a neon dark-theme variant (the original values)
+// and a darker light-theme variant: the neon values have poor contrast on
+// the light schemes' near-white surfaces.
+private val AccentDark = Color(0xFF00E5FF)
+private val AccentLight = Color(0xFF0E7490)
+private val GoldDark = Color(0xFFFFD54F)
+private val GoldLight = Color(0xFFB45309)
+private val RedDark = Color(0xFFFF5370)
+private val RedLight = Color(0xFFD32F2F)
+private val GreenDark = Color(0xFF00E676)
+private val GreenLight = Color(0xFF15803D)
+private val BlueDark = Color(0xFF448AFF)
+private val BlueLight = Color(0xFF1D4ED8)
+private val OrangeDark = Color(0xFFFF9100)
+private val OrangeLight = Color(0xFFC2410C)
+private val PurpleDark = Color(0xFF7C4DFF)
+private val PurpleLight = Color(0xFF6D28D9)
+private val TealDark = Color(0xFF26A69A)
+private val TealLight = Color(0xFF0F766E)
+private val PinkDark = Color(0xFFFF4081)
+private val PinkLight = Color(0xFFBE185D)
+private val IndigoDark = Color(0xFF7986CB)
+private val IndigoLight = Color(0xFF4F46E5)
+private val LimeDark = Color(0xFFCDDC39)
+private val LimeLight = Color(0xFF4D7C0F)
+
+/** True when the currently applied scheme is one of the light variants. */
+@Composable
+private fun isLightSemanticScheme(): Boolean =
+    MaterialTheme.colorScheme.background.luminance() > 0.45f
+
+@Composable
+internal fun Accent(): Color = if (isLightSemanticScheme()) AccentLight else AccentDark
+
+@Composable
+internal fun Gold(): Color = if (isLightSemanticScheme()) GoldLight else GoldDark
+
+@Composable
+internal fun Red(): Color = if (isLightSemanticScheme()) RedLight else RedDark
+
+@Composable
+internal fun Green(): Color = if (isLightSemanticScheme()) GreenLight else GreenDark
+
+@Composable
+internal fun Blue(): Color = if (isLightSemanticScheme()) BlueLight else BlueDark
+
+@Composable
+internal fun Orange(): Color = if (isLightSemanticScheme()) OrangeLight else OrangeDark
+
+@Composable
+internal fun Purple(): Color = if (isLightSemanticScheme()) PurpleLight else PurpleDark
+
+@Composable
+internal fun Teal(): Color = if (isLightSemanticScheme()) TealLight else TealDark
+
+@Composable
+internal fun Pink(): Color = if (isLightSemanticScheme()) PinkLight else PinkDark
+
+@Composable
+internal fun Indigo(): Color = if (isLightSemanticScheme()) IndigoLight else IndigoDark
+
+@Composable
+internal fun Lime(): Color = if (isLightSemanticScheme()) LimeLight else LimeDark
 
 enum class ThemeMode { AURORA, SAKURA, CYBER, OCEAN, VIOLET, EMBER }
 

@@ -37,11 +37,14 @@ internal fun BottomNav(
     onScanTab: () -> Unit,
     onPatch: () -> Unit,
     onHistory: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    patchCount: Int = 0
 ) {
+    val scheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .background(scheme.surface)
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
@@ -70,6 +73,7 @@ internal fun BottomNav(
                 tab = BottomTab.PATCH,
                 selectedTab = selected,
                 label = "Patch",
+                badgeCount = patchCount,
                 onClick = onPatch
             ) { color -> WrenchIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
@@ -96,6 +100,7 @@ private fun BottomNavItem(
     tab: BottomTab,
     selectedTab: BottomTab,
     label: String,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit
 ) {
@@ -128,6 +133,24 @@ private fun BottomNavItem(
             contentAlignment = Alignment.Center
         ) {
             icon(iconColor)
+            if (badgeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(scheme.error)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        color = scheme.onError,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        maxLines = 1
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(

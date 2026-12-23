@@ -1,5 +1,6 @@
 package com.apkpatcher.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -36,8 +37,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +60,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -205,10 +207,14 @@ fun ScannerScreen(
             group.all { it.type == AnalysisResult.Type.INSTALL_SOURCE } ->
                 onSpoofInstallSourceChange(!spoofInstallSource)
             else -> {
-                val allOn = group.all { isChosen(it) }
-                val target = !allOn
+                // Risky findings stay out of the "all on" calculation (see
+                // groupToggleTarget): counting them made mixed groups toggle
+                // on forever and never off. Turning a group on skips risky
+                // findings; turning it off clears everything, risky included.
+                val target = groupToggleTarget(group) { isChosen(it) }
+                val onlyRisky = group.all { it.risky }
                 group.forEach { r ->
-                    if (!target || !r.risky) selected[r.methodSignature] = target
+                    if (!target || !r.risky || onlyRisky) selected[r.methodSignature] = target
                 }
             }
         }
@@ -274,7 +280,8 @@ fun ScannerScreen(
                 },
                 onSettings = {
                     showSettings = true
-                }
+                },
+                patchCount = results.count { isChosen(it) }
             )
         }
     ) { padding ->
@@ -289,7 +296,19 @@ fun ScannerScreen(
                     .fillMaxSize()
                     .background(Color.Transparent)
             ) {
-                BrandingHeader()
+                if (currentTab == BottomTab.START && !showSettings) {
+                    BrandingHeader()
+                } else {
+                    CompactHeader(
+                        when {
+                            showSettings -> "Settings"
+                            currentTab == BottomTab.SCAN -> "Scan"
+                            currentTab == BottomTab.PATCH -> "Patch"
+                            currentTab == BottomTab.HISTORY -> "History"
+                            else -> "Start"
+                        }
+                    )
+                }
                 when {
                     showSettings -> SettingsContent(
                         autoSelectAll = autoSelectAll,
@@ -357,6 +376,10 @@ fun ScannerScreen(
                             onSpoofInstallSourceChange = onSpoofInstallSourceChange,
                             onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                             onSelectAll = { include ->
+                                // Clear must also turn the install-source
+                                // master switch off: those findings count as
+                                // chosen while it is on, regardless of the map.
+                                if (!include) onSpoofInstallSourceChange(false)
                                 results.forEach { r ->
                                     if (isAutoPatchable(r, profile) && (!include || !r.risky)) {
                                         selected[r.methodSignature] = include
@@ -418,7 +441,7 @@ fun ScannerScreen(
                         sortMode = sortMode,
                         quickFilter = quickFilter,
                         onCycleSort = { sortMode = sortMode.next() },
-                        onCycleFilter = { quickFilter = quickFilter.next() },
+                        onQuickFilterChange = { quickFilter = it },
                         scanKey = scanKey,
                         findSignal = findSignal,
                         isHistoryView = isHistoryView,
@@ -466,23 +489,24 @@ private data class PatchGroup(
     val types: Set<AnalysisResult.Type>
 )
 
-private val PATCH_GROUPS = listOf(
+@Composable
+private fun currentPatchGroups(): List<PatchGroup> = listOf(
     PatchGroup(
         "PairIP",
-        Purple,
+        Purple(),
         setOf(AnalysisResult.Type.PAIRIP_GUARD, AnalysisResult.Type.PAIRIP_NATIVE)
     ),
-    PatchGroup("License", Blue, setOf(AnalysisResult.Type.LICENSE_GATE)),
-    PatchGroup("Tamper / signature", Red, setOf(AnalysisResult.Type.TAMPER_CHECK)),
-    PatchGroup("Install source", Teal, setOf(AnalysisResult.Type.INSTALL_SOURCE)),
+    PatchGroup("License", Blue(), setOf(AnalysisResult.Type.LICENSE_GATE)),
+    PatchGroup("Tamper / signature", Red(), setOf(AnalysisResult.Type.TAMPER_CHECK)),
+    PatchGroup("Install source", Teal(), setOf(AnalysisResult.Type.INSTALL_SOURCE)),
     PatchGroup(
         "Trackers / ads",
-        Indigo,
+        Indigo(),
         setOf(AnalysisResult.Type.TRACKER_CALL, AnalysisResult.Type.PROMOTED_CONTENT)
     ),
     PatchGroup(
         "Premium gates",
-        Gold,
+        Gold(),
         setOf(
             AnalysisResult.Type.ROOT_GATE,
             AnalysisResult.Type.BILLING_GATE,
@@ -502,13 +526,6 @@ private fun SortMode.next(): SortMode = when (this) {
     SortMode.CONFIDENCE -> SortMode.NAME
     SortMode.NAME -> SortMode.TYPE
     SortMode.TYPE -> SortMode.CONFIDENCE
-}
-
-private fun QuickFilter.next(): QuickFilter = when (this) {
-    QuickFilter.ALL -> QuickFilter.PATCHABLE
-    QuickFilter.PATCHABLE -> QuickFilter.MANUAL
-    QuickFilter.MANUAL -> QuickFilter.ROOT
-    QuickFilter.ROOT -> QuickFilter.ALL
 }
 
 private fun SortMode.label(): String = when (this) {
@@ -564,6 +581,42 @@ private fun BrandingHeader() {
             color = scheme.onSurfaceVariant,
             fontSize = 13.5.sp
         )
+    }
+}
+
+/** Slim header for inner tabs, instead of the tall branding header. */
+@Composable
+private fun CompactHeader(title: String) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_background),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize()
+            )
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_foreground),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 17.sp)
+            Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 17.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        Text(title, color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
     }
 }
 
@@ -941,7 +994,7 @@ private fun LoadedAppInfoCard(
                         Spacer(Modifier.height(3.dp))
                         Text(
                             "Anti-tamper: ${tamperRisks.size} check(s)",
-                            color = Orange,
+                            color = Orange(),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 10.5.sp
                         )
@@ -1094,7 +1147,7 @@ private fun CapabilityMatrixCard() {
                 )
                 Text(
                     "AUTO-PATCHABLE",
-                    color = Green,
+                    color = Green(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 9.5.sp,
                     letterSpacing = 0.8.sp,
@@ -1102,7 +1155,7 @@ private fun CapabilityMatrixCard() {
                 )
                 Text(
                     "MANUAL ONLY",
-                    color = Orange,
+                    color = Orange(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 9.5.sp,
                     letterSpacing = 0.8.sp,
@@ -1126,7 +1179,7 @@ private fun CapabilityMatrixCard() {
                     Row(Modifier.fillMaxWidth()) {
                         Text(
                             row.auto,
-                            color = if (row.auto == "—") scheme.onSurfaceVariant else Green,
+                            color = if (row.auto == "—") scheme.onSurfaceVariant else Green(),
                             fontSize = 10.5.sp,
                             lineHeight = 14.sp,
                             modifier = Modifier.weight(1f)
@@ -1134,7 +1187,7 @@ private fun CapabilityMatrixCard() {
                         Spacer(Modifier.width(8.dp))
                         Text(
                             row.manual,
-                            color = Orange,
+                            color = Orange(),
                             fontSize = 10.5.sp,
                             lineHeight = 14.sp,
                             modifier = Modifier.weight(1f)
@@ -1327,7 +1380,7 @@ private fun ResultsContent(
     sortMode: SortMode = SortMode.CONFIDENCE,
     quickFilter: QuickFilter = QuickFilter.ALL,
     onCycleSort: () -> Unit = {},
-    onCycleFilter: () -> Unit = {},
+    onQuickFilterChange: (QuickFilter) -> Unit = {},
     scanKey: Long,
     findSignal: Int,
     isHistoryView: Boolean,
@@ -1354,13 +1407,15 @@ private fun ResultsContent(
     val selectedCount = selectedFindings.size
     val selectedRunnable = selectedFindings.isNotEmpty() && selectedFindings.all { isAutoPatchable(it, profile) }
     val types = results.map { it.type }.distinct()
-    val quickMatched = results.filter { r ->
-        when (quickFilter) {
-            QuickFilter.ALL -> true
-            QuickFilter.PATCHABLE -> isAutoPatchable(r, profile)
-            QuickFilter.MANUAL -> !isAutoPatchable(r, profile)
-            QuickFilter.ROOT -> r.type == AnalysisResult.Type.ROOT_GATE
-        }
+    fun matchesQuickFilter(f: QuickFilter, r: AnalysisResult): Boolean = when (f) {
+        QuickFilter.ALL -> true
+        QuickFilter.PATCHABLE -> isAutoPatchable(r, profile)
+        QuickFilter.MANUAL -> !isAutoPatchable(r, profile)
+        QuickFilter.ROOT -> r.type == AnalysisResult.Type.ROOT_GATE
+    }
+    val quickMatched = results.filter { matchesQuickFilter(quickFilter, it) }
+    val quickCounts = QuickFilter.entries.associateWith { f ->
+        results.count { matchesQuickFilter(f, it) }
     }
     val filtered = quickMatched.filter { r ->
         (typeFilter == null || r.type == typeFilter) &&
@@ -1527,13 +1582,21 @@ private fun ResultsContent(
                 CircleIconButton(onClick = onCycleSort) {
                     SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(8.dp))
-                FilterChipBox(
-                    label = "Show " + quickFilter.label().lowercase(),
-                    color = MaterialTheme.colorScheme.primary,
-                    active = quickFilter != QuickFilter.ALL,
-                    onClick = onCycleFilter
-                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuickFilter.entries.forEachIndexed { index, f ->
+                    if (index > 0) Spacer(Modifier.width(6.dp))
+                    FilterChipBox(
+                        label = "${f.label()} ${quickCounts[f] ?: 0}",
+                        color = MaterialTheme.colorScheme.primary,
+                        active = quickFilter == f
+                    ) { onQuickFilterChange(f) }
+                }
             }
 
             if (types.size > 1) {
@@ -1656,6 +1719,7 @@ private fun InstallSourceCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     var showDetails by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(true) }
     val accent = if (checked) scheme.primary else scheme.onSurfaceVariant
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -1689,7 +1753,12 @@ private fun InstallSourceCard(
                 CircleIconButton(onClick = { showDetails = !showDetails }) {
                     GearIcon(color = accent, modifier = Modifier.size(20.dp))
                 }
+                Spacer(Modifier.width(8.dp))
+                CircleIconButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "▾" else "▸", color = accent, fontSize = 14.sp)
+                }
             }
+            if (expanded) {
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier
@@ -1698,13 +1767,15 @@ private fun InstallSourceCard(
                     .clickable(enabled = canEdit) { onChange(!checked) },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                RadioButton(
-                    selected = checked,
-                    onClick = { onChange(!checked) },
+                Switch(
+                    checked = checked,
+                    onCheckedChange = { onChange(it) },
                     enabled = canEdit,
-                    colors = RadioButtonDefaults.colors(
-                        selectedColor = scheme.primary,
-                        unselectedColor = accent
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = scheme.onPrimary,
+                        checkedTrackColor = scheme.primary,
+                        uncheckedThumbColor = scheme.onSurfaceVariant,
+                        uncheckedTrackColor = scheme.surfaceVariant
                     )
                 )
                 Spacer(Modifier.width(6.dp))
@@ -1727,7 +1798,7 @@ private fun InstallSourceCard(
                         } else {
                             "No app-owned installer-source check detected in this scan"
                         },
-                        color = if (detected > 0) scheme.onSurfaceVariant else Orange,
+                        color = if (detected > 0) scheme.onSurfaceVariant else Orange(),
                         fontSize = 11.sp,
                         lineHeight = 15.sp
                     )
@@ -1770,6 +1841,7 @@ private fun InstallSourceCard(
                     lineHeight = 16.sp
                 )
             }
+            } // if (expanded)
         }
     }
 }
@@ -1822,7 +1894,7 @@ private fun PatchContent(
     // Group the patchable findings by category so the user can select a whole
     // defense layer (PairIP, license, tamper checks, …) with one tap instead of
     // ticking every individual card.
-    val patchGroups = PATCH_GROUPS
+    val patchGroups = currentPatchGroups()
         .map { group -> group to patchable.filter { it.type in group.types } }
         .filter { it.second.isNotEmpty() }
     val chosenRunnable = chosen.isNotEmpty() && chosen.all { isAutoPatchable(it, profile) }
@@ -1834,11 +1906,14 @@ private fun PatchContent(
     val packageActive = trimmedPackage.isNotEmpty() && trimmedPackage != currentPackage
     val packageError = if (trimmedPackage.isEmpty()) null else ManifestRenamer.packageNameError(trimmedPackage)
     val canEdit = !isHistoryView && appInfo != null && !isImporting && !isScanning && !isPatching
+    var renameExpanded by remember { mutableStateOf(true) }
+    var packageExpanded by remember { mutableStateOf(true) }
     val canPatchNow = canEdit && packageError == null && (
         chosenRunnable ||
             (chosen.isEmpty() && (renameActive || packageActive))
         )
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1914,20 +1989,33 @@ private fun PatchContent(
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                Text(
-                    "New app name",
-                    color = scheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.5.sp
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "Current name: ${currentLabel ?: "unknown"}",
-                    color = scheme.onSurfaceVariant,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "New app name",
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Current name: ${currentLabel ?: "unknown"}",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = { renameExpanded = !renameExpanded }) {
+                        Text(
+                            if (renameExpanded) "Collapse" else "Expand",
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                if (renameExpanded) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = renameLabel,
@@ -1958,7 +2046,7 @@ private fun PatchContent(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "History view · reload the APK to rename it.",
-                        color = Orange,
+                        color = Orange(),
                         fontSize = 11.sp
                     )
                 } else if (appInfo == null && !isImporting) {
@@ -1982,6 +2070,7 @@ private fun PatchContent(
                         fontSize = 11.sp
                     )
                 }
+                } // if (renameExpanded)
             }
         }
 
@@ -1990,7 +2079,7 @@ private fun PatchContent(
         Spacer(Modifier.height(6.dp))
         Text(
             "Optional · rewrites the package attribute in AndroidManifest.xml on the base APK and every split, then re-signs. Data stays under the new ID, so the app installs alongside the original and starts with fresh app data. The old name is not migrated, and code, shortcuts, deep links, backup rules or license checks that hardcode the old ID can break.",
-            color = Orange,
+            color = Orange(),
             fontSize = 11.5.sp,
             lineHeight = 16.sp
         )
@@ -2002,20 +2091,33 @@ private fun PatchContent(
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                Text(
-                    "New package ID",
-                    color = scheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.5.sp
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "Current package: ${currentPackage ?: "unknown"}",
-                    color = scheme.onSurfaceVariant,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "New package ID",
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Current package: ${currentPackage ?: "unknown"}",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = { packageExpanded = !packageExpanded }) {
+                        Text(
+                            if (packageExpanded) "Collapse" else "Expand",
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                if (packageExpanded) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = packageId,
@@ -2037,7 +2139,7 @@ private fun PatchContent(
                         focusedBorderColor = scheme.primary,
                         unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
                         disabledBorderColor = scheme.outline.copy(alpha = 0.35f),
-                        errorBorderColor = Red,
+                        errorBorderColor = Red(),
                         cursorColor = scheme.primary,
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,
@@ -2048,7 +2150,7 @@ private fun PatchContent(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "History view · reload the APK to change the package ID.",
-                        color = Orange,
+                        color = Orange(),
                         fontSize = 11.sp
                     )
                 } else if (appInfo == null && !isImporting) {
@@ -2061,7 +2163,7 @@ private fun PatchContent(
                 }
                 if (packageError != null) {
                     Spacer(Modifier.height(6.dp))
-                    Text(packageError, color = Red, fontSize = 11.sp)
+                    Text(packageError, color = Red(), fontSize = 11.sp)
                 } else if (trimmedPackage.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -2070,12 +2172,13 @@ private fun PatchContent(
                         } else {
                             "Same as the current package ID."
                         },
-                        color = if (packageActive) Orange else scheme.onSurfaceVariant,
+                        color = if (packageActive) Orange() else scheme.onSurfaceVariant,
                         fontWeight = if (packageActive) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = 11.sp,
                         lineHeight = 15.sp
                     )
                 }
+                } // if (packageExpanded)
             }
         }
 
@@ -2262,7 +2365,7 @@ private fun PatchContent(
                                 }
                                 Text(
                                     planLine,
-                                    color = if (planned != null && !planned.applicable) Orange else scheme.onSurfaceVariant,
+                                    color = if (planned != null && !planned.applicable) Orange() else scheme.onSurfaceVariant,
                                     fontSize = 10.5.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -2288,11 +2391,11 @@ private fun PatchContent(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
-                colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.10f))
+                colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.10f))
             ) {
                 Text(
                     "HISTORY VIEW · The APK is not loaded. Reload or rescan it from Scan before patching.",
-                    color = Orange,
+                    color = Orange(),
                     fontSize = 11.5.sp,
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
                 )
@@ -2304,17 +2407,32 @@ private fun PatchContent(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
-                colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.08f))
+                colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.08f))
             ) {
                 Text(
                     "${profile.label}: dex auto-patching does not apply to this app. Engine-patchable findings (such as managed .NET gate methods) and app rename can still be applied; other findings need the manual steps from the Scan tab.",
-                    color = Orange,
+                    color = Orange(),
                     fontSize = 11.5.sp,
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
                 )
             }
         }
 
+        if (errorMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            ErrorCard(errorMessage, onDismissError)
+        }
+        Spacer(Modifier.height(112.dp))
+    }
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .background(scheme.background)
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Column(Modifier.fillMaxWidth()) {
         Spacer(Modifier.height(14.dp))
         Button(
             onClick = { onRequestPatch(chosen) },
@@ -2361,12 +2479,9 @@ private fun PatchContent(
                 )
             }
         }
-        if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
-            ErrorCard(errorMessage, onDismissError)
         }
-        Spacer(Modifier.height(24.dp))
     }
+    } // outer Box
 }
 
 @Composable
@@ -2446,12 +2561,12 @@ private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        colors = CardDefaults.outlinedCardColors(containerColor = Orange.copy(alpha = 0.10f))
+        colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.10f))
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Text(
                 "HISTORY VIEW · The APK is not loaded. Reload it to auto-patch, or tap NEW and select a file.",
-                color = Orange,
+                color = Orange(),
                 fontSize = 11.5.sp
             )
             Spacer(Modifier.height(8.dp))
@@ -2461,7 +2576,7 @@ private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().height(42.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Orange,
+                        containerColor = Orange(),
                         contentColor = Color(0xFF1A0E00)
                     )
                 ) {
@@ -2480,7 +2595,7 @@ private fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
 
 @Composable
 private fun ProfileBanner(profile: AppProfile) {
-    val accent = if (profile.dexPatchable) Teal else Orange
+    val accent = if (profile.dexPatchable) Teal() else Orange()
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -2521,8 +2636,9 @@ private fun ProfileBanner(profile: AppProfile) {
 
 @Composable
 private fun EngineWorkflowCard(workflow: EngineWorkflow) {
-    val accent = Teal
+    val accent = Teal()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -2578,6 +2694,7 @@ private fun EngineWorkflowCard(workflow: EngineWorkflow) {
                     TextButton(
                         onClick = {
                             clipboard.setText(AnnotatedString(workflow.commands.joinToString("\n")))
+                            Toast.makeText(context, "Copied commands", Toast.LENGTH_SHORT).show()
                         }
                     ) {
                         Text("Copy", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
@@ -2664,7 +2781,7 @@ private fun PatchedCard(
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
                 "Patched APK ready",
-                color = Gold,
+                color = Gold(),
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
                 letterSpacing = 0.5.sp
@@ -2683,7 +2800,7 @@ private fun PatchedCard(
                 onClick = onInstall,
                 modifier = Modifier.fillMaxWidth().height(46.dp),
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF1A1400))
+                colors = ButtonDefaults.buttonColors(containerColor = Gold(), contentColor = Color(0xFF1A1400))
             ) {
                 Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
@@ -2732,7 +2849,7 @@ private fun ErrorCard(message: String, onDismiss: () -> Unit) {
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("Error", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Error", color = Red(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Text(message, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
@@ -2753,6 +2870,7 @@ private fun ResultCard(
     var expanded by remember(r.methodSignature) { mutableStateOf(false) }
     val color = typeColor(r.type)
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -2768,12 +2886,12 @@ private fun ResultCard(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Orange.copy(alpha = 0.18f))
+                            .background(Orange().copy(alpha = 0.18f))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
                             "THIRD-PARTY · MANUAL",
-                            color = Orange,
+                            color = Orange(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.5.sp,
                             letterSpacing = 0.4.sp
@@ -2868,7 +2986,7 @@ private fun ResultCard(
                 Spacer(Modifier.height(10.dp))
 
                 if (plan != null) {
-                    val pColor = if (plan.applicable) Green else Red
+                    val pColor = if (plan.applicable) Green() else Red()
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -2953,7 +3071,21 @@ private fun ResultCard(
                         )
                         if (hasCommand) {
                             Spacer(Modifier.width(6.dp))
-                            TextButton(onClick = { clipboard.setText(AnnotatedString(step)) }) {
+                            TextButton(onClick = {
+                                // Copy the actual command(s) from the step's
+                                // backtick segments, not the whole prose step.
+                                val commands = extractBacktickCommands(step)
+                                clipboard.setText(
+                                    AnnotatedString(
+                                        commands.ifEmpty { listOf(step) }.joinToString("\n")
+                                    )
+                                )
+                                Toast.makeText(
+                                    context,
+                                    if (commands.isEmpty()) "Copied step" else "Copied command",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }) {
                                 Text(
                                     "Copy",
                                     color = MaterialTheme.colorScheme.primary,
@@ -2982,7 +3114,10 @@ private fun ResultCard(
                     }
                 }
 
-                TextButton(onClick = { clipboard.setText(AnnotatedString(copyText(r))) }) {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(copyText(r)))
+                    Toast.makeText(context, "Copied steps", Toast.LENGTH_SHORT).show()
+                }) {
                     Text(
                         "Copy steps",
                         color = MaterialTheme.colorScheme.primary,
@@ -3067,31 +3202,32 @@ private fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.UNREAL_PAK -> "UNREAL PAK"
 }
 
+@Composable
 private fun typeColor(type: AnalysisResult.Type): Color = when (type) {
-    AnalysisResult.Type.PAIRIP_GUARD -> Purple
-    AnalysisResult.Type.PAIRIP_NATIVE -> Indigo
-    AnalysisResult.Type.TRACKER_CALL -> Blue
-    AnalysisResult.Type.INSTALL_SOURCE -> Teal
-    AnalysisResult.Type.TAMPER_CHECK -> Red
-    AnalysisResult.Type.PROMOTED_CONTENT -> Pink
-    AnalysisResult.Type.ROOT_GATE -> Gold
-    AnalysisResult.Type.BILLING_GATE -> Purple
-    AnalysisResult.Type.PREF_GATE -> Teal
-    AnalysisResult.Type.NETWORK_VERIFY -> Red
-    AnalysisResult.Type.FLAG_TOGGLE -> Green
-    AnalysisResult.Type.BRANCH_GATE -> Blue
-    AnalysisResult.Type.OBSCURED_LOGIC -> Orange
-    AnalysisResult.Type.PREMIUM_CHECK -> Accent
-    AnalysisResult.Type.LICENSE_GATE -> Blue
-    AnalysisResult.Type.COROUTINE_GATE -> Teal
-    AnalysisResult.Type.ENCRYPTED_CONFIG -> Orange
-    AnalysisResult.Type.WEB_GATE -> Pink
-    AnalysisResult.Type.HERMES_GATE -> Indigo
-    AnalysisResult.Type.NATIVE_GATE -> Purple
-    AnalysisResult.Type.RESOURCE_GATE -> Gold
-    AnalysisResult.Type.UNITY_METADATA -> Green
-    AnalysisResult.Type.FLUTTER_SNAPSHOT -> Blue
-    AnalysisResult.Type.XAMARIN_ASSEMBLY -> Teal
-    AnalysisResult.Type.GODOT_SCRIPT -> Orange
-    AnalysisResult.Type.UNREAL_PAK -> Lime
+    AnalysisResult.Type.PAIRIP_GUARD -> Purple()
+    AnalysisResult.Type.PAIRIP_NATIVE -> Indigo()
+    AnalysisResult.Type.TRACKER_CALL -> Blue()
+    AnalysisResult.Type.INSTALL_SOURCE -> Teal()
+    AnalysisResult.Type.TAMPER_CHECK -> Red()
+    AnalysisResult.Type.PROMOTED_CONTENT -> Pink()
+    AnalysisResult.Type.ROOT_GATE -> Gold()
+    AnalysisResult.Type.BILLING_GATE -> Purple()
+    AnalysisResult.Type.PREF_GATE -> Teal()
+    AnalysisResult.Type.NETWORK_VERIFY -> Red()
+    AnalysisResult.Type.FLAG_TOGGLE -> Green()
+    AnalysisResult.Type.BRANCH_GATE -> Blue()
+    AnalysisResult.Type.OBSCURED_LOGIC -> Orange()
+    AnalysisResult.Type.PREMIUM_CHECK -> Accent()
+    AnalysisResult.Type.LICENSE_GATE -> Blue()
+    AnalysisResult.Type.COROUTINE_GATE -> Teal()
+    AnalysisResult.Type.ENCRYPTED_CONFIG -> Orange()
+    AnalysisResult.Type.WEB_GATE -> Pink()
+    AnalysisResult.Type.HERMES_GATE -> Indigo()
+    AnalysisResult.Type.NATIVE_GATE -> Purple()
+    AnalysisResult.Type.RESOURCE_GATE -> Gold()
+    AnalysisResult.Type.UNITY_METADATA -> Green()
+    AnalysisResult.Type.FLUTTER_SNAPSHOT -> Blue()
+    AnalysisResult.Type.XAMARIN_ASSEMBLY -> Teal()
+    AnalysisResult.Type.GODOT_SCRIPT -> Orange()
+    AnalysisResult.Type.UNREAL_PAK -> Lime()
 }
