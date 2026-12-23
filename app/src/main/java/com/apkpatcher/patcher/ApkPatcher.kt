@@ -29,6 +29,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction21t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22b
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22t
+import org.jf.dexlib2.builder.instruction.BuilderInstruction23x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction30t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
@@ -116,6 +117,7 @@ object ApkPatcher {
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
+        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -1689,10 +1691,22 @@ object ApkPatcher {
                 type == AnalysisResult.Type.PROMOTED_CONTENT)
         val enumSpoof = enumConstant != null &&
             method.returnType.startsWith("L")
+        val suspendBool = type == AnalysisResult.Type.COROUTINE_GATE &&
+            method.returnType == "Ljava/lang/Object;" &&
+            method.parameterTypes.lastOrNull()?.toString() == "Lkotlin/coroutines/Continuation;"
+        val flowKind = when (method.returnType) {
+            "Lkotlinx/coroutines/flow/Flow;" -> "flow"
+            "Lkotlinx/coroutines/flow/StateFlow;",
+            "Lkotlinx/coroutines/flow/MutableStateFlow;" -> "stateflow"
+            "Landroidx/lifecycle/LiveData;",
+            "Landroidx/lifecycle/MutableLiveData;" -> "livedata"
+            else -> null
+        }
         if (method.returnType != "Z" && method.returnType != "I" &&
             method.returnType != BOXED_BOOLEAN && method.returnType != "V" &&
             method.returnType != "J" &&
-            !installerSpoof && !signatureHashSpoof && !enumSpoof
+            !installerSpoof && !signatureHashSpoof && !enumSpoof &&
+            !suspendBool && flowKind == null
         ) {
             return Strategy.SKIP to "return type ${method.returnType} is not auto-patchable"
         }
@@ -1876,6 +1890,19 @@ object ApkPatcher {
             return Strategy.FEATURE_FLAG_KEY_TRUE to
                 "force the SDK result to true only at the \"$featureFlagKey\" lookup " +
                     "(${sites.size} site(s)); every other key keeps its server value"
+        }
+
+        if (suspendBool) {
+            return Strategy.SUSPEND_TRUE to
+                "resume the continuation with Result.success(true) and return COROUTINE_SUSPENDED"
+        }
+        when (flowKind) {
+            "flow" -> return Strategy.FLOW_TRUE to
+                "return flowOf(true) instead of the original flow"
+            "stateflow" -> return Strategy.STATEFLOW_TRUE to
+                "return a new MutableStateFlow(true) instead of the original flow"
+            "livedata" -> return Strategy.LIVEDATA_TRUE to
+                "return a new MutableLiveData(true) instead of the original LiveData"
         }
 
         if (method.returnType == "V") {
@@ -2273,6 +2300,178 @@ object ApkPatcher {
         return sb.toString()
     }
 
+    private fun constructionRegisterCount(method: Method, scratch: Int): Int {
+        val width = parameterWidth(method)
+        val existing = method.implementation?.registerCount ?: 0
+        return maxOf(existing, width + scratch)
+    }
+
+    /**
+     * Suspend boolean getter construction: load Boolean.TRUE, resume the
+     * continuation (last parameter) with it — the erased representation of
+     * Result.success(true) — then return COROUTINE_SUSPENDED, exactly the
+     * shape kotlinc emits for a resumed suspend call.
+     */
+    internal fun buildSuspendTrue(method: Method): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val regCount = maxOf(impl.registerCount, parameterWidth(method) + 1, 2)
+        val contReg = regCount - 1
+        val boolReg = 0
+        val mutable = MutableMethodImplementation(regCount)
+        mutable.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT,
+                boolReg,
+                ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+            )
+        )
+        mutable.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_INTERFACE,
+                2,
+                contReg, boolReg, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lkotlin/coroutines/Continuation;",
+                    "resumeWith",
+                    listOf("Ljava/lang/Object;"),
+                    "V"
+                )
+            )
+        )
+        mutable.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                0,
+                0, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lkotlin/coroutines/intrinsics/IntrinsicsKt;",
+                    "getCOROUTINE_SUSPENDED",
+                    emptyList(),
+                    "Ljava/lang/Object;"
+                )
+            )
+        )
+        mutable.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, boolReg))
+        mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, boolReg))
+        return mutable
+    }
+
+    /** Flow<Boolean> getter construction: return `flowOf(true)` via a one-element Boolean array. */
+    internal fun buildFlowTrue(method: Method): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val regCount = maxOf(impl.registerCount, parameterWidth(method) + 3, 3)
+        val arrayReg = 0
+        val indexReg = 1
+        val valueReg = 2
+        val mutable = MutableMethodImplementation(regCount)
+        mutable.addInstruction(BuilderInstruction11n(Opcode.CONST_4, indexReg, 1))
+        mutable.addInstruction(
+            BuilderInstruction22c(
+                Opcode.NEW_ARRAY,
+                arrayReg,
+                indexReg,
+                ImmutableTypeReference("[Ljava/lang/Boolean;")
+            )
+        )
+        mutable.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT,
+                valueReg,
+                ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+            )
+        )
+        mutable.addInstruction(BuilderInstruction23x(Opcode.APUT_OBJECT, arrayReg, indexReg, valueReg))
+        mutable.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                1,
+                arrayReg, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lkotlinx/coroutines/flow/FlowKt;",
+                    "flowOf",
+                    listOf("[Ljava/lang/Object;"),
+                    "Lkotlinx/coroutines/flow/Flow;"
+                )
+            )
+        )
+        mutable.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, arrayReg))
+        mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, arrayReg))
+        return mutable
+    }
+
+    /** Holder construction shared by StateFlow/LiveData getters: new holder(true), returned directly. */
+    private fun buildHolderTrue(method: Method, holderClass: String): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val regCount = maxOf(impl.registerCount, parameterWidth(method) + 2, 2)
+        val mutable = MutableMethodImplementation(regCount)
+        mutable.addInstruction(
+            BuilderInstruction21c(Opcode.NEW_INSTANCE, 0, ImmutableTypeReference(holderClass))
+        )
+        mutable.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT,
+                1,
+                ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+            )
+        )
+        mutable.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_DIRECT,
+                2,
+                0, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    holderClass,
+                    "<init>",
+                    listOf("Ljava/lang/Object;"),
+                    "V"
+                )
+            )
+        )
+        mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        return mutable
+    }
+
+    internal fun buildStateFlowTrue(method: Method): MethodImplementation? =
+        buildHolderTrue(method, "Lkotlinx/coroutines/flow/StateFlowImpl;")
+
+    internal fun buildLiveDataTrue(method: Method): MethodImplementation? =
+        buildHolderTrue(method, "Landroidx/lifecycle/MutableLiveData;")
+
+    private fun hasMethodInvoke(impl: MethodImplementation, definingClass: String, name: String): Boolean =
+        try {
+            impl.instructions.any { ins ->
+                ins is ReferenceInstruction &&
+                    (ins.reference as? MethodReference)?.let { ref ->
+                        ref.definingClass == definingClass && ref.name == name
+                    } == true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+
+    private fun verifiedSuspendTrue(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        val resumeIndex = instructions.indexOfFirst { ins ->
+            ins is ReferenceInstruction &&
+                (ins.reference as? MethodReference)?.let { ref ->
+                    ref.definingClass == "Lkotlin/coroutines/Continuation;" && ref.name == "resumeWith"
+                } == true
+        }
+        if (resumeIndex < 0) return false
+        return instructions.take(resumeIndex).any { ins ->
+            ins.opcode == Opcode.SGET_OBJECT &&
+                (ins as? ReferenceInstruction)?.let { instr ->
+                    (instr.reference as? FieldReference)?.let { ref ->
+                        ref.definingClass == BOXED_BOOLEAN && ref.name == "TRUE"
+                    } == true
+                } == true
+        }
+    }
+
     private fun applyStrategy(
         method: Method,
         target: Target
@@ -2307,6 +2506,10 @@ object ApkPatcher {
             Strategy.PREF_READ_DEFAULT_TRUE -> flipPrefReadDefaultTrue(impl, target.fieldName)
             Strategy.LONG_EXPIRY_FUTURE -> overrideReturnsWide(impl, SAFE_EXPIRY_MILLIS)
             Strategy.REACTIVE_FLIP_TRUE -> flipReactiveTrue(impl)
+            Strategy.SUSPEND_TRUE -> buildSuspendTrue(method)
+            Strategy.FLOW_TRUE -> buildFlowTrue(method)
+            Strategy.STATEFLOW_TRUE -> buildStateFlowTrue(method)
+            Strategy.LIVEDATA_TRUE -> buildLiveDataTrue(method)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -3414,6 +3617,22 @@ object ApkPatcher {
             }
             Strategy.LONG_EXPIRY_FUTURE -> allReturnsWideConst(impl, SAFE_EXPIRY_MILLIS)
             Strategy.REACTIVE_FLIP_TRUE -> verifiedReactiveFlip(impl)
+            Strategy.SUSPEND_TRUE -> verifiedSuspendTrue(impl)
+            Strategy.FLOW_TRUE -> hasMethodInvoke(
+                impl,
+                "Lkotlinx/coroutines/flow/FlowKt;",
+                "flowOf"
+            )
+            Strategy.STATEFLOW_TRUE -> hasMethodInvoke(
+                impl,
+                "Lkotlinx/coroutines/flow/StateFlowImpl;",
+                "<init>"
+            )
+            Strategy.LIVEDATA_TRUE -> hasMethodInvoke(
+                impl,
+                "Landroidx/lifecycle/MutableLiveData;",
+                "<init>"
+            )
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }

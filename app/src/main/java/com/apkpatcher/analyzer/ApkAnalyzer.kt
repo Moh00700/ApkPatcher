@@ -2370,6 +2370,10 @@ object ApkAnalyzer {
                 candidate.longExpiryGate ||
                 candidate.reactiveAccessor ||
                 candidate.reactiveFlip ||
+                (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
+                candidate.flowReturn ||
+                candidate.returnType == "Landroidx/lifecycle/LiveData;" ||
+                candidate.returnType == "Landroidx/lifecycle/MutableLiveData;" ||
                 ((candidate.revenueCatTouch || candidate.adaptyTouch) && isBooleanReturn(candidate.returnType)) ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||

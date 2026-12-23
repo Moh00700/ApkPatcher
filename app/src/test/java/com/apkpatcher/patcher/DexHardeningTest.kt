@@ -1438,6 +1438,125 @@ class DexHardeningTest {
         assertEquals(1, (instructions[3] as NarrowLiteralInstruction).narrowLiteral)
     }
 
+    private fun objectReturnMethod(
+        name: String,
+        returnType: String,
+        params: List<org.jf.dexlib2.iface.MethodParameter> = emptyList()
+    ): ImmutableMethod {
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        return ImmutableMethod(
+            "Ltest/State;",
+            name,
+            params,
+            returnType,
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+    }
+
+    @Test
+    fun suspendBooleanGetterUsesSuspendTrueConstruction() {
+        val method = objectReturnMethod(
+            "isPremium",
+            "Ljava/lang/Object;",
+            listOf(
+                org.jf.dexlib2.immutable.ImmutableMethodParameter(
+                    "Lkotlin/coroutines/Continuation;",
+                    emptySet<org.jf.dexlib2.iface.Annotation>(),
+                    null
+                )
+            )
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.COROUTINE_GATE,
+            null,
+            null
+        )
+        assertEquals(ApkPatcher.Strategy.SUSPEND_TRUE, strategy)
+
+        val built = ApkPatcher.buildSuspendTrue(method)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertEquals(Opcode.SGET_OBJECT, instructions[0].opcode)
+        assertEquals(Opcode.INVOKE_INTERFACE, instructions[1].opcode)
+        assertEquals(Opcode.INVOKE_STATIC, instructions[2].opcode)
+        assertEquals(Opcode.RETURN_OBJECT, instructions[4].opcode)
+    }
+
+    @Test
+    fun flowGetterUsesFlowTrueConstruction() {
+        val method = objectReturnMethod(
+            "isPremiumFlow",
+            "Lkotlinx/coroutines/flow/Flow;"
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.COROUTINE_GATE,
+            null,
+            null
+        )
+        assertEquals(ApkPatcher.Strategy.FLOW_TRUE, strategy)
+
+        val built = ApkPatcher.buildFlowTrue(method)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertTrue(instructions.any { it.opcode == Opcode.NEW_ARRAY })
+        assertTrue(instructions.any { it.opcode == Opcode.INVOKE_STATIC })
+        assertEquals(Opcode.RETURN_OBJECT, instructions.last().opcode)
+    }
+
+    @Test
+    fun stateFlowGetterUsesStateFlowTrueConstruction() {
+        val method = objectReturnMethod(
+            "isPremiumState",
+            "Lkotlinx/coroutines/flow/StateFlow;"
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.COROUTINE_GATE,
+            null,
+            null
+        )
+        assertEquals(ApkPatcher.Strategy.STATEFLOW_TRUE, strategy)
+
+        val built = ApkPatcher.buildStateFlowTrue(method)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertTrue(instructions.any { it.opcode == Opcode.NEW_INSTANCE })
+        assertTrue(instructions.any { it.opcode == Opcode.INVOKE_DIRECT })
+        assertEquals(Opcode.RETURN_OBJECT, instructions.last().opcode)
+    }
+
+    @Test
+    fun liveDataGetterUsesLiveDataTrueConstruction() {
+        val method = objectReturnMethod(
+            "getPremiumLiveData",
+            "Landroidx/lifecycle/LiveData;"
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.PREMIUM_CHECK,
+            null,
+            null
+        )
+        assertEquals(ApkPatcher.Strategy.LIVEDATA_TRUE, strategy)
+
+        val built = ApkPatcher.buildLiveDataTrue(method)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertTrue(instructions.any { it.opcode == Opcode.NEW_INSTANCE })
+        assertTrue(instructions.any { it.opcode == Opcode.INVOKE_DIRECT })
+        assertEquals(Opcode.RETURN_OBJECT, instructions.last().opcode)
+    }
+
     @Test
     fun promotedFilterGuardsWithInstanceOfNotCheckCast() {
         val method = ImmutableMethod(
