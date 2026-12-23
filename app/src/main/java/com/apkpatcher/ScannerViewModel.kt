@@ -1,0 +1,1040 @@
+package com.apkpatcher
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppInfo
+import com.apkpatcher.analyzer.AppInfoReader
+import com.apkpatcher.analyzer.AppProfile
+import com.apkpatcher.analyzer.AppProfiler
+import com.apkpatcher.analyzer.AssetGateScanner
+import com.apkpatcher.analyzer.EngineWorkflowScanner
+import com.apkpatcher.analyzer.NativeResourceScanner
+import com.apkpatcher.analyzer.PairIpDisabler
+import com.apkpatcher.analyzer.PairIpNativePatcher
+import com.apkpatcher.analyzer.TamperDetector
+import com.apkpatcher.analyzer.TamperRisk
+import com.apkpatcher.analyzer.decodeAppIcon
+import com.apkpatcher.analyzer.encodeAppIconBase64
+import com.apkpatcher.data.local.ScanHistoryDao
+import com.apkpatcher.data.local.ScanRecord
+import com.apkpatcher.patcher.ApkPatcher
+import com.apkpatcher.patcher.ManifestRenamer
+import com.apkpatcher.ui.ThemeMode
+import com.apkpatcher.ui.ThemeStyle
+import com.apkpatcher.util.ApkBundle
+import com.apkpatcher.util.ApkContainer
+import com.apkpatcher.util.FileUtil
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.lang.reflect.Type
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.inject.Inject
+
+internal const val ACTION_INSTALL_RESULT = "com.apkpatcher.INSTALL_RESULT"
+
+private const val PREFS_NAME = "apkpatcher_settings"
+private const val KEY_AUTO_SELECT = "auto_select_all"
+private const val KEY_SPOOF_INSTALL_SOURCE = "spoof_install_source"
+private const val KEY_SAVE_HISTORY = "save_history"
+private const val KEY_THEME = "theme_mode"
+private const val KEY_THEME_STYLE = "theme_style"
+private const val KEY_CONFETTI = "confetti_enabled"
+private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
+
+/**
+ * Session state and operations for the scanner screen.
+ *
+ * Formerly held by MainActivity as plain Activity fields, which meant a
+ * rotation (Activity recreation) wiped the scan results, selection and any
+ * running job's UI state. As a ViewModel this survives configuration
+ * changes; viewModelScope replaces the old hand-rolled MainScope (cancelled
+ * in onDestroy) and is cancelled automatically when the ViewModel is cleared.
+ * Activity-only work (activity-result launchers, the install BroadcastReceiver,
+ * setContent) stays in MainActivity and delegates here.
+ */
+@HiltViewModel
+class ScannerViewModel @Inject constructor(
+    private val historyDao: ScanHistoryDao,
+    @ApplicationContext private val appContext: Context
+) : ViewModel() {
+
+    private val gson = Gson()
+    private val findingsListType: Type = object : TypeToken<List<AnalysisResult>>() {}.type
+    private val tamperListType: Type = object : TypeToken<List<TamperRisk>>() {}.type
+    val results = mutableStateListOf<AnalysisResult>()
+    val isImporting = mutableStateOf(false)
+    val isScanning = mutableStateOf(false)
+    val hasScanned = mutableStateOf(false)
+    val renameLabel = mutableStateOf("")
+    val packageId = mutableStateOf("")
+    val isPatching = mutableStateOf(false)
+    val patchStatus = mutableStateOf<String?>(null)
+    val patchedApk = mutableStateOf<File?>(null)
+    val patchReport = mutableStateOf<ApkPatcher.PatchReport?>(null)
+    val targetName = mutableStateOf<String?>(null)
+    val errorMessage = mutableStateOf<String?>(null)
+    val profileState = mutableStateOf<AppProfile?>(null)
+    val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
+    val appInfoState = mutableStateOf<AppInfo?>(null)
+    val tamperRisks = mutableStateOf<List<TamperRisk>>(emptyList())
+    val historyState = mutableStateListOf<ScanRecord>()
+    val autoSelectAll = mutableStateOf(true)
+    val spoofInstallSource = mutableStateOf(false)
+    val themeModeState = mutableStateOf(ThemeMode.CYBER)
+    val themeStyleState = mutableStateOf(ThemeStyle.DARK)
+    val saveHistory = mutableStateOf(true)
+    val confettiEnabled = mutableStateOf(true)
+    val includeThirdParty = mutableStateOf(false)
+    val historyView = mutableStateOf(false)
+    val canReloadHistory = mutableStateOf(false)
+    val currentHistoryUri = mutableStateOf<String?>(null)
+    val scanKey = mutableStateOf(0L)
+    val selectedFindings = mutableStateMapOf<String, Boolean>()
+    private val prefs: android.content.SharedPreferences by lazy {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+
+    private var activeBundle: ApkBundle? = null
+    private var activeSourceUri: String? = null
+    private var pendingInstall: List<File> = emptyList()
+    private var pendingReportExport: String? = null
+    private var pendingApkExport: File? = null
+    private var currentJob: Job? = null
+    private var patchJob: Job? = null
+    init {
+        autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
+        spoofInstallSource.value = prefs.getBoolean(KEY_SPOOF_INSTALL_SOURCE, false)
+        saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
+        confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
+        includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
+        themeModeState.value = try {
+            ThemeMode.valueOf(
+                prefs.getString(KEY_THEME, ThemeMode.CYBER.name) ?: ThemeMode.CYBER.name
+            )
+        } catch (_: Throwable) {
+            ThemeMode.CYBER
+        }
+        themeStyleState.value = try {
+            ThemeStyle.valueOf(
+                prefs.getString(KEY_THEME_STYLE, ThemeStyle.DARK.name) ?: ThemeStyle.DARK.name
+            )
+        } catch (_: Throwable) {
+            ThemeStyle.DARK
+        }
+
+        viewModelScope.launch {
+            historyDao.observeRecent().collect { records ->
+                historyState.clear()
+                historyState.addAll(records)
+            }
+        }
+    }
+
+    // Activity launchers are registered in MainActivity (they must be) and
+    // bound here so export operations can trigger them.
+    private var exportReportLauncher: ((String) -> Unit)? = null
+    private var exportApkLauncher: ((String) -> Unit)? = null
+
+    fun bindLaunchers(exportReport: (String) -> Unit, exportApk: (String) -> Unit) {
+        exportReportLauncher = exportReport
+        exportApkLauncher = exportApk
+    }
+
+    /** Entry point from the APK picker launcher in MainActivity. */
+    fun onApkPicked(uri: Uri?) {
+        if (uri == null) return
+        val reject = FileUtil.rejectReason(uri, appContext)
+        if (reject != null) {
+            errorMessage.value = reject
+            return
+        }
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        processUri(uri)
+    }
+
+    /** Entry point from the export-document launchers in MainActivity. */
+    fun onExportReportResult(uri: Uri?) {
+        val text = pendingReportExport
+        pendingReportExport = null
+        if (uri == null || text == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                } ?: error("Could not open the selected file")
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    Toast.makeText(appContext, "Patch report exported", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                }
+            }
+        }
+    }
+
+    fun onExportApkResult(uri: Uri?) {
+        val file = pendingApkExport
+        pendingApkExport = null
+        if (uri == null || file == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    file.inputStream().use { input -> input.copyTo(out) }
+                } ?: error("Could not open the selected file")
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    Toast.makeText(appContext, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                }
+            }
+        }
+    }
+
+    /** Entry point from MainActivity's install-result BroadcastReceiver. */
+    fun handleInstallResult(intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT) as? Intent
+                if (confirm != null) {
+                    appContext.startActivity(
+                        confirm.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    )
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> patchStatus.value = null
+            else -> {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                errorMessage.value = "Install failed: ${msg ?: "status $status"}"
+            }
+        }
+    }
+
+    /** Opens an APK handed over via "Open with" or the share sheet. */
+    fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND ->
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        } ?: return
+        processUri(uri, unreadableMessage = "Could not open the shared file")
+    }
+
+    fun clearError() {
+        errorMessage.value = null
+    }
+
+    fun onThemeModeChange(mode: ThemeMode) {
+        themeModeState.value = mode
+        prefs.edit().putString(KEY_THEME, mode.name).apply()
+    }
+
+    fun onThemeStyleChange(style: ThemeStyle) {
+        themeStyleState.value = style
+        prefs.edit().putString(KEY_THEME_STYLE, style.name).apply()
+    }
+
+    fun onAutoSelectAllChange(enabled: Boolean) {
+        autoSelectAll.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_SELECT, enabled).apply()
+    }
+
+    fun onSpoofInstallSourceChange(enabled: Boolean) {
+        spoofInstallSource.value = enabled
+        prefs.edit().putBoolean(KEY_SPOOF_INSTALL_SOURCE, enabled).apply()
+    }
+
+    fun onSaveHistoryChange(enabled: Boolean) {
+        saveHistory.value = enabled
+        prefs.edit().putBoolean(KEY_SAVE_HISTORY, enabled).apply()
+    }
+
+    fun onConfettiChange(enabled: Boolean) {
+        confettiEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_CONFETTI, enabled).apply()
+    }
+
+    fun onIncludeThirdPartyChange(enabled: Boolean) {
+        includeThirdParty.value = enabled
+        prefs.edit().putBoolean(KEY_INCLUDE_THIRD_PARTY, enabled).apply()
+    }
+
+    fun deleteHistory(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { historyDao.deleteById(id) }
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { historyDao.clear() }
+        }
+    }
+
+    private fun processUri(
+        uri: Uri,
+        unreadableMessage: String = "Could not read the selected file",
+        autoScan: Boolean = false
+    ) {
+        currentJob?.cancel()
+        currentJob = null
+        patchJob?.cancel()
+        patchJob = null
+        results.clear()
+        patchedApk.value = null
+        patchReport.value = null
+        pendingInstall = emptyList()
+        errorMessage.value = null
+        profileState.value = null
+        plans.value = emptyMap()
+        appInfoState.value = null
+        tamperRisks.value = emptyList()
+        historyView.value = false
+        canReloadHistory.value = false
+        currentHistoryUri.value = null
+        activeBundle = null
+        activeSourceUri = null
+        patchStatus.value = null
+        targetName.value = null
+        isImporting.value = false
+        isScanning.value = false
+        isPatching.value = false
+        hasScanned.value = false
+        renameLabel.value = ""
+        packageId.value = ""
+        scanKey.value++
+        selectedFindings.clear()
+
+        val sourceUri = uri.toString()
+        val shouldSaveHistory = saveHistory.value
+        isImporting.value = true
+
+        val importJob = viewModelScope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
+            try {
+                FileUtil.cleanStaleCache(appContext.cacheDir)
+                val file = FileUtil.copyUriToCache(uri, appContext)
+                    ?: throw IllegalStateException(unreadableMessage)
+                withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) targetName.value = file.name
+                }
+
+                val bundle = ApkContainer.open(file, appContext.cacheDir)
+                val profile = AppProfiler.profile(bundle.allApks)
+                val appInfo = AppInfoReader.read(
+                    appContext,
+                    bundle.base,
+                    file,
+                    bundle.splits.size
+                )
+                val risks = detectTamper(listOf(bundle.base) + bundle.splits)
+                Log.d(
+                    "ApkPatcher",
+                    "Imported ${bundle.base.name} (+${bundle.splits.size} splits), engine=${profile.engine}"
+                )
+                withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        activeBundle = bundle
+                        activeSourceUri = sourceUri
+                        profileState.value = profile
+                        appInfoState.value = appInfo
+                        tamperRisks.value = risks
+                        isImporting.value = false
+                        hasScanned.value = false
+                        if (autoScan) {
+                            beginScan(cancelPrevious = false, shouldSaveHistory = shouldSaveHistory)
+                        }
+                    }
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        activeBundle = null
+                        activeSourceUri = null
+                        targetName.value = null
+                        isImporting.value = false
+                        errorMessage.value = t.message ?: t.toString()
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        isImporting.value = false
+                    }
+                }
+            }
+        }
+        currentJob = importJob
+    }
+
+    fun startScan() {
+        beginScan(cancelPrevious = true, shouldSaveHistory = saveHistory.value)
+    }
+
+    private fun beginScan(cancelPrevious: Boolean, shouldSaveHistory: Boolean) {
+        val bundle = activeBundle
+        if (bundle == null) {
+            errorMessage.value = "Import an APK first, then tap Scan & analyze."
+            return
+        }
+        if (isImporting.value || isScanning.value) return
+        if (cancelPrevious) {
+            currentJob?.cancel()
+            currentJob = null
+        }
+        patchJob?.cancel()
+        patchJob = null
+        isPatching.value = false
+        results.clear()
+        plans.value = emptyMap()
+        patchedApk.value = null
+        patchReport.value = null
+        pendingInstall = emptyList()
+        patchStatus.value = null
+        errorMessage.value = null
+        isScanning.value = true
+        hasScanned.value = false
+        scanKey.value++
+        selectedFindings.clear()
+
+        val appInfo = appInfoState.value
+        val profile = profileState.value
+        val risks = tamperRisks.value
+        val sourceUri = activeSourceUri
+        val engine = profile?.engine ?: AppProfile.Engine.ANDROID
+
+        val scanJob = viewModelScope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
+            try {
+                Log.d(
+                    "ApkPatcher",
+                    "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=$engine"
+                )
+                analyze(bundle.base, thisJob, bundle.base)
+                for (split in bundle.splits) {
+                    analyze(split, thisJob, bundle.base)
+                }
+                for (apk in bundle.allApks) {
+                    analyzeAssets(apk, thisJob)
+                }
+                analyzeNativeResources(bundle.allApks, thisJob)
+                analyzeEngine(bundle.allApks, engine, thisJob)
+                if (currentJob !== thisJob || thisJob?.isActive != true) return@launch
+
+                val snapshot = withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) results.toList() else emptyList()
+                }
+                if (currentJob !== thisJob) return@launch
+                val planned = try {
+                    ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.splits)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        plans.value = planned.associateBy { it.signature }
+                        hasScanned.value = true
+                    }
+                }
+
+                if (shouldSaveHistory && thisJob != null && currentJob === thisJob &&
+                    thisJob.isActive && appInfo != null
+                ) {
+                    val record = ScanRecord(
+                        fileName = bundle.source.name,
+                        appLabel = appInfo.label,
+                        packageName = appInfo.packageName,
+                        versionName = appInfo.versionName,
+                        versionCode = appInfo.versionCode,
+                        findingCount = snapshot.size,
+                        patchableCount = snapshot.count {
+                            it.patchable && (
+                                it.patchEngine != null ||
+                                    it.type == AnalysisResult.Type.PAIRIP_GUARD ||
+                                    it.type == AnalysisResult.Type.PAIRIP_NATIVE ||
+                                    (profile?.dexPatchable ?: true)
+                            )
+                        },
+                        rootCount = snapshot.count { it.type == AnalysisResult.Type.ROOT_GATE },
+                        appInfoJson = gson.toJson(appInfo),
+                        profileJson = gson.toJson(profile),
+                        findingsJson = gson.toJson(snapshot),
+                        tamperJson = gson.toJson(risks),
+                        sourceUri = sourceUri,
+                        iconPng = encodeAppIconBase64(appInfo.icon)
+                    )
+                    try {
+                        historyDao.insert(record)
+                        historyDao.trim()
+                    } catch (_: Throwable) {
+                        // History is best-effort; a storage failure must not fail the scan.
+                    }
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        errorMessage.value = t.message ?: t.toString()
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (currentJob === thisJob) isScanning.value = false
+                }
+            }
+        }
+        currentJob = scanJob
+    }
+
+    fun cancelScan() {
+        if (!isScanning.value) return
+        currentJob?.cancel()
+        currentJob = null
+        isScanning.value = false
+        hasScanned.value = false
+        results.clear()
+        plans.value = emptyMap()
+        scanKey.value++
+        selectedFindings.clear()
+    }
+
+    private suspend fun detectTamper(apks: List<File>): List<TamperRisk> {
+        val out = LinkedHashMap<String, TamperRisk>()
+        for (apk in apks) {
+            try {
+                for (risk in TamperDetector.detect(apk)) {
+                    out.putIfAbsent("${risk.kind}|${risk.location}", risk)
+                }
+            } catch (_: Throwable) {
+                // Tamper detection is advisory; never fail the scan.
+            }
+        }
+        return out.values
+            .sortedWith(compareBy<TamperRisk>({ it.severity.ordinal }, { it.kind.ordinal }, { it.location }))
+            .take(12)
+    }
+
+    private suspend fun analyzeAssets(apk: File, job: Job?) {
+        try {
+            val findings = AssetGateScanner.scan(apk)
+            if (findings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) {
+                        val seen = results.map { it.methodSignature }.toSet()
+                        results.addAll(findings.filter { it.methodSignature !in seen })
+                    }
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            // Asset scanning is best-effort; never fail the dex scan.
+        }
+    }
+
+    private suspend fun analyzeNativeResources(apks: List<File>, job: Job?) {
+        try {
+            val findings = NativeResourceScanner.scan(apks)
+            if (findings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) results.addAll(findings)
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            // Native/resource scanning is best-effort; never fail the dex scan.
+        }
+    }
+
+    private suspend fun analyzeEngine(
+        apks: List<File>,
+        engine: AppProfile.Engine,
+        job: Job?
+    ) {
+        try {
+            val findings = EngineWorkflowScanner.scan(apks, engine)
+            if (findings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) results.addAll(findings)
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            // Engine-specific scanning is best-effort; never fail the dex scan.
+        }
+    }
+
+    private suspend fun analyze(apk: File, job: Job?, manifestApk: File = apk) {
+        try {
+            ApkAnalyzer.scan(apk, includeThirdParty.value) { result ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    if (currentJob === job) results.add(result)
+                }
+            }
+            PairIpDisabler.scan(apk) { result ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    if (currentJob === job) results.add(result)
+                }
+            }
+            val nativeFindings = PairIpNativePatcher.scan(apk, manifestApk)
+            if (nativeFindings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) {
+                        val seen = results.map { it.methodSignature }.toSet()
+                        results.addAll(nativeFindings.filter { it.methodSignature !in seen })
+                    }
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            withContext(Dispatchers.Main) {
+                if (currentJob === job) {
+                    errorMessage.value = t.message ?: t.toString()
+                }
+            }
+        }
+    }
+
+    fun autoPatch(selected: List<AnalysisResult>, renameTo: String?, newPackage: String?) {
+        val bundle = activeBundle ?: return
+        if (isPatching.value) return
+        val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
+        val currentPackage = appInfoState.value?.packageName
+        val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() && it != currentPackage }
+        if (pkg != null) {
+            val reason = ManifestRenamer.packageNameError(pkg)
+            if (reason != null) {
+                errorMessage.value = reason
+                return
+            }
+        }
+        if (selected.isEmpty() && newLabel == null && pkg == null) return
+
+        val findings = selected
+        isPatching.value = true
+        patchStatus.value = "Preparing…"
+        patchedApk.value = null
+        patchReport.value = null
+        pendingInstall = emptyList()
+        errorMessage.value = null
+        patchJob?.cancel()
+
+        patchJob = viewModelScope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
+            try {
+                val outDir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+                if (bundle.splits.isNotEmpty()) {
+                    val report = ApkPatcher.patchBundle(
+                        appContext,
+                        bundle.base,
+                        bundle.splits,
+                        outDir,
+                        findings,
+                        newLabel,
+                        pkg
+                    ) { msg ->
+                        viewModelScope.launch(Dispatchers.Main) {
+                            if (patchJob === thisJob) patchStatus.value = msg
+                        }
+                    }
+                    FileUtil.pruneOldOutputs(outDir, 3)
+                    withContext(Dispatchers.Main) {
+                        if (patchJob === thisJob) {
+                            pendingInstall = report.apks
+                            patchedApk.value = report.archive
+                            patchReport.value = enrichReport(report.report)
+                            patchStatus.value = null
+                        }
+                    }
+                } else {
+                    val out = File(outDir, "patched-${System.currentTimeMillis()}.apk")
+                    val report = ApkPatcher.patch(
+                        appContext,
+                        bundle.base,
+                        out,
+                        findings,
+                        newLabel,
+                        pkg
+                    ) { msg ->
+                        viewModelScope.launch(Dispatchers.Main) {
+                            if (patchJob === thisJob) patchStatus.value = msg
+                        }
+                    }
+                    FileUtil.pruneOldOutputs(outDir, 3)
+                    withContext(Dispatchers.Main) {
+                        if (patchJob === thisJob) {
+                            pendingInstall = listOf(out)
+                            patchedApk.value = out
+                            patchReport.value = enrichReport(report)
+                            patchStatus.value = null
+                        }
+                    }
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (patchJob === thisJob) {
+                        errorMessage.value = t.message ?: t.toString()
+                        patchStatus.value = null
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (patchJob === thisJob) isPatching.value = false
+                }
+            }
+        }
+    }
+
+    private fun enrichReport(report: ApkPatcher.PatchReport): ApkPatcher.PatchReport {
+        val info = appInfoState.value
+        val profile = profileState.value
+        return report.copy(
+            appLabel = info?.label.orEmpty(),
+            packageName = info?.packageName.orEmpty(),
+            versionName = info?.versionName.orEmpty(),
+            engine = profile?.label.orEmpty(),
+            sourceName = targetName.value.orEmpty(),
+            createdAt = System.currentTimeMillis()
+        )
+    }
+
+    private fun safeFileStem(): String {
+        val info = appInfoState.value
+        val raw = info?.packageName?.takeIf { it.isNotBlank() }
+            ?: info?.label?.takeIf { it.isNotBlank() }
+            ?: targetName.value?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            ?: "app"
+        return raw.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-', '.', '_').ifBlank { "app" }
+    }
+
+    private fun reportFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return "patch-report-${safeFileStem()}-$stamp.txt"
+    }
+
+    fun exportPatchReport() {
+        val report = patchReport.value
+        if (report == null) {
+            errorMessage.value = "Patch the app first to create a report."
+            return
+        }
+        pendingReportExport = report.toText()
+        runCatching { exportReportLauncher?.invoke(reportFileName()) }
+            .onFailure {
+                pendingReportExport = null
+                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+            }
+    }
+
+    fun sharePatchReport() {
+        val report = patchReport.value
+        if (report == null) {
+            errorMessage.value = "Patch the app first to create a report."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val dir = File(appContext.cacheDir, "reports").apply { mkdirs() }
+                val file = File(dir, reportFileName())
+                file.writeText(report.toText(), Charsets.UTF_8)
+                FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { uri ->
+                    val text = report.toText()
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "ApkPatcher patch report")
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        clipData = ClipData.newRawUri("patch-report.txt", uri)
+                    }
+                    runCatching { appContext.startActivity(Intent.createChooser(send, "Share patch report").apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+                        .onFailure { errorMessage.value = "Share failed: ${it.message ?: it.toString()}" }
+                }.onFailure {
+                    errorMessage.value = "Share failed: ${it.message ?: it.toString()}"
+                }
+            }
+        }
+    }
+
+    fun sharePatchedApk() {
+        val file = patchedApk.value
+        if (file == null || !file.isFile) {
+            errorMessage.value = "Patched output is missing. Patch the app again."
+            return
+        }
+        val mime = when {
+            file.name.endsWith(".apk", ignoreCase = true) -> "application/vnd.android.package-archive"
+            file.name.endsWith(".apks", ignoreCase = true) -> "application/zip"
+            else -> "application/octet-stream"
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri(file.name, uri)
+            }
+            appContext.startActivity(Intent.createChooser(send, "Share patched APK").apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+        }.onFailure {
+            errorMessage.value = "Share failed: ${it.message ?: it.toString()}"
+        }
+    }
+
+    fun exportPatchedApk() {
+        val file = patchedApk.value
+        if (file == null || !file.isFile) {
+            errorMessage.value = "Patched output is missing. Patch the app again."
+            return
+        }
+        pendingApkExport = file
+        runCatching { exportApkLauncher?.invoke(file.name) }
+            .onFailure {
+                pendingApkExport = null
+                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+            }
+    }
+
+    private fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || appContext.packageManager.canRequestPackageInstalls()
+
+    fun requestInstallPermission() {
+        runCatching {
+            appContext.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${appContext.packageName}")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            )
+        }
+    }
+
+    fun openHistoryRecord(record: ScanRecord) {
+        currentJob?.cancel()
+        currentJob = null
+        patchJob?.cancel()
+        patchJob = null
+        val findings: List<AnalysisResult> = try {
+            gson.fromJson(record.findingsJson, findingsListType) ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val appInfo: AppInfo? = try {
+            gson.fromJson(record.appInfoJson, AppInfo::class.java)
+        } catch (_: Throwable) {
+            null
+        }
+        val profile: AppProfile? = try {
+            record.profileJson?.let { gson.fromJson(it, AppProfile::class.java) }
+        } catch (_: Throwable) {
+            null
+        }
+        val risks: List<TamperRisk> = try {
+            record.tamperJson?.let { gson.fromJson(it, tamperListType) } ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+        results.clear()
+        results.addAll(findings)
+        targetName.value = record.fileName
+        val infoWithIcon = (appInfo ?: AppInfo(
+            label = record.appLabel,
+            packageName = record.packageName,
+            versionName = record.versionName,
+            versionCode = record.versionCode
+        )).copy(icon = decodeAppIcon(record.iconPng))
+        appInfoState.value = infoWithIcon
+        profileState.value = profile
+        tamperRisks.value = risks
+        plans.value = emptyMap()
+        activeBundle = null
+        patchedApk.value = null
+        patchReport.value = null
+        pendingInstall = emptyList()
+        patchStatus.value = null
+        errorMessage.value = null
+        isImporting.value = false
+        isScanning.value = false
+        isPatching.value = false
+        hasScanned.value = true
+        renameLabel.value = ""
+        packageId.value = ""
+        activeSourceUri = null
+        historyView.value = true
+        canReloadHistory.value = !record.sourceUri.isNullOrBlank()
+        currentHistoryUri.value = record.sourceUri
+        scanKey.value++
+        selectedFindings.clear()
+    }
+
+    private fun rescanUri(raw: String?) {
+        if (raw.isNullOrBlank()) {
+            errorMessage.value = "No saved source URI for this history entry. Tap NEW and select the file again."
+            return
+        }
+        processUri(
+            Uri.parse(raw),
+            unreadableMessage = "The saved file can no longer be opened. Tap NEW and select it again.",
+            autoScan = true
+        )
+    }
+
+    fun rescanHistoryRecord(record: ScanRecord) = rescanUri(record.sourceUri)
+
+    fun reloadCurrentHistory() = rescanUri(currentHistoryUri.value)
+
+    fun installPatched() {
+        val apks = pendingInstall
+        if (apks.isEmpty()) return
+        if (!canInstallPackages()) {
+            requestInstallPermission()
+            return
+        }
+
+        if (apks.size == 1) {
+            val file = apks.first()
+            val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+        } else {
+            installSplits(apks)
+        }
+    }
+
+    private fun installSplits(apks: List<File>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val installer = appContext.packageManager.packageInstaller
+            var sessionId = -1
+            try {
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                params.setSize(apks.sumOf { it.length() })
+                sessionId = installer.createSession(params)
+                val session = installer.openSession(sessionId)
+                try {
+                    apks.forEachIndexed { index, apk ->
+                        val name = "split_$index.apk"
+                        session.openWrite(name, 0, apk.length()).use { out ->
+                            apk.inputStream().use { input -> input.copyTo(out) }
+                            session.fsync(out)
+                        }
+                    }
+                    val callback = Intent(ACTION_INSTALL_RESULT).setPackage(appContext.packageName)
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+                    val pending = PendingIntent.getBroadcast(appContext, 0, callback, flags)
+                    session.commit(pending.intentSender)
+                } finally {
+                    session.close()
+                }
+            } catch (t: Throwable) {
+                if (sessionId != -1) {
+                    runCatching { installer.abandonSession(sessionId) }
+                }
+                withContext(Dispatchers.Main) {
+                    errorMessage.value = "Could not start split install: ${t.message ?: t.toString()}"
+                }
+            }
+        }
+    }
+
+    fun reset() {
+        currentJob?.cancel()
+        currentJob = null
+        patchJob?.cancel()
+        patchJob = null
+        results.clear()
+        patchedApk.value = null
+        patchReport.value = null
+        pendingInstall = emptyList()
+        patchStatus.value = null
+        errorMessage.value = null
+        profileState.value = null
+        plans.value = emptyMap()
+        appInfoState.value = null
+        tamperRisks.value = emptyList()
+        historyView.value = false
+        canReloadHistory.value = false
+        currentHistoryUri.value = null
+        activeBundle = null
+        activeSourceUri = null
+        targetName.value = null
+        isImporting.value = false
+        isScanning.value = false
+        isPatching.value = false
+        hasScanned.value = false
+        renameLabel.value = ""
+        packageId.value = ""
+        scanKey.value++
+        selectedFindings.clear()
+    }
+
+    fun selfVersionString(): String = try {
+        val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        "v${info.versionName ?: "?"} ($code)"
+    } catch (_: Throwable) {
+        "v?"
+    }
+}

@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,11 +48,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,8 +60,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -80,7 +81,6 @@ import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.patcher.ManifestRenamer
 import java.util.Locale
-import kotlinx.coroutines.flow.first
 
 /** True when this finding has an auto-patcher that can run for the detected engine. */
 private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
@@ -111,6 +111,10 @@ private fun isFindingSelected(
     return selected[r.methodSignature] ?: autoSelectAll
 }
 
+/** Enum saver for rememberSaveable: persists the constant name across rotation/process recreation. */
+private fun <E : Enum<E>> enumStateSaver(values: Array<E>): Saver<E, String> =
+    Saver(save = { it.name }, restore = { name -> values.firstOrNull { it.name == name } })
+
 @Composable
 fun ScannerScreen(
     targetName: String?,
@@ -137,6 +141,7 @@ fun ScannerScreen(
     confettiEnabled: Boolean = true,
     appVersion: String = "",
     scanKey: Long = 0,
+    selectedFindings: MutableMap<String, Boolean>,
     isHistoryView: Boolean = false,
     canReloadHistory: Boolean = false,
     themeMode: ThemeMode = ThemeMode.CYBER,
@@ -168,16 +173,24 @@ fun ScannerScreen(
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit = {}
 ) {
-    var showSettings by remember { mutableStateOf(false) }
-    var sortMode by remember { mutableStateOf(SortMode.CONFIDENCE) }
-    var quickFilter by remember { mutableStateOf(QuickFilter.ALL) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var sortMode by rememberSaveable(stateSaver = enumStateSaver(SortMode.entries)) {
+        mutableStateOf(SortMode.CONFIDENCE)
+    }
+    var quickFilter by rememberSaveable(stateSaver = enumStateSaver(QuickFilter.entries)) {
+        mutableStateOf(QuickFilter.ALL)
+    }
 
-    var currentTab by remember { mutableStateOf(BottomTab.START) }
-    var findSignal by remember { mutableStateOf(0) }
+    var currentTab by rememberSaveable(stateSaver = enumStateSaver(BottomTab.entries)) {
+        mutableStateOf(BottomTab.START)
+    }
+    var findSignal by rememberSaveable { mutableStateOf(0) }
     var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
     var pendingRename by remember(scanKey) { mutableStateOf<String?>(null) }
     var pendingPackage by remember(scanKey) { mutableStateOf<String?>(null) }
-    val selected = remember(scanKey) { mutableStateMapOf<String, Boolean>() }
+    // Selection lives in the ViewModel (survives rotation); the ViewModel
+    // clears it whenever scanKey advances for a new scan/session.
+    val selected: Map<String, Boolean> = selectedFindings
 
     fun isChosen(r: AnalysisResult): Boolean =
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
@@ -1396,8 +1409,7 @@ private fun ResultsContent(
 ) {
     var query by remember(scanKey) { mutableStateOf("") }
     var typeFilter by remember(scanKey) { mutableStateOf<AnalysisResult.Type?>(null) }
-    val scrollState = rememberScrollState()
-    var findingsOffset by remember(scanKey) { mutableStateOf(0) }
+    val scrollState = rememberLazyListState()
 
     fun isSelected(r: AnalysisResult): Boolean =
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
@@ -1434,24 +1446,34 @@ private fun ResultsContent(
     }
     val showFindings = hasScanned || isScanning || isHistoryView
 
+    // Index of the search/filter/findings header item in the LazyColumn:
+    // 0 = scan action card, then the conditional notice items above it.
+    val findingsHeaderIndex = 1 +
+        (if (isImporting || hasApp) 1 else 0) +
+        (if (errorMessage != null) 1 else 0) +
+        (if (isHistoryView) 1 else 0) +
+        (if (tamperRisks.isNotEmpty()) 1 else 0) +
+        (if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
+            1 + if (profile.workflow != null) 1 else 0
+        } else {
+            0
+        })
+
     LaunchedEffect(findSignal) {
         if (findSignal > 0 && showFindings) {
-            val target = if (findingsOffset > 0) {
-                findingsOffset
-            } else {
-                snapshotFlow { findingsOffset }.first { it > 0 }
-            }
-            scrollState.animateScrollTo(target)
+            scrollState.animateScrollToItem(findingsHeaderIndex)
         }
     }
 
-    Column(
-        Modifier
+    LazyColumn(
+        state = scrollState,
+        modifier = Modifier
             .fillMaxSize()
             .imePadding()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item {
         ScanActionCard(
             hasApp = hasApp,
             isImporting = isImporting,
@@ -1464,8 +1486,9 @@ private fun ResultsContent(
             onScan = onScan,
             onCancelScan = onCancelScan
         )
-        Spacer(Modifier.height(12.dp))
+        }
         if (isImporting) {
+            item {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -1499,32 +1522,31 @@ private fun ResultsContent(
                     }
                 }
             }
+            }
         } else if (hasApp) {
+            item {
             AppInfoCard(appInfo, targetName, results, isScanning, hasScanned, profile)
+            }
         }
         if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
-            ErrorCard(errorMessage, onDismissError)
+            item { ErrorCard(errorMessage, onDismissError) }
         }
         if (isHistoryView) {
-            Spacer(Modifier.height(10.dp))
-            HistoryNotice(canReloadHistory, onReloadHistory)
+            item { HistoryNotice(canReloadHistory, onReloadHistory) }
         }
         if (tamperRisks.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            TamperCard(tamperRisks)
+            item { TamperCard(tamperRisks) }
         }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
-            Spacer(Modifier.height(10.dp))
-            ProfileBanner(profile)
+            item { ProfileBanner(profile) }
             val workflow = profile.workflow
             if (workflow != null) {
-                Spacer(Modifier.height(10.dp))
-                EngineWorkflowCard(workflow)
+                item { EngineWorkflowCard(workflow) }
             }
         }
 
         if (showFindings) {
+            item {
             if (hasScanned || isHistoryView) {
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth()) {
@@ -1617,11 +1639,7 @@ private fun ResultsContent(
 
             Spacer(Modifier.height(12.dp))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        findingsOffset = coords.positionInParent().y.toInt()
-                    },
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
@@ -1651,9 +1669,8 @@ private fun ResultsContent(
                 }
             }
             Spacer(Modifier.height(8.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                filtered.forEach { r ->
+            } // header item
+            items(filtered, key = { it.methodSignature }) { r ->
                     ResultCard(
                         r = r,
                         plan = plan[r.methodSignature],
@@ -1667,6 +1684,7 @@ private fun ResultsContent(
                     )
                 }
                 if (filtered.isEmpty()) {
+                    item {
                     Text(
                         when {
                             isScanning -> "Tracing call graph…"
@@ -1678,11 +1696,11 @@ private fun ResultsContent(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
                         textAlign = TextAlign.Center
                     )
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
-            }
+            item { Spacer(Modifier.height(16.dp)) }
         } else if (!isImporting && hasApp) {
-            Spacer(Modifier.height(12.dp))
+            item {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -1705,7 +1723,8 @@ private fun ResultsContent(
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
@@ -1914,13 +1933,15 @@ private fun PatchContent(
         )
 
     Box(Modifier.fillMaxSize()) {
-    Column(
+    LazyColumn(
+        state = rememberLazyListState(),
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item {
         Spacer(Modifier.height(8.dp))
         SectionLabel("Applied patches")
         Spacer(Modifier.height(8.dp))
@@ -1972,6 +1993,8 @@ private fun PatchContent(
                 }
             }
         }
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         SectionLabel("Rename app")
         Spacer(Modifier.height(6.dp))
@@ -2074,6 +2097,8 @@ private fun PatchContent(
             }
         }
 
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         SectionLabel("Change package ID")
         Spacer(Modifier.height(6.dp))
@@ -2182,6 +2207,8 @@ private fun PatchContent(
             }
         }
 
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         InstallSourceCard(
             checked = spoofInstallSource,
@@ -2190,6 +2217,8 @@ private fun PatchContent(
             onChange = onSpoofInstallSourceChange
         )
 
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         SectionLabel("Patch app")
         Spacer(Modifier.height(6.dp))
@@ -2199,13 +2228,13 @@ private fun PatchContent(
             fontSize = 12.5.sp,
             lineHeight = 18.sp
         )
-        Spacer(Modifier.height(12.dp))
-
+        }
         if (isImporting) {
-            PatchProgress("Loading app info…")
+            item { PatchProgress("Loading app info…") }
         } else if (isScanning) {
-            PatchProgress(patchStatus ?: "Scanning APK…")
+            item { PatchProgress(patchStatus ?: "Scanning APK…") }
         } else if (!hasScanned && !isHistoryView) {
+            item {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -2240,7 +2269,9 @@ private fun PatchContent(
                     }
                 }
             }
+            }
         } else if (patchable.isEmpty()) {
+            item {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -2267,7 +2298,9 @@ private fun PatchContent(
                     )
                 }
             }
+            }
         } else {
+            item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -2311,8 +2344,8 @@ private fun PatchContent(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                patchable.forEach { r ->
+            } // patch-controls item
+            items(patchable, key = { it.methodSignature }) { r ->
                     val planned = plan[r.methodSignature]
                     val checked = isSelected(r)
                     val color = typeColor(r.type)
@@ -2374,19 +2407,19 @@ private fun PatchContent(
                         }
                     }
                 }
-            }
             if (manual > 0) {
-                Spacer(Modifier.height(8.dp))
+                item {
                 Text(
                     "$manual finding(s) need manual steps. See the Scan tab.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp
                 )
+                }
             }
         }
 
         if (isHistoryView) {
-            Spacer(Modifier.height(10.dp))
+            item {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -2400,9 +2433,10 @@ private fun PatchContent(
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
                 )
             }
+            }
         }
         if (profile != null && !profile.dexPatchable && !chosenRunnable) {
-            Spacer(Modifier.height(10.dp))
+            item {
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -2416,13 +2450,13 @@ private fun PatchContent(
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
                 )
             }
+            }
         }
 
         if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
-            ErrorCard(errorMessage, onDismissError)
+            item { ErrorCard(errorMessage, onDismissError) }
         }
-        Spacer(Modifier.height(112.dp))
+        item { Spacer(Modifier.height(112.dp)) }
     }
     Box(
         modifier = Modifier
