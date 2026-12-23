@@ -6,6 +6,7 @@ import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.ApkAnalyzer
 import com.apkpatcher.analyzer.CertificateReader
 import com.apkpatcher.analyzer.DotNetAssemblyPatcher
+import com.apkpatcher.analyzer.HermesBytecode
 import com.apkpatcher.analyzer.JsGatePatcher
 import com.apkpatcher.analyzer.PairIpManifestRedirect
 import com.apkpatcher.analyzer.PairIpNativePatcher
@@ -1058,6 +1059,33 @@ object ApkPatcher {
                         verification.add(
                             "$path ok: ${result.patched.size} managed method(s) rewritten to return true"
                         )
+                    }
+                    continue
+                }
+
+                if (findings.firstOrNull()?.patchEngine == HermesBytecode.PATCH_ENGINE) {
+                    var working = bytes
+                    var anyPatched = false
+                    for (f in findings) {
+                        val fnIndex = f.assetToken.substringBefore(":").toIntOrNull()
+                        val bundle = HermesBytecode.parse(working)
+                        if (bundle == null || fnIndex == null) {
+                            skipped.add("${f.methodSignature} — invalid Hermes patch token or unparseable bundle")
+                            continue
+                        }
+                        val outcome = HermesBytecode.patchSingleLoadConstFalse(working, bundle, fnIndex)
+                        val patched = outcome.bytes
+                        if (patched == null) {
+                            skipped.add("${f.methodSignature} — ${outcome.detail}")
+                        } else {
+                            working = patched
+                            anyPatched = true
+                            applied.add("$path — ${outcome.detail}")
+                        }
+                    }
+                    if (anyPatched) {
+                        out[path] = working
+                        verification.add("$path ok: Hermes LoadConstFalse flipped to LoadConstTrue in place")
                     }
                     continue
                 }

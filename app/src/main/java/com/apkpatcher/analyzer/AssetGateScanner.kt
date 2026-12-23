@@ -106,7 +106,14 @@ object AssetGateScanner {
         /** Labels like "#12 isPremiumChecker" (name resolved when available). */
         val candidateLabels: List<String> = emptyList(),
         /** Labels with bytecode offset and hit count, e.g. "#12 foo @0x1a2b0 (2 hits)". */
-        val candidateDetails: List<String> = emptyList()
+        val candidateDetails: List<String> = emptyList(),
+        /** Candidate functions from the weaker 16-bit operand scan. */
+        val candidate16Functions: List<Int> = emptyList(),
+        val candidate16Labels: List<String> = emptyList(),
+        val candidate16Details: List<String> = emptyList(),
+        /** Walker-verified single LoadConstFalse site for AUTO-PATCH, when present. */
+        val patchableFunctionIndex: Int? = null,
+        val patchSiteOffset: Int? = null
     )
 
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
@@ -281,7 +288,8 @@ object AssetGateScanner {
         val stringIds = selected.mapNotNull { it.hermesInfo?.stringId }.toSet()
         if (stringIds.isEmpty()) return selected
         val xrefs = HermesBytecode.findStringXrefDetails(bytes, bundle, stringIds)
-        if (xrefs.isEmpty()) return selected
+        val xrefs16 = HermesBytecode.findStringXrefDetails16(bytes, bundle, stringIds)
+        if (xrefs.isEmpty() && xrefs16.isEmpty()) return selected
         val nameByStringId = HashMap<Int, String>()
         for (entry in bundle.strings) nameByStringId[entry.id] = entry.value
         val nameIdByFunction = HashMap<Int, Int>()
@@ -290,22 +298,40 @@ object AssetGateScanner {
             val name = nameIdByFunction[functionIndex]?.let { nameByStringId[it] }
             return if (name.isNullOrBlank()) "#$functionIndex" else "#$functionIndex $name"
         }
+        fun detail(x: HermesBytecode.StringXref): String {
+            val suffix = if (x.hitCount == 1) "hit" else "hits"
+            return "${label(x.functionIndex)} @0x${x.functionOffset.toString(16)} " +
+                "size 0x${x.functionSize.toString(16)}, " +
+                "(${x.hitCount} $suffix, first operand @0x${x.firstHitOffset.toString(16)})"
+        }
         return selected.map { hit ->
             val info = hit.hermesInfo
-            val candidates = info?.let { xrefs[it.stringId] }
-            if (info == null || candidates.isNullOrEmpty()) {
+            val candidates = info?.let { xrefs[it.stringId] }.orEmpty()
+            val candidates16 = info?.let { xrefs16[it.stringId] }.orEmpty()
+            if (info == null || (candidates.isEmpty() && candidates16.isEmpty())) {
                 hit
             } else {
+                // Walker-verified single-site patchability on a 32-bit candidate.
+                var patchFunction: Int? = null
+                var patchSite: Int? = null
+                for (cand in candidates) {
+                    val sites = HermesBytecode.findLoadConstFalseSites(bytes, bundle, cand.functionIndex)
+                    if (sites.size == 1) {
+                        patchFunction = cand.functionIndex
+                        patchSite = sites[0]
+                        break
+                    }
+                }
                 hit.copy(
                     hermesInfo = info.copy(
                         candidateFunctions = candidates.map { it.functionIndex },
                         candidateLabels = candidates.map { label(it.functionIndex) },
-                        candidateDetails = candidates.map { x ->
-                            val suffix = if (x.hitCount == 1) "hit" else "hits"
-                            "${label(x.functionIndex)} @0x${x.functionOffset.toString(16)} " +
-                                "size 0x${x.functionSize.toString(16)}, " +
-                                "(${x.hitCount} $suffix, first operand @0x${x.firstHitOffset.toString(16)})"
-                        }
+                        candidateDetails = candidates.map { detail(it) },
+                        candidate16Functions = candidates16.map { it.functionIndex },
+                        candidate16Labels = candidates16.map { label(it.functionIndex) },
+                        candidate16Details = candidates16.map { detail(it) },
+                        patchableFunctionIndex = patchFunction,
+                        patchSiteOffset = patchSite
                     )
                 )
             }
@@ -787,9 +813,15 @@ object AssetGateScanner {
             if (hit.snippet.isNotBlank()) {
                 append(" Nearby strings: ${hit.snippet.take(140)}.")
             }
-            append(" App logic is compiled HBC bytecode, not plain JS or dex, so the auto-patcher cannot rewrite it.")
+            if (info.patchableFunctionIndex != null) {
+                append(" AUTO-PATCH can flip the single walker-verified LoadConstFalse in candidate function #${info.patchableFunctionIndex} to LoadConstTrue in place.")
+            } else {
+                append(" App logic is compiled HBC bytecode, not plain JS or dex, so the auto-patcher cannot rewrite it (manual HASM patch below).")
+            }
         }
-        val hint = if (info.version <= 98) {
+        val hint = if (info.patchableFunctionIndex != null) {
+            "AUTO-PATCH flips the single LoadConstFalse at 0x${(info.patchSiteOffset ?: 0).toString(16)} in function #${info.patchableFunctionIndex} to LoadConstTrue in place (same-size edit, no reassembly needed)."
+        } else if (info.version <= 98) {
             "Guided Hermes patch: disassemble with hbctool/hermes-decomp, edit string #${info.stringId} xref to force the gate branch or return true, reassemble and re-sign."
         } else {
             "Guided Hermes v${info.version} patch: use hermes-decomp to disassemble and emit HASM for string #${info.stringId}, patch the gate, reassemble and re-sign."
@@ -815,6 +847,24 @@ object AssetGateScanner {
                     " — verify in disassembly"
             )
         }
+        if (info.candidate16Functions.isNotEmpty()) {
+            val labels16 = when {
+                info.candidate16Details.isNotEmpty() -> info.candidate16Details
+                info.candidate16Labels.isNotEmpty() -> info.candidate16Labels
+                else -> info.candidate16Functions.map { "#$it" }
+            }
+            evidence.add(
+                "candidate functions (16-bit operand scan, weaker hints): " +
+                    labels16.joinToString("; ") +
+                    " — verify in disassembly"
+            )
+        }
+        if (info.patchableFunctionIndex != null) {
+            evidence.add(
+                "hermes patch: single LoadConstFalse at 0x${(info.patchSiteOffset ?: 0).toString(16)} " +
+                    "in function #${info.patchableFunctionIndex} (walker-verified)"
+            )
+        }
         if (hit.snippet.isNotBlank()) evidence.add("context: ${hit.snippet.take(180)}")
         if (hit.sdk) evidence.add("sdk: in-app purchase SDK string")
         if (info.truncated) {
@@ -837,11 +887,16 @@ object AssetGateScanner {
             methodSignature = "asset:${hit.path}:hbc:${info.stringId}:${hit.token}",
             returnType = "",
             steps = steps,
-            patchable = false,
+            patchable = info.patchableFunctionIndex != null,
             callerCount = 0,
             evidence = evidence,
             assetPath = hit.path,
-            assetToken = hit.token
+            assetToken = if (info.patchableFunctionIndex != null) {
+                "${info.patchableFunctionIndex}"
+            } else {
+                hit.token
+            },
+            patchEngine = if (info.patchableFunctionIndex != null) HermesBytecode.PATCH_ENGINE else null
         )
     }
 
@@ -860,6 +915,13 @@ object AssetGateScanner {
             "Confirm the header: hermes-decomp info '${hit.path}' (or hbc-file-parser '${hit.path}'). " +
                 "This is Hermes v${info.version}, layout ${info.layoutClass}, ${info.stringCount} strings and ${info.functionCount} functions."
         )
+        if (info.patchableFunctionIndex != null) {
+            steps.add(
+                "AUTO-PATCH (when this finding is selected): flips the single walker-verified LoadConstFalse at " +
+                    "file offset 0x${(info.patchSiteOffset ?: 0).toString(16)} in function #${info.patchableFunctionIndex} " +
+                    "to LoadConstTrue in place — same-size edit, no HASM reassembly needed. The manual steps below remain the fallback."
+            )
+        }
         if (info.version <= 96) {
             val toolNote = if (info.version <= 76) {
                 "hbctool disasm '${hit.path}' hasm_out with the classic hbctool"
@@ -888,9 +950,19 @@ object AssetGateScanner {
             steps.add(
                 "Byte-scan candidates: " +
                     labels.joinToString("; ") +
-                    ". These functions contain this string id as a 32-bit operand; start the HASM review there. " +
-                    "16-bit operand forms are not detected by the scan, so also grep the full disassembly."
+                    ". These functions contain this string id as a 32-bit operand; start the HASM review there."
             )
+            if (info.candidate16Functions.isNotEmpty()) {
+                val labels16 = when {
+                    info.candidate16Details.isNotEmpty() -> info.candidate16Details
+                    info.candidate16Labels.isNotEmpty() -> info.candidate16Labels
+                    else -> info.candidate16Functions.map { "#$it" }
+                }
+                steps.add(
+                    "16-bit operand candidates (weaker byte-scan hints, verify in disassembly): " +
+                        labels16.joinToString("; ")
+                )
+            }
             val first = info.candidateFunctions.first()
             steps.add(
                 "Emit editable HASM for the top candidate: hermes-decomp emit-hasm '${hit.path}' " +

@@ -17,6 +17,9 @@ package com.apkpatcher.analyzer
  * or truncated bundle cannot crash the scanner.
  */
 object HermesBytecode {
+    /** Patch-engine value for walker-verified in-place Hermes patches. */
+    const val PATCH_ENGINE = "hermes"
+
     const val MAGIC = 0x1F1903C103BC1FC6L
     val DELTA_MAGIC: Long = MAGIC.inv()
     const val HEADER_SIZE = 128
@@ -77,6 +80,12 @@ object HermesBytecode {
         val stringTableOffset: Int,
         val stringStorageOffset: Int,
         val functions: List<FunctionInfo> = emptyList()
+    )
+
+    /** Result of an in-place LoadConstFalse flip: patched bytes, or null plus the reason. */
+    data class HermesPatchResult(
+        val bytes: ByteArray?,
+        val detail: String
     )
 
     /** A function whose bytecode contains a string id operand, with its range and hit count. */
@@ -376,6 +385,36 @@ object HermesBytecode {
         bundle: Bundle,
         stringIds: Set<Int>,
         maxResults: Int = 5
+    ): Map<Int, List<StringXref>> = scanStringXrefs(bytes, bundle, stringIds, maxResults, width = 4)
+
+    /**
+     * Finds candidate functions whose bytecode contains a string id as a
+     * 16-bit little-endian operand (the GetById-style forms). Weaker evidence
+     * than the 32-bit scan — a u16 value inside any operand or immediate can
+     * coincidental-match — so these are ranked hints only, never proof.
+     */
+    fun findStringXrefDetails16(
+        bytes: ByteArray,
+        bundle: Bundle,
+        stringIds: Set<Int>,
+        maxResults: Int = 5
+    ): Map<Int, List<StringXref>> = scanStringXrefs(bytes, bundle, stringIds, maxResults, width = 2)
+
+    fun findStringXrefs16(
+        bytes: ByteArray,
+        bundle: Bundle,
+        stringIds: Set<Int>,
+        maxResults: Int = 5
+    ): Map<Int, List<Int>> =
+        findStringXrefDetails16(bytes, bundle, stringIds, maxResults)
+            .mapValues { entry -> entry.value.map { it.functionIndex } }
+
+    private fun scanStringXrefs(
+        bytes: ByteArray,
+        bundle: Bundle,
+        stringIds: Set<Int>,
+        maxResults: Int,
+        width: Int
     ): Map<Int, List<StringXref>> {
         if (stringIds.isEmpty() || bundle.functions.isEmpty() || maxResults <= 0) {
             return emptyMap()
@@ -385,11 +424,11 @@ object HermesBytecode {
         for (fn in bundle.functions) {
             val start = fn.bytecodeOffset
             val end = minOf(total.toLong(), start.toLong() + fn.bytecodeSize.toLong()).toInt()
-            if (start < 0 || end - start < 4) continue
+            if (start < 0 || end - start < width) continue
             var local: HashMap<Int, StringXref>? = null
             var p = start
-            while (p + 4 <= end) {
-                val value = u32(bytes, p).toInt()
+            while (p + width <= end) {
+                val value = if (width == 4) u32(bytes, p).toInt() else u16(bytes, p).toInt()
                 if (value in stringIds) {
                     if (local == null) local = HashMap()
                     val previous = local[value]
@@ -423,6 +462,68 @@ object HermesBytecode {
             if (ranked.isNotEmpty()) result[stringId] = ranked
         }
         return result
+    }
+
+    /**
+     * Walks one function's instruction stream using the per-version opcode
+     * size table and returns the absolute offsets of every LoadConstFalse
+     * instruction found at a verified instruction boundary. Returns an empty
+     * list when the version has no table, the function index is unknown, an
+     * unknown opcode is met, or the walk does not land exactly on the
+     * function end — all cases where boundary tracking is unreliable.
+     */
+    fun findLoadConstFalseSites(bytes: ByteArray, bundle: Bundle, functionIndex: Int): List<Int> {
+        val version = bundle.header.version
+        val sizes = HermesOpcodeTables.SIZES[version] ?: return emptyList()
+        val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE[version] ?: return emptyList()
+        val fn = bundle.functions.firstOrNull { it.index == functionIndex } ?: return emptyList()
+        val end = fn.bytecodeOffset + fn.bytecodeSize
+        if (fn.bytecodeOffset < 0 || end > bytes.size) return emptyList()
+        val sites = ArrayList<Int>()
+        var pos = fn.bytecodeOffset
+        while (pos < end) {
+            val opcode = bytes[pos].toInt() and 0xFF
+            val size = if (opcode < sizes.size) sizes[opcode] else 0
+            if (size <= 0) return emptyList()
+            if (opcode == falseOpcode) sites.add(pos)
+            pos += size
+        }
+        return if (pos == end) sites else emptyList()
+    }
+
+    /**
+     * In-place LoadConstFalse -> LoadConstTrue flip for one gate function.
+     * Both opcodes are single-byte opcodes with a Reg8 operand in every HBC
+     * version, so the flip is same-size and changes no offsets. It only
+     * fires when the walker verified exactly one LoadConstFalse site in the
+     * function; anything else stays manual.
+     */
+    fun patchSingleLoadConstFalse(bytes: ByteArray, bundle: Bundle, functionIndex: Int): HermesPatchResult {
+        val version = bundle.header.version
+        val trueOpcode = HermesOpcodeTables.LOAD_CONST_TRUE[version]
+            ?: return HermesPatchResult(
+                null,
+                "no opcode table for HBC v$version — manual patch only"
+            )
+        val sites = findLoadConstFalseSites(bytes, bundle, functionIndex)
+        if (sites.size != 1) {
+            return HermesPatchResult(
+                null,
+                "expected exactly one LoadConstFalse in function #$functionIndex, found ${sites.size}"
+            )
+        }
+        val patched = bytes.copyOf()
+        patched[sites[0]] = trueOpcode.toByte()
+        val reparsed = parse(patched)
+            ?: return HermesPatchResult(null, "patched bundle no longer parses; refusing the write")
+        if (reparsed.header.version != version) {
+            return HermesPatchResult(null, "patched bundle header changed unexpectedly; refusing the write")
+        }
+        return HermesPatchResult(
+            patched,
+            "flipped LoadConstFalse to LoadConstTrue at 0x${sites[0].toString(16)} " +
+                "in function #$functionIndex (HBC v$version)"
+        )
     }
 
     private fun layoutFor(bytes: ByteArray, version: Int, fileLength: Long): Layout = when {
@@ -494,6 +595,10 @@ object HermesBytecode {
     }
 
     private fun u8(bytes: ByteArray, offset: Int): Int = bytes[offset].toInt() and 0xFF
+
+    private fun u16(bytes: ByteArray, offset: Int): Long =
+        (bytes[offset].toLong() and 0xFFL) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 8)
 
     private fun u32(bytes: ByteArray, offset: Int): Long =
         (bytes[offset].toLong() and 0xFFL) or

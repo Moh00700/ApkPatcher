@@ -68,6 +68,10 @@ data class AnalysisResult(
     val reactiveAccessor: Boolean = false,
     /** Reactive premium holder initialized/set to false (StateFlow init, LiveData setValue, Rx onNext). */
     val reactiveFlip: Boolean = false,
+    /** Method touches the RevenueCat SDK (Purchases/CustomerInfo entitlement reads). */
+    val revenueCatTouch: Boolean = false,
+    /** Method touches the Adapty SDK (access-level/entitlement reads). */
+    val adaptyTouch: Boolean = false,
     /** This finding detects a feature-flag SDK boolean wrapper over a premium key. */
     val featureFlagSdk: Boolean = false,
     /**
@@ -390,6 +394,8 @@ object ApkAnalyzer {
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
+        val revenueCatTouch: Boolean = false,
+        val adaptyTouch: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -495,6 +501,8 @@ object ApkAnalyzer {
                     }
 
                     var billingTouch = false
+                    var revenueCatTouch = false
+                    var adaptyTouch = false
                     var prefTouch = false
                     var remoteConfigTouch = false
                     var invokesAnything = false
@@ -610,6 +618,19 @@ object ApkAnalyzer {
                                 if (dc.startsWith("Lcom/android/billingclient/")) {
                                     billingTouch = true
                                     if (evidence.size < 6) evidence.add("billing ${ref.name}")
+                                    if ((ref.name == "queryPurchasesAsync" || ref.name == "queryProductDetailsAsync") &&
+                                        evidence.size < 6
+                                    ) {
+                                        evidence.add("billing v6+ async API ${ref.name}")
+                                    }
+                                }
+                                if (dc.startsWith("Lcom/revenuecat/purchases")) {
+                                    revenueCatTouch = true
+                                    if (evidence.size < 6) evidence.add("RevenueCat ${ref.name}")
+                                }
+                                if (dc.startsWith("Lcom/adapty/")) {
+                                    adaptyTouch = true
+                                    if (evidence.size < 6) evidence.add("Adapty ${ref.name}")
                                 }
                                 if (dc == "Landroid/content/SharedPreferences;" && ref.name == "getBoolean") {
                                     prefTouch = true
@@ -958,7 +979,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
@@ -966,7 +987,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip &&
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -1019,6 +1040,8 @@ object ApkAnalyzer {
                         longExpiryGate = longExpiryGate,
                         reactiveAccessor = reactiveAccessor,
                         reactiveFlip = reactiveFlip,
+                        revenueCatTouch = revenueCatTouch,
+                        adaptyTouch = adaptyTouch,
                         setterFieldName = setterInfo?.name
                             ?: prefWriteInfo?.fieldName
                             ?: (if (jsonDefaultFlip) jsonDefaultKey else null)
@@ -1146,6 +1169,7 @@ object ApkAnalyzer {
                 c.longExpiryGate ||
                 c.reactiveAccessor ||
                 c.reactiveFlip ||
+                ((c.revenueCatTouch || c.adaptyTouch) && boolRet) ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -1213,6 +1237,8 @@ object ApkAnalyzer {
             if (c.longExpiryGate) score += 18
             if (c.reactiveAccessor) score += 14
             if (c.reactiveFlip) score += 18
+            if (c.revenueCatTouch) score += 20
+            if (c.adaptyTouch) score += 20
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -2060,6 +2086,8 @@ object ApkAnalyzer {
             body.hasConstFalse && body.hasReturn -> AnalysisResult.Type.FLAG_TOGGLE
             body.hasObfuscation && !body.hasConstTrue -> AnalysisResult.Type.OBSCURED_LOGIC
             body.hasBranch -> AnalysisResult.Type.BRANCH_GATE
+            candidate.revenueCatTouch -> AnalysisResult.Type.BILLING_GATE
+            candidate.adaptyTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.reactiveFlip -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.reactiveAccessor -> AnalysisResult.Type.PREMIUM_CHECK
             else -> AnalysisResult.Type.PREMIUM_CHECK
@@ -2108,6 +2136,10 @@ object ApkAnalyzer {
                     "Feature-set gate in app code. $callerTrace. This checks a server-provided feature set for a named feature; every feature checked through it stays locked while the set does not contain it. Force this method to return true to unlock all of them."
                 } else if (candidate.entitlementFlag) {
                     "Entitlement flag getter in app code. $callerTrace. Each flag on this state object gates its own feature (plus, ads-free, tipster, ...), so forcing isPremium() alone leaves the others locked. The patch forces this flag to true."
+                } else if (candidate.revenueCatTouch) {
+                    "RevenueCat entitlement check in app code. $callerTrace. It reads entitlement state through the RevenueCat SDK (Purchases/CustomerInfo); forcing this boolean accessor true unlocks locally, but RevenueCat receipt validation on restore/sync may re-check server-side."
+                } else if (candidate.adaptyTouch) {
+                    "Adapty entitlement check in app code. $callerTrace. It reads access levels through the Adapty SDK; forcing this boolean accessor true unlocks locally, but an Adapty profile refresh may re-check server-side."
                 } else if (candidate.featureFlagSdk) {
                     "Feature-flag SDK wrapper in app code. $callerTrace. It reads a String-keyed boolean flag from a remote-config/feature-flag SDK under key `${candidate.setterFieldName}`, so forcing it true unlocks the feature behind that flag even when the server flag is off."
                 } else {
@@ -2205,6 +2237,10 @@ object ApkAnalyzer {
                     "Force ${candidate.methodName} to return true for every feature name, instead of checking the server-provided feature set."
                 } else if (candidate.entitlementFlag) {
                     "Force ${candidate.methodName} to return true (this flag gates its own feature)."
+                } else if (candidate.revenueCatTouch) {
+                    "Force ${candidate.methodName} to return true instead of reading RevenueCat entitlement state; also patch the cached entitlement accessor if the UI reads CustomerInfo directly."
+                } else if (candidate.adaptyTouch) {
+                    "Force ${candidate.methodName} to return true instead of reading Adapty access levels; also patch the cached profile accessor if the UI reads it directly."
                 } else if (candidate.featureFlagSdk) {
                     "Force ${candidate.methodName} to return true for key `${candidate.setterFieldName}`, instead of asking the feature-flag SDK."
                 } else {
@@ -2290,6 +2326,7 @@ object ApkAnalyzer {
                 candidate.longExpiryGate ||
                 candidate.reactiveAccessor ||
                 candidate.reactiveFlip ||
+                ((candidate.revenueCatTouch || candidate.adaptyTouch) && isBooleanReturn(candidate.returnType)) ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
@@ -2346,6 +2383,8 @@ object ApkAnalyzer {
             longExpiryGate = candidate.longExpiryGate,
             reactiveAccessor = candidate.reactiveAccessor,
             reactiveFlip = candidate.reactiveFlip,
+            revenueCatTouch = candidate.revenueCatTouch,
+            adaptyTouch = candidate.adaptyTouch,
             sourceApkName = sourceApkName
         )
     }
@@ -2462,6 +2501,12 @@ object ApkAnalyzer {
                 } else if (candidate.entitlementFlag) {
                     steps += "This getter returns one entitlement flag stored on the state object; each flag gates a different feature, which is why forcing isPremium() alone is not enough."
                     steps += "AUTO-PATCH forces this getter to return true. Patch every entitlement flag getter on the class (plus, ads-free, tipster, ...) plus isPremium() for the full unlock."
+                } else if (candidate.revenueCatTouch) {
+                    steps += "This method checks entitlement through the RevenueCat SDK (Purchases/CustomerInfo entitlements)."
+                    steps += "AUTO-PATCH forces this boolean accessor to return true. If the UI reads CustomerInfo entitlements directly, patch that accessor too; a later RevenueCat restore/profile sync may still re-lock server-side."
+                } else if (candidate.adaptyTouch) {
+                    steps += "This method checks access through the Adapty SDK (access levels/profile)."
+                    steps += "AUTO-PATCH forces this boolean accessor to return true. If the UI reads the Adapty profile directly, patch that accessor too; a later profile refresh may still re-lock server-side."
                 } else if (candidate.featureFlagSdk) {
                     steps += "This getter reads a String-keyed boolean flag from a feature-flag / remote-config SDK under key `${candidate.setterFieldName}`."
                     steps += "AUTO-PATCH forces it to return true for that key, unlocking the feature behind the flag even when the server flag is off."

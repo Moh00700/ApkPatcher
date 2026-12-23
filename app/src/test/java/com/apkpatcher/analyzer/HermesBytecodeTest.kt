@@ -243,6 +243,74 @@ class HermesBytecodeTest {
     }
 
     @Test
+    fun finds16BitStringXrefCandidates() {
+        // The 32-bit operands in bcWithStringId also match as u16 values, so
+        // the 16-bit scan reports the same candidate function.
+        val bytes = v99Fixture()
+        val bundle = HermesBytecode.parse(bytes)
+        assertNotNull(bundle)
+        val refs = HermesBytecode.findStringXrefs16(bytes, bundle!!, setOf(1))
+        assertEquals(listOf(0), refs[1])
+    }
+
+    @Test
+    fun walkerFindsSingleLoadConstFalseAndPatchFlipsIt() {
+        // HBC v99 opcodes: Mov=16 (size 3), LoadConstTrue=149, LoadConstFalse=150, Ret=118 (size 2).
+        val code = byteArrayOf(16, 0, 1, 150, 0, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)
+        assertNotNull(bundle)
+        val fn = bundle!!.functions.single()
+        val sites = HermesBytecode.findLoadConstFalseSites(bytes, bundle, fn.index)
+        assertEquals(listOf(fn.bytecodeOffset + 3), sites)
+
+        val outcome = HermesBytecode.patchSingleLoadConstFalse(bytes, bundle, fn.index)
+        val patched = outcome.bytes
+        assertNotNull(patched)
+        val out = patched!!
+        assertEquals(bytes.size, out.size)
+        assertEquals(149, out[fn.bytecodeOffset + 3].toInt() and 0xFF)
+        assertEquals(16, out[fn.bytecodeOffset].toInt() and 0xFF)
+        assertEquals(99, HermesBytecode.parse(out)!!.header.version)
+
+        // After flipping, the walker finds no LoadConstFalse left to patch.
+        val reparsed = HermesBytecode.parse(out)!!
+        assertTrue(HermesBytecode.findLoadConstFalseSites(out, reparsed, fn.index).isEmpty())
+        assertNull(HermesBytecode.patchSingleLoadConstFalse(out, reparsed, fn.index).bytes)
+    }
+
+    @Test
+    fun walkerRejectsMultipleSitesAndUnknownOpcodes() {
+        val strings = listOf(false to utf8("hello"))
+        val kinds = listOf(false to 1)
+
+        val twoFalse = buildHbc(
+            99, 12, strings, kinds, 1,
+            listOf(byteArrayOf(150, 0, 150, 0, 118, 0))
+        )
+        val twoBundle = HermesBytecode.parse(twoFalse)!!
+        assertEquals(
+            2,
+            HermesBytecode.findLoadConstFalseSites(twoFalse, twoBundle, 0).size
+        )
+        assertNull(HermesBytecode.patchSingleLoadConstFalse(twoFalse, twoBundle, 0).bytes)
+
+        val unknown = buildHbc(
+            99, 12, strings, kinds, 1,
+            listOf(byteArrayOf(0xFF.toByte(), 0, 118, 0))
+        )
+        val unknownBundle = HermesBytecode.parse(unknown)!!
+        assertTrue(HermesBytecode.findLoadConstFalseSites(unknown, unknownBundle, 0).isEmpty())
+        assertNull(HermesBytecode.patchSingleLoadConstFalse(unknown, unknownBundle, 0).bytes)
+    }
+
+    @Test
     fun detectsDeltaMagicButDoesNotParseIt() {
         val bytes = v94Fixture().copyOf()
         setU64(bytes, 0, HermesBytecode.DELTA_MAGIC)
