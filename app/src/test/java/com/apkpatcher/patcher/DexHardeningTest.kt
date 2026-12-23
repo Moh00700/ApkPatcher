@@ -194,7 +194,13 @@ class DexHardeningTest {
         val method = ImmutableMethod(
             "Ltest/State;",
             "setPremium",
-            listOf("Z"),
+            listOf(
+                org.jf.dexlib2.immutable.ImmutableMethodParameter(
+                    "Z",
+                    emptySet<org.jf.dexlib2.iface.Annotation>(),
+                    null
+                )
+            ),
             "V",
             0,
             emptySet<org.jf.dexlib2.iface.Annotation>(),
