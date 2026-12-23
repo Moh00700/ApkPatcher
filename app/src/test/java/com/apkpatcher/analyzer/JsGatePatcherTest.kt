@@ -171,6 +171,54 @@ class JsGatePatcherTest {
     }
 
     @Test
+    fun rewritesReversedAndNegatedComparisons() {
+        val input = """
+            if (!1 === isPremium) { a(); }
+            if (!0 == isVip) { b(); }
+            if (isPremium !== !1) { c(); }
+            if (isVip != true) { d(); }
+            if (isPremium !== !1 && ok) { keep(); }
+            if (!10 === isPremium) { keep2(); }
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            if (false) { a(); }
+            if (true) { b(); }
+            if (true) { c(); }
+            if (false) { d(); }
+            if (isPremium !== !1 && ok) { keep(); }
+            if (!10 === isPremium) { keep2(); }
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(4, result.edits)
+    }
+
+    @Test
+    fun rewritesTernaryAssignmentsToAlwaysTrue() {
+        val input = """
+            isPremium = cond ? !0 : !1;
+            isVip = other ? false : true;
+            this.isPremium = x > 1 ? true : false;
+            isPremium = cond ? !0 : isVip;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            isPremium = cond ? !0 : true;
+            isVip = other ? true : true;
+            this.isPremium = x > 1 ? true : true;
+            isPremium = cond ? !0 : isVip;
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(3, result.edits)
+    }
+
+    @Test
     fun isIdempotentAndPreservesNonTargets() {
         val input = """
             const state = { isPremium: false, theme: "dark" };

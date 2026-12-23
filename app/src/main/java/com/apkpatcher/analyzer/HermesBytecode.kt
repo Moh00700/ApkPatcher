@@ -425,11 +425,18 @@ object HermesBytecode {
             val start = fn.bytecodeOffset
             val end = minOf(total.toLong(), start.toLong() + fn.bytecodeSize.toLong()).toInt()
             if (start < 0 || end - start < width) continue
+            // When the walker succeeds for this function, only hits landing
+            // inside an instruction (operand position, not on an opcode
+            // boundary) count — coincidental byte patterns at boundaries and
+            // in opcode/immediate bytes of other instructions are filtered.
+            // No table / failed walk falls back to the unfiltered scan.
+            val ranges = instructionRanges(bytes, bundle, fn.index)
             var local: HashMap<Int, StringXref>? = null
             var p = start
             while (p + width <= end) {
                 val value = if (width == 4) u32(bytes, p).toInt() else u16(bytes, p).toInt()
-                if (value in stringIds) {
+                val boundaryOk = ranges == null || ranges.any { p in it && p != it.first }
+                if (value in stringIds && boundaryOk) {
                     if (local == null) local = HashMap()
                     val previous = local[value]
                     local[value] = if (previous == null) {
@@ -472,23 +479,34 @@ object HermesBytecode {
      * unknown opcode is met, or the walk does not land exactly on the
      * function end — all cases where boundary tracking is unreliable.
      */
-    fun findLoadConstFalseSites(bytes: ByteArray, bundle: Bundle, functionIndex: Int): List<Int> {
-        val version = bundle.header.version
-        val sizes = HermesOpcodeTables.SIZES[version] ?: return emptyList()
-        val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE[version] ?: return emptyList()
-        val fn = bundle.functions.firstOrNull { it.index == functionIndex } ?: return emptyList()
+    /**
+     * Instruction ranges of one function, walked with the per-version opcode
+     * size table. Returns null when the version has no table, the function is
+     * unknown, an unknown opcode is met, or the walk does not land exactly on
+     * the function end — all cases where boundary tracking is unreliable and
+     * callers must fall back to unfiltered byte scanning.
+     */
+    internal fun instructionRanges(bytes: ByteArray, bundle: Bundle, functionIndex: Int): List<IntRange>? {
+        val sizes = HermesOpcodeTables.SIZES[bundle.header.version] ?: return null
+        val fn = bundle.functions.firstOrNull { it.index == functionIndex } ?: return null
         val end = fn.bytecodeOffset + fn.bytecodeSize
-        if (fn.bytecodeOffset < 0 || end > bytes.size) return emptyList()
-        val sites = ArrayList<Int>()
+        if (fn.bytecodeOffset < 0 || end > bytes.size) return null
+        val ranges = ArrayList<IntRange>()
         var pos = fn.bytecodeOffset
         while (pos < end) {
             val opcode = bytes[pos].toInt() and 0xFF
             val size = if (opcode < sizes.size) sizes[opcode] else 0
-            if (size <= 0) return emptyList()
-            if (opcode == falseOpcode) sites.add(pos)
+            if (size <= 0) return null
+            ranges.add(pos..pos + size - 1)
             pos += size
         }
-        return if (pos == end) sites else emptyList()
+        return if (pos == end) ranges else null
+    }
+
+    fun findLoadConstFalseSites(bytes: ByteArray, bundle: Bundle, functionIndex: Int): List<Int> {
+        val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE[bundle.header.version] ?: return emptyList()
+        val ranges = instructionRanges(bytes, bundle, functionIndex) ?: return emptyList()
+        return ranges.map { it.first }.filter { (bytes[it].toInt() and 0xFF) == falseOpcode }
     }
 
     /**

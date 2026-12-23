@@ -15,6 +15,10 @@ import java.util.Locale
  *  - minified literals are treated alike: `gate = !1`, `{gate: !1}` and
  *    `if (gate === !1)` / `if (gate === !0)` rewrite exactly like their
  *    `false` / `true` forms above.
+ *  - reversed comparisons (`if (!1 === gate)`) and negated comparisons
+ *    (`if (gate !== !1)`, `if (gate != true)`) collapse the same way, and
+ *    ternary assignments (`gate = cond ? !0 : !1`) have their false branch
+ *    flipped to true so the gate is open either way.
  *
  * The tokenizer masks comments, string literals, template literals and regex
  * literals before matching so text inside them is never rewritten. Quoted
@@ -126,6 +130,71 @@ object JsGatePatcher {
                 out = r6.first
                 totalEdits += r6.second
                 details.add("$token: false/!1 → true ×${r6.second}")
+            }
+
+            // 7a. Reversed comparisons: if (!1 === gate) / if (true == gate) ...
+            val falseRev = Regex(
+                "(?i)(?<![A-Za-z0-9_$])if\s*\(\s*(?:false|!1)\s*===?\s*$thisId(?:\s*\(\s*\))?\s*\)"
+            )
+            val r7a = replaceCode(out, falseRev) { "if (false)" }
+            if (r7a != null) {
+                out = r7a.first
+                totalEdits += r7a.second
+                details.add("if (false/!1 === $token) → if (false) ×${r7a.second}")
+            }
+            val trueRev = Regex(
+                "(?i)(?<![A-Za-z0-9_$])if\s*\(\s*(?:true|!0)\s*===?\s*$thisId(?:\s*\(\s*\))?\s*\)"
+            )
+            val r7b = replaceCode(out, trueRev) { "if (true)" }
+            if (r7b != null) {
+                out = r7b.first
+                totalEdits += r7b.second
+                details.add("if (true/!0 === $token) → if (true) ×${r7b.second}")
+            }
+
+            // 7b. Negated comparisons: if (gate !== !1) -> if (true), if (gate != true) -> if (false)
+            val negFalseCmp = Regex(
+                "(?i)(?<![A-Za-z0-9_$])if\s*\(\s*$thisId(?:\s*\(\s*\))?\s*!==?\s*(?:false|!1)\s*\)"
+            )
+            val r7c = replaceCode(out, negFalseCmp) { "if (true)" }
+            if (r7c != null) {
+                out = r7c.first
+                totalEdits += r7c.second
+                details.add("if ($token !== false/!1) → if (true) ×${r7c.second}")
+            }
+            val negTrueCmp = Regex(
+                "(?i)(?<![A-Za-z0-9_$])if\s*\(\s*$thisId(?:\s*\(\s*\))?\s*!==?\s*(?:true|!0)\s*\)"
+            )
+            val r7d = replaceCode(out, negTrueCmp) { "if (false)" }
+            if (r7d != null) {
+                out = r7d.first
+                totalEdits += r7d.second
+                details.add("if ($token !== true/!0) → if (false) ×${r7d.second}")
+            }
+
+            // 7c. Ternary assignments: gate = cond ? !0 : !1 (and true/false forms).
+            // Only the false branch literal is flipped, making the gate true either way.
+            val ternaryTrueFirst = Regex(
+                "(?i)(?<![A-Za-z0-9_$])((?:this\s*\.\s*)?$esc$after\s*(?<![!])=(?!=)\s*)([^;{}]*?\?\s*)(?:true|!0)(\s*:\s*)(?:false|!1)$after"
+            )
+            val r7e = replaceCode(out, ternaryTrueFirst) { m ->
+                m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + "true"
+            }
+            if (r7e != null) {
+                out = r7e.first
+                totalEdits += r7e.second
+                details.add("$token = cond ? true : false/!1 → both true ×${r7e.second}")
+            }
+            val ternaryFalseFirst = Regex(
+                "(?i)(?<![A-Za-z0-9_$])((?:this\s*\.\s*)?$esc$after\s*(?<![!])=(?!=)\s*)([^;{}]*?\?\s*)(?:false|!1)(\s*:\s*)(true|!0)$after"
+            )
+            val r7f = replaceCode(out, ternaryFalseFirst) { m ->
+                m.groupValues[1] + m.groupValues[2] + "true" + m.groupValues[3] + m.groupValues[4]
+            }
+            if (r7f != null) {
+                out = r7f.first
+                totalEdits += r7f.second
+                details.add("$token = cond ? false/!1 : true → both true ×${r7f.second}")
             }
 
             // 7. { "gate": false } / { 'gate': false }

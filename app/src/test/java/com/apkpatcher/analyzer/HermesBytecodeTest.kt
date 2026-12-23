@@ -244,13 +244,48 @@ class HermesBytecodeTest {
 
     @Test
     fun finds16BitStringXrefCandidates() {
-        // The 32-bit operands in bcWithStringId also match as u16 values, so
-        // the 16-bit scan reports the same candidate function.
-        val bytes = v99Fixture()
+        // HBC v99 GetById (opcode 69, size 6: Reg8, Reg8, UInt8, UInt16 id)
+        // followed by Ret (118, size 2). The u16 string id operand at file
+        // offset+4 is found by the 16-bit scan and passes walker validation
+        // (it lands inside the GetById instruction, past its opcode byte).
+        val code = byteArrayOf(69, 2, 0, 0, 1, 0, 118, 2)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello"), false to utf8("isPremium")),
+            listOf(false to 2),
+            1,
+            listOf(code)
+        )
         val bundle = HermesBytecode.parse(bytes)
         assertNotNull(bundle)
         val refs = HermesBytecode.findStringXrefs16(bytes, bundle!!, setOf(1))
         assertEquals(listOf(0), refs[1])
+        // The 32-bit scan does not see the u16 operand as a u32 string id.
+        assertTrue(HermesBytecode.findStringXrefs(bytes, bundle, setOf(1)).isEmpty())
+    }
+
+    @Test
+    fun xrefScanFiltersBoundaryCoincidentalHitsWhenWalkerSucceeds() {
+        // Mov (16, size 3); LoadConstFalse (150, size 2); Ret (118, size 2).
+        // The u16 value 150 occurs only at the LoadConstFalse opcode offset
+        // (an instruction boundary), so walker validation filters it out.
+        val code = byteArrayOf(16, 0, 1, 150.toByte(), 0, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)
+        assertNotNull(bundle)
+        val refs = HermesBytecode.findStringXrefs16(bytes, bundle!!, setOf(150))
+        assertTrue(refs.isEmpty())
+        // The walker itself still finds the LoadConstFalse site.
+        assertEquals(
+            listOf(bundle.functions[0].bytecodeOffset + 3),
+            HermesBytecode.findLoadConstFalseSites(bytes, bundle, 0)
+        )
     }
 
     @Test
