@@ -1130,14 +1130,16 @@ class DexHardeningTest {
         val patched = ApkPatcher.overrideReturnsWide(impl, 4102444799000L)
         assertNotNull(patched)
         val instructions = patched!!.instructions.toList()
-        assertEquals(3, instructions.size)
-        assertEquals(Opcode.GOTO_32, instructions[0].opcode)
-        assertEquals(Opcode.CONST_WIDE, instructions[1].opcode)
+        // Original const-wide stays; return-wide becomes a goto to the epilogue.
+        assertEquals(4, instructions.size)
+        assertEquals(Opcode.CONST_WIDE, instructions[0].opcode)
+        assertEquals(Opcode.GOTO_32, instructions[1].opcode)
+        assertEquals(Opcode.CONST_WIDE, instructions[2].opcode)
         assertEquals(
             4102444799000L,
-            (instructions[1] as org.jf.dexlib2.iface.instruction.WideLiteralInstruction).wideLiteral
+            (instructions[2] as org.jf.dexlib2.iface.instruction.WideLiteralInstruction).wideLiteral
         )
-        assertEquals(Opcode.RETURN_WIDE, instructions[2].opcode)
+        assertEquals(Opcode.RETURN_WIDE, instructions[3].opcode)
     }
 
     @Test
