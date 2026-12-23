@@ -12,6 +12,9 @@ import java.util.Locale
  *  - `if (isPremium)`     -> `if (true)`
  *  - `if (isPremium === false)` -> `if (false)`
  *  - `if (isPremium === true)`  -> `if (true)`
+ *  - minified literals are treated alike: `gate = !1`, `{gate: !1}` and
+ *    `if (gate === !1)` / `if (gate === !0)` rewrite exactly like their
+ *    `false` / `true` forms above.
  *
  * The tokenizer masks comments, string literals, template literals and regex
  * literals before matching so text inside them is never rewritten. Quoted
@@ -79,31 +82,33 @@ object JsGatePatcher {
                 details.add("if ($token) → if (true) ×${r2.second}")
             }
 
-            // 3. if (gate === false) / if (gate == false)
+            // 3. if (gate === false) / if (gate == false) / minified !1 forms
             val falseCmp = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId\\s*===?\\s*false\\s*\\)"
+                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId\\s*===?\\s*(?:false|!1)\\s*\\)"
             )
             val r3 = replaceCode(out, falseCmp) { "if (false)" }
             if (r3 != null) {
                 out = r3.first
                 totalEdits += r3.second
-                details.add("if ($token === false) → if (false) ×${r3.second}")
+                details.add("if ($token === false/!1) → if (false) ×${r3.second}")
             }
 
-            // 4. if (gate === true) / if (gate == true)
+            // 4. if (gate === true) / if (gate == true) / minified !0 forms
             val trueCmp = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId\\s*===?\\s*true\\s*\\)"
+                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId\\s*===?\\s*(?:true|!0)\\s*\\)"
             )
             val r4 = replaceCode(out, trueCmp) { "if (true)" }
             if (r4 != null) {
                 out = r4.first
                 totalEdits += r4.second
-                details.add("if ($token === true) → if (true) ×${r4.second}")
+                details.add("if ($token === true/!0) → if (true) ×${r4.second}")
             }
 
-            // 5. gate = false (including this.gate = false and obj.gate = false)
+            // 5. gate = false / gate = !1 (including this.gate and obj.gate).
+            // The (?<![!]) before '=' keeps != comparisons from matching as
+            // assignments (gate != !1 must not become gate = true).
             val assign = Regex(
-                "(?i)(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*)=(?!=)(\\s*)false$after"
+                "(?i)(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*)(?<![!])=(?!=)(\\s*)(?:false|!1)$after"
             )
             val r5 = replaceCode(out, assign) { m ->
                 m.groupValues[1] + "=" + m.groupValues[2] + "true"
@@ -111,16 +116,16 @@ object JsGatePatcher {
             if (r5 != null) {
                 out = r5.first
                 totalEdits += r5.second
-                details.add("$token = false → true ×${r5.second}")
+                details.add("$token = false/!1 → true ×${r5.second}")
             }
 
-            // 6. { gate: false } (unquoted property key)
-            val prop = Regex("(?i)([{,]\\s*$esc$after\\s*:\\s*)false$after")
+            // 6. { gate: false } / { gate: !1 } (unquoted property key)
+            val prop = Regex("(?i)([{,]\\s*$esc$after\\s*:\\s*)(?:false|!1)$after")
             val r6 = replaceCode(out, prop) { m -> m.groupValues[1] + "true" }
             if (r6 != null) {
                 out = r6.first
                 totalEdits += r6.second
-                details.add("$token: false → true ×${r6.second}")
+                details.add("$token: false/!1 → true ×${r6.second}")
             }
 
             // 7. { "gate": false } / { 'gate': false }
@@ -198,17 +203,24 @@ object JsGatePatcher {
             if (p >= text.length || !lexed.mask[p] || text[p] != ':') continue
             if (p + 1 < text.length && text[p + 1] == ':') continue
             p = skipCodeWhitespace(text, lexed.mask, p + 1)
-            if (p + 5 > text.length) continue
-            if (!text.startsWith("false", p)) continue
+            // Literal `false`, or minified `!1` (but not !10 etc.: the digit
+            // after !1 must not continue a number literal).
+            val literalLength = when {
+                text.startsWith("false", p) -> 5
+                text.startsWith("!1", p) &&
+                    (p + 2 >= text.length || !text[p + 2].isDigit()) -> 2
+                else -> continue
+            }
+            if (p + literalLength > text.length) continue
             var code = true
-            for (i in 0 until 5) {
+            for (i in 0 until literalLength) {
                 if (!lexed.mask[p + i]) {
                     code = false
                     break
                 }
             }
             if (!code) continue
-            val after = p + 5
+            val after = p + literalLength
             if (after < text.length && isIdentifierPart(text[after])) continue
             edits.add(Edit(p, after, "true"))
         }

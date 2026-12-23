@@ -141,6 +141,36 @@ class JsGatePatcherTest {
     }
 
     @Test
+    fun rewritesMinifiedBangLiteralsLikeFalseAndTrue() {
+        val input = """
+            const s={isPremium:!1,"isVip":!1};
+            let x=!1;
+            isPremium=!1;
+            if(isPremium===!1){a();}
+            if(isVip==!0){b();}
+            if(isPremium!==!1){keep();}
+            isPremium!=!1;
+            isPremium=!10;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            const s={isPremium:true,"isVip":true};
+            let x=!1;
+            isPremium=true;
+            if (false){a();}
+            if (true){b();}
+            if(isPremium!==!1){keep();}
+            isPremium!=!1;
+            isPremium=!10;
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(5, result.edits)
+    }
+
+    @Test
     fun isIdempotentAndPreservesNonTargets() {
         val input = """
             const state = { isPremium: false, theme: "dark" };

@@ -30,6 +30,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction30t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
 import org.jf.dexlib2.dexbacked.DexBackedDexFile
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
@@ -41,6 +42,7 @@ import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.instruction.RegisterRangeInstruction
 import org.jf.dexlib2.iface.instruction.VariableRegisterInstruction
+import org.jf.dexlib2.iface.instruction.WideLiteralInstruction
 import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
@@ -95,6 +97,9 @@ object ApkPatcher {
     /** Far-future ISO date returned by co-patched expiry getters (see inspectDex). */
     private const val SAFE_EXPIRY = "2099-12-31"
 
+    /** Far-future expiry timestamp (2099-12-31T23:59:59Z) for long-returning expiry getters. */
+    private const val SAFE_EXPIRY_MILLIS = 4102444799000L
+
     /** String getter names that expose an expiry/valid-until date on a model class. */
     private val EXPIRY_GETTER_NAME = Regex(
         "(?i)(expir|valid.?until|valid.?to|end.?date)"
@@ -109,6 +114,7 @@ object ApkPatcher {
         FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE,
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
+        PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -435,6 +441,14 @@ object ApkPatcher {
             throw t
         }
     }
+
+    /**
+     * Parses the .NET method token encoded at the end of a per-method
+     * finding signature (`...#0x06000012`). Returns null for legacy
+     * whole-assembly findings, which patch every candidate.
+     */
+    internal fun dotNetTokenOf(signature: String): Int? =
+        signature.substringAfter('#', "").removePrefix("0x").toIntOrNull(16)
 
     private fun isPairIpFinding(f: AnalysisResult): Boolean =
         f.type == AnalysisResult.Type.PAIRIP_GUARD || f.type == AnalysisResult.Type.PAIRIP_NATIVE
@@ -832,29 +846,35 @@ object ApkPatcher {
             if (findings.firstOrNull()?.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE) {
                 val inspection = DotNetAssemblyPatcher.inspect(data)
                 for (f in findings) {
-                    if (inspection.valid && inspection.candidates.isNotEmpty()) {
-                        val names = inspection.candidates.take(4)
+                    val token = dotNetTokenOf(f.methodSignature)
+                    val selected = if (token == null) {
+                        inspection.candidates
+                    } else {
+                        inspection.candidates.filter { it.token == token }
+                    }
+                    if (inspection.valid && selected.isNotEmpty()) {
+                        val names = selected.take(4)
                             .joinToString(", ") { "${it.label}()" }
-                        val more = if (inspection.candidates.size > 4) {
-                            " (+${inspection.candidates.size - 4} more)"
+                        val more = if (selected.size > 4) {
+                            " (+${selected.size - 4} more)"
                         } else {
                             ""
                         }
+                        val scopeNote = if (token == null) "" else " (only this method)"
                         out.add(
                             assetPlan(
                                 f,
                                 Strategy.DOTNET_TRUE,
-                                "force $names$more to return true (ldc.i4.1; ret)"
+                                "force $names$more to return true (ldc.i4.1; ret)$scopeNote"
                             )
                         )
                     } else {
-                        out.add(
-                            assetPlan(
-                                f,
-                                Strategy.SKIP,
-                                inspection.detail.ifBlank { "no IL boolean gate candidate" }
-                            )
-                        )
+                        val detail = if (token != null && inspection.valid) {
+                            "selected method token 0x${token.toString(16)} not found in assembly — rescan the APK"
+                        } else {
+                            inspection.detail.ifBlank { "no IL boolean gate candidate" }
+                        }
+                        out.add(assetPlan(f, Strategy.SKIP, detail))
                     }
                 }
                 continue
@@ -969,7 +989,12 @@ object ApkPatcher {
                 }
 
                 if (findings.firstOrNull()?.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE) {
-                    val result = DotNetAssemblyPatcher.patch(bytes)
+                    val selectedTokens = findings.mapNotNull { dotNetTokenOf(it.methodSignature) }.toSet()
+                    val result = if (selectedTokens.isEmpty()) {
+                        DotNetAssemblyPatcher.patch(bytes)
+                    } else {
+                        DotNetAssemblyPatcher.patch(bytes, selectedTokens)
+                    }
                     for (c in result.patched) {
                         applied.add(
                             "$path — ${c.label}(): IL forced to return true (ldc.i4.1; ret)"
@@ -980,7 +1005,13 @@ object ApkPatcher {
                     }
                     if (result.patched.isEmpty()) {
                         val reason = result.failed.joinToString("; ")
-                            .ifBlank { "no boolean gate candidate found" }
+                            .ifBlank {
+                                if (selectedTokens.isEmpty()) {
+                                    "no boolean gate candidate found"
+                                } else {
+                                    "selected method token(s) not found in assembly (stale scan — rescan)"
+                                }
+                            }
                         for (f in findings) {
                             skipped.add("${f.methodSignature} — $reason")
                         }
@@ -1186,6 +1217,8 @@ object ApkPatcher {
                     prefWrite = finding?.prefWrite == true,
                     expiryGate = finding?.expiryGate == true,
                     jsonDefaultFlip = finding?.jsonDefaultFlip == true,
+                    prefReadDefaultFlip = finding?.prefReadDefaultFlip == true,
+                    longExpiryGate = finding?.longExpiryGate == true,
                     featureFlagKey = if (finding?.featureFlagSdk == true) finding.setterFieldName else null
                 )
                 val fieldName = when (strategy) {
@@ -1199,7 +1232,8 @@ object ApkPatcher {
                     }
                     Strategy.RETURN_ENUM_VALUE -> finding?.enumConstant
                     Strategy.SETTER_FORCE_TRUE, Strategy.PREF_WRITE_TRUE,
-                    Strategy.JSON_DEFAULT_TRUE, Strategy.FEATURE_FLAG_KEY_TRUE -> finding?.setterFieldName
+                    Strategy.JSON_DEFAULT_TRUE, Strategy.FEATURE_FLAG_KEY_TRUE,
+                    Strategy.PREF_READ_DEFAULT_TRUE -> finding?.setterFieldName
                     else -> null
                 }
                 out.add(
@@ -1570,6 +1604,8 @@ object ApkPatcher {
         prefWrite: Boolean = false,
         expiryGate: Boolean = false,
         jsonDefaultFlip: Boolean = false,
+        prefReadDefaultFlip: Boolean = false,
+        longExpiryGate: Boolean = false,
         featureFlagKey: String? = null
     ): Pair<Strategy, String> {
         val impl = method.implementation
@@ -1584,6 +1620,7 @@ object ApkPatcher {
             method.returnType.startsWith("L")
         if (method.returnType != "Z" && method.returnType != "I" &&
             method.returnType != BOXED_BOOLEAN && method.returnType != "V" &&
+            method.returnType != "J" &&
             !installerSpoof && !signatureHashSpoof && !enumSpoof
         ) {
             return Strategy.SKIP to "return type ${method.returnType} is not auto-patchable"
@@ -1690,6 +1727,21 @@ object ApkPatcher {
                 "flip the literal false putBoolean write to true"
         }
 
+        if (prefReadDefaultFlip) {
+            val hasGet = instructions.any { ins ->
+                ins is ReferenceInstruction &&
+                    (ins.reference as? MethodReference)?.let { ref ->
+                        ref.definingClass == "Landroid/content/SharedPreferences;" &&
+                            ref.name == "getBoolean"
+                    } == true
+            }
+            if (!hasGet) {
+                return Strategy.SKIP to "no SharedPreferences.getBoolean call to flip"
+            }
+            return Strategy.PREF_READ_DEFAULT_TRUE to
+                "flip the literal false getBoolean(key, false) default to true"
+        }
+
         if (expiryGate) {
             if (method.returnType != "Z" && method.returnType != BOXED_BOOLEAN) {
                 return Strategy.SKIP to
@@ -1702,6 +1754,19 @@ object ApkPatcher {
             if (returns == 0) return Strategy.SKIP to "no return instruction to redirect"
             return Strategy.FORCE_FALSE to
                 "force expiry gate to the NOT-expired side (false)"
+        }
+
+        if (longExpiryGate) {
+            if (method.returnType != "J") {
+                return Strategy.SKIP to
+                    "long expiry gate must return long (J)"
+            }
+            val returns = instructions.count {
+                it.opcode == Opcode.RETURN_WIDE && it is OneRegisterInstruction
+            }
+            if (returns == 0) return Strategy.SKIP to "no return-wide instruction to redirect"
+            return Strategy.LONG_EXPIRY_FUTURE to
+                "force $returns return-wide site(s) to the far-future expiry timestamp ($SAFE_EXPIRY)"
         }
 
         if (jsonDefaultFlip) {
@@ -2102,6 +2167,8 @@ object ApkPatcher {
             Strategy.FORCE_FALSE -> forceFalseValue(impl, method)
             Strategy.JSON_DEFAULT_TRUE -> flipJsonDefaultTrue(impl, target.fieldName)
             Strategy.FEATURE_FLAG_KEY_TRUE -> forceFeatureFlagKeyTrue(impl, target.fieldName)
+            Strategy.PREF_READ_DEFAULT_TRUE -> flipPrefReadDefaultTrue(impl, target.fieldName)
+            Strategy.LONG_EXPIRY_FUTURE -> overrideReturnsWide(impl, SAFE_EXPIRY_MILLIS)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -2573,6 +2640,139 @@ object ApkPatcher {
         return if (changed) mutable else null
     }
 
+    /**
+     * SharedPreferences.getBoolean default flip: the literal `const 0x0`
+     * loaded into the default-value register (registerE, the third invoke
+     * argument) before a `getBoolean(key, default)` call for [key] becomes
+     * `0x1`, same-size replacement. Mirrors [flipJsonDefaultTrue].
+     */
+    internal fun flipPrefReadDefaultTrue(
+        impl: MethodImplementation,
+        key: String?
+    ): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        var changed = false
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Landroid/content/SharedPreferences;" ||
+                ref.name != "getBoolean"
+            ) {
+                continue
+            }
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            if (key != null &&
+                stringKeyBeforePatcher(instructions, i, five.registerD) != key
+            ) {
+                continue
+            }
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
+            if (prev.registerA != five.registerE) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            if (prev.narrowLiteral != 0) continue
+            val replacement = if (prev.opcode == Opcode.CONST_4) {
+                BuilderInstruction11n(Opcode.CONST_4, prev.registerA, 1)
+            } else {
+                BuilderInstruction21s(Opcode.CONST_16, prev.registerA, 1)
+            }
+            mutable.replaceInstruction(i - 1, replacement)
+            changed = true
+        }
+        return if (changed) mutable else null
+    }
+
+    /** A getBoolean for [key] whose immediately preceding default load is const 1. */
+    private fun verifiedPrefReadDefault(impl: MethodImplementation, key: String): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Landroid/content/SharedPreferences;" ||
+                ref.name != "getBoolean"
+            ) {
+                continue
+            }
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            if (stringKeyBeforePatcher(instructions, i, five.registerD) != key) continue
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
+            if (prev.registerA != five.registerE) continue
+            if ((prev.opcode == Opcode.CONST_4 || prev.opcode == Opcode.CONST_16) &&
+                prev.narrowLiteral == 1
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Long-return override: every `return-wide` becomes a goto to a per-register
+     * epilogue that loads [literal] with `const-wide` and returns it. Mirrors
+     * [overrideReturnsFalse] for the wide case.
+     */
+    internal fun overrideReturnsWide(impl: MethodImplementation, literal: Long): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        val returnIndices = ArrayList<Int>()
+        val registers = LinkedHashSet<Int>()
+        instructions.forEachIndexed { index, ins ->
+            if (ins.opcode == Opcode.RETURN_WIDE && ins is OneRegisterInstruction) {
+                returnIndices.add(index)
+                registers.add(ins.registerA)
+            }
+        }
+        if (returnIndices.isEmpty()) return null
+        if (registers.any { it > 255 }) return null
+
+        val epilogues = HashMap<Int, Label>()
+        for (r in registers) {
+            epilogues[r] = mutable.newLabelForIndex(mutable.instructions.size)
+        }
+        for (index in returnIndices.sortedDescending()) {
+            val ins = mutable.instructions.getOrNull(index) ?: continue
+            if (ins.opcode != Opcode.RETURN_WIDE || ins !is OneRegisterInstruction) continue
+            val label = epilogues[ins.registerA] ?: continue
+            mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
+        }
+        for (r in registers) {
+            mutable.addInstruction(BuilderInstruction51l(Opcode.CONST_WIDE, r, literal))
+            mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_WIDE, r))
+        }
+        return mutable
+    }
+
+    /** Every return-wide must be immediately preceded by `const-wide vX, literal` into the same register. */
+    private fun allReturnsWideConst(impl: MethodImplementation, literal: Long): Boolean {
+        val instructions = impl.instructions.toList()
+        var returns = 0
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins.opcode != Opcode.RETURN_WIDE) continue
+            returns++
+            val ret = ins as? OneRegisterInstruction ?: return false
+            if (i == 0) return false
+            val prev = instructions[i - 1]
+            if (prev.opcode != Opcode.CONST_WIDE || prev !is OneRegisterInstruction) return false
+            if (prev.registerA != ret.registerA) return false
+            val wide = (prev as? WideLiteralInstruction)?.wideLiteral ?: return false
+            if (wide != literal) return false
+        }
+        return returns > 0
+    }
+
     private data class FeatureFlagSite(
         val resultIndex: Int,
         val resultRegister: Int,
@@ -2903,6 +3103,11 @@ object ApkPatcher {
                 verifiedJsonDefault(impl, key)
             }
             Strategy.FEATURE_FLAG_KEY_TRUE -> verifiedFeatureFlagKey(impl, target.fieldName)
+            Strategy.PREF_READ_DEFAULT_TRUE -> {
+                val key = target.fieldName ?: return false
+                verifiedPrefReadDefault(impl, key)
+            }
+            Strategy.LONG_EXPIRY_FUTURE -> allReturnsWideConst(impl, SAFE_EXPIRY_MILLIS)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }

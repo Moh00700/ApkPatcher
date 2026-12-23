@@ -10,6 +10,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction31c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.immutable.ImmutableMethod
@@ -1047,6 +1048,112 @@ class DexHardeningTest {
             (instructions[2] as org.jf.dexlib2.iface.instruction.OneRegisterInstruction).registerA
         )
         assertEquals(Opcode.INVOKE_INTERFACE, instructions[3].opcode)
+    }
+
+    @Test
+    fun prefReadDefaultFlipUsesStrategyAndFlipsFalseDefault() {
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                0,
+                ImmutableStringReference("is_premium")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_INTERFACE,
+                3,
+                2, 0, 1, 0, 0,
+                ImmutableMethodReference(
+                    "Landroid/content/SharedPreferences;",
+                    "getBoolean",
+                    listOf("Ljava/lang/String;", "Z"),
+                    "Z"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 1))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 1))
+        val method = ImmutableMethod(
+            "Ltest/PrefsReader;",
+            "readPremium",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.PREF_GATE,
+            null,
+            null,
+            prefReadDefaultFlip = true
+        )
+        assertEquals(ApkPatcher.Strategy.PREF_READ_DEFAULT_TRUE, strategy)
+
+        val patched = ApkPatcher.flipPrefReadDefaultTrue(impl, "is_premium")
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(1, (instructions[1] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
+    fun longExpiryGateUsesWideOverrideStrategy() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(BuilderInstruction51l(Opcode.CONST_WIDE, 0, 123L))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_WIDE, 0))
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "getExpiryTime",
+            emptyList(),
+            "J",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            longExpiryGate = true
+        )
+        assertEquals(ApkPatcher.Strategy.LONG_EXPIRY_FUTURE, strategy)
+
+        val patched = ApkPatcher.overrideReturnsWide(impl, 4102444799000L)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(3, instructions.size)
+        assertEquals(Opcode.GOTO_32, instructions[0].opcode)
+        assertEquals(Opcode.CONST_WIDE, instructions[1].opcode)
+        assertEquals(
+            4102444799000L,
+            (instructions[1] as org.jf.dexlib2.iface.instruction.WideLiteralInstruction).wideLiteral
+        )
+        assertEquals(Opcode.RETURN_WIDE, instructions[2].opcode)
+    }
+
+    @Test
+    fun dotNetTokenOfParsesPerMethodSignatureSuffix() {
+        assertEquals(
+            0x06000012,
+            ApkPatcher.dotNetTokenOf("engine:xamarin:assembly:Game.dll#0x6000012")
+        )
+        assertEquals(
+            0x06000001,
+            ApkPatcher.dotNetTokenOf("engine:dotnet:assemblies/Game.dll#0x06000001")
+        )
+        // Legacy whole-assembly signatures carry no token suffix.
+        assertNull(ApkPatcher.dotNetTokenOf("engine:xamarin:assembly:Game.dll"))
+        assertNull(ApkPatcher.dotNetTokenOf("engine:xamarin:assembly:Game.dll#nothex"))
+        assertNull(ApkPatcher.dotNetTokenOf(""))
     }
 
     @Test

@@ -268,8 +268,8 @@ object EngineWorkflowScanner {
                     val inspection = DotNetAssemblyPatcher.inspect(raw)
                     if (inspection.valid && inspection.candidates.isNotEmpty()) {
                         budget -= limit
-                        findings.add(
-                            managedAssemblyFinding(
+                        findings.addAll(
+                            managedAssemblyFindings(
                                 found = target,
                                 inspection = inspection,
                                 engineLabel = "Xamarin .NET",
@@ -385,8 +385,8 @@ object EngineWorkflowScanner {
             budget -= limit
             val inspection = DotNetAssemblyPatcher.inspect(raw)
             if (!inspection.valid || inspection.candidates.isEmpty()) continue
-            findings.add(
-                managedAssemblyFinding(
+            findings.addAll(
+                managedAssemblyFindings(
                     found = target,
                     inspection = inspection,
                     engineLabel = engineLabel,
@@ -397,49 +397,55 @@ object EngineWorkflowScanner {
         return findings
     }
 
-    private fun managedAssemblyFinding(
+    /**
+     * One finding per candidate gate method, so the Patch tab can select
+     * individual methods. Each finding's signature carries the method token
+     * (`#0x06000012`), which the patcher passes back to
+     * [DotNetAssemblyPatcher.patch] as the allowed-token set for the assembly;
+     * unselected candidates keep their original IL bodies.
+     */
+    private fun managedAssemblyFindings(
         found: FoundEntry,
         inspection: DotNetAssemblyPatcher.Inspection,
         engineLabel: String,
         signature: String
-    ): AnalysisResult {
+    ): List<AnalysisResult> {
         val candidates = inspection.candidates
-        val shown = candidates.take(8)
-        val names = shown.joinToString(", ") { "${it.label}()" }
-        val more = if (candidates.size > shown.size) " (+${candidates.size - shown.size} more)" else ""
         val confidence = minOf(88, 66 + candidates.size * 4)
+        return candidates.map { c ->
+            val evidence = ArrayList<String>()
+            evidence.add("file: ${found.name} (${found.size} bytes)")
+            evidence.add("kind: managed .NET assembly")
+            evidence.add("methods: ${inspection.detail}")
+            evidence.add("gate: ${c.label}() — ${c.reason}")
+            evidence.add("token: 0x${c.token.toString(16)}")
 
-        val evidence = ArrayList<String>()
-        evidence.add("file: ${found.name} (${found.size} bytes)")
-        evidence.add("kind: managed .NET assembly")
-        evidence.add("methods: ${inspection.detail}")
-        for (c in shown) evidence.add("gate: ${c.label}() — ${c.reason}")
+            val steps = ArrayList<String>()
+            steps.add("AUTO-PATCH rewrites only ${c.label}() in ${found.name} to return true at the IL level (ldc.i4.1; ret) when this finding is selected; other candidate methods are left untouched unless selected individually.")
+            steps.add("Review ${c.label}() in dnSpy, ILSpy or ilspycmd first; confirm it guards the premium/VIP feature you want to unlock.")
+            steps.add("Select this finding in the Patch tab and tap Patch app. Only this method's IL body is rewritten, written back at the same entry path, then the APK is re-signed and verified.")
+            steps.add("If the gate is not a simple boolean method, or the app ships Mono AOT libraries, patch the DLL manually in dnSpy/ILSpy, replace it at the same path and re-sign.")
+            steps.add("Uninstall the original app (signatures differ), install the patched APK and verify the premium feature.")
 
-        val steps = ArrayList<String>()
-        steps.add("AUTO-PATCH rewrites the candidate boolean method(s) in ${found.name} to return true at the IL level (ldc.i4.1; ret) without changing metadata offsets.")
-        steps.add("Review $names$more in dnSpy, ILSpy or ilspycmd first; confirm they guard the premium/VIP feature you want to unlock.")
-        steps.add("Select this finding in the Patch tab and tap Patch app. The patched DLL is written back at the same entry path, then the APK is re-signed and verified.")
-        steps.add("If the gate is not a simple boolean method, or the app ships Mono AOT libraries, patch the DLL manually in dnSpy/ILSpy, replace it at the same path and re-sign.")
-        steps.add("Uninstall the original app (signatures differ), install the patched APK and verify the premium feature.")
-
-        return AnalysisResult(
-            type = AnalysisResult.Type.XAMARIN_ASSEMBLY,
-            location = found.name,
-            method = "Managed assembly",
-            confidence = confidence,
-            description = "$engineLabel assembly ${found.name.substringAfterLast('/')} exposes ${candidates.size} boolean premium gate method(s): $names$more. These can be forced to return true directly in IL.",
-            patchHint = "Force $names$more to return true in ${found.name} (AUTO-PATCH rewrites the IL body), repack and re-sign the APK.",
-            className = engineLabel,
-            classType = "",
-            methodSignature = signature,
-            returnType = "bool",
-            steps = steps,
-            patchable = true,
-            evidence = evidence,
-            assetPath = found.name,
-            assetToken = candidates.joinToString(",") { it.name },
-            patchEngine = DotNetAssemblyPatcher.PATCH_ENGINE
-        )
+            AnalysisResult(
+                type = AnalysisResult.Type.XAMARIN_ASSEMBLY,
+                location = "${found.name}: ${c.label}()",
+                method = c.name,
+                confidence = confidence,
+                description = "$engineLabel assembly ${found.name.substringAfterLast('/')} gate ${c.label}(): ${c.reason}. Force this method only to return true in IL.",
+                patchHint = "Force ${c.label}() to return true in ${found.name} (AUTO-PATCH rewrites only this method's IL body), repack and re-sign the APK.",
+                className = engineLabel,
+                classType = "",
+                methodSignature = "$signature#0x${c.token.toString(16)}",
+                returnType = "bool",
+                steps = steps,
+                patchable = true,
+                evidence = evidence,
+                assetPath = found.name,
+                assetToken = c.name,
+                patchEngine = DotNetAssemblyPatcher.PATCH_ENGINE
+            )
+        }
     }
 
     private fun readEntryBytes(found: FoundEntry, limit: Long): ByteArray? {

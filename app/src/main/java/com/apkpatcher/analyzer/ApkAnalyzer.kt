@@ -60,6 +60,10 @@ data class AnalysisResult(
     val expiryGate: Boolean = false,
     /** This finding flips a JSONObject.optBoolean/optInt premium-key default from false/0 to true/1. */
     val jsonDefaultFlip: Boolean = false,
+    /** This finding flips a SharedPreferences.getBoolean(key, false) default to true. */
+    val prefReadDefaultFlip: Boolean = false,
+    /** This finding is a long-returning expiry getter forced to a far-future timestamp. */
+    val longExpiryGate: Boolean = false,
     /** This finding detects a feature-flag SDK boolean wrapper over a premium key. */
     val featureFlagSdk: Boolean = false,
     /**
@@ -291,6 +295,7 @@ object ApkAnalyzer {
 
     /** Method names meaning "this entitlement has ended" (force the false side). */
     private val NEGATIVE_EXPIRY_NAME = Regex("(?i)(expired|expir)")
+    private val LONG_EXPIRY_NAME = Regex("(?i)(expir|valid.?until|valid.?to|end.?date|renewal|subscription.?end)")
 
     /** Config-style getter prefixes excluded from the entitlement-flag rule. */
     private val CONFIG_GETTER_NAME = Regex("(?i)^(getCheck|getShow|isCheck|getEnable)")
@@ -377,6 +382,8 @@ object ApkAnalyzer {
         val expiryGate: Boolean = false,
         val jsonDefaultFlip: Boolean = false,
         val featureFlagSdk: Boolean = false,
+        val prefReadDefaultFlip: Boolean = false,
+        val longExpiryGate: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -737,6 +744,19 @@ object ApkAnalyzer {
                         evidence.add("JSON default flip on key `$jsonDefaultKey`")
                     }
 
+                    // SharedPreferences.getBoolean(key, false) default flip on a premium key.
+                    val prefReadKey = detectPrefReadDefaultFlip(instructions)
+                    val prefReadDefaultFlip = prefReadKey != null
+                    if (prefReadDefaultFlip && evidence.size < 6) {
+                        evidence.add("prefs getBoolean default flip on key `$prefReadKey`")
+                    }
+
+                    // Long-returning expiry getter (getExpiryTime() -> far-future).
+                    val longExpiryGate = detectLongExpiryGate(method) && impl != null
+                    if (longExpiryGate && evidence.size < 6) {
+                        evidence.add("long expiry getter ${method.name}")
+                    }
+
                     // Feature-flag / remote-config SDK boolean wrapper over a premium key.
                     val featureFlagKey = detectFeatureFlagSdkWrapper(method, instructions)
                     val featureFlagSdk = featureFlagKey != null
@@ -920,7 +940,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
@@ -928,7 +948,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk &&
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -977,9 +997,12 @@ object ApkAnalyzer {
                         expiryGate = expiryGate,
                         jsonDefaultFlip = jsonDefaultFlip,
                         featureFlagSdk = featureFlagSdk,
+                        prefReadDefaultFlip = prefReadDefaultFlip,
+                        longExpiryGate = longExpiryGate,
                         setterFieldName = setterInfo?.name
                             ?: prefWriteInfo?.fieldName
                             ?: (if (jsonDefaultFlip) jsonDefaultKey else null)
+                            ?: (if (prefReadDefaultFlip) prefReadKey else null)
                             ?: (if (featureFlagSdk) featureFlagKey else null),
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField
                     )
@@ -1099,6 +1122,8 @@ object ApkAnalyzer {
                 c.expiryGate ||
                 c.jsonDefaultFlip ||
                 c.featureFlagSdk ||
+                c.prefReadDefaultFlip ||
+                c.longExpiryGate ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -1162,6 +1187,8 @@ object ApkAnalyzer {
             if (c.expiryGate) score += 18
             if (c.jsonDefaultFlip) score += 18
             if (c.featureFlagSdk) score += 18
+            if (c.prefReadDefaultFlip) score += 18
+            if (c.longExpiryGate) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -1706,6 +1733,51 @@ object ApkAnalyzer {
     }
 
     /**
+     * Detects `SharedPreferences.getBoolean(key, false)` where the key looks
+     * premium-related and the default literal is false. Flipping that default
+     * to true makes the read start entitled when the key was never written;
+     * a stored true value is unaffected either way.
+     */
+    private fun detectPrefReadDefaultFlip(instructions: List<Instruction>): String? {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (ref.definingClass != "Landroid/content/SharedPreferences;" ||
+                ref.name != "getBoolean" ||
+                ref.returnType.toString() != "Z"
+            ) {
+                continue
+            }
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 3) continue
+            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+            // Default-value register is registerE (receiver, key, default).
+            if (i == 0) continue
+            val prev = instructions[i - 1]
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
+            if (prevOne.registerA != five.registerE) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            if (prevNarrow.narrowLiteral != 0) continue
+            return key
+        }
+        return null
+    }
+
+    /**
+     * Detects a no-arg long-returning expiry getter (`getExpiryTime()`,
+     * `validUntil()`, ...). Forcing it to a far-future timestamp keeps
+     * `now < expiry` caller checks on the entitled side.
+     */
+    private fun detectLongExpiryGate(method: Method): Boolean {
+        if (method.returnType.toString() != "J") return false
+        if (!method.parameterTypes.isEmpty()) return false
+        return LONG_EXPIRY_NAME.containsMatchIn(method.name)
+    }
+
+    /**
      * Detects a String-keyed boolean wrapper over a feature-flag / remote-config SDK
      * (`getBoolean(key)`) where the key looks premium-related. Forcing it true unlocks the
      * feature behind that flag even when the server flag is off.
@@ -1835,7 +1907,9 @@ object ApkAnalyzer {
             candidate.entitlementFlag -> AnalysisResult.Type.BILLING_GATE
             candidate.featureGate -> AnalysisResult.Type.BILLING_GATE
             candidate.setterForce -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.prefReadDefaultFlip -> AnalysisResult.Type.PREF_GATE
             candidate.prefWrite -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.longExpiryGate -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.expiryGate -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.jsonDefaultFlip -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.featureFlagSdk -> AnalysisResult.Type.BILLING_GATE
@@ -1907,13 +1981,19 @@ object ApkAnalyzer {
                     "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
                 }
             AnalysisResult.Type.PREF_GATE ->
-                "Reads a stored boolean (SharedPreferences) whose key looks premium-related. $callerTrace. Force the returned value to true."
+                if (candidate.prefReadDefaultFlip) {
+                    "Reads a stored boolean via SharedPreferences.getBoolean(key, false) under key `${candidate.setterFieldName}`. $callerTrace. Flip the false default to true so the read starts entitled when the key was never written."
+                } else {
+                    "Reads a stored boolean (SharedPreferences) whose key looks premium-related. $callerTrace. Force the returned value to true."
+                }
             AnalysisResult.Type.NETWORK_VERIFY ->
                 "Entitlement is decided remotely (network or remote config). $callerTrace. Force local success, but the server may re-check."
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
-                if (candidate.expiryGate) {
+                if (candidate.longExpiryGate) {
+                    "Long expiry getter `${candidate.methodName}()`. $callerTrace. It returns the stored expiry timestamp; forcing it to a far-future date keeps `now < expiry` checks on the entitled side past the stored date."
+                } else if (candidate.expiryGate) {
                     "Negative expiry gate `${candidate.methodName}()`. $callerTrace. Its boolean means \"the entitlement/trial has ended\", so forcing it to false keeps the feature unlocked past the stored expiry date."
                 } else if (candidate.jsonDefaultFlip) {
                     "JSON default flip under key `${candidate.setterFieldName}`. $callerTrace. The app parses `JSONObject.optBoolean/optInt(key, default)` with a false/0 default, so the local parse starts unentitled when the server field is missing. Flip the default to true/1 so the parse starts entitled."
@@ -1992,10 +2072,16 @@ object ApkAnalyzer {
                     "Return true when the purchase state is PURCHASED (1), or force the whole method to true."
                 }
             AnalysisResult.Type.PREF_GATE ->
-                "Force this method to return true instead of the stored preference value."
+                if (candidate.prefReadDefaultFlip) {
+                    "Flip the `false` default of `getBoolean(`${candidate.setterFieldName}`, false)` to `true`."
+                } else {
+                    "Force this method to return true instead of the stored preference value."
+                }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (candidate.expiryGate) {
+                if (candidate.longExpiryGate) {
+                    "Force ${candidate.methodName} to return a far-future timestamp (2099-12-31) instead of the stored expiry."
+                } else if (candidate.expiryGate) {
                     "Force ${candidate.methodName} to return false (the NOT-expired side) — its boolean means the entitlement/trial has ended."
                 } else if (candidate.jsonDefaultFlip) {
                     "Change the `JSONObject.optBoolean/optInt(key, default)` default literal at instruction #${info?.constIndex ?: 0} from `0x0` to `0x1` so the `${candidate.setterFieldName}` parse starts entitled."
@@ -2059,6 +2145,8 @@ object ApkAnalyzer {
                 candidate.expiryGate ||
                 candidate.jsonDefaultFlip ||
                 candidate.featureFlagSdk ||
+                candidate.prefReadDefaultFlip ||
+                candidate.longExpiryGate ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
@@ -2111,6 +2199,8 @@ object ApkAnalyzer {
             expiryGate = candidate.expiryGate,
             jsonDefaultFlip = candidate.jsonDefaultFlip,
             featureFlagSdk = candidate.featureFlagSdk,
+            prefReadDefaultFlip = candidate.prefReadDefaultFlip,
+            longExpiryGate = candidate.longExpiryGate,
             sourceApkName = sourceApkName
         )
     }
@@ -2186,7 +2276,10 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (candidate.expiryGate) {
+                if (candidate.longExpiryGate) {
+                    steps += "This getter returns the stored expiry timestamp as a long."
+                    steps += "AUTO-PATCH forces every `return-wide` to the far-future timestamp for 2099-12-31, so entitlement checks against the current time stay on the valid side. A stored value that is formatted as a calendar date by callers still reads as that far-future date."
+                } else if (candidate.expiryGate) {
                     steps += "This is a negative expiry gate (`isExpired`/`isTrialExpired`). Force it to return `false` (the NOT-expired side)."
                     steps += "Replace the body with `const/4 v0, 0x0` followed by `return v0` (or `return Boolean.FALSE` for boxed booleans)."
                 } else if (candidate.jsonDefaultFlip) {
@@ -2235,8 +2328,13 @@ object ApkAnalyzer {
                 }
             }
             AnalysisResult.Type.PREF_GATE -> {
-                steps += "The gate reads a SharedPreferences boolean. Force this method to `return true`, or write the preference before the read."
-                steps += "Patching the method is safer: it works even if the preference is never written."
+                if (candidate.prefReadDefaultFlip) {
+                    steps += "This call reads `getBoolean(`${candidate.setterFieldName}`, false)`; the false default is what locks the feature when the key was never written."
+                    steps += "AUTO-PATCH flips that default literal to `true` (same-size const rewrite). A preference actually stored by the app keeps its stored value."
+                } else {
+                    steps += "The gate reads a SharedPreferences boolean. Force this method to `return true`, or write the preference before the read."
+                    steps += "Patching the method is safer: it works even if the preference is never written."
+                }
             }
             AnalysisResult.Type.NETWORK_VERIFY ->
                 steps += "This method decides entitlement from a network/remote-config response. Force it to return true locally; the server may overwrite the state later."

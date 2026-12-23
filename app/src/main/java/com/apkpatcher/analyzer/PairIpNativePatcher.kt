@@ -62,6 +62,16 @@ object PairIpNativePatcher {
         234L to "tgkill"
     )
 
+    // x86 (32-bit)
+    private const val X86_GETPID = 20L
+    private val X86_KILL_NR = mapOf(
+        1L to "exit",
+        37L to "kill",
+        252L to "exit_group",
+        258L to "tkill",
+        270L to "tgkill"
+    )
+
     private val MARKERS = listOf(
         "JNI_OnLoad",
         "executeVM",
@@ -355,12 +365,14 @@ object PairIpNativePatcher {
             elf.is64 && elf.machine == 0xB7 -> planArm64(bytes, elf, edits, syscalls)
             !elf.is64 && elf.machine == 0x28 -> planArm32(bytes, elf, edits, syscalls)
             elf.is64 && elf.machine == 0x3E -> planX86_64(bytes, elf, edits, syscalls)
+            !elf.is64 && elf.machine == 0x03 -> planX86(bytes, elf, edits, syscalls)
         }
         val patches = edits.values.sortedBy { it.offset }
         val sites = syscalls.distinct()
         val recognized = (elf.is64 && elf.machine == 0xB7) ||
             (!elf.is64 && elf.machine == 0x28) ||
-            (elf.is64 && elf.machine == 0x3E)
+            (elf.is64 && elf.machine == 0x3E) ||
+            (!elf.is64 && elf.machine == 0x03)
         val detail = when {
             patches.isNotEmpty() ->
                 "$arch ELF · ${patches.size} termination syscall rewrite(s) · ${sites.size} syscall site(s)"
@@ -758,6 +770,51 @@ object PairIpNativePatcher {
                             edits.putIfAbsent(
                                 q + 3,
                                 makeEdit(q + 3, 4, imm, X86_64_GETPID, elf.le, desc)
+                            )
+                            break
+                        }
+                    }
+                    q--
+                }
+                p += 2
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // x86 (32-bit): int 0x80 with the syscall number in eax (mov eax, imm32)
+    // ---------------------------------------------------------------------
+
+    private fun planX86(
+        bytes: ByteArray,
+        elf: Elf,
+        edits: MutableMap<Int, PlannedEdit>,
+        syscallOffsets: MutableList<Int>
+    ) {
+        val exec = elf.segments.filter { it.executable }.sortedBy { it.offset }
+        for (seg in exec) {
+            val end = minOf(bytes.size, seg.offset + seg.fileSize)
+            var p = seg.offset
+            while (p + 1 < end) {
+                val b0 = bytes[p].toInt() and 0xFF
+                val b1 = bytes[p + 1].toInt() and 0xFF
+                if (b0 != 0xCD || b1 != 0x80) {
+                    p++
+                    continue
+                }
+                syscallOffsets.add(p)
+                val lower = maxOf(seg.offset, p - 16)
+                var q = p - 1
+                while (q >= lower) {
+                    // mov eax, imm32
+                    if (q + 5 <= p && (bytes[q].toInt() and 0xFF) == 0xB8) {
+                        val imm = u32(bytes, q + 1, elf.le)
+                        val name = X86_KILL_NR[imm]
+                        if (name != null) {
+                            val desc = "$name → getpid @ 0x${(q + 1).toString(16)}"
+                            edits.putIfAbsent(
+                                q + 1,
+                                makeEdit(q + 1, 4, imm, X86_GETPID, elf.le, desc)
                             )
                             break
                         }

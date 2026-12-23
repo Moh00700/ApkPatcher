@@ -125,6 +125,28 @@ class PairIpNativePatcherTest {
     }
 
     @Test
+    fun rewritesX8632TerminationSyscallImmediateToGetpid() {
+        val code = byteArrayOf(
+            0xB8.toByte(), 1, 0, 0, 0, // mov eax, #1 (exit)
+            0xCD.toByte(), 0x80.toByte() // int 0x80
+        )
+        val elf = buildElf(ELF_MACHINE_X86, code)
+
+        val before = PairIpNativePatcher.inspect(elf)
+        assertTrue(before.patchable)
+        assertEquals(1, before.patches.size)
+        assertTrue(before.syscallOffsets.contains(CODE_OFFSET + 5))
+
+        val outcome = PairIpNativePatcher.patch("lib/x86/libpairipcore.so", elf)
+        val patched = outcome.bytes
+        assertNotNull(patched)
+        val out = patched!!
+        assertEquals(20, out[CODE_OFFSET + 1].toInt() and 0xFF) // i386 getpid
+        assertEquals(0, out[CODE_OFFSET + 2].toInt() and 0xFF)
+        assertFalse(PairIpNativePatcher.inspect(out).patchable)
+    }
+
+    @Test
     fun rejectsNonElfInputAndReportsNonPatchableElf() {
         val bad = "not an elf".toByteArray()
         val badInspect = PairIpNativePatcher.inspect(bad)
@@ -229,6 +251,7 @@ class PairIpNativePatcherTest {
         private const val ELF_MACHINE_AARCH64 = 0xB7
         private const val ELF_MACHINE_ARM = 0x28
         private const val ELF_MACHINE_X86_64 = 0x3E
+        private const val ELF_MACHINE_X86 = 0x03
         private const val ARM64_SVC = 0xD4000001L
     }
 }

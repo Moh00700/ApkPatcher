@@ -135,7 +135,7 @@ layout assumptions and re-scan the fixtures before tagging.
   always confirm in HASM before patching.
 - Server-side entitlement checks can re-lock features after syncing.
 - PairIP native patching is best-effort: it rewrites inline termination syscall
-  numbers in `libpairipcore.so` (AArch64, ARM/Thumb, x86-64) and redirects the
+  numbers in `libpairipcore.so` (AArch64, ARM/Thumb, x86-64, x86-32 `int 0x80`) and redirects the
   known manifest shell when it extends an app-owned Application class. It does
   not decrypt PairIP VM bytecode, rewrite `JNI_OnLoad`/`RegisterNatives`, or
   bypass server-side license decisions, and an unsupported/dynamic syscall
