@@ -256,7 +256,7 @@ class HermesBytecodeTest {
     @Test
     fun walkerFindsSingleLoadConstFalseAndPatchFlipsIt() {
         // HBC v99 opcodes: Mov=16 (size 3), LoadConstTrue=149, LoadConstFalse=150, Ret=118 (size 2).
-        val code = byteArrayOf(16, 0, 1, 150, 0, 118, 0)
+        val code = byteArrayOf(16, 0, 1, 150.toByte(), 0, 118, 0)
         val bytes = buildHbc(
             99, 12,
             listOf(false to utf8("hello")),
@@ -292,7 +292,7 @@ class HermesBytecodeTest {
 
         val twoFalse = buildHbc(
             99, 12, strings, kinds, 1,
-            listOf(byteArrayOf(150, 0, 150, 0, 118, 0))
+            listOf(byteArrayOf(150.toByte(), 0, 150.toByte(), 0, 118, 0))
         )
         val twoBundle = HermesBytecode.parse(twoFalse)!!
         assertEquals(
