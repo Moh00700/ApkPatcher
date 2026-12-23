@@ -87,7 +87,7 @@ private const val KEY_KEYSTORE_LABEL = "keystore_file_label"
  * setContent) stays in MainActivity and delegates here.
  */
 /** One launchable installed app offered by the installed-app picker. */
-internal data class InstalledAppItem(
+data class InstalledAppItem(
     val label: String,
     val packageName: String,
     val sizeBytes: Long

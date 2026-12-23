@@ -1067,7 +1067,7 @@ object ApkPatcher {
                     var working = bytes
                     var anyPatched = false
                     for (f in findings) {
-                        val fnIndex = f.assetToken.substringBefore(":").toIntOrNull()
+                        val fnIndex = f.assetToken.orEmpty().substringBefore(":").toIntOrNull()
                         val bundle = HermesBytecode.parse(working)
                         if (bundle == null || fnIndex == null) {
                             skipped.add("${f.methodSignature} — invalid Hermes patch token or unparseable bundle")
