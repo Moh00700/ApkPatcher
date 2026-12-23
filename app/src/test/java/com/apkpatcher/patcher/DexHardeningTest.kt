@@ -44,8 +44,8 @@ class DexHardeningTest {
             emptyList(),
             "Z",
             0,
-            emptySet(),
-            emptySet(),
+            emptySet<org.jf.dexlib2.iface.Annotation>(),
+            emptySet<org.jf.dexlib2.HiddenApiRestriction>(),
             impl
         )
 
