@@ -69,7 +69,6 @@ dependencies {
     implementation(libs.dexlib2)
     implementation(libs.hilt.android)
     implementation(libs.gson)
-    implementation("com.squareup.okio:okio:3.9.0")
     implementation("com.android.tools.build:apksig:8.7.3")
     testImplementation(libs.junit)
     // REMOVED: axml dependency

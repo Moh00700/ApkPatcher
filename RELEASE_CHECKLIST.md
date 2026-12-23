@@ -1,48 +1,75 @@
 # Release Checklist
 
-## Signing key
+## Signing key (the ApkPatcher app itself)
+
+There is no keystore committed to this repo (`.gitignore` excludes
+`*.p12`/`*.jks`/`*.keystore`) and no bundled test key.
 
 - Debug builds use the Android debug key.
-- Release builds use `keystore/apkpatcher.p12` (bundled copy also lives at
-  `app/src/main/assets/apkpatcher.p12` for runtime patching).
-- Default keystore values in `app/build.gradle.kts`:
-  - store file: `../keystore/apkpatcher.p12`
-  - store password: `apkpatcher123`
-  - key alias: `apkpatcher`
-  - key password: `apkpatcher123`
-- Override for a private production key with environment variables before
-  running Gradle / CI:
-  - `RELEASE_STORE_FILE`
-  - `RELEASE_STORE_PASSWORD`
-  - `RELEASE_KEY_ALIAS`
-  - `RELEASE_KEY_PASSWORD`
-- Never publish a store release signed with the bundled test key. Updates only
+- Release signing is configured in `app/build.gradle.kts` from environment
+  variables, with local fallbacks:
+  - `RELEASE_STORE_FILE` — PKCS12 path (relative paths resolve against the
+    root project); fallback `build/ci-release.p12` (gitignored via `build/`)
+  - `RELEASE_STORE_PASSWORD` — fallback `ci-temporary-password`
+  - `RELEASE_KEY_ALIAS` — fallback `apkpatcher-ci`
+  - `RELEASE_KEY_PASSWORD` — fallback: value of `RELEASE_STORE_PASSWORD`
+- CI (`.github/workflows/build.yml`) supplies these from secrets
+  (`RELEASE_KEYSTORE_BASE64` plus the three variables above). When the
+  secrets are absent it generates a **temporary** key in `$RUNNER_TEMP` and
+  warns: that APK cannot be updated over a previously signed release.
+- Never publish a release signed with a temporary/fallback key. Updates only
   install over each other when every release uses the **same** keystore.
+
+## Signing patched output APKs (runtime, on-device)
+
+Separately from the app's own release key, patched target APKs are signed on
+the device by `DeviceApkSigner` with a persistent, non-exportable Android
+Keystore key (alias `com.apkpatcher.device.apk-signing.v1`). It survives
+ApkPatcher updates but is lost if the app is uninstalled or its data cleared,
+so patched APKs re-signed after that will not install as updates over earlier
+patched outputs.
 
 ## Versioning
 
 - `VERSION_CODE` and `VERSION_NAME` env vars override defaults in
-  `app/build.gradle.kts`.
+  `app/build.gradle.kts` (fallback versionCode `2`, versionName `1.1`).
 - CI uses `VERSION_CODE=${{ github.run_number }}` and
   `VERSION_NAME=1.1.${{ github.run_number }}`.
 - Every pushed release commit must bump version code monotonically.
 
 ## Build + verify (CI: `.github/workflows/build.yml`)
 
-1. `gradle testDebugUnitTest` runs the pure-JVM unit tests (Hermes parser
-   regression tests over synthetic HBC fixtures).
-2. `./gradlew assembleDebug` produces the debug APK artifact.
-3. `./gradlew assembleRelease` produces the signed release APK.
-4. CI verifies with `apksigner verify --verbose` and prints SHA-256.
-5. Artifacts: `ApkPatcher-Debug` and `ApkPatcher-Release` (30-day retention).
+1. CI is manual (`workflow_dispatch` only — pushing does not trigger it).
+   Run **Build Android CI** from the Actions tab.
+2. JDK 17 (temurin) and Gradle 8.9 (`gradle/actions/setup-gradle`; the
+   wrapper in `gradle/wrapper/` is also 8.9).
+3. One invocation: `gradle testDebugUnitTest assembleDebug assembleRelease
+   --stacktrace`. The unit tests are pure-JVM (dex patcher hardening,
+   Hermes/JS/DotNet/PairIP parsers over synthetic fixtures, manifest
+   renamer, container import).
+4. The signing-key step (above) exports `RELEASE_*` into `$GITHUB_ENV`
+   before the build.
+5. CI verifies with `apksigner verify --verbose --print-certs` and writes
+   `app-release.apk.sha256`.
+6. Artifacts: `ApkPatcher-Debug` (14-day retention) and
+   `ApkPatcher-Release` (30-day retention, APK + SHA-256 file).
 
-Local equivalent (CI uses Gradle 8.6; use `gradlew` if your checkout has the wrapper):
+Local equivalent (needs JDK 17 and Android SDK platform 35):
 
 ```bash
-gradle assembleDebug assembleRelease
-apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
+./gradlew testDebugUnitTest assembleDebug assembleRelease
+apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 sha256sum app/build/outputs/apk/release/app-release.apk
 ```
+
+Local release signing: place a PKCS12 at `build/ci-release.p12` (with the
+fallback alias/passwords above) or set the `RELEASE_*` env vars —
+`assembleRelease` fails signing if the store file does not exist.
+
+Note: release builds currently run with `isMinifyEnabled = false`, so
+`app/proguard-rules.pro` is inert today; it already contains the keep rules
+dexlib2, Gson, its history model classes, and the Room entity will need if
+shrinking is ever enabled.
 
 ## Manual smoke test before tagging
 
@@ -52,6 +79,9 @@ sha256sum app/build/outputs/apk/release/app-release.apk
       uninstalling the original (signature differs).
 - [ ] Patch report shows applied, skipped and verification lines.
 - [ ] Split bundle (`.apks` / `.xapk`) picker, patch, and split install.
+- [ ] Split bundle with a gate in a dynamic-feature split: the finding is
+      patched in that split (report shows it under the split name), not
+      skipped against the base APK.
 - [ ] Anti-tamper card appears; HIGH risk shows the "PATCH ANYWAY" dialog.
 - [ ] React Native / Cordova plain-JS gate: asset findings appear; safe rewrites
       are applied or marked manual-only with steps.
@@ -66,7 +96,8 @@ sha256sum app/build/outputs/apk/release/app-release.apk
 - [ ] Unreal Engine app: `UNREAL PAK` findings and workflow card with
       FModel/UnrealPak steps; pak signing caveat understood.
 - [ ] History: save, reopen, delete, clear, and rescan from saved URI (↻).
-- [ ] Settings persist: auto-select default, save history toggle.
+- [ ] Settings persist: auto-select default, save history toggle, theme
+      mode/style choices.
 - [ ] Permission flow: "Install unknown apps" screen opens when required.
 - [ ] Reset / NEW during an active scan does not leave the spinner stuck.
 - [ ] App still installs and runs on a clean device without crashes.
