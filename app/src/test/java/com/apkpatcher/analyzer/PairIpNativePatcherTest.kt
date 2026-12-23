@@ -147,6 +147,57 @@ class PairIpNativePatcherTest {
     }
 
     @Test
+    fun customRvaPatchWritesBytesAtVirtualAddress() {
+        val code = byteArrayOf(0x55, 0x48, 0x89.toByte(), 0xE5.toByte())
+        val elf = buildElf(ELF_MACHINE_X86_64, code)
+
+        val outcome = PairIpNativePatcher.patchAtRva(
+            elf,
+            CODE_VADDR,
+            byteArrayOf(0x90.toByte(), 0x90.toByte())
+        )
+        val patched = outcome.bytes
+        assertNotNull(patched)
+        assertTrue(outcome.detail.contains("RVA"))
+        val out = patched!!
+        assertEquals(0x90, out[CODE_OFFSET].toInt() and 0xFF)
+        assertEquals(0x90, out[CODE_OFFSET + 1].toInt() and 0xFF)
+        // Bytes after the patched range are untouched.
+        assertEquals(0x89, out[CODE_OFFSET + 2].toInt() and 0xFF)
+    }
+
+    @Test
+    fun customRvaPatchRejectsUnmappedAndOverrunningAddresses() {
+        val elf = buildElf(ELF_MACHINE_X86_64, byteArrayOf(0x55, 0x48))
+
+        val unmapped = PairIpNativePatcher.patchAtRva(elf, 0x9000L, byteArrayOf(0x90.toByte()))
+        assertNull(unmapped.bytes)
+        assertTrue(unmapped.detail.contains("not inside a mapped segment"))
+
+        val overrun = PairIpNativePatcher.patchAtRva(
+            elf,
+            CODE_VADDR + 1,
+            byteArrayOf(0x90.toByte(), 0x90.toByte())
+        )
+        assertNull(overrun.bytes)
+    }
+
+    @Test
+    fun parseHexBytesAcceptsSpacedHexAndRejectsGarbage() {
+        assertEquals(
+            listOf(0x31.toByte(), 0xC0.toByte(), 0xC3.toByte()),
+            PairIpNativePatcher.parseHexBytes("31 C0 C3")?.toList()
+        )
+        assertEquals(
+            listOf(0x90.toByte(), 0x90.toByte()),
+            PairIpNativePatcher.parseHexBytes("90:90")?.toList()
+        )
+        assertNull(PairIpNativePatcher.parseHexBytes("123"))
+        assertNull(PairIpNativePatcher.parseHexBytes("zz"))
+        assertNull(PairIpNativePatcher.parseHexBytes(""))
+    }
+
+    @Test
     fun rejectsNonElfInputAndReportsNonPatchableElf() {
         val bad = "not an elf".toByteArray()
         val badInspect = PairIpNativePatcher.inspect(bad)

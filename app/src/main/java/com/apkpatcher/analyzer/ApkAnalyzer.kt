@@ -64,6 +64,10 @@ data class AnalysisResult(
     val prefReadDefaultFlip: Boolean = false,
     /** This finding is a long-returning expiry getter forced to a far-future timestamp. */
     val longExpiryGate: Boolean = false,
+    /** Boolean accessor delegating to a reactive value holder (StateFlow/LiveData/Rx getValue). */
+    val reactiveAccessor: Boolean = false,
+    /** Reactive premium holder initialized/set to false (StateFlow init, LiveData setValue, Rx onNext). */
+    val reactiveFlip: Boolean = false,
     /** This finding detects a feature-flag SDK boolean wrapper over a premium key. */
     val featureFlagSdk: Boolean = false,
     /**
@@ -140,7 +144,7 @@ object ApkAnalyzer {
     )
 
     /** Field names that are strong evidence of a premium flag (mIsVip, isPremium, isPro…). */
-    private val PREMIUM_FIELD = Regex(
+    internal val PREMIUM_FIELD = Regex(
         "(?i)(premium|vip|subscri|licen[cs]|purchas|entitle|paywall|unlock|" +
             "trial|adfree|no_?ads|ispro\\b|haspro\\b|pro(?:user|member|version|mode|feature|unlock|access|plan|status|active|upgrade)|(?<![a-z])pro(?![a-z]))"
     )
@@ -384,6 +388,8 @@ object ApkAnalyzer {
         val featureFlagSdk: Boolean = false,
         val prefReadDefaultFlip: Boolean = false,
         val longExpiryGate: Boolean = false,
+        val reactiveAccessor: Boolean = false,
+        val reactiveFlip: Boolean = false,
         val riskyGetter: Boolean = false
     )
 
@@ -757,6 +763,18 @@ object ApkAnalyzer {
                         evidence.add("long expiry getter ${method.name}")
                     }
 
+                    // Boolean accessor delegating to a reactive value holder.
+                    val reactiveAccessor = detectReactiveBooleanAccessor(method, instructions, strong, classContext)
+                    if (reactiveAccessor && evidence.size < 6) {
+                        evidence.add("reactive value accessor ${method.name}")
+                    }
+
+                    // Reactive premium holder initialized/set to false.
+                    val reactiveFlip = detectReactiveFlip(instructions, classContext)
+                    if (reactiveFlip && evidence.size < 6) {
+                        evidence.add("reactive premium holder forced false")
+                    }
+
                     // Feature-flag / remote-config SDK boolean wrapper over a premium key.
                     val featureFlagKey = detectFeatureFlagSdkWrapper(method, instructions)
                     val featureFlagSdk = featureFlagKey != null
@@ -940,7 +958,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
@@ -948,7 +966,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate &&
+                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -999,6 +1017,8 @@ object ApkAnalyzer {
                         featureFlagSdk = featureFlagSdk,
                         prefReadDefaultFlip = prefReadDefaultFlip,
                         longExpiryGate = longExpiryGate,
+                        reactiveAccessor = reactiveAccessor,
+                        reactiveFlip = reactiveFlip,
                         setterFieldName = setterInfo?.name
                             ?: prefWriteInfo?.fieldName
                             ?: (if (jsonDefaultFlip) jsonDefaultKey else null)
@@ -1124,6 +1144,8 @@ object ApkAnalyzer {
                 c.featureFlagSdk ||
                 c.prefReadDefaultFlip ||
                 c.longExpiryGate ||
+                c.reactiveAccessor ||
+                c.reactiveFlip ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
                 (c.stringHit && (c.prefTouch || c.remoteConfigTouch)) ||
@@ -1189,6 +1211,8 @@ object ApkAnalyzer {
             if (c.featureFlagSdk) score += 18
             if (c.prefReadDefaultFlip) score += 18
             if (c.longExpiryGate) score += 18
+            if (c.reactiveAccessor) score += 14
+            if (c.reactiveFlip) score += 18
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
 
@@ -1777,6 +1801,113 @@ object ApkAnalyzer {
         return LONG_EXPIRY_NAME.containsMatchIn(method.name)
     }
 
+    /** Reactive value-holder types whose getValue() exposes a boolean state. */
+    private val REACTIVE_VALUE_TYPES = listOf(
+        "Lkotlinx/coroutines/flow/StateFlow",
+        "Lkotlinx/coroutines/flow/MutableStateFlow",
+        "Landroidx/lifecycle/LiveData",
+        "Lio/reactivex/subjects/BehaviorSubject",
+        "Lio/reactivex/subjects/ReplaySubject",
+        "Lio/reactivex/rxjava3/subjects/BehaviorSubject",
+        "Lio/reactivex/rxjava3/subjects/ReplaySubject"
+    )
+
+    /**
+     * Boolean accessor delegating to a reactive holder: returns Z/boxed and
+     * reads StateFlow/LiveData/Rx `getValue()`. The generic boolean
+     * strategies already force such accessors true; this flag mainly ensures
+     * candidacy/scoring and describes the finding accurately.
+     */
+    private fun detectReactiveBooleanAccessor(
+        method: Method,
+        instructions: List<Instruction>,
+        strong: Boolean,
+        classContext: Boolean
+    ): Boolean {
+        val ret = method.returnType.toString()
+        if (ret != "Z" && ret != BOXED_BOOLEAN) return false
+        if (!strong && !classContext) return false
+        return instructions.any { ins ->
+            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+            ref != null && ref.name == "getValue" &&
+                REACTIVE_VALUE_TYPES.any { ref.definingClass.startsWith(it) }
+        }
+    }
+
+    /**
+     * Reactive premium holder forced false at a specific site:
+     * `MutableStateFlow(false)` construction in a premium-context class,
+     * `liveData.setValue/postValue(false)` on a premium-named field, or
+     * `subject.onNext(Boolean.FALSE)` on a premium-named subject field.
+     */
+    private fun detectReactiveFlip(instructions: List<Instruction>, classContext: Boolean): Boolean {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 2) continue
+            val params = ref.parameterTypes.map { it.toString() }
+            val isStateFlowInit = ref.name == "<init>" &&
+                ref.definingClass.contains("StateFlow") && params == listOf("Z")
+            if (isStateFlowInit && classContext && prevConstZeroInto(instructions, i, five.registerD)) {
+                return true
+            }
+            val isLiveDataSet = ref.definingClass == "Landroidx/lifecycle/LiveData;" &&
+                (ref.name == "setValue" || ref.name == "postValue") && params == listOf("Z")
+            if (isLiveDataSet && prevConstZeroInto(instructions, i, five.registerD) &&
+                receiverFieldIsPremium(instructions, i, five.registerC)
+            ) {
+                return true
+            }
+            val isRxOnNext = ref.name == "onNext" &&
+                (ref.definingClass.contains("subjects/BehaviorSubject") ||
+                    ref.definingClass.contains("subjects/ReplaySubject"))
+            if (isRxOnNext && prevSgetFalseInto(instructions, i, five.registerD) &&
+                receiverFieldIsPremium(instructions, i, five.registerC)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun prevConstZeroInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
+        if (index <= 0) return false
+        val prev = instructions[index - 1]
+        val one = prev as? OneRegisterInstruction ?: return false
+        val narrow = prev as? NarrowLiteralInstruction ?: return false
+        return one.registerA == register &&
+            (prev.opcode == Opcode.CONST_4 || prev.opcode == Opcode.CONST_16) &&
+            narrow.narrowLiteral == 0
+    }
+
+    private fun prevSgetFalseInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
+        if (index <= 0) return false
+        val prev = instructions[index - 1]
+        val one = prev as? OneRegisterInstruction ?: return false
+        if (one.registerA != register || prev.opcode != Opcode.SGET_OBJECT) return false
+        val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+        return ref.definingClass == BOXED_BOOLEAN && ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
+    }
+
+    private fun receiverFieldIsPremium(instructions: List<Instruction>, invokeIndex: Int, register: Int): Boolean {
+        val name = receiverFieldNameBefore(instructions, invokeIndex, register) ?: return false
+        return PREMIUM_FIELD.containsMatchIn(name)
+    }
+
+    /** Field name loaded into [register] by the nearest preceding iget/sget-object, if that is its first touch. */
+    private fun receiverFieldNameBefore(instructions: List<Instruction>, invokeIndex: Int, register: Int): String? {
+        for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
+            val ins = instructions[j]
+            if (ins !is OneRegisterInstruction || ins.registerA != register) continue
+            if (ins.opcode != Opcode.IGET_OBJECT && ins.opcode != Opcode.SGET_OBJECT) return null
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: return null
+            return ref.name
+        }
+        return null
+    }
+
     /**
      * Detects a String-keyed boolean wrapper over a feature-flag / remote-config SDK
      * (`getBoolean(key)`) where the key looks premium-related. Forcing it true unlocks the
@@ -1929,6 +2060,8 @@ object ApkAnalyzer {
             body.hasConstFalse && body.hasReturn -> AnalysisResult.Type.FLAG_TOGGLE
             body.hasObfuscation && !body.hasConstTrue -> AnalysisResult.Type.OBSCURED_LOGIC
             body.hasBranch -> AnalysisResult.Type.BRANCH_GATE
+            candidate.reactiveFlip -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.reactiveAccessor -> AnalysisResult.Type.PREMIUM_CHECK
             else -> AnalysisResult.Type.PREMIUM_CHECK
         }
 
@@ -1991,7 +2124,9 @@ object ApkAnalyzer {
             AnalysisResult.Type.OBSCURED_LOGIC ->
                 "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
-                if (candidate.longExpiryGate) {
+                if (candidate.reactiveFlip) {
+                    "Reactive premium holder initialized or set to false (StateFlow constructor, LiveData setValue/postValue, or Rx onNext). $callerTrace. Flip that false to true at the call site so the holder starts entitled."
+                } else if (candidate.longExpiryGate) {
                     "Long expiry getter `${candidate.methodName}()`. $callerTrace. It returns the stored expiry timestamp; forcing it to a far-future date keeps `now < expiry` checks on the entitled side past the stored date."
                 } else if (candidate.expiryGate) {
                     "Negative expiry gate `${candidate.methodName}()`. $callerTrace. Its boolean means \"the entitlement/trial has ended\", so forcing it to false keeps the feature unlocked past the stored expiry date."
@@ -2017,7 +2152,11 @@ object ApkAnalyzer {
             AnalysisResult.Type.ENCRYPTED_CONFIG ->
                 "Gate logic uses javax.crypto / MessageDigest, so the entitlement is likely read from an encrypted config or signed payload. $callerTrace. Force the boolean gate after decryption, or decrypt the payload offline."
             AnalysisResult.Type.PREMIUM_CHECK ->
-                "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
+                if (candidate.reactiveAccessor) {
+                    "Boolean accessor over a reactive value holder (StateFlow/LiveData/Rx getValue()). $callerTrace. Force this accessor to return true; collectors of the underlying flow only see the flipped value if the holder itself is also flipped."
+                } else {
+                    "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
+                }
             AnalysisResult.Type.WEB_GATE ->
                 "Web/JS gate (handled by the asset scanner). $callerTrace. Edit the JavaScript asset manually."
             AnalysisResult.Type.HERMES_GATE ->
@@ -2079,7 +2218,9 @@ object ApkAnalyzer {
                 }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (candidate.longExpiryGate) {
+                if (candidate.reactiveFlip) {
+                    "Flip the `false` given to the reactive premium holder to `true` at this call site."
+                } else if (candidate.longExpiryGate) {
                     "Force ${candidate.methodName} to return a far-future timestamp (2099-12-31) instead of the stored expiry."
                 } else if (candidate.expiryGate) {
                     "Force ${candidate.methodName} to return false (the NOT-expired side) — its boolean means the entitlement/trial has ended."
@@ -2147,6 +2288,8 @@ object ApkAnalyzer {
                 candidate.featureFlagSdk ||
                 candidate.prefReadDefaultFlip ||
                 candidate.longExpiryGate ||
+                candidate.reactiveAccessor ||
+                candidate.reactiveFlip ||
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
@@ -2201,6 +2344,8 @@ object ApkAnalyzer {
             featureFlagSdk = candidate.featureFlagSdk,
             prefReadDefaultFlip = candidate.prefReadDefaultFlip,
             longExpiryGate = candidate.longExpiryGate,
+            reactiveAccessor = candidate.reactiveAccessor,
+            reactiveFlip = candidate.reactiveFlip,
             sourceApkName = sourceApkName
         )
     }
@@ -2276,7 +2421,10 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.FLAG_TOGGLE -> {
                 val info = candidate.fieldWrite
-                if (candidate.longExpiryGate) {
+                if (candidate.reactiveFlip) {
+                    steps += "This method initializes or sets a reactive premium holder to `false`."
+                    steps += "AUTO-PATCH flips that literal to `true` at the call site (same-size rewrite). Later server-driven sets can still overwrite the holder."
+                } else if (candidate.longExpiryGate) {
                     steps += "This getter returns the stored expiry timestamp as a long."
                     steps += "AUTO-PATCH forces every `return-wide` to the far-future timestamp for 2099-12-31, so entitlement checks against the current time stay on the valid side. A stored value that is formatted as a calendar date by callers still reads as that far-future date."
                 } else if (candidate.expiryGate) {
@@ -2358,7 +2506,10 @@ object ApkAnalyzer {
             }
             AnalysisResult.Type.ROOT_GATE, AnalysisResult.Type.PREMIUM_CHECK,
             AnalysisResult.Type.OBSCURED_LOGIC, AnalysisResult.Type.WEB_GATE -> {
-                if (isBooleanReturn(candidate.returnType)) {
+                if (candidate.reactiveAccessor) {
+                    steps += "This accessor reads its boolean from a reactive holder (`getValue()` on StateFlow/LiveData/Rx subject)."
+                    steps += "AUTO-PATCH forces the accessor itself to return `true`. If the UI collects the underlying flow directly instead of calling this accessor, flip the holder's initial/set value as well (see the reactive-holder findings)."
+                } else if (isBooleanReturn(candidate.returnType)) {
                     steps += "Replace the body with `const/4 v0, 0x1` followed by `return v0` (or return Boolean.TRUE for boxed booleans) to force success."
                 } else {
                     steps += "Trace the returned value and force the success branch."

@@ -79,6 +79,7 @@ import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
 import com.apkpatcher.analyzer.FridaHookGenerator
+import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
@@ -227,6 +228,21 @@ fun ScannerScreen(
                 onAutoPatch(chosen, newName, newPkg, installerTarget)
             }
         }
+    }
+
+    // Custom RVA patch: wraps the finding in a synthetic elf-rva asset
+    // finding and runs it through the normal request-patch flow (tamper
+    // confirmation, repack and signing included).
+    val applyCustomRva: (AnalysisResult, String, String) -> Unit = { finding, rvaText, bytesText ->
+        requestPatch(
+            listOf(
+                finding.copy(
+                    patchEngine = PairIpNativePatcher.PATCH_ENGINE_RVA,
+                    assetToken = "${rvaText.trim()}:${bytesText.trim()}",
+                    patchable = true
+                )
+            )
+        )
     }
 
     // Select or clear a whole defense layer with one tap. The install-source
@@ -500,6 +516,7 @@ fun ScannerScreen(
                         onCancelScan = onCancelScan,
                         onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
                         onOpenPatch = { currentTab = BottomTab.PATCH },
+                        onCustomRvaPatch = applyCustomRva,
                         onReset = resetToStart,
                         onDismissError = onDismissError
                     )
@@ -1590,6 +1607,7 @@ private fun ResultsContent(
     onCancelScan: () -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onOpenPatch: () -> Unit,
+    onCustomRvaPatch: ((AnalysisResult, String, String) -> Unit)? = null,
     onReset: () -> Unit,
     onDismissError: () -> Unit
 ) {
@@ -1866,7 +1884,8 @@ private fun ResultsContent(
                             { onToggleSelect(r) }
                         } else {
                             null
-                        }
+                        },
+                        onCustomRvaPatch = onCustomRvaPatch
                     )
                 }
                 if (filtered.isEmpty()) {
@@ -3141,7 +3160,8 @@ private fun ResultCard(
     plan: ApkPatcher.PlannedPatch? = null,
     selected: Boolean = true,
     autoPatchable: Boolean = r.patchable,
-    onToggleSelect: (() -> Unit)? = null
+    onToggleSelect: (() -> Unit)? = null,
+    onCustomRvaPatch: ((AnalysisResult, String, String) -> Unit)? = null
 ) {
     var expanded by remember(r.methodSignature) { mutableStateOf(false) }
     val color = typeColor(r.type)
@@ -3444,6 +3464,70 @@ private fun ResultCard(
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
                     )
+                }
+
+                if (onCustomRvaPatch != null && !r.assetPath.isNullOrBlank() &&
+                    (r.patchEngine == PairIpNativePatcher.PATCH_ENGINE ||
+                        r.type == AnalysisResult.Type.NATIVE_GATE)
+                ) {
+                    var rvaText by remember(r.methodSignature) { mutableStateOf("") }
+                    var rvaBytesText by remember(r.methodSignature) { mutableStateOf("") }
+                    var rvaError by remember(r.methodSignature) { mutableStateOf<String?>(null) }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Custom RVA patch",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Write raw bytes at a virtual address in ${r.assetPath} (for example from Ghidra). Bytes are applied as-is when you patch — double-check the target instruction.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = rvaText,
+                        onValueChange = { rvaText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("RVA (hex)", fontSize = 12.sp) },
+                        placeholder = { Text("0x1A2B0", fontSize = 12.5.sp) },
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = rvaBytesText,
+                        onValueChange = { rvaBytesText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Patch bytes (hex)", fontSize = 12.sp) },
+                        placeholder = { Text("31 C0 C3", fontSize = 12.5.sp) },
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    if (rvaError != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(rvaError ?: "", color = Red(), fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = {
+                            val rvaOk = rvaText.trim().removePrefix("0x").toLongOrNull(16) != null
+                            val bytesOk = PairIpNativePatcher.parseHexBytes(rvaBytesText) != null
+                            if (!rvaOk || !bytesOk) {
+                                rvaError = "Enter a hex RVA and non-empty even-length hex bytes."
+                            } else {
+                                rvaError = null
+                                onCustomRvaPatch(r, rvaText.trim(), rvaBytesText.trim())
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = RoundedCornerShape(22.dp)
+                    ) {
+                        Text("Apply RVA patch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                    }
                 }
             }
         }

@@ -114,7 +114,7 @@ object ApkPatcher {
         FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE,
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
-        PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE,
+        PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -983,6 +983,31 @@ object ApkPatcher {
                     continue
                 }
 
+                if (findings.firstOrNull()?.patchEngine == PairIpNativePatcher.PATCH_ENGINE_RVA) {
+                    val spec = findings.first().assetToken.orEmpty()
+                    val parts = spec.split(":", limit = 2)
+                    val rva = parts.getOrNull(0)?.removePrefix("0x")?.toLongOrNull(16)
+                    val patchBytes = parts.getOrNull(1)?.let { PairIpNativePatcher.parseHexBytes(it) }
+                    if (rva == null || patchBytes == null) {
+                        for (f in findings) {
+                            skipped.add("${f.methodSignature} — invalid custom RVA patch (enter hex RVA and hex bytes)")
+                        }
+                    } else {
+                        val outcome = PairIpNativePatcher.patchAtRva(bytes, rva, patchBytes)
+                        val patched = outcome.bytes
+                        if (patched == null) {
+                            for (f in findings) {
+                                skipped.add("${f.methodSignature} — ${outcome.detail}")
+                            }
+                        } else {
+                            out[path] = patched
+                            applied.add("$path — ${outcome.detail}")
+                            verification.add("$path ok: custom RVA patch applied ($path)")
+                        }
+                    }
+                    continue
+                }
+
                 if (findings.firstOrNull()?.patchEngine == PairIpNativePatcher.PATCH_ENGINE) {
                     val result = PairIpNativePatcher.patch(path, bytes)
                     for (c in result.applied) applied.add("$path — $c")
@@ -1235,6 +1260,7 @@ object ApkPatcher {
                     jsonDefaultFlip = finding?.jsonDefaultFlip == true,
                     prefReadDefaultFlip = finding?.prefReadDefaultFlip == true,
                     longExpiryGate = finding?.longExpiryGate == true,
+                    reactiveFlip = finding?.reactiveFlip == true,
                     featureFlagKey = if (finding?.featureFlagSdk == true) finding.setterFieldName else null
                 )
                 val fieldName = when (strategy) {
@@ -1622,6 +1648,7 @@ object ApkPatcher {
         jsonDefaultFlip: Boolean = false,
         prefReadDefaultFlip: Boolean = false,
         longExpiryGate: Boolean = false,
+        reactiveFlip: Boolean = false,
         featureFlagKey: String? = null
     ): Pair<Strategy, String> {
         val impl = method.implementation
@@ -1783,6 +1810,14 @@ object ApkPatcher {
             if (returns == 0) return Strategy.SKIP to "no return-wide instruction to redirect"
             return Strategy.LONG_EXPIRY_FUTURE to
                 "force $returns return-wide site(s) to the far-future expiry timestamp ($SAFE_EXPIRY)"
+        }
+
+        if (reactiveFlip) {
+            if (reactiveFlipSites(instructions, flipped = false).isEmpty()) {
+                return Strategy.SKIP to "no reactive premium holder false literal to flip"
+            }
+            return Strategy.REACTIVE_FLIP_TRUE to
+                "flip the false given to the reactive premium holder to true at the call site"
         }
 
         if (jsonDefaultFlip) {
@@ -2243,6 +2278,7 @@ object ApkPatcher {
             Strategy.FEATURE_FLAG_KEY_TRUE -> forceFeatureFlagKeyTrue(impl, target.fieldName)
             Strategy.PREF_READ_DEFAULT_TRUE -> flipPrefReadDefaultTrue(impl, target.fieldName)
             Strategy.LONG_EXPIRY_FUTURE -> overrideReturnsWide(impl, SAFE_EXPIRY_MILLIS)
+            Strategy.REACTIVE_FLIP_TRUE -> flipReactiveTrue(impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -2847,6 +2883,151 @@ object ApkPatcher {
         return returns > 0
     }
 
+    private data class ReactiveFlipSite(
+        val targetIndex: Int,
+        val register: Int,
+        /** 0 = const literal, 1 = sget-object Boolean */
+        val kind: Int
+    )
+
+    /**
+     * Call sites that force a reactive premium holder false:
+     * `MutableStateFlow(false)` construction (const into the boolean arg),
+     * `LiveData.setValue/postValue(false)` on a premium-named field (const),
+     * and Rx `subject.onNext(Boolean.FALSE)` on a premium-named subject field
+     * (sget). With [flipped] = true the already-patched forms (const 1 /
+     * Boolean.TRUE) are matched instead, for verification.
+     */
+    private fun reactiveFlipSites(instructions: List<Instruction>, flipped: Boolean): List<ReactiveFlipSite> {
+        val constWanted = if (flipped) 1 else 0
+        val sgetWanted = if (flipped) "TRUE" else "FALSE"
+        val sites = ArrayList<ReactiveFlipSite>()
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 2) continue
+            val params = ref.parameterTypes.map { it.toString() }
+            val isStateFlowInit = ref.name == "<init>" &&
+                ref.definingClass.contains("StateFlow") && params == listOf("Z")
+            if (isStateFlowInit && prevConstNarrowInto(instructions, i, five.registerD, constWanted)) {
+                sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
+                continue
+            }
+            val isLiveDataSet = ref.definingClass == "Landroidx/lifecycle/LiveData;" &&
+                (ref.name == "setValue" || ref.name == "postValue") && params == listOf("Z")
+            if (isLiveDataSet && prevConstNarrowInto(instructions, i, five.registerD, constWanted) &&
+                receiverFieldIsPremiumPatcher(instructions, i, five.registerC)
+            ) {
+                sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
+                continue
+            }
+            val isRxOnNext = ref.name == "onNext" &&
+                (ref.definingClass.contains("subjects/BehaviorSubject") ||
+                    ref.definingClass.contains("subjects/ReplaySubject"))
+            if (isRxOnNext && prevSgetBooleanInto(instructions, i, five.registerD, sgetWanted) &&
+                receiverFieldIsPremiumPatcher(instructions, i, five.registerC)
+            ) {
+                sites.add(ReactiveFlipSite(i - 1, five.registerD, 1))
+            }
+        }
+        return sites
+    }
+
+    private fun prevConstNarrowInto(instructions: List<Instruction>, index: Int, register: Int, wanted: Int): Boolean {
+        if (index <= 0) return false
+        val prev = instructions[index - 1]
+        val one = prev as? OneRegisterInstruction ?: return false
+        if (one.registerA != register) return false
+        if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) return false
+        val narrow = prev as? NarrowLiteralInstruction ?: return false
+        return narrow.narrowLiteral == wanted
+    }
+
+    private fun prevSgetBooleanInto(instructions: List<Instruction>, index: Int, register: Int, fieldName: String): Boolean {
+        if (index <= 0) return false
+        val prev = instructions[index - 1]
+        val one = prev as? OneRegisterInstruction ?: return false
+        if (one.registerA != register || prev.opcode != Opcode.SGET_OBJECT) return false
+        val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+        return ref.definingClass == BOXED_BOOLEAN && ref.name == fieldName && ref.type == BOXED_BOOLEAN
+    }
+
+    private fun receiverFieldIsPremiumPatcher(instructions: List<Instruction>, invokeIndex: Int, register: Int): Boolean {
+        val name = receiverFieldNameBeforePatcher(instructions, invokeIndex, register) ?: return false
+        return ApkAnalyzer.PREMIUM_FIELD.containsMatchIn(name)
+    }
+
+    private fun receiverFieldNameBeforePatcher(instructions: List<Instruction>, invokeIndex: Int, register: Int): String? {
+        for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
+            val ins = instructions[j]
+            if (ins !is OneRegisterInstruction || ins.registerA != register) continue
+            if (ins.opcode != Opcode.IGET_OBJECT && ins.opcode != Opcode.SGET_OBJECT) return null
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: return null
+            return ref.name
+        }
+        return null
+    }
+
+    /**
+     * Reactive holder flip: rewrite each gated false literal to true at the
+     * call site (same-size const replacement, or sget FALSE -> TRUE), in
+     * descending index order.
+     */
+    internal fun flipReactiveTrue(impl: MethodImplementation): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        val sites = reactiveFlipSites(instructions, flipped = false)
+        if (sites.isEmpty()) return null
+        var changed = false
+        for (site in sites.sortedByDescending { it.targetIndex }) {
+            val prev = instructions.getOrNull(site.targetIndex) ?: continue
+            val replacement: BuilderInstruction = if (site.kind == 1) {
+                BuilderInstruction21c(
+                    Opcode.SGET_OBJECT,
+                    site.register,
+                    ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+                )
+            } else if (prev.opcode == Opcode.CONST_4) {
+                BuilderInstruction11n(Opcode.CONST_4, site.register, 1)
+            } else {
+                BuilderInstruction21s(Opcode.CONST_16, site.register, 1)
+            }
+            mutable.replaceInstruction(site.targetIndex, replacement)
+            changed = true
+        }
+        return if (changed) mutable else null
+    }
+
+    /** Every gated site now loads the flipped (true) value into its argument register. */
+    private fun verifiedReactiveFlip(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        val sites = reactiveFlipSites(instructions, flipped = true)
+        if (sites.isEmpty()) return false
+        return sites.all { site ->
+            val prev = instructions.getOrNull(site.targetIndex) ?: return@all false
+            val one = prev as? OneRegisterInstruction ?: return@all false
+            if (one.registerA != site.register) {
+                false
+            } else if (site.kind == 1) {
+                prev.opcode == Opcode.SGET_OBJECT &&
+                    (prev as? ReferenceInstruction)?.let { instr ->
+                        (instr.reference as? FieldReference)?.let { ref ->
+                            ref.definingClass == BOXED_BOOLEAN && ref.name == "TRUE" && ref.type == BOXED_BOOLEAN
+                        } == true
+                    } == true
+            } else {
+                (prev.opcode == Opcode.CONST_4 || prev.opcode == Opcode.CONST_16) &&
+                    (prev as? NarrowLiteralInstruction)?.narrowLiteral == 1
+            }
+        }
+    }
+
     private data class FeatureFlagSite(
         val resultIndex: Int,
         val resultRegister: Int,
@@ -3182,6 +3363,7 @@ object ApkPatcher {
                 verifiedPrefReadDefault(impl, key)
             }
             Strategy.LONG_EXPIRY_FUTURE -> allReturnsWideConst(impl, SAFE_EXPIRY_MILLIS)
+            Strategy.REACTIVE_FLIP_TRUE -> verifiedReactiveFlip(impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }

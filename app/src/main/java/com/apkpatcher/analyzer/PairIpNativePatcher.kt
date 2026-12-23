@@ -24,6 +24,9 @@ import java.util.zip.ZipFile
  */
 object PairIpNativePatcher {
     const val PATCH_ENGINE = "elf"
+
+    /** Patch engine value for user-specified raw RVA patches (see [patchAtRva]). */
+    const val PATCH_ENGINE_RVA = "elf-rva"
     private const val MAX_LIB_BYTES = 16 * 1024 * 1024
     private const val MAX_ZIP_ENTRIES = 8000
 
@@ -109,6 +112,12 @@ object PairIpNativePatcher {
         val applied: List<String>,
         val failed: List<String>,
         val verification: List<String>,
+        val detail: String
+    )
+
+    /** Result of a user-specified raw RVA patch: patched bytes, or null plus the reason. */
+    data class RvaPatchOutcome(
+        val bytes: ByteArray?,
         val detail: String
     )
 
@@ -349,6 +358,59 @@ object PairIpNativePatcher {
             assetPath = entryName,
             patchEngine = PATCH_ENGINE
         )
+    }
+
+    /**
+     * Writes raw user-supplied [replacement] bytes at virtual address [rva]
+     * in this ELF, for manual Ghidra/IDA-guided patching. The address must
+     * land fully inside an executable PT_LOAD segment's file-backed range;
+     * the patched bytes are re-parsed before being handed back.
+     */
+    fun patchAtRva(bytes: ByteArray, rva: Long, replacement: ByteArray): RvaPatchOutcome {
+        val elf = parseElf(bytes)
+            ?: return RvaPatchOutcome(null, "not a valid ELF shared library")
+        if (replacement.isEmpty()) {
+            return RvaPatchOutcome(null, "empty patch bytes")
+        }
+        if (rva < 0 || rva > Long.MAX_VALUE - replacement.size) {
+            return RvaPatchOutcome(null, "RVA 0x${rva.toString(16)} is out of range")
+        }
+        val seg = elf.segments.firstOrNull {
+            rva >= it.vaddr && replacement.size.toLong() <= it.vaddr + it.fileSize.toLong() - rva
+        } ?: return RvaPatchOutcome(
+            null,
+            "RVA 0x${rva.toString(16)} is not inside a mapped segment (or the patch overruns its end)"
+        )
+        if (!seg.executable) {
+            return RvaPatchOutcome(null, "RVA 0x${rva.toString(16)} is not in an executable segment")
+        }
+        val offset = seg.offset + (rva - seg.vaddr).toInt()
+        if (offset < 0 || offset + replacement.size > bytes.size) {
+            return RvaPatchOutcome(null, "RVA 0x${rva.toString(16)} maps outside the file")
+        }
+        val patched = bytes.copyOf()
+        replacement.copyInto(patched, offset)
+        if (parseElf(patched) == null) {
+            return RvaPatchOutcome(null, "patched ELF no longer parses; refusing the write")
+        }
+        return RvaPatchOutcome(
+            patched,
+            "patched ${replacement.size} byte(s) at RVA 0x${rva.toString(16)} " +
+                "(file offset 0x${offset.toString(16)}, ${archOf(elf)})"
+        )
+    }
+
+    /** Parses hex byte text like `"31 C0 C3"` or `"90:90"`; null when empty/odd/invalid. */
+    internal fun parseHexBytes(text: String): ByteArray? {
+        val clean = text.replace(Regex("[^0-9a-fA-F]"), "")
+        if (clean.isEmpty() || clean.length % 2 != 0) return null
+        return try {
+            ByteArray(clean.length / 2) { i ->
+                clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     // ---------------------------------------------------------------------

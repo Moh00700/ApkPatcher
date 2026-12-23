@@ -1157,6 +1157,110 @@ class DexHardeningTest {
     }
 
     @Test
+    fun reactiveFlipLiveDataSetFlipsConstFalseToTrue() {
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction22c(
+                Opcode.IGET_OBJECT,
+                2,
+                0,
+                ImmutableFieldReference(
+                    "Ltest/State;",
+                    "isPremiumLiveData",
+                    "Landroidx/lifecycle/MutableLiveData;"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                2,
+                2, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Landroidx/lifecycle/LiveData;",
+                    "setValue",
+                    listOf("Z"),
+                    "V"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "refreshPremium",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            reactiveFlip = true
+        )
+        assertEquals(ApkPatcher.Strategy.REACTIVE_FLIP_TRUE, strategy)
+
+        val patched = ApkPatcher.flipReactiveTrue(impl)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(1, (instructions[1] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
+    fun reactiveFlipStateFlowInitFlipsConstFalseToTrue() {
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_DIRECT,
+                2,
+                0, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lkotlinx/coroutines/flow/StateFlowImpl;",
+                    "<init>",
+                    listOf("Z"),
+                    "V"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "<init>",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            reactiveFlip = true
+        )
+        assertEquals(ApkPatcher.Strategy.REACTIVE_FLIP_TRUE, strategy)
+
+        val patched = ApkPatcher.flipReactiveTrue(impl)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(1, (instructions[0] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
     fun promotedFilterGuardsWithInstanceOfNotCheckCast() {
         val method = ImmutableMethod(
             "Ltest/Feed;",
