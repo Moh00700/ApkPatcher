@@ -108,11 +108,11 @@ private fun BottomNavItem(
     val selected = tab == selectedTab
     val haptics = LocalHapticFeedback.current
     val pillColor by animateColorAsState(
-        if (selected) scheme.primaryContainer else Color.Transparent,
+        if (selected) scheme.primary else Color.Transparent,
         label = "navPill"
     )
     val iconColor by animateColorAsState(
-        if (selected) scheme.primary else scheme.onSurfaceVariant,
+        if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
         label = "navIcon"
     )
     Column(

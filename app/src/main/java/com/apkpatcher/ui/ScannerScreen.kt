@@ -664,9 +664,9 @@ private fun CompactHeader(title: String) {
 fun SectionLabel(text: String) {
     Text(
         text,
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.colorScheme.onSurface,
         fontWeight = FontWeight.Bold,
-        fontSize = 13.sp
+        fontSize = 15.sp
     )
 }
 
@@ -959,16 +959,19 @@ private fun InstalledAppPickerDialog(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val tileAccent = listOf(
+                                    Green(), Purple(), Blue(), Pink(), Orange(), Teal(), Accent()
+                                )[(app.label.firstOrNull()?.uppercaseChar()?.code ?: 0) % 7]
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(scheme.primaryContainer),
+                                        .background(tileAccent.copy(alpha = 0.16f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         app.label.take(1).uppercase(java.util.Locale.getDefault()),
-                                        color = scheme.primary,
+                                        color = tileAccent,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp
                                     )
@@ -1075,7 +1078,7 @@ private fun LoadedAppInfoCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Loaded app info",
-                    color = scheme.primary,
+                    color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
                     letterSpacing = 1.sp,
@@ -1116,7 +1119,7 @@ private fun LoadedAppInfoCard(
                         modifier = Modifier
                             .size(56.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(scheme.primaryContainer),
+                            .background(scheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
                         if (canOpen) {
@@ -1165,7 +1168,11 @@ private fun LoadedAppInfoCard(
                     Spacer(Modifier.height(3.dp))
                     Text(
                         statsText,
-                        color = if (canOpen) scheme.primary else scheme.onSurfaceVariant,
+                        color = when {
+                            isImporting || isScanning -> scheme.primary
+                            hasScanned && patchableCount > 0 -> Green()
+                            else -> scheme.onSurfaceVariant
+                        },
                         fontWeight = if (canOpen) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = 12.sp
                     )
@@ -1220,7 +1227,9 @@ private fun LoadedAppInfoCard(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary
+                    contentColor = scheme.onPrimary,
+                    disabledContainerColor = scheme.surfaceVariant.copy(alpha = 0.35f),
+                    disabledContentColor = scheme.onSurfaceVariant
                 )
             ) {
                 Text("Open", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
@@ -1239,19 +1248,19 @@ private fun CapabilitiesCard() {
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            CapabilityRow("Gate tracing", "Premium, billing and root gates with evidence") {
+            CapabilityRow("Gate tracing", "Premium, billing and root gates with evidence", Green()) {
                 SearchIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Anti-tamper alerts", "Signature and integrity risk warnings") {
+            CapabilityRow("Anti-tamper alerts", "Signature and integrity risk warnings", Red()) {
                 ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Step-by-step fixes", "Exact patch instructions for every finding") {
+            CapabilityRow("Step-by-step fixes", "Exact patch instructions for every finding", Blue()) {
                 ListIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patch dex/JS, rename, sign, verify, install") {
+            CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patch dex/JS, rename, sign, verify, install", Purple()) {
                 WrenchIcon(color = it, modifier = Modifier.size(22.dp))
             }
         }
@@ -1404,6 +1413,7 @@ private fun CapabilityDivider() {
 private fun CapabilityRow(
     title: String,
     subtitle: String,
+    accent: Color,
     icon: @Composable (Color) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1417,10 +1427,10 @@ private fun CapabilityRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(scheme.primaryContainer),
+                .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
-            icon(scheme.primary)
+            icon(accent)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
