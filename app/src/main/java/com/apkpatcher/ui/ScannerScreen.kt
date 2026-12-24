@@ -2766,7 +2766,8 @@ private fun PatchContent(
         if (errorMessage != null) {
             item { ErrorCard(errorMessage, onDismissError) }
         }
-        item { Spacer(Modifier.height(112.dp)) }
+        // Reserve room for the sticky footer below (button + links row).
+        item { Spacer(Modifier.height(144.dp)) }
     }
     Box(
         modifier = Modifier
@@ -2777,7 +2778,6 @@ private fun PatchContent(
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Column(Modifier.fillMaxWidth()) {
-        Spacer(Modifier.height(14.dp))
         Button(
             onClick = { onRequestPatch(chosen) },
             enabled = canPatchNow,
