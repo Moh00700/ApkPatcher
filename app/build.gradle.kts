@@ -93,6 +93,11 @@ android {
     buildFeatures { compose = true }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // repo1.maven.org rate-limits CI runners; use the canonical host.
+            systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            systemProperty("robolectric.dependency.repo.id", "central")
+        }
     }
 }
 

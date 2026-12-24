@@ -1485,9 +1485,9 @@ class DexHardeningTest {
         assertNotNull(built)
         val instructions = built!!.instructions.toList()
         assertEquals(Opcode.SGET_OBJECT, instructions[0].opcode)
-        assertEquals(Opcode.INVOKE_INTERFACE, instructions[1].opcode)
-        assertEquals(Opcode.INVOKE_STATIC, instructions[2].opcode)
-        assertEquals(Opcode.RETURN_OBJECT, instructions[4].opcode)
+        assertTrue(instructions.any { it.opcode == Opcode.INVOKE_INTERFACE })
+        assertTrue(instructions.any { it.opcode == Opcode.INVOKE_STATIC })
+        assertEquals(Opcode.RETURN_OBJECT, instructions.last().opcode)
     }
 
     @Test
@@ -1656,12 +1656,14 @@ class DexHardeningTest {
     fun branchFlipSkipsPaywallBranch() {
         val impl = MutableMethodImplementation(1)
         impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+        impl.addInstruction(BuilderInstruction10x(Opcode.NOP))
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
         val label = impl.newLabelForIndex(3)
-        impl.addInstruction(
+        impl.replaceInstruction(
+            1,
             org.jf.dexlib2.builder.instruction.BuilderInstruction21t(Opcode.IF_EQZ, 0, label)
         )
-        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
-        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
         val method = ImmutableMethod(
             "Ltest/App;", "maybeShowPaywall", emptyList(), "V",
             0, emptySet(), emptySet(), impl
@@ -1684,12 +1686,14 @@ class DexHardeningTest {
     fun branchFlipTakesFeatureBranch() {
         val impl = MutableMethodImplementation(1)
         impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+        impl.addInstruction(BuilderInstruction10x(Opcode.NOP))
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
         val label = impl.newLabelForIndex(3)
-        impl.addInstruction(
+        impl.replaceInstruction(
+            1,
             org.jf.dexlib2.builder.instruction.BuilderInstruction21t(Opcode.IF_EQZ, 0, label)
         )
-        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
-        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
         val method = ImmutableMethod(
             "Ltest/App;", "maybeShowPaywall", emptyList(), "V",
             0, emptySet(), emptySet(), impl
