@@ -47,6 +47,10 @@ class MainActivity : ComponentActivity() {
         viewModel.onKeystoreFilePicked(uri)
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Denial just hides the progress notification; the service still runs. */ }
+
     private val installReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent != null) viewModel.handleInstallResult(intent)
@@ -65,7 +69,10 @@ class MainActivity : ComponentActivity() {
 
         viewModel.bindLaunchers(
             exportReport = { exportReportLauncher.launch(it) },
-            exportApk = { exportApkLauncher.launch(it) }
+            exportApk = { exportApkLauncher.launch(it) },
+            requestNotification = {
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
         )
 
         if (savedInstanceState == null) {

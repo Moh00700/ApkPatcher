@@ -48,6 +48,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collect
@@ -175,8 +176,8 @@ class ScannerViewModel @Inject constructor(
     // Session writes are serialised on one thread and generation-tagged,
     // so a queued write can never resurrect state a later reset/cancel
     // already superseded (the old parallel launches raced each other).
-    private val sessionDispatcher =
-        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val sessionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val sessionDispatcher = sessionExecutor.asCoroutineDispatcher()
     private val sessionGeneration = java.util.concurrent.atomic.AtomicInteger(0)
 
     private var activeBundle: ApkBundle? = null
@@ -418,9 +419,52 @@ class ScannerViewModel @Inject constructor(
     private var exportReportLauncher: ((String) -> Unit)? = null
     private var exportApkLauncher: ((String) -> Unit)? = null
 
-    fun bindLaunchers(exportReport: (String) -> Unit, exportApk: (String) -> Unit) {
+    fun bindLaunchers(
+        exportReport: (String) -> Unit,
+        exportApk: (String) -> Unit,
+        requestNotification: (() -> Unit)? = null
+    ) {
         exportReportLauncher = exportReport
         exportApkLauncher = exportApk
+        notificationRequester = requestNotification
+    }
+
+    private var notificationRequester: (() -> Unit)? = null
+    private var notificationAsked = false
+    private var foregroundActive = false
+
+    /** Starts/stops the keep-alive foreground service from current job flags. */
+    private fun updateForegroundState() {
+        val active = isImporting.value || isScanning.value || isPatching.value
+        if (active) {
+            if (foregroundActive) return
+            maybeRequestNotificationPermission()
+            ScanForegroundService.start(appContext)
+            foregroundActive = true
+        } else if (foregroundActive) {
+            ScanForegroundService.stop(appContext)
+            foregroundActive = false
+        }
+    }
+
+    private fun maybeRequestNotificationPermission() {
+        if (notificationAsked) return
+        notificationAsked = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            appContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notificationRequester?.invoke() }
+        }
+    }
+
+    override fun onCleared() {
+        if (foregroundActive) {
+            ScanForegroundService.stop(appContext)
+            foregroundActive = false
+        }
+        sessionExecutor.shutdownNow()
+        super.onCleared()
     }
 
     /** Entry point from the APK picker launcher in MainActivity. */
@@ -826,6 +870,8 @@ class ScannerViewModel @Inject constructor(
         val sourceUri = uri.toString()
         val shouldSaveHistory = saveHistory.value
         isImporting.value = true
+        ScanForegroundService.setStatus("Loading app info…")
+        updateForegroundState()
 
         val importJob = viewModelScope.launch(Dispatchers.IO) {
             val thisJob = coroutineContext[Job]
@@ -883,6 +929,7 @@ class ScannerViewModel @Inject constructor(
                         isImporting.value = false
                     }
                 }
+                updateForegroundState()
             }
         }
         currentJob = importJob
@@ -917,6 +964,8 @@ class ScannerViewModel @Inject constructor(
         hasScanned.value = false
         scanKey.value++
         selectedFindings.clear()
+        ScanForegroundService.setStatus("Scanning app…")
+        updateForegroundState()
 
         val appInfo = appInfoState.value
         val profile = profileState.value
@@ -1007,6 +1056,7 @@ class ScannerViewModel @Inject constructor(
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (currentJob === thisJob) isScanning.value = false
                 }
+                updateForegroundState()
             }
         }
         currentJob = scanJob
@@ -1023,6 +1073,7 @@ class ScannerViewModel @Inject constructor(
         scanKey.value++
         selectedFindings.clear()
         persistSession()
+        updateForegroundState()
     }
 
     private suspend fun detectTamper(apks: List<File>): List<TamperRisk> {
@@ -1102,12 +1153,18 @@ class ScannerViewModel @Inject constructor(
         try {
             ApkAnalyzer.scan(apk, includeThirdParty.value) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
-                    if (currentJob === job) results.add(result)
+                    if (currentJob === job) {
+                        results.add(result)
+                        ScanForegroundService.setStatus("Scanning… ${results.size} finding(s) so far")
+                    }
                 }
             }
             PairIpDisabler.scan(apk) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
-                    if (currentJob === job) results.add(result)
+                    if (currentJob === job) {
+                        results.add(result)
+                        ScanForegroundService.setStatus("Scanning… ${results.size} finding(s) so far")
+                    }
                 }
             }
             val nativeFindings = PairIpNativePatcher.scan(apk, manifestApk)
@@ -1156,6 +1213,8 @@ class ScannerViewModel @Inject constructor(
         val findings = selected
         isPatching.value = true
         patchStatus.value = "Preparing…"
+        ScanForegroundService.setStatus("Preparing patch…")
+        updateForegroundState()
         patchedApk.value = null
         patchReport.value = null
         pendingInstall = emptyList()
@@ -1181,7 +1240,10 @@ class ScannerViewModel @Inject constructor(
                         outputStem = outputStem()
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
-                            if (patchJob === thisJob) patchStatus.value = msg
+                            if (patchJob === thisJob) {
+                                patchStatus.value = msg
+                                ScanForegroundService.setStatus(msg)
+                            }
                         }
                     }
                     FileUtil.pruneOldOutputs(outDir, 3)
@@ -1209,7 +1271,10 @@ class ScannerViewModel @Inject constructor(
                         installerTarget = installerTargetValue
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
-                            if (patchJob === thisJob) patchStatus.value = msg
+                            if (patchJob === thisJob) {
+                                patchStatus.value = msg
+                                ScanForegroundService.setStatus(msg)
+                            }
                         }
                     }
                     FileUtil.pruneOldOutputs(outDir, 3)
@@ -1236,6 +1301,7 @@ class ScannerViewModel @Inject constructor(
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (patchJob === thisJob) isPatching.value = false
                 }
+                updateForegroundState()
             }
         }
     }
@@ -1551,6 +1617,7 @@ class ScannerViewModel @Inject constructor(
         scanKey.value++
         selectedFindings.clear()
         persistSession()
+        updateForegroundState()
     }
 
     fun selfVersionString(): String = try {
