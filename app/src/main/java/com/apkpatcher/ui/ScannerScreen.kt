@@ -776,7 +776,7 @@ private fun StartContent(
         SectionLabel("Engine capability matrix")
         Spacer(Modifier.height(6.dp))
         Text(
-            "Auto-patching is limited to app-owned code. Engines marked manual-only get evidence and exact steps in the Scan tab; they are never rewritten automatically.",
+            "Auto-patching covers app-owned code; SDK gates are forced at app-owned call sites when present. Manual-only items get evidence and exact steps in the Scan tab.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 12.sp,
             lineHeight = 17.sp
@@ -1302,13 +1302,13 @@ private data class CapabilityRowData(
 private val CAPABILITY_MATRIX = listOf(
     CapabilityRowData(
         "Native Android (dex)",
-        "Boolean gate methods, int flags and field writes in app-owned classes",
-        "Native .so gates, encrypted assets, anti-tamper and third-party SDK classes"
+        "Boolean gates, flags, fields, prefs, flows and SDK gates at app-owned call sites",
+        "Native .so gates, encrypted assets and SDK internals with no app-owned callers"
     ),
     CapabilityRowData(
         "React Native",
-        "Plain JS gate functions in assets/index.android.bundle",
-        "Hermes bytecode (HASM review only), native modules and SDK code"
+        "Plain JS gates + walker-verified Hermes flips (single, multi-site, getter replacement)",
+        "Native modules and SDK code with no JS-side gate"
     ),
     CapabilityRowData(
         "Cordova / Ionic / Capacitor",
@@ -1343,7 +1343,7 @@ private val CAPABILITY_MATRIX = listOf(
     CapabilityRowData(
         "Every engine",
         "Rename app label · change package ID · repack + sign + install",
-        "Third-party analysis (opt-in); no fake purchases, server entitlement bypass or guaranteed tamper bypass"
+        "Server-enforced entitlements; no fake purchases or guaranteed tamper bypass"
     )
 )
 
@@ -1357,34 +1357,34 @@ private fun CapabilityMatrixCard() {
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(
                     "ENGINE",
                     color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.5.sp,
-                    letterSpacing = 0.8.sp,
-                    modifier = Modifier.width(110.dp)
+                    letterSpacing = 0.8.sp
                 )
-                Text(
-                    "AUTO-PATCHABLE",
-                    color = Green(),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.5.sp,
-                    letterSpacing = 0.8.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    "MANUAL ONLY",
-                    color = Orange(),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.5.sp,
-                    letterSpacing = 0.8.sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "AUTO-PATCHABLE",
+                        color = Green(),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.5.sp,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "MANUAL ONLY",
+                        color = Orange(),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.5.sp,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
             CapabilityDivider()
             CAPABILITY_MATRIX.forEachIndexed { index, row ->
@@ -1403,17 +1403,17 @@ private fun CapabilityMatrixCard() {
                     Row(Modifier.fillMaxWidth()) {
                         Text(
                             row.auto,
-                            color = if (row.auto == "—") scheme.onSurfaceVariant else Green(),
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp,
+                            color = if (row.auto == "—") scheme.onSurfaceVariant else scheme.onSurface,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             row.manual,
-                            color = Orange(),
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp,
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
                             modifier = Modifier.weight(1f)
                         )
                     }
