@@ -93,6 +93,34 @@ data class InstalledAppItem(
     val sizeBytes: Long
 )
 
+/**
+ * On-disk session snapshot so leaving the app (and Android killing the
+ * cached process) does not reset everything to zero. Mirrors the fields
+ * a history record carries, plus live-session extras (selections, rename
+ * inputs, patched output, interrupted-scan flags).
+ */
+private data class SessionSnapshot(
+    val sourcePath: String? = null,
+    val sourceUri: String? = null,
+    val targetName: String? = null,
+    val appInfoJson: String? = null,
+    val profileJson: String? = null,
+    val findingsJson: String? = null,
+    val tamperJson: String? = null,
+    val iconPng: String? = null,
+    val selectedJson: String? = null,
+    val hasScanned: Boolean = false,
+    val wasScanning: Boolean = false,
+    val wasImporting: Boolean = false,
+    val renameLabel: String = "",
+    val packageId: String = "",
+    val patchedPath: String? = null,
+    val pendingInstallPaths: List<String> = emptyList(),
+    val reportJson: String? = null,
+    val historyView: Boolean = false,
+    val currentHistoryUri: String? = null
+)
+
 @HiltViewModel
 class ScannerViewModel @Inject constructor(
     private val historyDao: ScanHistoryDao,
@@ -188,6 +216,149 @@ class ScannerViewModel @Inject constructor(
             historyDao.observeRecent().collect { records ->
                 historyState.clear()
                 historyState.addAll(records)
+            }
+        }
+
+        restoreSession()
+    }
+
+    private fun sessionFile(): File = File(appContext.filesDir, "session.json")
+
+    /**
+     * Writes the current session to disk so it survives the process being
+     * killed in the background. Called after import/scan/patch complete
+     * and from MainActivity.onStop. An empty session deletes the file.
+     */
+    fun persistSession() {
+        val bundle = activeBundle
+        if (bundle == null && results.isEmpty() && appInfoState.value == null &&
+            patchedApk.value == null && !historyView.value
+        ) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { sessionFile().delete() }
+            }
+            return
+        }
+        val info = appInfoState.value
+        val snapshot = SessionSnapshot(
+            sourcePath = bundle?.source?.absolutePath,
+            sourceUri = activeSourceUri,
+            targetName = targetName.value,
+            appInfoJson = info?.let { gson.toJson(it) },
+            profileJson = profileState.value?.let { gson.toJson(it) },
+            findingsJson = gson.toJson(results.toList()),
+            tamperJson = gson.toJson(tamperRisks.value),
+            iconPng = encodeAppIconBase64(info?.icon),
+            selectedJson = gson.toJson(selectedFindings.toMap()),
+            hasScanned = hasScanned.value,
+            wasScanning = isScanning.value,
+            wasImporting = isImporting.value,
+            renameLabel = renameLabel.value,
+            packageId = packageId.value,
+            patchedPath = patchedApk.value?.absolutePath,
+            pendingInstallPaths = pendingInstall.map { it.absolutePath },
+            reportJson = patchReport.value?.let { gson.toJson(it) },
+            historyView = historyView.value,
+            currentHistoryUri = currentHistoryUri.value
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                sessionFile().writeText(gson.toJson(snapshot), Charsets.UTF_8)
+            }
+        }
+    }
+
+    /** Restores a snapshot taken before the process died, if one exists. */
+    private fun restoreSession() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = sessionFile()
+            if (!file.isFile) return@launch
+            val snap = try {
+                gson.fromJson(file.readText(Charsets.UTF_8), SessionSnapshot::class.java)
+            } catch (_: Throwable) {
+                null
+            } ?: return@launch
+
+            val findings: List<AnalysisResult> = try {
+                snap.findingsJson?.let { gson.fromJson(it, findingsListType) } ?: emptyList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val appInfo: AppInfo? = try {
+                snap.appInfoJson?.let { gson.fromJson(it, AppInfo::class.java) }
+            } catch (_: Throwable) {
+                null
+            }
+            val profile: AppProfile? = try {
+                snap.profileJson?.let { gson.fromJson(it, AppProfile::class.java) }
+            } catch (_: Throwable) {
+                null
+            }
+            val risks: List<TamperRisk> = try {
+                snap.tamperJson?.let { gson.fromJson(it, tamperListType) } ?: emptyList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val selectedTypes: Type = object : TypeToken<Map<String, Boolean>>() {}.type
+            val selected: Map<String, Boolean> = try {
+                snap.selectedJson?.let { gson.fromJson<Map<String, Boolean>>(it, selectedTypes) }
+                    ?: emptyMap()
+            } catch (_: Throwable) {
+                emptyMap()
+            }
+            val report: ApkPatcher.PatchReport? = try {
+                snap.reportJson?.let { gson.fromJson(it, ApkPatcher.PatchReport::class.java) }
+            } catch (_: Throwable) {
+                null
+            }
+            val sourceFile = snap.sourcePath?.let { File(it) }
+                ?.takeIf { it.isFile && it.canRead() }
+            val bundle = if (sourceFile != null) {
+                runCatching { ApkContainer.open(sourceFile, appContext.cacheDir) }.getOrNull()
+            } else {
+                null
+            }
+            val patched = snap.patchedPath?.let { File(it) }?.takeIf { it.isFile }
+            val pending = snap.pendingInstallPaths.map { File(it) }.filter { it.isFile }
+
+            withContext(Dispatchers.Main) {
+                // A fresh import/scan may have started meanwhile; don't clobber it.
+                if (activeBundle != null || targetName.value != null ||
+                    results.isNotEmpty() || appInfoState.value != null
+                ) {
+                    return@withContext
+                }
+                if (bundle == null && findings.isEmpty() && appInfo == null &&
+                    patched == null && !snap.historyView
+                ) {
+                    return@withContext
+                }
+                activeBundle = bundle
+                activeSourceUri = snap.sourceUri
+                targetName.value = snap.targetName
+                profileState.value = profile
+                appInfoState.value = appInfo?.copy(icon = decodeAppIcon(snap.iconPng))
+                tamperRisks.value = risks
+                results.clear()
+                results.addAll(findings)
+                selectedFindings.clear()
+                selectedFindings.putAll(selected)
+                hasScanned.value = snap.hasScanned && !snap.wasScanning && !snap.wasImporting
+                historyView.value = snap.historyView && bundle == null
+                canReloadHistory.value = historyView.value && !snap.currentHistoryUri.isNullOrBlank()
+                currentHistoryUri.value = if (historyView.value) snap.currentHistoryUri else null
+                renameLabel.value = snap.renameLabel.orEmpty()
+                packageId.value = snap.packageId.orEmpty()
+                if (patched != null) {
+                    patchedApk.value = patched
+                    pendingInstall = pending
+                    patchReport.value = report
+                }
+                if (snap.wasScanning || snap.wasImporting) {
+                    errorMessage.value =
+                        "The app was closed during scanning. Results found so far are kept — " +
+                            "tap Scan & analyze to run it again."
+                }
             }
         }
     }
@@ -608,6 +779,7 @@ class ScannerViewModel @Inject constructor(
                         tamperRisks.value = risks
                         isImporting.value = false
                         hasScanned.value = false
+                        persistSession()
                         if (autoScan) {
                             beginScan(cancelPrevious = false, shouldSaveHistory = shouldSaveHistory)
                         }
@@ -705,6 +877,7 @@ class ScannerViewModel @Inject constructor(
                     if (currentJob === thisJob) {
                         plans.value = planned.associateBy { it.signature }
                         hasScanned.value = true
+                        persistSession()
                     }
                 }
 
@@ -926,6 +1099,7 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = report.archive
                             patchReport.value = enrichReport(report.report)
                             patchStatus.value = null
+                            persistSession()
                         }
                     }
                 } else {
@@ -953,6 +1127,7 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = out
                             patchReport.value = enrichReport(report)
                             patchStatus.value = null
+                            persistSession()
                         }
                     }
                 }
@@ -1277,6 +1452,7 @@ class ScannerViewModel @Inject constructor(
         packageId.value = ""
         scanKey.value++
         selectedFindings.clear()
+        persistSession()
     }
 
     fun selfVersionString(): String = try {

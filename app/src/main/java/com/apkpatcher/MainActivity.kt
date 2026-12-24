@@ -153,6 +153,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        // Persist the session so background process death (Android may
+        // kill a cached process within seconds under memory pressure)
+        // does not reset the app to zero on return.
+        viewModel.persistSession()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(installReceiver) }
         super.onDestroy()
