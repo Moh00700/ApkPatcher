@@ -76,6 +76,9 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -94,6 +97,7 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.apksig)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     // REMOVED: axml dependency
     ksp(libs.androidx.room.compiler)
     ksp("com.google.dagger:hilt-compiler:2.52")

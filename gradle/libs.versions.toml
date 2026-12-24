@@ -11,6 +11,7 @@ room = "2.7.1"
 hilt = "2.52"
 gson = "2.10.1"
 junit = "4.13.2"
+robolectric = "4.15.1"
 apksig = "8.7.3"
 lifecycleViewmodel = "2.8.4"
 
@@ -30,6 +31,7 @@ dexlib2 = { group = "org.smali", name = "dexlib2", version.ref = "dexlib2" }
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
