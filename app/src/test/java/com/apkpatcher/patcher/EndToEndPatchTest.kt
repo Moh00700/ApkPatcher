@@ -71,7 +71,7 @@ class EndToEndPatchTest {
             assertTrue(sdkPlan!!.applicable)
             assertEquals(ApkPatcher.Strategy.CALLER_SIDE_TRUE, sdkPlan.strategy)
 
-            val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
             DeviceApkSigner.importPkcs12(p12, "testpass")
             try {
                 val out = File(dir, "patched.apk")
@@ -154,8 +154,7 @@ class EndToEndPatchTest {
 
             val bundle = ApkContainer.open(bundleFile, dir)
             val results = ArrayList<AnalysisResult>()
-            ApkAnalyzer.scan(bundle.base, includeThirdParty = true) { results.add(it) }
-            ApkAnalyzer.scan(bundle.splits.single(), includeThirdParty = true) { results.add(it) }
+            ApkAnalyzer.scanBundle(bundle.allApks, includeThirdParty = true) { results.add(it) }
 
             val appGate = results.first { it.methodSignature.contains("AppGate") }
             val sdkGate = results.first { it.methodSignature.contains("SdkGate") }
@@ -165,7 +164,7 @@ class EndToEndPatchTest {
             assertTrue(sdkGate.callerPatchable)
             assertTrue(sdkGate.patchable)
 
-            val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
             DeviceApkSigner.importPkcs12(p12, "testpass")
             try {
                 val outDir = File(dir, "out").apply { mkdirs() }
@@ -251,7 +250,7 @@ class EndToEndPatchTest {
             assertNotNull("JS finding missing: $findings", finding)
             assertTrue(finding!!.patchable)
 
-            val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
             DeviceApkSigner.importPkcs12(p12, "testpass")
             try {
                 val out = File(dir, "patched.apk")
@@ -270,12 +269,13 @@ class EndToEndPatchTest {
     }
 
     @Test
-    fun hermesAssetMultiSiteGetterIsBodyReplacedEndToEnd() = runBlocking {
+    fun hermesAssetGetterIsFlippedEndToEnd() = runBlocking {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val dir = Files.createTempDirectory("e2e-hermes").toFile()
         try {
-            // v99 getter: LCF r0; Mov r0,r1; LCF r1; Ret r0 (two false sites).
-            val code = byteArrayOf(150.toByte(), 0, 16, 0, 1, 150.toByte(), 1, 118, 0)
+            // v99: GetByIdLong r1,r0,u8=0,id=0 (u32 operand at +4);
+            // LoadConstFalse r0; Ret r0 — single walker-verified site.
+            val code = byteArrayOf(70, 1, 0, 0, 0, 0, 0, 0, 150.toByte(), 0, 118, 0)
             val hbc = buildHbc99(listOf("isPremium"), listOf(code))
             val apk = File(dir, "hermes.apk")
             ZipOutputStream(apk.outputStream()).use { zip ->
@@ -292,7 +292,7 @@ class EndToEndPatchTest {
                 finding.patchable
             )
 
-            val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
             DeviceApkSigner.importPkcs12(p12, "testpass")
             try {
                 val out = File(dir, "patched.apk")
@@ -303,8 +303,9 @@ class EndToEndPatchTest {
                 }
                 val reparsed = com.apkpatcher.analyzer.HermesBytecode.parse(patchedHbc)!!
                 val fn = reparsed.functions.single()
-                assertEquals(149, patchedHbc[fn.bytecodeOffset].toInt() and 0xFF)
-                assertEquals(118, patchedHbc[fn.bytecodeOffset + 2].toInt() and 0xFF)
+                // LoadConstFalse sits right after the 8-byte GetByIdLong.
+                assertEquals(149, patchedHbc[fn.bytecodeOffset + 8].toInt() and 0xFF)
+                assertEquals(118, patchedHbc[fn.bytecodeOffset + 10].toInt() and 0xFF)
                 assertTrue(
                     com.apkpatcher.analyzer.HermesBytecode
                         .findLoadConstFalseSites(patchedHbc, reparsed, fn.index).isEmpty()
