@@ -320,6 +320,7 @@ private fun HistoryRow(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
+        Column {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.Top
@@ -384,26 +385,31 @@ private fun HistoryRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(4.dp))
-            TextButton(onClick = onToggleCompare) {
-                Text(
-                    if (isCompareBaseline) "Selected" else "Compare",
-                    color = if (isCompareBaseline) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (!rec.sourceUri.isNullOrBlank()) {
-                TextButton(onClick = onRescan) {
-                    Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onToggleCompare) {
+                    Text(
+                        if (isCompareBaseline) "Selected" else "Compare",
+                        color = if (isCompareBaseline) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-            }
-            TextButton(onClick = onDelete) {
-                Text("✕", color = Red(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (!rec.sourceUri.isNullOrBlank()) {
+                    TextButton(onClick = onRescan) {
+                        Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                TextButton(onClick = onDelete) {
+                    Text("✕", color = Red(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -538,35 +544,40 @@ fun SettingsContent(
                     title = "Falling confetti",
                     subtitle = "Animated particles drifting behind the app screens.",
                     checked = confettiEnabled,
-                    onChange = onConfettiChange
+                    onChange = onConfettiChange,
+                    accent = Accent()
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     title = "Include third-party classes",
                     subtitle = "Off by default. Shows SDK/library findings for analysis only; they are never auto-patched. Rescan to include them.",
                     checked = includeThirdParty,
-                    onChange = onIncludeThirdPartyChange
+                    onChange = onIncludeThirdPartyChange,
+                    accent = Blue()
                 ) { SearchIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     title = "Auto-select patchable findings",
                     subtitle = "Pre-check every gate the patcher can rewrite.",
                     checked = autoSelectAll,
-                    onChange = onAutoSelectAllChange
+                    onChange = onAutoSelectAllChange,
+                    accent = Green()
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     title = "Save scan history",
                     subtitle = "Keep recent scans in the local database on this device.",
                     checked = saveHistory,
-                    onChange = onSaveHistoryChange
+                    onChange = onSaveHistoryChange,
+                    accent = Orange()
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
                     title = "Install permission",
                     subtitle = "Allow ApkPatcher to install patched APKs.",
                     actionLabel = "Open",
-                    onClick = onOpenInstallSettings
+                    onClick = onOpenInstallSettings,
+                    accent = Teal()
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
             }
         }
@@ -616,12 +627,18 @@ fun SettingsContent(
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onPickKeystoreFile) {
+                    OutlinedButton(
+                        onClick = onPickKeystoreFile,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
                         Text("Pick .p12/.pfx", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Button(
                         onClick = { onUnlockKeystore(keystorePassword) },
-                        enabled = keystorePassword.isNotBlank()
+                        enabled = keystorePassword.isNotBlank(),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Use imported keystore", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
@@ -649,7 +666,8 @@ fun SettingsContent(
                     title = "Cache",
                     subtitle = "Imported APK copies, extracted bundles and patcher work files currently use $cacheSizeLabel. Clearing also unloads the currently imported app; saved history and settings are kept.",
                     actionLabel = "Clear",
-                    onClick = onClearCache
+                    onClick = onClearCache,
+                    accent = Purple()
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }
@@ -687,6 +705,7 @@ private fun PreferenceRow(
     subtitle: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
+    accent: Color,
     icon: @Composable (Color) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -700,10 +719,10 @@ private fun PreferenceRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(scheme.primaryContainer),
+                .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
-            icon(scheme.primary)
+            icon(accent)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -731,6 +750,7 @@ private fun PreferenceActionRow(
     subtitle: String,
     actionLabel: String,
     onClick: () -> Unit,
+    accent: Color,
     icon: @Composable (Color) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -744,10 +764,10 @@ private fun PreferenceActionRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(scheme.primaryContainer),
+                .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
-            icon(scheme.primary)
+            icon(accent)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -837,22 +857,22 @@ private fun ThemeChoice(option: ThemeMode, current: ThemeMode, onSelect: (ThemeM
 private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
     val colors = when (mode) {
         ThemeMode.AURORA -> listOf(
-            Color(0xFFE3E0FF), Color(0xFFFFFFFF), Color(0xFFECECF4), Color(0xFF4F46E5)
+            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFF6366F1)
         )
         ThemeMode.SAKURA -> listOf(
-            Color(0xFFFCE7F3), Color(0xFFFFFFFF), Color(0xFFF6E8EE), Color(0xFFBE185D)
+            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFEC4899)
         )
         ThemeMode.CYBER -> listOf(
-            Color(0xFF0E1524), Color(0xFF131C2E), Color(0xFF24344D), Color(0xFF00E5FF)
+            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFA855F7)
         )
         ThemeMode.OCEAN -> listOf(
-            Color(0xFF06121C), Color(0xFF12293D), Color(0xFF0B1E2E), Color(0xFF2DD4BF)
+            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFF2DD4BF)
         )
         ThemeMode.VIOLET -> listOf(
-            Color(0xFF151027), Color(0xFF211A38), Color(0xFF3D3260), Color(0xFFC084FC)
+            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFA855F7)
         )
         ThemeMode.EMBER -> listOf(
-            Color(0xFF1B1210), Color(0xFF2A1D19), Color(0xFF4C3A33), Color(0xFFFF8A4C)
+            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFFF8A4C)
         )
     }
     val ringColor = MaterialTheme.colorScheme.primary

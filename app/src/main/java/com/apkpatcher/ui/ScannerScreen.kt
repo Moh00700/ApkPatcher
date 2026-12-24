@@ -656,7 +656,7 @@ private fun CompactHeader(title: String) {
             Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 17.sp)
         }
         Spacer(Modifier.weight(1f))
-        Text(title, color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(title, color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 13.sp)
     }
 }
 
