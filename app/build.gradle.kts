@@ -103,7 +103,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("robolectric.dependency.repo.id", "central")
     testLogging {
         events("failed")
-        exceptionFormat = "full"
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         showStackTraces = true
     }
 }
