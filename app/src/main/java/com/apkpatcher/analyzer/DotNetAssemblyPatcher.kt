@@ -1,6 +1,5 @@
 package com.apkpatcher.analyzer
 
-import java.util.Locale
 
 /**
  * Minimal, dependency-free inspector and IL patcher for managed .NET / Mono

@@ -15,6 +15,7 @@ jobs:
   build:
     name: Build Debug & Signed Release APKs
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       VERSION_CODE: ${{ github.run_number }}
       VERSION_NAME: "1.1.${{ github.run_number }}"
@@ -32,7 +33,6 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.9'
           cache-read-only: false
           cache-write-only: false
 
@@ -71,7 +71,7 @@ jobs:
       - name: Test and Assemble APKs
         # One Gradle invocation: configuration runs once and the debug
         # classes compiled for unit tests are reused by assembleDebug.
-        run: gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
+        run: ./gradlew lintDebug lintRelease testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
       - name: Verify Release APK Signature
         run: |

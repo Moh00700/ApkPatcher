@@ -46,6 +46,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,15 +62,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipData
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -2832,7 +2833,8 @@ private fun ResultCard(
 ) {
     var expanded by remember(r.methodSignature) { mutableStateOf(false) }
     val color = typeColor(r.type)
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val context = LocalContext.current
 
     OutlinedCard(
@@ -3087,11 +3089,14 @@ private fun ResultCard(
                                 // Copy the actual command(s) from the step's
                                 // backtick segments, not the whole prose step.
                                 val commands = extractBacktickCommands(step)
-                                clipboard.setText(
-                                    AnnotatedString(
-                                        commands.ifEmpty { listOf(step) }.joinToString("\n")
+                                clipboardScope.launch {
+                                    clipboard.setClipEntry(
+                                        ClipData.newPlainText(
+                                            "command",
+                                            commands.ifEmpty { listOf(step) }.joinToString("\n")
+                                        ).toClipEntry()
                                     )
-                                )
+                                }
                                 Toast.makeText(
                                     context,
                                     if (commands.isEmpty()) "Copied step" else "Copied command",
@@ -3127,7 +3132,11 @@ private fun ResultCard(
                 }
 
                 TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(copyText(r)))
+                    clipboardScope.launch {
+                        clipboard.setClipEntry(
+                            ClipData.newPlainText("ApkPatcher finding", copyText(r)).toClipEntry()
+                        )
+                    }
                     Toast.makeText(context, "Copied steps", Toast.LENGTH_SHORT).show()
                 }) {
                     Text(
@@ -3139,7 +3148,14 @@ private fun ResultCard(
                 }
 
                 TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(FridaHookGenerator.generate(r)))
+                    clipboardScope.launch {
+                        clipboard.setClipEntry(
+                            ClipData.newPlainText(
+                                "Frida hook",
+                                FridaHookGenerator.generate(r)
+                            ).toClipEntry()
+                        )
+                    }
                     Toast.makeText(context, "Copied Frida hook", Toast.LENGTH_SHORT).show()
                 }) {
                     Text(

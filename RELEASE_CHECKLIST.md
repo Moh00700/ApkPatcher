@@ -41,10 +41,11 @@ patched outputs.
 
 1. CI is manual (`workflow_dispatch` only — pushing does not trigger it).
    Run **Build Android CI** from the Actions tab.
-2. JDK 17 (temurin) and Gradle 8.9 (`gradle/actions/setup-gradle`; the
-   wrapper in `gradle/wrapper/` is also 8.9).
-3. One invocation: `gradle testDebugUnitTest assembleDebug assembleRelease
-   --stacktrace`. The unit tests are pure-JVM (dex patcher hardening,
+2. JDK 17 (temurin) and Gradle 8.11.1 via the wrapper
+   (`./gradlew`; `gradle/actions/setup-gradle` caches it without pinning).
+3. One invocation: `./gradlew lintDebug lintRelease testDebugUnitTest
+   assembleDebug assembleRelease --stacktrace` (lint aborts on errors;
+   warnings-as-errors for lint flips on after the first green lint run). The unit tests are pure-JVM (dex patcher hardening,
    Hermes/JS/DotNet/PairIP parsers over synthetic fixtures, manifest
    renamer, container import).
 4. The signing-key step (above) exports `RELEASE_*` into `$GITHUB_ENV`
@@ -57,7 +58,7 @@ patched outputs.
 Local equivalent (needs JDK 17 and Android SDK platform 35):
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug assembleRelease
+./gradlew lintDebug lintRelease testDebugUnitTest assembleDebug assembleRelease
 apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 sha256sum app/build/outputs/apk/release/app-release.apk
 ```

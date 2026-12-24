@@ -33,7 +33,17 @@ val validateReleaseSigning = tasks.register("validateReleaseSigning") {
         }
     }
 }
-tasks.named("packageRelease") { dependsOn(validateReleaseSigning) }
+// tasks.named() would fail here: AGP registers packageRelease lazily
+// (afterEvaluate), so match lazily instead of resolving it eagerly.
+tasks.matching { it.name == "packageRelease" }.configureEach {
+    dependsOn(validateReleaseSigning)
+}
+
+kotlin {
+    compilerOptions {
+        allWarningsAsErrors.set(true)
+    }
+}
 
 android {
     namespace = "com.apkpatcher"
@@ -74,7 +84,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        // Warnings-as-errors for lint itself flips on once a first green
+        // lint run is confirmed in CI (see RELEASE_CHECKLIST.md).
+    }
     buildFeatures { compose = true }
     testOptions {
         unitTests.isIncludeAndroidResources = true

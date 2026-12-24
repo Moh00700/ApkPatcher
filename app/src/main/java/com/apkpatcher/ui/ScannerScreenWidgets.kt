@@ -26,18 +26,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipData
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
@@ -215,7 +217,8 @@ internal fun ProfileBanner(profile: AppProfile) {
 @Composable
 internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
     val accent = Teal()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val context = LocalContext.current
 
     OutlinedCard(
@@ -271,7 +274,14 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                     Spacer(Modifier.weight(1f))
                     TextButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(workflow.commands.joinToString("\n")))
+                            clipboardScope.launch {
+                                clipboard.setClipEntry(
+                                    ClipData.newPlainText(
+                                        "ApkPatcher commands",
+                                        workflow.commands.joinToString("\n")
+                                    ).toClipEntry()
+                                )
+                            }
                             Toast.makeText(context, "Copied commands", Toast.LENGTH_SHORT).show()
                         }
                     ) {
