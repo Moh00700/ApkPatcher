@@ -160,8 +160,10 @@ class EndToEndPatchTest {
             val appGate = results.first { it.methodSignature.contains("AppGate") }
             val sdkGate = results.first { it.methodSignature.contains("SdkGate") }
             assertTrue(appGate.patchable)
-            // Cross-APK caller is out of scope for v1: documented limitation.
-            assertTrue(!sdkGate.callerPatchable)
+            // Cross-APK detection: Caller (base) invoking SdkGate (split)
+            // is pooled by scanBundle, so the SDK gate is caller-patchable.
+            assertTrue(sdkGate.callerPatchable)
+            assertTrue(sdkGate.patchable)
 
             val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
             DeviceApkSigner.importPkcs12(p12, "testpass")
@@ -179,6 +181,49 @@ class EndToEndPatchTest {
                 assertEquals(
                     listOf("base.apk", "split_config.arm64_v8a.apk"),
                     entryNames
+                )
+                assertTrue(
+                    "caller-side patch missing: ${report.report.applied}",
+                    report.report.applied.any {
+                        it.contains("Caller") && it.contains("CALLER_SIDE_TRUE")
+                    }
+                )
+                // Patched base dex: Caller result forced true at the invoke.
+                fun dexFromArchiveEntry(entryName: String): org.jf.dexlib2.iface.DexFile {
+                    val nested = ZipFile(report.archive).use { zip ->
+                        val entry = zip.getEntry(entryName)!!
+                        zip.getInputStream(entry).readBytes()
+                    }
+                    val nestedFile = File(dir, entryName).apply { writeBytes(nested) }
+                    return ZipFile(nestedFile).use { zip ->
+                        val dexEntry = zip.getEntry("classes.dex")!!
+                        val dexOut = File(dir, entryName + ".dex")
+                        dexOut.writeBytes(zip.getInputStream(dexEntry).readBytes())
+                        org.jf.dexlib2.DexFileFactory.loadDexFile(
+                            dexOut, org.jf.dexlib2.Opcodes.getDefault()
+                        )
+                    }
+                }
+                val patchedBase = dexFromArchiveEntry("base.apk")
+                val callerImpl = patchedBase.classes
+                    .first { it.type == "Ltest/app/Caller;" }
+                    .methods.first { it.name == "checkPremium" }
+                    .implementation!!.instructions.toList()
+                assertEquals(DexOpcode.CONST_4, callerImpl[1].opcode)
+                assertEquals(
+                    1,
+                    (callerImpl[1] as NarrowLiteralInstruction).narrowLiteral
+                )
+                // SDK split untouched: gate still returns const 0 there.
+                val patchedSplit = dexFromArchiveEntry("split_config.arm64_v8a.apk")
+                val sdkImpl = patchedSplit.classes
+                    .first { it.type == "Ltest/sdk/SdkGate;" }
+                    .methods.first { it.name == "isPremium" }
+                    .implementation!!.instructions.toList()
+                assertEquals(
+                    0,
+                    (sdkImpl.first { it is NarrowLiteralInstruction }
+                        as NarrowLiteralInstruction).narrowLiteral
                 )
             } finally {
                 DeviceApkSigner.clearImported()

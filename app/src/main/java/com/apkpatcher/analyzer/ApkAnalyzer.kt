@@ -467,28 +467,49 @@ object ApkAnalyzer {
         apkFile: File,
         includeThirdParty: Boolean = false,
         onResult: (AnalysisResult) -> Unit
-    ) = withContext(Dispatchers.IO) {
-        val container = try {
-            DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
-        } catch (e: Exception) {
-            Log.w("ApkAnalyzer", "Could not load dex container ${apkFile.name}; scan skipped", e)
-            return@withContext
-        }
+    ) = scanBundle(listOf(apkFile), includeThirdParty, onResult)
 
-        val entryNames = try {
-            container.dexEntryNames
-        } catch (_: Exception) {
-            listOf("classes.dex")
+    /**
+     * Bundle-aware scan: candidates and caller edges are pooled across
+     * every APK in the bundle, so an app-owned caller in the base APK
+     * invoking an SDK gate defined in a split is detected (and routed
+     * for caller-side patching). A dex container that fails to load is
+     * skipped without aborting the remaining APKs.
+     */
+    suspend fun scanBundle(
+        apkFiles: List<File>,
+        includeThirdParty: Boolean = false,
+        onResult: (AnalysisResult) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val dexFiles = ArrayList<Pair<File, org.jf.dexlib2.iface.DexFile>>()
+        for (apkFile in apkFiles) {
+            currentCoroutineContext().ensureActive()
+            val container = try {
+                DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
+            } catch (e: Exception) {
+                Log.w("ApkAnalyzer", "Could not load dex container ${apkFile.name}; scan skipped", e)
+                continue
+            }
+            val entryNames = try {
+                container.dexEntryNames
+            } catch (_: Exception) {
+                listOf("classes.dex")
+            }
+            for (entryName in entryNames) {
+                val dexFile = try {
+                    container.getEntry(entryName)?.dexFile
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                dexFiles.add(apkFile to dexFile)
+            }
         }
+        if (dexFiles.isEmpty()) return@withContext
+        val sourceBySignature = HashMap<String, String>()
 
         // ---- Pre-pass: enum constants per enum class (for state getters) ----
         val enumConstants = HashMap<String, List<String>>()
-        for (entryName in entryNames) {
-            val dexFile = try {
-                container.getEntry(entryName)?.dexFile
-            } catch (_: Exception) {
-                null
-            } ?: continue
+        for ((sourceApk, dexFile) in dexFiles) {
             for (cls: ClassDef in dexFile.classes) {
                 currentCoroutineContext().ensureActive()
                 if (cls.superclass != "Ljava/lang/Enum;") continue
@@ -506,12 +527,7 @@ object ApkAnalyzer {
         val fieldWrites = HashMap<String, MutableList<Pair<String, String>>>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
 
-        for (entryName in entryNames) {
-            val dexFile = try {
-                container.getEntry(entryName)?.dexFile
-            } catch (_: Exception) {
-                null
-            } ?: continue
+        for ((sourceApk, dexFile) in dexFiles) {
 
             for (cls: ClassDef in dexFile.classes) {
                 currentCoroutineContext().ensureActive()
@@ -1062,6 +1078,7 @@ object ApkAnalyzer {
                     val signature = signatureOf(classType, method)
                     if (candidates.containsKey(signature)) continue
 
+                    sourceBySignature[signature] = sourceApk.name
                     candidates[signature] = CandidateInfo(
                         classType = classType,
                         dottedClass = dotted,
@@ -1128,7 +1145,7 @@ object ApkAnalyzer {
         if (candidates.isEmpty()) return@withContext
 
         // ---- App-own filtering ----
-        val appRoots = detectAppRoots(apkFile, allClassTypes)
+        val appRoots = detectAppRoots(apkFiles.first(), allClassTypes)
         val appCandidates = candidates.values.filter {
             includeThirdParty || isAppOwn(it.classType, appRoots)
         }
@@ -1161,12 +1178,7 @@ object ApkAnalyzer {
         val callerPatchSites = HashMap<String, MutableList<String>>()
         val candidateReturns = candidates.values.associate { it.signature to it.returnType }
 
-        for (entryName in entryNames) {
-            val dexFile = try {
-                container.getEntry(entryName)?.dexFile
-            } catch (_: Exception) {
-                null
-            } ?: continue
+        for ((sourceApk, dexFile) in dexFiles) {
 
             for (cls: ClassDef in dexFile.classes) {
                 val entryClass = isAppOwn(cls.type, appRoots) && isEntryClass(cls.type, classSuper)
@@ -1405,7 +1417,7 @@ object ApkAnalyzer {
             ?.candidate?.signature
 
         val originalCertSha256 = if (top.any { it.candidate.tamperCheck || it.candidate.signatureHash }) {
-            CertificateReader.read(apkFile)?.sha256
+            CertificateReader.read(apkFiles.first())?.sha256
         } else {
             null
         }
@@ -1422,7 +1434,7 @@ object ApkAnalyzer {
                     entryPath = s.entryPath,
                     fieldWriter = s.fieldWriter,
                     originalCertSha256 = originalCertSha256,
-                    sourceApkName = apkFile.name,
+                    sourceApkName = sourceBySignature[s.candidate.signature] ?: apkFiles.first().name,
                     callerSignatures = callerPatchSites[s.candidate.signature].orEmpty()
                 )
             )

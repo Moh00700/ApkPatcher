@@ -980,9 +980,9 @@ class ScannerViewModel @Inject constructor(
                     "ApkPatcher",
                     "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=$engine"
                 )
-                analyze(bundle.base, thisJob, bundle.base)
-                for (split in bundle.splits) {
-                    analyze(split, thisJob, bundle.base)
+                analyzeDexBundle(bundle.allApks, thisJob)
+                for (apk in bundle.allApks) {
+                    analyzeAux(apk, thisJob, bundle.base)
                 }
                 for (apk in bundle.allApks) {
                     analyzeAssets(apk, thisJob)
@@ -1149,16 +1149,35 @@ class ScannerViewModel @Inject constructor(
         }
     }
 
-    private suspend fun analyze(apk: File, job: Job?, manifestApk: File = apk) {
+    /**
+     * Bundle-aware dex scan: candidates and caller edges pooled across
+     * base + splits so cross-APK caller-side patching is detected.
+     */
+    private suspend fun analyzeDexBundle(apks: List<File>, job: Job?) {
         try {
-            ApkAnalyzer.scan(apk, includeThirdParty.value) { result ->
+            ApkAnalyzer.scanBundle(apks, includeThirdParty.value) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
                     if (currentJob === job) {
-                        results.add(result)
+                        if (results.none { it.methodSignature == result.methodSignature }) {
+                            results.add(result)
+                        }
                         ScanForegroundService.setStatus("Scanning… ${results.size} finding(s) so far")
                     }
                 }
             }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            withContext(Dispatchers.Main) {
+                if (currentJob === job) {
+                    errorMessage.value = t.message ?: t.toString()
+                }
+            }
+        }
+    }
+
+    private suspend fun analyzeAux(apk: File, job: Job?, manifestApk: File = apk) {
+        try {
             PairIpDisabler.scan(apk) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
                     if (currentJob === job) {
