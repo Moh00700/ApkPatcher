@@ -285,7 +285,7 @@ class EndToEndPatchTest {
                 zip.write(hbc); zip.closeEntry()
             }
             val findings = com.apkpatcher.analyzer.AssetGateScanner.scan(apk)
-            val finding = findings.firstOrNull { it.assetToken == "isPremium" }
+            val finding = findings.firstOrNull { it.method == "isPremium" }
             assertNotNull("Hermes finding missing: $findings", finding)
             assertTrue(
                 "Hermes finding must be auto-patchable: ${finding!!.patchEngine}",

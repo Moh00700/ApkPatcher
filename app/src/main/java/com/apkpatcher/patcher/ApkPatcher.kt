@@ -4257,7 +4257,13 @@ object ApkPatcher {
         }
         if (!result.isVerified) {
             val errors = result.errors.take(3).joinToString("; ")
-            throw IllegalStateException("APK signature verification failed: $errors")
+            throw IllegalStateException(
+                "APK signature verification failed: $errors " +
+                    "(v1=${result.isVerifiedUsingV1Scheme}, " +
+                    "v2=${result.isVerifiedUsingV2Scheme}, " +
+                    "v3=${result.isVerifiedUsingV3Scheme}, " +
+                    "signers=${result.signerCertificates.size})"
+            )
         }
 
         val entries = try {
