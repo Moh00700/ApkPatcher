@@ -1471,7 +1471,11 @@ private fun ScanActionCard(
     val statusText = when {
         isImporting -> "Loading app info from the picked file\u2026"
         !hasApp -> "No app loaded yet. Pick an APK or bundle to load its info, then scan it."
-        isScanning -> "Scanning the app for possible premium, billing, root and anti-tamper gates\u2026"
+        isScanning -> if (results.isNotEmpty()) {
+            "Scanning the app for possible premium, billing, root and anti-tamper gates\u2026 ${results.size} finding(s) so far"
+        } else {
+            "Scanning the app for possible premium, billing, root and anti-tamper gates\u2026"
+        }
         isHistoryView -> "Saved scan opened from history. Reload the APK below to scan it again."
         hasScanned -> "Scan complete \u00b7 ${results.size} finding(s) \u00b7 ${results.count { isAutoPatchable(it, profile) }} patchable"
         else -> "App info is loaded. Tap Scan & analyze to look for possible findings."
@@ -1497,6 +1501,14 @@ private fun ScanActionCard(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp
             )
+            if (isScanning || isImporting) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                    color = scheme.primary,
+                    trackColor = scheme.surfaceVariant
+                )
+            }
             if (!isHistoryView) {
                 Spacer(Modifier.height(12.dp))
                 when {

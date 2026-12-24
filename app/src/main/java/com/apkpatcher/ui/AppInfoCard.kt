@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -152,13 +153,25 @@ fun AppInfoCard(
             Spacer(Modifier.height(10.dp))
             Text(
                 when {
-                    isScanning -> "Scanning…"
+                    isScanning -> if (results.isNotEmpty()) {
+                        "Scanning… ${results.size} finding(s) so far"
+                    } else {
+                        "Scanning…"
+                    }
                     !hasScanned -> "Info loaded · tap Scan & analyze to find gates"
                     else -> "$patchable patchable · $root root gates"
                 },
                 color = if (root > 0) Gold() else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )
+            if (isScanning) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            }
         }
     }
 }
