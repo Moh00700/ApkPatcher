@@ -272,6 +272,14 @@ fun ScannerScreen(
         }
     }
 
+    // Presets replace the whole selection with their bundle (risky and
+    // install-source findings excluded by presetSelection's rules).
+    val applyPreset: (PatchPreset) -> Unit = { preset ->
+        val sigs = presetSelection(preset, results) { isAutoPatchable(it, profile) }
+        selected.clear()
+        sigs.forEach { selected[it] = true }
+    }
+
     val hasLoaded = targetName != null || results.isNotEmpty() || isScanning || isImporting ||
         isHistoryView || appInfo != null || profile != null || tamperRisks.isNotEmpty() ||
         patchReport != null || patchedApkPath != null
@@ -455,6 +463,7 @@ fun ScannerScreen(
                                 }
                             },
                             onToggleGroup = toggleGroup,
+                            onApplyPreset = applyPreset,
                             onRequestPatch = requestPatch,
                             onInstall = onInstall,
                             onShareReport = onShareReport,
@@ -547,6 +556,14 @@ fun ScannerScreen(
             }
         )
     }
+}
+
+@Composable
+private fun presetColor(preset: PatchPreset): Color = when (preset) {
+    PatchPreset.UNLOCK_PREMIUM -> Purple()
+    PatchPreset.REMOVE_ADS -> Blue()
+    PatchPreset.BYPASS_PROTECTIONS -> Red()
+    PatchPreset.EVERYTHING -> Accent()
 }
 
 @Composable
@@ -2159,6 +2176,7 @@ private fun PatchContent(
     onToggleSelect: (AnalysisResult) -> Unit,
     onSelectAll: (Boolean) -> Unit,
     onToggleGroup: (List<AnalysisResult>) -> Unit,
+    onApplyPreset: (PatchPreset) -> Unit = {},
     onRequestPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
     onShareReport: () -> Unit,
@@ -2586,6 +2604,26 @@ private fun PatchContent(
                 }
                 TextButton(onClick = { onSelectAll(false) }, enabled = canEdit) {
                     Text("Clear", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Presets · tap to select a whole bundle, then patch",
+                color = scheme.onSurfaceVariant,
+                fontSize = 11.5.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PatchPreset.entries.forEachIndexed { index, preset ->
+                    if (index > 0) Spacer(Modifier.width(6.dp))
+                    FilterChipBox(
+                        label = preset.label,
+                        color = presetColor(preset),
+                        active = false
+                    ) { if (canEdit) onApplyPreset(preset) }
                 }
             }
             if (patchGroups.isNotEmpty()) {
