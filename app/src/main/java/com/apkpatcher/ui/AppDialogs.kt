@@ -479,9 +479,9 @@ fun SettingsContent(
                 Spacer(Modifier.height(14.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ThemeMode.entries.chunked(3).forEach { rowModes ->
+                    ThemeMode.entries.chunked(5).forEach { rowModes ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly
@@ -823,35 +823,18 @@ private fun ThemeChoice(option: ThemeMode, current: ThemeMode, onSelect: (ThemeM
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(80.dp)
+            .width(62.dp)
             .clickable { onSelect(option) }
-            .padding(vertical = 4.dp)
+            .padding(vertical = 2.dp)
     ) {
-        Box(contentAlignment = Alignment.TopEnd) {
-            ThemePreviewCircle(option, selected)
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(RoundedCornerShape(50.dp))
-                        .background(scheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "\u2713",
-                        color = scheme.onPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(7.dp))
+        ThemePreviewCircle(option, selected)
+        Spacer(Modifier.height(4.dp))
         Text(
             option.displayName(),
             color = if (selected) scheme.primary else scheme.onSurfaceVariant,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            fontSize = 12.5.sp
+            fontSize = 11.5.sp,
+            maxLines = 1
         )
     }
 }
@@ -890,22 +873,23 @@ private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
             Color(0xFFF2FBF6), Color(0xFFF2FBF6), Color(0xFFCDE9D9), Color(0xFF0F766E)
         )
     }
-    val ringColor = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.size(58.dp)) {
+    val scheme = MaterialTheme.colorScheme
+    Canvas(Modifier.size(40.dp)) {
         val topLeft = Offset.Zero
         // bottom-right, bottom-left, top-left, top-right quadrants
         drawArc(colors[3], 0f, 90f, true, topLeft, size)
         drawArc(colors[2], 90f, 90f, true, topLeft, size)
         drawArc(colors[0], 180f, 90f, true, topLeft, size)
         drawArc(colors[1], 270f, 90f, true, topLeft, size)
-        if (selected) {
-            drawCircle(
-                color = ringColor,
-                radius = size.minDimension / 2f - size.minDimension * 0.03f,
-                center = Offset(size.width / 2f, size.height / 2f),
-                style = Stroke(width = size.minDimension * 0.055f)
+        drawCircle(
+            color = if (selected) scheme.primary else scheme.outlineVariant,
+            radius = size.minDimension / 2f - size.minDimension * 0.04f,
+            center = Offset(size.width / 2f, size.height / 2f),
+            style = Stroke(
+                width = if (selected) size.minDimension * 0.09f
+                else size.minDimension * 0.045f
             )
-        }
+        )
     }
 }
 
