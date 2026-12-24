@@ -366,6 +366,75 @@ class HermesBytecodeTest {
     }
 
     @Test
+    fun multiSiteGetterBodyIsReplacedWithTrueRet() {
+        // v99: LCF=150, LCT=149, Mov=16, Ret=118.
+        // Getter: LCF r0; Mov r0,r1; LCF r1; Ret r0 — two false sites.
+        val code = byteArrayOf(150.toByte(), 0, 16, 0, 1, 150.toByte(), 1, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)!!
+        val plan = HermesBytecode.gatePatchPlan(bytes, bundle, 0)
+        assertNotNull(plan)
+        assertEquals(HermesBytecode.GatePatchMode.BODY_REPLACE, plan!!.mode)
+        assertEquals(2, plan.sites.size)
+
+        val outcome = HermesBytecode.patchHermesGateFunction(bytes, bundle, 0)
+        assertNotNull(outcome.bytes)
+        val patched = outcome.bytes!!
+        val reparsed = HermesBytecode.parse(patched)!!
+        assertTrue(HermesBytecode.findLoadConstFalseSites(patched, reparsed, 0).isEmpty())
+        val fn = reparsed.functions.single()
+        assertEquals(149, patched[fn.bytecodeOffset].toInt() and 0xFF)
+        assertEquals(0, patched[fn.bytecodeOffset + 1].toInt() and 0xFF)
+        assertEquals(118, patched[fn.bytecodeOffset + 2].toInt() and 0xFF)
+        assertEquals(0, patched[fn.bytecodeOffset + 3].toInt() and 0xFF)
+    }
+
+    @Test
+    fun multiSiteNonGetterIsRefused() {
+        // v99 LoadConstString=144 (size 4) makes this a non-getter shape
+        // with two LoadConstFalse sites: no safe automatic plan.
+        val code = byteArrayOf(144.toByte(), 0, 1, 0, 150.toByte(), 0, 150.toByte(), 1, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)!!
+        assertEquals(null, HermesBytecode.gatePatchPlan(bytes, bundle, 0))
+        assertNull(HermesBytecode.patchHermesGateFunction(bytes, bundle, 0).bytes)
+    }
+
+    @Test
+    fun singleSiteNonGetterStillFlips() {
+        val code = byteArrayOf(144.toByte(), 0, 1, 0, 150.toByte(), 2, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)!!
+        val plan = HermesBytecode.gatePatchPlan(bytes, bundle, 0)
+        assertNotNull(plan)
+        assertEquals(HermesBytecode.GatePatchMode.SINGLE, plan!!.mode)
+        val outcome = HermesBytecode.patchHermesGateFunction(bytes, bundle, 0)
+        assertNotNull(outcome.bytes)
+        val reparsed = HermesBytecode.parse(outcome.bytes!!)!!
+        assertTrue(
+            HermesBytecode.findLoadConstFalseSites(outcome.bytes!!, reparsed, 0).isEmpty()
+        )
+    }
+
+    @Test
     fun opcodeTablesMatchUpstreamLengthsAndLoadConstOpcodes() {
         // Lengths are the opcode counts in hermes-dec (BytecodeList.def) /
         // r2hermes for HBC 93-94. A regenerated table that shifts entries
@@ -390,7 +459,13 @@ class HermesBytecodeTest {
             assertEquals("HBC v$version LCT", falseOpcode - 1, trueOpcode)
             assertEquals("HBC v$version LoadConstFalse size", 2, sizes[falseOpcode])
             assertEquals("HBC v$version LoadConstTrue size", 2, sizes[trueOpcode])
+            val retOpcode = HermesOpcodeTables.RET.getValue(version)
+            assertEquals("HBC v$version Ret size", 2, sizes[retOpcode])
+            val movOpcode = HermesOpcodeTables.MOV.getValue(version)
+            assertEquals("HBC v$version Mov size", 3, sizes[movOpcode])
         }
+        assertEquals(expectedLengths.keys, HermesOpcodeTables.RET.keys)
+        assertEquals(expectedLengths.keys, HermesOpcodeTables.MOV.keys)
         // Spot checks that catch the classic off-by-one shift at Inc (37):
         // Inc is Reg8, Reg8 in every version that has it.
         for (version in listOf(93, 94, 95, 96)) {

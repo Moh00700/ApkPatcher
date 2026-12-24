@@ -111,9 +111,11 @@ object AssetGateScanner {
         val candidate16Functions: List<Int> = emptyList(),
         val candidate16Labels: List<String> = emptyList(),
         val candidate16Details: List<String> = emptyList(),
-        /** Walker-verified single LoadConstFalse site for AUTO-PATCH, when present. */
+        /** Walker-verified patchable gate function for AUTO-PATCH, when present. */
         val patchableFunctionIndex: Int? = null,
-        val patchSiteOffset: Int? = null
+        val patchSiteOffset: Int? = null,
+        /** GatePatchMode name (SINGLE/MULTI/BODY_REPLACE) for the AUTO-PATCH plan. */
+        val patchMode: String? = null
     )
 
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
@@ -316,16 +318,19 @@ object AssetGateScanner {
             if (info == null || (candidates.isEmpty() && candidates16.isEmpty())) {
                 hit
             } else {
-                // Walker-verified single-site patchability on a 32-bit candidate.
+                // Walker-verified patchability on a 32-bit candidate: a pure
+                // getter accepts body replacement / multi-site flips, any
+                // function with exactly one LoadConstFalse accepts a flip.
                 var patchFunction: Int? = null
                 var patchSite: Int? = null
+                var patchMode: String? = null
                 for (cand in candidates) {
-                    val sites = HermesBytecode.findLoadConstFalseSites(bytes, bundle, cand.functionIndex)
-                    if (sites.size == 1) {
-                        patchFunction = cand.functionIndex
-                        patchSite = sites[0]
-                        break
-                    }
+                    val plan = HermesBytecode.gatePatchPlan(bytes, bundle, cand.functionIndex)
+                        ?: continue
+                    patchFunction = cand.functionIndex
+                    patchSite = plan.sites.first()
+                    patchMode = plan.mode.name
+                    break
                 }
                 hit.copy(
                     hermesInfo = info.copy(
@@ -336,7 +341,8 @@ object AssetGateScanner {
                         candidate16Labels = candidates16.map { label(it.functionIndex) },
                         candidate16Details = candidates16.map { detail(it) },
                         patchableFunctionIndex = patchFunction,
-                        patchSiteOffset = patchSite
+                        patchSiteOffset = patchSite,
+                        patchMode = patchMode
                     )
                 )
             }
@@ -819,13 +825,15 @@ object AssetGateScanner {
                 append(" Nearby strings: ${hit.snippet.take(140)}.")
             }
             if (info.patchableFunctionIndex != null) {
-                append(" AUTO-PATCH can flip the single walker-verified LoadConstFalse in candidate function #${info.patchableFunctionIndex} to LoadConstTrue in place.")
+                append(" AUTO-PATCH can patch candidate function #${info.patchableFunctionIndex} " +
+                    "(${patchModeLabel(info)} walker-verified) in place.")
             } else {
                 append(" App logic is compiled HBC bytecode, not plain JS or dex, so the auto-patcher cannot rewrite it (manual HASM patch below).")
             }
         }
         val hint = if (info.patchableFunctionIndex != null) {
-            "AUTO-PATCH flips the single LoadConstFalse at 0x${(info.patchSiteOffset ?: 0).toString(16)} in function #${info.patchableFunctionIndex} to LoadConstTrue in place (same-size edit, no reassembly needed)."
+            "AUTO-PATCH ${patchModeVerb(info)} in function #${info.patchableFunctionIndex} " +
+                "(first LoadConstFalse at 0x${(info.patchSiteOffset ?: 0).toString(16)}) — no reassembly needed."
         } else if (info.version <= 98) {
             "Guided Hermes patch: disassemble with hbctool/hermes-decomp, edit string #${info.stringId} xref to force the gate branch or return true, reassemble and re-sign."
         } else {
@@ -866,7 +874,7 @@ object AssetGateScanner {
         }
         if (info.patchableFunctionIndex != null) {
             evidence.add(
-                "hermes patch: single LoadConstFalse at 0x${(info.patchSiteOffset ?: 0).toString(16)} " +
+                "hermes patch: ${patchModeLabel(info)} at 0x${(info.patchSiteOffset ?: 0).toString(16)} " +
                     "in function #${info.patchableFunctionIndex} (walker-verified)"
             )
         }
@@ -905,6 +913,20 @@ object AssetGateScanner {
         )
     }
 
+    private fun patchModeLabel(info: HermesInfo): String = when (info.patchMode) {
+        "BODY_REPLACE" -> "getter body replacement (LoadConstTrue;Ret)"
+        "MULTI" -> "multi-site LoadConstFalse flips"
+        "SINGLE" -> "single LoadConstFalse flip"
+        else -> "LoadConstFalse patch"
+    }
+
+    private fun patchModeVerb(info: HermesInfo): String = when (info.patchMode) {
+        "BODY_REPLACE" -> "replaces the pure getter body with LoadConstTrue;Ret"
+        "MULTI" -> "flips every LoadConstFalse in the getter to LoadConstTrue in place"
+        "SINGLE" -> "flips the single LoadConstFalse to LoadConstTrue in place (same-size edit)"
+        else -> "patches the walker-verified LoadConstFalse in place"
+    }
+
     private fun buildHermesSteps(hit: Hit, info: HermesInfo): List<String> {
         val steps = ArrayList<String>()
         val subtype = when (hit.type) {
@@ -922,9 +944,10 @@ object AssetGateScanner {
         )
         if (info.patchableFunctionIndex != null) {
             steps.add(
-                "AUTO-PATCH (when this finding is selected): flips the single walker-verified LoadConstFalse at " +
-                    "file offset 0x${(info.patchSiteOffset ?: 0).toString(16)} in function #${info.patchableFunctionIndex} " +
-                    "to LoadConstTrue in place — same-size edit, no HASM reassembly needed. The manual steps below remain the fallback."
+                "AUTO-PATCH (when this finding is selected): ${patchModeVerb(info)} in function " +
+                    "#${info.patchableFunctionIndex} (first LoadConstFalse at file offset " +
+                    "0x${(info.patchSiteOffset ?: 0).toString(16)}) — no HASM reassembly needed. " +
+                    "The manual steps below remain the fallback."
             )
         }
         if (info.version <= 96) {

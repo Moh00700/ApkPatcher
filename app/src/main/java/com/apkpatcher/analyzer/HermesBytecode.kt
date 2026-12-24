@@ -536,6 +536,107 @@ object HermesBytecode {
         return ranges.map { it.first }.filter { (bytes[it].toInt() and 0xFF) == falseOpcode }
     }
 
+    /** How a Hermes gate function can be auto-patched. */
+    enum class GatePatchMode { SINGLE, MULTI, BODY_REPLACE }
+
+    /** Walker-verified patch plan for one candidate gate function. */
+    data class GatePatchPlan(
+        val mode: GatePatchMode,
+        val sites: List<Int>,
+        val functionOffset: Int,
+        val functionSize: Int
+    )
+
+    /**
+     * Decides how (or whether) one function can be auto-patched:
+     * - BODY_REPLACE: pure getter shape (only Mov/LoadConstTrue/
+     *   LoadConstFalse/Ret instructions) — the whole body is replaced
+     *   with LoadConstTrue;Ret, so any number of false sites is safe.
+     * - SINGLE: exactly one LoadConstFalse in any walker-valid function.
+     * - MULTI: pure getter shape without a Ret opcode for this version —
+     *   every LoadConstFalse site is flipped in place.
+     * Returns null for anything else (manual HASM patching only).
+     */
+    fun gatePatchPlan(bytes: ByteArray, bundle: Bundle, functionIndex: Int): GatePatchPlan? {
+        val version = bundle.header.version
+        val sizes = HermesOpcodeTables.SIZES[version] ?: return null
+        val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE[version] ?: return null
+        val trueOpcode = HermesOpcodeTables.LOAD_CONST_TRUE[version] ?: return null
+        if (falseOpcode !in sizes.indices || trueOpcode !in sizes.indices ||
+            sizes[falseOpcode] != 2 || sizes[trueOpcode] != 2
+        ) {
+            return null
+        }
+        val ranges = instructionRanges(bytes, bundle, functionIndex) ?: return null
+        val fn = bundle.functions.firstOrNull { it.index == functionIndex } ?: return null
+        val sites = ranges.map { it.first }
+            .filter { (bytes[it].toInt() and 0xFF) == falseOpcode }
+        if (sites.isEmpty()) return null
+        val movOpcode = HermesOpcodeTables.MOV[version]
+        val retOpcode = HermesOpcodeTables.RET[version]
+        val getterOpcodes = HashSet<Int>()
+        getterOpcodes.add(falseOpcode)
+        getterOpcodes.add(trueOpcode)
+        if (movOpcode != null) getterOpcodes.add(movOpcode)
+        if (retOpcode != null) getterOpcodes.add(retOpcode)
+        val isGetter = ranges.all { (bytes[it.first].toInt() and 0xFF) in getterOpcodes }
+        val mode = when {
+            isGetter && retOpcode != null && fn.bytecodeSize >= 4 -> GatePatchMode.BODY_REPLACE
+            sites.size == 1 -> GatePatchMode.SINGLE
+            isGetter -> GatePatchMode.MULTI
+            else -> return null
+        }
+        return GatePatchPlan(mode, sites, fn.bytecodeOffset, fn.bytecodeSize)
+    }
+
+    /**
+     * Applies the [gatePatchPlan] for one function: body replacement for
+     * pure getters, in-place flips for single/multi LoadConstFalse sites.
+     * Refuses (bytes = null) unless the plan verifies and the patched
+     * bundle re-parses with no LoadConstFalse left in the function.
+     */
+    fun patchHermesGateFunction(bytes: ByteArray, bundle: Bundle, functionIndex: Int): HermesPatchResult {
+        val version = bundle.header.version
+        val plan = gatePatchPlan(bytes, bundle, functionIndex)
+            ?: return HermesPatchResult(
+                null,
+                "function #$functionIndex is not a safely patchable Hermes gate " +
+                    "(no walker-verified LoadConstFalse plan for HBC v$version)"
+            )
+        val trueOpcode = HermesOpcodeTables.LOAD_CONST_TRUE.getValue(version)
+        return when (plan.mode) {
+            GatePatchMode.SINGLE -> patchSingleLoadConstFalse(bytes, bundle, functionIndex)
+            GatePatchMode.MULTI -> {
+                val patched = bytes.copyOf()
+                for (site in plan.sites) patched[site] = trueOpcode.toByte()
+                verifyHermesGatePatch(patched, version, functionIndex)?.let { patched }
+                    ?.let { HermesPatchResult(it, "flipped ${plan.sites.size} LoadConstFalse site(s) to LoadConstTrue in function #$functionIndex (HBC v$version)") }
+                    ?: HermesPatchResult(null, "patched bundle failed verification; refusing the write")
+            }
+            GatePatchMode.BODY_REPLACE -> {
+                val retOpcode = HermesOpcodeTables.RET.getValue(version)
+                val patched = bytes.copyOf()
+                val start = plan.functionOffset
+                patched[start] = trueOpcode.toByte()
+                patched[start + 1] = 0
+                patched[start + 2] = retOpcode.toByte()
+                patched[start + 3] = 0
+                for (i in start + 4 until start + plan.functionSize) {
+                    patched[i] = 0
+                }
+                verifyHermesGatePatch(patched, version, functionIndex)?.let { patched }
+                    ?.let { HermesPatchResult(it, "replaced getter body in function #$functionIndex with LoadConstTrue;Ret (HBC v$version)") }
+                    ?: HermesPatchResult(null, "patched bundle failed verification; refusing the write")
+            }
+        }
+    }
+
+    private fun verifyHermesGatePatch(patched: ByteArray, version: Int, functionIndex: Int): Boolean {
+        val reparsed = parse(patched) ?: return false
+        if (reparsed.header.version != version) return false
+        return findLoadConstFalseSites(patched, reparsed, functionIndex).isEmpty()
+    }
+
     /**
      * In-place LoadConstFalse -> LoadConstTrue flip for one gate function.
      * Both opcodes are single-byte opcodes with a Reg8 operand in every HBC

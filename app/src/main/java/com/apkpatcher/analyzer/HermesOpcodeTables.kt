@@ -114,6 +114,44 @@ internal object HermesOpcodeTables {
         99 to 150,
     )
 
+    /** Ret opcode per version (single Reg8 operand, size 2). */
+    val RET: Map<Int, Int> = mapOf(
+        83 to 88,
+        84 to 88,
+        85 to 90,
+        86 to 90,
+        87 to 90,
+        89 to 90,
+        90 to 90,
+        92 to 92,
+        93 to 90,
+        94 to 92,
+        95 to 92,
+        96 to 92,
+        97 to 104,
+        98 to 118,
+        99 to 118,
+    )
+
+    /** Mov opcode per version (two Reg8 operands, size 3). */
+    val MOV: Map<Int, Int> = mapOf(
+        83 to 8,
+        84 to 8,
+        85 to 8,
+        86 to 8,
+        87 to 8,
+        89 to 8,
+        90 to 8,
+        92 to 8,
+        93 to 8,
+        94 to 8,
+        95 to 8,
+        96 to 8,
+        97 to 8,
+        98 to 16,
+        99 to 16,
+    )
+
     val LOAD_CONST_TRUE: Map<Int, Int> = mapOf(
         83 to 114,
         84 to 114,

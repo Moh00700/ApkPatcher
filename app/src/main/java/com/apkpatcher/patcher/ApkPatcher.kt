@@ -1103,7 +1103,7 @@ object ApkPatcher {
                             skipped.add("${f.methodSignature} — invalid Hermes patch token or unparseable bundle")
                             continue
                         }
-                        val outcome = HermesBytecode.patchSingleLoadConstFalse(working, bundle, fnIndex)
+                        val outcome = HermesBytecode.patchHermesGateFunction(working, bundle, fnIndex)
                         val patched = outcome.bytes
                         if (patched == null) {
                             skipped.add("${f.methodSignature} — ${outcome.detail}")
@@ -1115,7 +1115,7 @@ object ApkPatcher {
                     }
                     if (anyPatched) {
                         out[path] = working
-                        verification.add("$path ok: Hermes LoadConstFalse flipped to LoadConstTrue in place")
+                        verification.add("$path ok: Hermes gate function patched and re-verified")
                     }
                     continue
                 }
