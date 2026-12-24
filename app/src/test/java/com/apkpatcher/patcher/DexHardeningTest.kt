@@ -7,6 +7,7 @@ import org.jf.dexlib2.builder.MutableMethodImplementation
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction31c
@@ -1649,6 +1650,95 @@ class DexHardeningTest {
         val instructions = built!!.instructions.toList()
         assertEquals(Opcode.SGET_OBJECT, instructions[1].opcode)
         assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig))
+    }
+
+    @Test
+    fun branchFlipSkipsPaywallBranch() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+        val label = impl.newLabelForIndex(3)
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction21t(Opcode.IF_EQZ, 0, label)
+        )
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        val method = ImmutableMethod(
+            "Ltest/App;", "maybeShowPaywall", emptyList(), "V",
+            0, emptySet(), emptySet(), impl
+        )
+        val target = ApkPatcher.Target(
+            method = method,
+            signature = "Ltest/App;->maybeShowPaywall()V",
+            strategy = ApkPatcher.Strategy.BRANCH_FLIP,
+            detail = "test",
+            stringValue = "SKIP",
+            targetIndex = 1
+        )
+        val built = ApkPatcher.buildBranchFlip(method, target)
+        assertNotNull(built)
+        assertEquals(Opcode.NOP, built!!.instructions.toList()[1].opcode)
+        assertTrue(ApkPatcher.verifiedBranchFlip(built, target))
+    }
+
+    @Test
+    fun branchFlipTakesFeatureBranch() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+        val label = impl.newLabelForIndex(3)
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction21t(Opcode.IF_EQZ, 0, label)
+        )
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        impl.addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+        val method = ImmutableMethod(
+            "Ltest/App;", "maybeShowPaywall", emptyList(), "V",
+            0, emptySet(), emptySet(), impl
+        )
+        val target = ApkPatcher.Target(
+            method = method,
+            signature = "Ltest/App;->maybeShowPaywall()V",
+            strategy = ApkPatcher.Strategy.BRANCH_FLIP,
+            detail = "test",
+            stringValue = "TAKE",
+            targetIndex = 1
+        )
+        val built = ApkPatcher.buildBranchFlip(method, target)
+        assertNotNull(built)
+        assertEquals(Opcode.GOTO_16, built!!.instructions.toList()[1].opcode)
+        assertTrue(ApkPatcher.verifiedBranchFlip(built, target))
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method, AnalysisResult.Type.PREMIUM_CHECK, null, null,
+            branchFlip = true, branchIndex = 1, branchTakeTarget = true
+        )
+        assertEquals(ApkPatcher.Strategy.BRANCH_FLIP, strategy)
+    }
+
+    @Test
+    fun fallbackChainsAreReturnTypeAware() {
+        assertEquals(
+            listOf(ApkPatcher.Strategy.RETURN_OVERRIDE, ApkPatcher.Strategy.CONST_FLIP),
+            ApkPatcher.fallbackChain(ApkPatcher.Strategy.EARLY_TRUE, "Z")
+        )
+        assertEquals(
+            listOf(ApkPatcher.Strategy.BOXED_TRUE, ApkPatcher.Strategy.RETURN_OVERRIDE),
+            ApkPatcher.fallbackChain(ApkPatcher.Strategy.SETTER_FORCE_TRUE, "Ljava/lang/Boolean;")
+        )
+        assertEquals(
+            listOf(ApkPatcher.Strategy.FIELD_TRUE),
+            ApkPatcher.fallbackChain(ApkPatcher.Strategy.BRANCH_FLIP, "V")
+        )
+        assertEquals(
+            listOf(ApkPatcher.Strategy.STATEFLOW_TRUE),
+            ApkPatcher.fallbackChain(
+                ApkPatcher.Strategy.REACTIVE_FLIP_TRUE,
+                "Lkotlinx/coroutines/flow/StateFlow;"
+            )
+        )
+        assertTrue(
+            ApkPatcher.fallbackChain(ApkPatcher.Strategy.LIVEDATA_TRUE, "Landroidx/lifecycle/LiveData;")
+                .isEmpty()
+        )
     }
 
     @Test

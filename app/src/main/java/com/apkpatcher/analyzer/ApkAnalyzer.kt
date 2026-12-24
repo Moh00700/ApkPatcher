@@ -15,6 +15,7 @@ import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.instruction.formats.Instruction21t
 import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
@@ -44,6 +45,11 @@ data class AnalysisResult(
      */
     val callerPatchable: Boolean = false,
     val callerSignatures: List<String> = emptyList(),
+    /** Void method whose premium branch can be neutralized (see BRANCH_FLIP). */
+    val branchFlip: Boolean = false,
+    val branchIndex: Int = -1,
+    /** True when the branch should be forced taken (goto), false = never taken (nop). */
+    val branchTakeTarget: Boolean = false,
     val callerCount: Int = 0,
     val evidence: List<String> = emptyList(),
     /** Set for findings inside a plain JS asset (React Native / Cordova / Ionic). */
@@ -416,7 +422,10 @@ object ApkAnalyzer {
         val reactiveFlip: Boolean = false,
         val revenueCatTouch: Boolean = false,
         val adaptyTouch: Boolean = false,
-        val riskyGetter: Boolean = false
+        val riskyGetter: Boolean = false,
+        val branchFlip: Boolean = false,
+        val branchIndex: Int = -1,
+        val branchTakeTarget: Boolean = false
     )
 
     private data class Body(
@@ -430,7 +439,11 @@ object ApkAnalyzer {
         var constRegister: Int = -1,
         var instrCount: Int = 0,
         /** Dotted owner.name of the first boolean field read by the method. */
-        var boolFieldRead: String? = null
+        var boolFieldRead: String? = null,
+        /** Instruction index of a boolean-test branch whose target side is paywall-ish. */
+        var branchFlipIndex: Int = -1,
+        /** True when execution should always take the branch target. */
+        var branchTakeTarget: Boolean = false
     )
 
     private data class Scored(
@@ -1087,7 +1100,10 @@ object ApkAnalyzer {
                             ?: (if (jsonDefaultFlip) jsonDefaultKey else null)
                             ?: (if (prefReadDefaultFlip) prefReadKey else null)
                             ?: (if (featureFlagSdk) featureFlagKey else null),
-                        riskyGetter = isSimpleGetter && strong && riskyCompanionField
+                        riskyGetter = isSimpleGetter && strong && riskyCompanionField,
+                        branchFlip = body.branchFlipIndex >= 0,
+                        branchIndex = body.branchFlipIndex,
+                        branchTakeTarget = body.branchTakeTarget
                     )
                 }
             }
@@ -2064,6 +2080,75 @@ object ApkAnalyzer {
         return false
     }
 
+    /**
+     * Finds a boolean-test branch (if-eqz/if-nez on a field/invoke boolean)
+     * where exactly one side looks paywall-ish (paywall/subscription/
+     * upgrade/startActivity references). Records the instruction index and
+     * whether execution should skip the branch (paywall is the target) or
+     * always take it (paywall is the fallthrough). Direction is decided by
+     * content, never by blind inversion.
+     */
+    private fun detectBranchFlip(instructions: List<Instruction>, body: Body) {
+        fun blockIsPaywallish(from: Int): Boolean {
+            val end = minOf(instructions.size, from + 16)
+            for (j in from until end) {
+                val ins = instructions[j]
+                if (ins !is ReferenceInstruction) continue
+                val text = when (val ref = ins.reference) {
+                    is MethodReference ->
+                        (ref.definingClass + "->" + ref.name).lowercase()
+                    is StringReference -> ref.string.lowercase()
+                    else -> continue
+                }
+                if (text.contains("paywall") || text.contains("subscription") ||
+                    text.contains("upgrade") || text.contains("startactivity")
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        var boolReg = -1
+        var boolRegAt = -99
+        for ((index, instr) in instructions.withIndex()) {
+            when (instr.opcode) {
+                Opcode.IGET_BOOLEAN, Opcode.SGET_BOOLEAN -> {
+                    boolReg = (instr as? OneRegisterInstruction)?.registerA ?: -1
+                    boolRegAt = index
+                }
+                Opcode.MOVE_RESULT, Opcode.MOVE_RESULT_OBJECT -> {
+                    val prev = instructions.getOrNull(index - 1)
+                    val prevRef = (prev as? ReferenceInstruction)?.reference as? MethodReference
+                    if (prev != null && prevRef != null &&
+                        (prevRef.returnType == "Z" || prevRef.returnType == BOXED_BOOLEAN)
+                    ) {
+                        boolReg = (instr as? OneRegisterInstruction)?.registerA ?: -1
+                        boolRegAt = index
+                    }
+                }
+            }
+            if ((instr.opcode == Opcode.IF_EQZ || instr.opcode == Opcode.IF_NEZ) &&
+                boolReg >= 0 && index - boolRegAt in 1..4 &&
+                instr is Instruction21t && instr.registerA == boolReg
+            ) {
+                val branchOffset = instr.codeOffset
+                val delta = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: continue
+                val targetOffset = branchOffset + delta
+                val targetIndex = instructions.indexOfFirst { it.codeOffset == targetOffset }
+                if (targetIndex < 0) continue
+                val targetPaywall = blockIsPaywallish(targetIndex)
+                val fallPaywall = blockIsPaywallish(index + 1)
+                if (targetPaywall == fallPaywall) continue
+                body.branchFlipIndex = index
+                // Paywall on the taken side -> never jump (nop). Paywall in
+                // fallthrough -> always jump to the target.
+                body.branchTakeTarget = fallPaywall
+                return
+            }
+        }
+    }
+
     private fun analyzeBody(instructions: List<Instruction>): Body {
         val body = Body(instrCount = instructions.size)
 
@@ -2113,6 +2198,8 @@ object ApkAnalyzer {
             }
         }
 
+        detectBranchFlip(instructions, body)
+
         if (body.hasNetworkCall) body.hasObfuscation = false
         return body
     }
@@ -2133,6 +2220,19 @@ object ApkAnalyzer {
         if (callerSignatures.size > 5) {
             out.add("…and ${callerSignatures.size - 5} more app-owned call site(s).")
         }
+        out.add("Rebuild the APK and sign it with your own key (AUTO-PATCH does this).")
+        out.add("Launch the app and verify the premium feature is unlocked.")
+        return out
+    }
+
+    private fun buildBranchFlipSteps(candidate: CandidateInfo): List<String> {
+        val out = ArrayList<String>()
+        out.add(
+            "Open ${candidate.dottedClass} in jadx/apktool and find ${candidate.methodName} " +
+                "(instruction ${candidate.branchIndex}). AUTO-PATCH rewrites the premium " +
+                "branch there so the paywall path is never taken and the feature path " +
+                "always runs, leaving the rest of the method untouched."
+        )
         out.add("Rebuild the APK and sign it with your own key (AUTO-PATCH does this).")
         out.add("Launch the app and verify the premium feature is unlocked.")
         return out
@@ -2410,17 +2510,21 @@ object ApkAnalyzer {
                 "Force the method result to the expected success value."
         }
 
+        val branchFlip = !thirdParty && candidate.branchFlip &&
+            candidate.returnType == "V" && candidate.branchIndex >= 0
         val callerPatchable = thirdParty && candidate.hasImplementation &&
             callerSignatures.isNotEmpty() &&
             (candidate.returnType == "Z" || candidate.returnType == BOXED_BOOLEAN)
         val steps = if (callerPatchable) {
             buildCallerSideSteps(candidate, callerSignatures)
+        } else if (branchFlip) {
+            buildBranchFlipSteps(candidate)
         } else {
             buildSteps(candidate, type, body, callers, entryPath, fieldWriter)
         }
         val fieldPatch = writtenField != null &&
             isPremiumFieldName(writtenField.fieldName, candidate.classContext)
-        val patchable = callerPatchable || (!thirdParty && candidate.hasImplementation && (
+        val patchable = callerPatchable || branchFlip || (!thirdParty && candidate.hasImplementation && (
             fieldPatch ||
                 (candidate.installerSpoof && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.signatureHash && candidate.returnType == "Ljava/lang/String;") ||
@@ -2487,6 +2591,9 @@ object ApkAnalyzer {
             patchable = patchable,
             callerPatchable = callerPatchable,
             callerSignatures = callerSignatures,
+            branchFlip = branchFlip,
+            branchIndex = candidate.branchIndex,
+            branchTakeTarget = candidate.branchTakeTarget,
             callerCount = callers.size,
             evidence = evidence,
             thirdParty = thirdParty,

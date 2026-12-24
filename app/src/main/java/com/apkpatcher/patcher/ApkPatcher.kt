@@ -25,6 +25,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction12x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction32x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction20t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21t
@@ -119,7 +120,7 @@ object ApkPatcher {
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
-        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE, CALLER_SIDE_TRUE,
+        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE, CALLER_SIDE_TRUE, BRANCH_FLIP,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -1321,7 +1322,10 @@ object ApkPatcher {
                     prefReadDefaultFlip = finding?.prefReadDefaultFlip == true,
                     longExpiryGate = finding?.longExpiryGate == true,
                     reactiveFlip = finding?.reactiveFlip == true,
-                    featureFlagKey = if (finding?.featureFlagSdk == true) finding.setterFieldName else null
+                    featureFlagKey = if (finding?.featureFlagSdk == true) finding.setterFieldName else null,
+                    branchFlip = finding?.branchFlip == true,
+                    branchIndex = finding?.branchIndex ?: -1,
+                    branchTakeTarget = finding?.branchTakeTarget == true
                 )
                 val fieldName = when (strategy) {
                     Strategy.FIELD_TRUE -> {
@@ -1340,8 +1344,17 @@ object ApkPatcher {
                 }
                 out.add(
                     Target(
-                        method, sig, strategy, detail, fieldName, hashValue,
-                        targetIndex = finding?.setterIndex ?: -1,
+                        method, sig, strategy, detail, fieldName,
+                        stringValue = when (strategy) {
+                            Strategy.BRANCH_FLIP ->
+                                if (finding?.branchTakeTarget == true) "TAKE" else "SKIP"
+                            else -> hashValue
+                        },
+                        targetIndex = if (strategy == Strategy.BRANCH_FLIP) {
+                            finding?.branchIndex ?: -1
+                        } else {
+                            finding?.setterIndex ?: -1
+                        },
                         isPrefsSetter = finding?.setterIsPrefs == true
                     )
                 )
@@ -1756,6 +1769,10 @@ object ApkPatcher {
         longExpiryGate: Boolean = false,
         reactiveFlip: Boolean = false,
         featureFlagKey: String? = null
+    ,
+        branchFlip: Boolean = false,
+        branchIndex: Int = -1,
+        branchTakeTarget: Boolean = false
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -1982,6 +1999,18 @@ object ApkPatcher {
                 "return a new MutableLiveData(true) instead of the original LiveData"
             "sharedflow" -> return Strategy.SHARED_FLOW_TRUE to
                 "return a new MutableSharedFlow(true) instead of the original flow"
+        }
+
+        if (branchFlip && method.returnType == "V" && branchIndex >= 0) {
+            val branchIns = instructions.getOrNull(branchIndex)
+            if (branchIns != null &&
+                (branchIns.opcode == Opcode.IF_EQZ || branchIns.opcode == Opcode.IF_NEZ)
+            ) {
+                val mode = if (branchTakeTarget) "always taken (goto premium path)" else "never taken (paywall path skipped)"
+                return Strategy.BRANCH_FLIP to
+                    "rewrite the boolean branch at instruction $branchIndex so it is $mode"
+            }
+            return Strategy.SKIP to "branch-flip site no longer matches the expected branch"
         }
 
         if (method.returnType == "V") {
@@ -2260,6 +2289,48 @@ object ApkPatcher {
         }
     }
 
+    /**
+     * Strategies to try, in order, when the primary rewrite cannot be
+     * constructed for a method. Every fallback still forces the entitled
+     * outcome; chains are return-type aware so a fallback never produces
+     * a value the caller cannot accept.
+     */
+    internal fun fallbackChain(strategy: Strategy, returnType: String): List<Strategy> {
+        val byReturn = when (returnType) {
+            "Z" -> listOf(Strategy.RETURN_OVERRIDE, Strategy.CONST_FLIP)
+            BOXED_BOOLEAN -> listOf(Strategy.BOXED_TRUE, Strategy.RETURN_OVERRIDE)
+            "V" -> listOf(Strategy.FIELD_TRUE)
+            else -> emptyList()
+        }
+        val chain = when (strategy) {
+            Strategy.CONST_FLIP -> listOf(Strategy.RETURN_OVERRIDE)
+            Strategy.RETURN_OVERRIDE -> listOf(Strategy.CONST_FLIP)
+            Strategy.EARLY_TRUE -> listOf(Strategy.RETURN_OVERRIDE, Strategy.CONST_FLIP)
+            Strategy.EARLY_BOXED_TRUE -> listOf(Strategy.BOXED_TRUE, Strategy.RETURN_OVERRIDE)
+            Strategy.BOXED_TRUE -> listOf(Strategy.RETURN_OVERRIDE)
+            Strategy.FIELD_TRUE -> byReturn
+            Strategy.SETTER_FORCE_TRUE -> byReturn
+            Strategy.PREF_WRITE_TRUE -> byReturn
+            Strategy.JSON_DEFAULT_TRUE -> byReturn
+            Strategy.FEATURE_FLAG_KEY_TRUE -> byReturn
+            Strategy.BRANCH_FLIP -> byReturn
+            Strategy.REACTIVE_FLIP_TRUE -> when (returnType) {
+                "Lkotlinx/coroutines/flow/StateFlow;",
+                "Lkotlinx/coroutines/flow/MutableStateFlow;" -> listOf(Strategy.STATEFLOW_TRUE)
+                "Lkotlinx/coroutines/flow/SharedFlow;",
+                "Lkotlinx/coroutines/flow/MutableSharedFlow;" -> listOf(Strategy.SHARED_FLOW_TRUE)
+                "Lkotlinx/coroutines/flow/Flow;" -> listOf(Strategy.FLOW_TRUE)
+                "Landroidx/lifecycle/LiveData;",
+                "Landroidx/lifecycle/MutableLiveData;" -> listOf(Strategy.LIVEDATA_TRUE)
+                else -> emptyList()
+            }
+            Strategy.SUSPEND_TRUE -> listOf(Strategy.EARLY_BOXED_TRUE)
+            Strategy.FLOW_TRUE -> listOf(Strategy.STATEFLOW_TRUE)
+            else -> emptyList()
+        }
+        return chain.filter { it != strategy }
+    }
+
     private fun rebuildClass(
         cls: ClassDef,
         targets: List<Target>,
@@ -2284,29 +2355,50 @@ object ApkPatcher {
             var methodChanged = false
             for (target in methodTargets) {
                 val current = impl ?: break
-                val staged = ImmutableMethod(
-                    method.definingClass,
-                    method.name,
-                    method.parameters,
-                    method.returnType,
-                    method.accessFlags,
-                    method.annotations,
-                    method.hiddenApiRestrictions,
-                    current
-                )
-                val next = try {
-                    applyStrategy(staged, target)
-                } catch (t: Throwable) {
-                    null
+                var usedTarget: Target? = null
+                var next: MethodImplementation? = null
+                for (candidateStrategy in listOf(target.strategy) +
+                    fallbackChain(target.strategy, method.returnType)
+                ) {
+                    val staged = ImmutableMethod(
+                        method.definingClass,
+                        method.name,
+                        method.parameters,
+                        method.returnType,
+                        method.accessFlags,
+                        method.annotations,
+                        method.hiddenApiRestrictions,
+                        current
+                    )
+                    val attempt = if (candidateStrategy == target.strategy) {
+                        target
+                    } else {
+                        target.copy(strategy = candidateStrategy)
+                    }
+                    next = try {
+                        applyStrategy(staged, attempt)
+                    } catch (t: Throwable) {
+                        null
+                    }
+                    if (next != null) {
+                        usedTarget = attempt
+                        break
+                    }
                 }
-                if (next == null) {
+                val appliedTarget = usedTarget
+                if (next == null || appliedTarget == null) {
                     skipped.add("${target.signature} — rewrite failed (${target.strategy})")
                     continue
                 }
                 impl = next
                 methodChanged = true
-                patchedTargets.add(target)
-                applied.add("${target.signature} — ${target.strategy} · ${target.detail}")
+                patchedTargets.add(appliedTarget)
+                val fallbackNote = if (appliedTarget.strategy != target.strategy) {
+                    " (fallback from ${target.strategy})"
+                } else {
+                    ""
+                }
+                applied.add("${target.signature} — ${appliedTarget.strategy} · ${target.detail}$fallbackNote")
             }
 
             if (!methodChanged || impl == null) {
@@ -2488,6 +2580,42 @@ object ApkPatcher {
             }
         }
         return sites
+    }
+
+    /**
+     * Branch-flip construction: at the recorded branch instruction, either
+     * nop it (never taken: paywall path was the branch target) or replace
+     * it with an unconditional goto to the same target (always taken:
+     * paywall was the fallthrough). Direction was decided by the analyzer
+     * from which side referenced paywall/subscription/upgrade code.
+     */
+    internal fun buildBranchFlip(method: Method, target: Target): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val index = target.targetIndex
+        if (index < 0) return null
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        val branch = instructions.getOrNull(index) as? BuilderInstruction21t ?: return null
+        if (branch.opcode != Opcode.IF_EQZ && branch.opcode != Opcode.IF_NEZ) return null
+        if (target.stringValue == "TAKE") {
+            mutable.replaceInstruction(
+                index,
+                BuilderInstruction20t(Opcode.GOTO_16, branch.target)
+            )
+        } else {
+            mutable.replaceInstruction(index, BuilderInstruction10x(Opcode.NOP))
+        }
+        return mutable
+    }
+
+    internal fun verifiedBranchFlip(impl: MethodImplementation, target: Target): Boolean {
+        val instructions = impl.instructions.toList()
+        val ins = instructions.getOrNull(target.targetIndex) ?: return false
+        return if (target.stringValue == "TAKE") {
+            ins.opcode == Opcode.GOTO_16
+        } else {
+            ins.opcode == Opcode.NOP
+        }
     }
 
     /**
@@ -2785,6 +2913,7 @@ object ApkPatcher {
             Strategy.LIVEDATA_TRUE -> buildLiveDataTrue(method)
             Strategy.SHARED_FLOW_TRUE -> buildSharedFlowTrue(method)
             Strategy.CALLER_SIDE_TRUE -> buildCallerSideTrue(method, target)
+            Strategy.BRANCH_FLIP -> buildBranchFlip(method, target)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -3896,6 +4025,7 @@ object ApkPatcher {
             Strategy.CALLER_SIDE_TRUE -> verifiedCallerSideTrue(
                 impl, target.gateSignature ?: target.signature
             )
+            Strategy.BRANCH_FLIP -> verifiedBranchFlip(impl, target)
             Strategy.FLOW_TRUE -> hasMethodInvoke(
                 impl,
                 "Lkotlinx/coroutines/flow/FlowKt;",
