@@ -506,8 +506,20 @@ class ScannerViewModel @Inject constructor(
                 if (sources.isEmpty()) throw IllegalStateException("Installed APK files not found for $packageName")
                 val zipFile = File(appContext.cacheDir, "installed-${System.currentTimeMillis()}.apks")
                 ZipOutputStream(java.io.FileOutputStream(zipFile)).use { zos ->
+                    val usedNames = HashSet<String>()
                     sources.forEachIndexed { index, path ->
-                        val entryName = if (index == 0) "base.apk" else "split$index.apk"
+                        // Keep the installed file's real name (base.apk,
+                        // split_config.arm64_v8a.apk, ...) instead of
+                        // inventing split1.apk-style names.
+                        val leaf = File(path).name
+                            .replace(Regex("[^A-Za-z0-9._()-]"), "_")
+                            .trim('.', ' ')
+                            .ifBlank { if (index == 0) "base.apk" else "split_$index.apk" }
+                        var entryName = leaf
+                        var counter = 1
+                        while (!usedNames.add(entryName)) {
+                            entryName = leaf.removeSuffix(".apk") + "_${counter++}.apk"
+                        }
                         zos.putNextEntry(ZipEntry(entryName))
                         File(path).inputStream().use { it.copyTo(zos) }
                         zos.closeEntry()
@@ -900,7 +912,8 @@ class ScannerViewModel @Inject constructor(
                         findings,
                         newLabel,
                         pkg,
-                        installerTarget = installerTargetValue
+                        installerTarget = installerTargetValue,
+                        outputStem = outputStem()
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) patchStatus.value = msg
@@ -916,7 +929,10 @@ class ScannerViewModel @Inject constructor(
                         }
                     }
                 } else {
-                    val out = File(outDir, "patched-${System.currentTimeMillis()}.apk")
+                    val out = File(
+                        outDir,
+                        ApkPatcher.patchedOutputName(outputStem(), System.currentTimeMillis(), "apk")
+                    )
                     val report = ApkPatcher.patch(
                         appContext,
                         bundle.base,
@@ -968,6 +984,21 @@ class ScannerViewModel @Inject constructor(
             sourceName = targetName.value.orEmpty(),
             createdAt = System.currentTimeMillis()
         )
+    }
+
+    /**
+     * Stem for the patched output file name: the picked file's own stem
+     * (`_2c254d19` from `_2c254d19.xapk`) so outputs keep the input name,
+     * falling back to the package-based stem for installed-app imports
+     * (whose temp bundle is named `installed-<ts>.apks`).
+     */
+    private fun outputStem(): String {
+        val sourceName = activeBundle?.source?.name
+        val fromSource = sourceName
+            ?.substringBeforeLast('.')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.startsWith("installed-") }
+        return fromSource ?: safeFileStem()
     }
 
     private fun safeFileStem(): String {

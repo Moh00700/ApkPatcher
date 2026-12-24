@@ -124,6 +124,7 @@ object FileUtil {
         try {
             val files = dir.listFiles()?.filter { f ->
                 f.isFile && (f.name.startsWith("patched-") ||
+                    f.name.contains("-patched-") ||
                     f.name.startsWith("base-") || f.name.startsWith("split-"))
             } ?: return
             val stampRegex = Regex("-(\\d+)\\.(apk|apks)$")

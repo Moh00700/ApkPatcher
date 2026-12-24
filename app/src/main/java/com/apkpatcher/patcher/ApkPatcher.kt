@@ -279,6 +279,7 @@ object ApkPatcher {
         renameTo: String? = null,
         newPackage: String? = null,
         installerTarget: String = INSTALLER_PACKAGE,
+        outputStem: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
@@ -440,9 +441,13 @@ object ApkPatcher {
             }
 
             onProgress("Packaging patched .apks archive…")
-            val archive = File(outputDir, "patched-$stamp.apks")
+            val archive = File(outputDir, patchedOutputName(outputStem, stamp, "apks"))
             created.add(archive)
-            writeApksArchive(archive, apks)
+            writeApksArchive(
+                archive,
+                apks,
+                listOf("base.apk") + splits.map { it.name }
+            )
 
             val merged = report.copy(
                 applied = applied,
@@ -3861,11 +3866,49 @@ object ApkPatcher {
         verification.add("signature verified (${schemes.joinToString("+")}), $entries zip entries")
     }
 
-    private fun writeApksArchive(archive: File, apks: List<File>) {
+    /**
+     * Output file name for a patched APK/bundle: the input stem when one is
+     * known (`_2c254d19-patched-123456789.apks`), else the generic
+     * `patched-<stamp>` fallback. The numeric stamp stays at the end so
+     * [com.apkpatcher.util.FileUtil.pruneOldOutputs] can group runs.
+     */
+    internal fun patchedOutputName(stem: String?, stamp: Long, extension: String): String {
+        val clean = stem?.replace(Regex("[^A-Za-z0-9._-]+"), "-")?.trim('-', '.', ' ')
+            ?.trimEnd('.')
+            ?.takeIf { it.isNotBlank() && it != "patched" }
+        return if (clean != null) "$clean-patched-$stamp.$extension" else "patched-$stamp.$extension"
+    }
+
+    /**
+     * Writes the .apks archive. Entry names preserve the original split
+     * names from the input bundle (e.g. `split_config.arm64_v8a.apk`)
+     * instead of generic `split_N.apk`; the base entry is always
+     * `base.apk`, which bundle installers expect. Names are flattened,
+     * sanitized and de-duplicated.
+     */
+    internal fun writeApksArchive(archive: File, apks: List<File>, entryNames: List<String>) {
         archive.parentFile?.mkdirs()
+        val used = HashSet<String>()
         ZipOutputStream(FileOutputStream(archive)).use { zos ->
             apks.forEachIndexed { index, apk ->
-                val name = if (index == 0) "base.apk" else "split_${index}.apk"
+                val raw = if (index == 0) {
+                    "base.apk"
+                } else {
+                    entryNames.getOrNull(index)
+                        ?.substringAfterLast('/')
+                        ?.substringAfterLast('\\')
+                        ?.replace(Regex("[^A-Za-z0-9._()-]"), "_")
+                        ?.trim('.', ' ')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "split_$index.apk"
+                }
+                val base = if (raw.endsWith(".apk", ignoreCase = true)) raw else "$raw.apk"
+                var name = base
+                var counter = 1
+                while (!used.add(name)) {
+                    name = base.removeSuffix(".apk") + "_$counter.apk"
+                    counter++
+                }
                 zos.putNextEntry(ZipEntry(name))
                 apk.inputStream().use { it.copyTo(zos) }
                 zos.closeEntry()

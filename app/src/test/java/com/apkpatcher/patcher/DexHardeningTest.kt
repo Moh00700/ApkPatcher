@@ -1591,4 +1591,53 @@ class DexHardeningTest {
         assertEquals(false, instructions.any { it.opcode == Opcode.CHECK_CAST })
         assertEquals(true, instructions.any { it.opcode == Opcode.INSTANCE_OF })
     }
+
+    @Test
+    fun patchedOutputNameKeepsInputStem() {
+        assertEquals(
+            "_2c254d19-patched-42.apks",
+            ApkPatcher.patchedOutputName("_2c254d19", 42L, "apks")
+        )
+        assertEquals(
+            "MyApp-patched-42.apk",
+            ApkPatcher.patchedOutputName("MyApp", 42L, "apk")
+        )
+        assertEquals(
+            "patched-42.apk",
+            ApkPatcher.patchedOutputName(null, 42L, "apk")
+        )
+        assertEquals(
+            "patched-42.apk",
+            ApkPatcher.patchedOutputName("  ", 42L, "apk")
+        )
+        assertEquals(
+            "my-app-file-patched-42.apk",
+            ApkPatcher.patchedOutputName("my app/file", 42L, "apk")
+        )
+    }
+
+    @Test
+    fun apksArchivePreservesOriginalSplitNames() {
+        val dir = java.nio.file.Files.createTempDirectory("apks-names").toFile()
+        try {
+            val base = java.io.File(dir, "whatever-base.apk").apply { writeBytes(byteArrayOf(1)) }
+            val split = java.io.File(dir, "split_config.arm64_v8a.apk").apply { writeBytes(byteArrayOf(2)) }
+            val splitDup = java.io.File(dir, "other.apk").apply { writeBytes(byteArrayOf(3)) }
+            val archive = java.io.File(dir, "out.apks")
+            ApkPatcher.writeApksArchive(
+                archive,
+                listOf(base, split, splitDup),
+                listOf("base.apk", "split_config.arm64_v8a.apk", "split_config.arm64_v8a.apk")
+            )
+            val names = java.util.zip.ZipFile(archive).use { zip ->
+                zip.entries().toList().map { it.name }
+            }
+            assertEquals(
+                listOf("base.apk", "split_config.arm64_v8a.apk", "split_config.arm64_v8a_1.apk"),
+                names
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
