@@ -1930,16 +1930,16 @@ private fun InstallSourceCard(
     val scheme = MaterialTheme.colorScheme
     var showDetails by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(true) }
-    val accent = if (checked) scheme.primary else scheme.onSurfaceVariant
+    val accent = if (checked) Teal() else scheme.onSurfaceVariant
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
         border = BorderStroke(
             1.dp,
-            if (checked) scheme.primary.copy(alpha = 0.70f) else scheme.outline.copy(alpha = 0.55f)
+            if (checked) Teal().copy(alpha = 0.55f) else scheme.outline.copy(alpha = 0.55f)
         ),
         colors = CardDefaults.outlinedCardColors(
-            containerColor = if (checked) scheme.primary.copy(alpha = 0.08f) else scheme.surface
+            containerColor = scheme.surface
         )
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -1996,7 +1996,7 @@ private fun InstallSourceCard(
                         } else {
                             "Off · leave the installer source untouched"
                         },
-                        color = if (checked) scheme.primary else scheme.onSurface,
+                        color = if (checked) Teal() else scheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.5.sp,
                         lineHeight = 16.sp
@@ -2331,7 +2331,7 @@ private fun PatchContent(
                         } else {
                             "Same as the current name."
                         },
-                        color = if (renameActive) scheme.primary else scheme.onSurfaceVariant,
+                        color = if (renameActive) Teal() else scheme.onSurfaceVariant,
                         fontWeight = if (renameActive) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = 11.sp
                     )
@@ -2347,7 +2347,7 @@ private fun PatchContent(
         Spacer(Modifier.height(6.dp))
         Text(
             "Optional · rewrites the package attribute in AndroidManifest.xml on the base APK and every split, then re-signs. Data stays under the new ID, so the app installs alongside the original and starts with fresh app data. The old name is not migrated, and code, shortcuts, deep links, backup rules or license checks that hardcode the old ID can break.",
-            color = Orange(),
+            color = scheme.onSurfaceVariant,
             fontSize = 11.5.sp,
             lineHeight = 16.sp
         )
@@ -2604,7 +2604,7 @@ private fun PatchContent(
                             if (checked) color.copy(alpha = 0.55f) else scheme.outline.copy(alpha = 0.40f)
                         ),
                         colors = CardDefaults.outlinedCardColors(
-                            containerColor = if (checked) color.copy(alpha = 0.08f) else scheme.surface
+                            containerColor = scheme.surface
                         )
                     ) {
                         Row(
