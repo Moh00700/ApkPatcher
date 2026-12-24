@@ -2139,6 +2139,14 @@ object ApkAnalyzer {
 
         var boolReg = -1
         var boolRegAt = -99
+        // Instruction code offsets computed from code-unit widths (the
+        // Instruction interface has no codeOffset accessor).
+        val offsets = ArrayList<Int>(instructions.size)
+        var runningOffset = 0
+        for (ins in instructions) {
+            offsets.add(runningOffset)
+            runningOffset += ins.codeUnits
+        }
         for ((index, instr) in instructions.withIndex()) {
             when (instr.opcode) {
                 Opcode.IGET_BOOLEAN, Opcode.SGET_BOOLEAN -> {
@@ -2155,15 +2163,16 @@ object ApkAnalyzer {
                         boolRegAt = index
                     }
                 }
+                else -> Unit
             }
             if ((instr.opcode == Opcode.IF_EQZ || instr.opcode == Opcode.IF_NEZ) &&
                 boolReg >= 0 && index - boolRegAt in 1..4 &&
                 instr is Instruction21t && instr.registerA == boolReg
             ) {
-                val branchOffset = instr.codeOffset
+                val branchOffset = offsets[index]
                 val delta = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: continue
                 val targetOffset = branchOffset + delta
-                val targetIndex = instructions.indexOfFirst { it.codeOffset == targetOffset }
+                val targetIndex = offsets.indexOf(targetOffset)
                 if (targetIndex < 0) continue
                 val targetPaywall = blockIsPaywallish(targetIndex)
                 val fallPaywall = blockIsPaywallish(index + 1)

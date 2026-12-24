@@ -2652,6 +2652,7 @@ object ApkPatcher {
                     )
                     changed = true
                 }
+                else -> Unit
             }
         }
         return if (changed) mutable else null
@@ -4026,6 +4027,11 @@ object ApkPatcher {
                 impl, target.gateSignature ?: target.signature
             )
             Strategy.BRANCH_FLIP -> verifiedBranchFlip(impl, target)
+            Strategy.SHARED_FLOW_TRUE -> hasMethodInvoke(
+                impl,
+                "Lkotlinx/coroutines/flow/MutableSharedFlowImpl;",
+                "tryEmit"
+            )
             Strategy.FLOW_TRUE -> hasMethodInvoke(
                 impl,
                 "Lkotlinx/coroutines/flow/FlowKt;",

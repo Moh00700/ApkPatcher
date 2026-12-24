@@ -145,7 +145,7 @@ object AssetGateScanner {
                     if (asset.hermes) {
                         val bundle = HermesBytecode.parse(asset.bytes)
                         if (bundle != null) {
-                            for (hit in hermesStringHits(name, bundle, asset.bytes)) {
+                            for (hit in hermesStringHits(name, bundle, asset.bytes, isActive = { scanJob?.isActive != false })) {
                                 findings.add(toResult(hit))
                             }
                         } else {
@@ -225,7 +225,8 @@ object AssetGateScanner {
     private fun hermesStringHits(
         path: String,
         bundle: HermesBytecode.Bundle,
-        bytes: ByteArray
+        bytes: ByteArray,
+        isActive: () -> Boolean = { true }
     ): List<Hit> {
         val best = LinkedHashMap<String, Hit>()
         val strings = bundle.strings
@@ -291,10 +292,10 @@ object AssetGateScanner {
         val stringIds = selected.mapNotNull { it.hermesInfo?.stringId }.toSet()
         if (stringIds.isEmpty()) return selected
         val xrefs = HermesBytecode.findStringXrefDetails(
-            bytes, bundle, stringIds, isActive = { scanJob?.isActive != false }
+            bytes, bundle, stringIds, isActive = isActive
         )
         val xrefs16 = HermesBytecode.findStringXrefDetails16(
-            bytes, bundle, stringIds, isActive = { scanJob?.isActive != false }
+            bytes, bundle, stringIds, isActive = isActive
         )
         if (xrefs.isEmpty() && xrefs16.isEmpty()) return selected
         val nameByStringId = HashMap<Int, String>()
