@@ -2823,6 +2823,23 @@ private fun ResultCard(
                         )
                     }
                 }
+                if (r.serverEnforced) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Blue().copy(alpha = 0.18f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            "SERVER CHECK",
+                            color = Blue(),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.4.sp
+                        )
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 Text("${r.confidence}%", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }

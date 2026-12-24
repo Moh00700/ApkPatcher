@@ -45,6 +45,12 @@ data class AnalysisResult(
      */
     val callerPatchable: Boolean = false,
     val callerSignatures: List<String> = emptyList(),
+    /**
+     * True when the value most likely comes from the network with no local
+     * boolean source, so forcing the getter locally may not unlock
+     * server-rechecked features. Advisory only; patching still applies.
+     */
+    val serverEnforced: Boolean = false,
     /** Void method whose premium branch can be neutralized (see BRANCH_FLIP). */
     val branchFlip: Boolean = false,
     val branchIndex: Int = -1,
@@ -388,6 +394,7 @@ object ApkAnalyzer {
         val evidence: List<String>,
         val billingTouch: Boolean,
         val prefTouch: Boolean,
+        val dataStoreTouch: Boolean = false,
         val remoteConfigTouch: Boolean,
         val stringHit: Boolean,
         val invokesAnything: Boolean,
@@ -540,6 +547,7 @@ object ApkAnalyzer {
                     var revenueCatTouch = false
                     var adaptyTouch = false
                     var prefTouch = false
+                    var dataStoreTouch = false
                     var remoteConfigTouch = false
                     var invokesAnything = false
                     var writesField = false
@@ -688,6 +696,13 @@ object ApkAnalyzer {
                                 if (dc == "Landroid/content/SharedPreferences;" && ref.name == "getBoolean") {
                                     prefTouch = true
                                     if (evidence.size < 6) evidence.add("prefs getBoolean")
+                                }
+                                if (dc.startsWith("Landroidx/datastore/") ||
+                                    ref.name.contains("booleanPreferencesKey") ||
+                                    dc.contains("DataStore")
+                                ) {
+                                    dataStoreTouch = true
+                                    if (evidence.size < 6) evidence.add("DataStore ${ref.name}")
                                 }
                                 if (dc.startsWith("Lcom/google/firebase/remoteconfig/") && ref.name == "getBoolean") {
                                     remoteConfigTouch = true
@@ -1062,6 +1077,7 @@ object ApkAnalyzer {
                         evidence = evidence.distinct().take(4),
                         billingTouch = billingTouch,
                         prefTouch = prefTouch,
+                        dataStoreTouch = dataStoreTouch,
                         remoteConfigTouch = remoteConfigTouch,
                         stringHit = stringHit,
                         invokesAnything = invokesAnything,
@@ -2238,6 +2254,22 @@ object ApkAnalyzer {
         return out
     }
 
+    /**
+     * Network-sourced entitlement with no local boolean source (prefs,
+     * written field, reactive holder, JSON/flag defaults) is likely
+     * re-checked server-side. Pure so it is unit-testable.
+     */
+    internal fun isLikelyServerEnforced(
+        hasNetworkCall: Boolean,
+        prefTouch: Boolean,
+        setterForce: Boolean,
+        jsonDefaultFlip: Boolean,
+        prefReadDefaultFlip: Boolean,
+        reactiveFlip: Boolean,
+        hasWrittenField: Boolean
+    ): Boolean = hasNetworkCall && !prefTouch && !setterForce &&
+        !jsonDefaultFlip && !prefReadDefaultFlip && !reactiveFlip && !hasWrittenField
+
     private fun buildResult(
         candidate: CandidateInfo,
         callers: List<String>,
@@ -2273,6 +2305,7 @@ object ApkAnalyzer {
             candidate.featureFlagSdk -> AnalysisResult.Type.BILLING_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
+            candidate.dataStoreTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
             writtenField != null &&
                 isPremiumFieldName(writtenField.fieldName, candidate.classContext) ->
@@ -2349,6 +2382,8 @@ object ApkAnalyzer {
             AnalysisResult.Type.PREF_GATE ->
                 if (candidate.prefReadDefaultFlip) {
                     "Reads a stored boolean via SharedPreferences.getBoolean(key, false) under key `${candidate.setterFieldName}`. $callerTrace. Flip the false default to true so the read starts entitled when the key was never written."
+                } else if (candidate.dataStoreTouch) {
+                    "Reads a stored boolean from DataStore whose key looks premium-related. $callerTrace. Force the returned value to true so the stored preference starts entitled."
                 } else {
                     "Reads a stored boolean (SharedPreferences) whose key looks premium-related. $callerTrace. Force the returned value to true."
                 }
@@ -2512,15 +2547,31 @@ object ApkAnalyzer {
 
         val branchFlip = !thirdParty && candidate.branchFlip &&
             candidate.returnType == "V" && candidate.branchIndex >= 0
+        val serverEnforced = isLikelyServerEnforced(
+            hasNetworkCall = body.hasNetworkCall,
+            prefTouch = candidate.prefTouch,
+            setterForce = candidate.setterForce,
+            jsonDefaultFlip = candidate.jsonDefaultFlip,
+            prefReadDefaultFlip = candidate.prefReadDefaultFlip,
+            reactiveFlip = candidate.reactiveFlip,
+            hasWrittenField = writtenField != null
+        )
         val callerPatchable = thirdParty && candidate.hasImplementation &&
             callerSignatures.isNotEmpty() &&
             (candidate.returnType == "Z" || candidate.returnType == BOXED_BOOLEAN)
-        val steps = if (callerPatchable) {
+        val baseSteps = if (callerPatchable) {
             buildCallerSideSteps(candidate, callerSignatures)
         } else if (branchFlip) {
             buildBranchFlipSteps(candidate)
         } else {
             buildSteps(candidate, type, body, callers, entryPath, fieldWriter)
+        }
+        val steps = if (serverEnforced) {
+            baseSteps + "Note: this value appears to come from the network with no local " +
+                "source, so the server may re-check entitlement and re-lock the feature. " +
+                "Patching still forces the local result true (e.g. for offline UI gates)."
+        } else {
+            baseSteps
         }
         val fieldPatch = writtenField != null &&
             isPremiumFieldName(writtenField.fieldName, candidate.classContext)
@@ -2569,6 +2620,7 @@ object ApkAnalyzer {
             evidence.add("entitlement field ${body.boolFieldRead} written by ${fieldWriter.replace('/', '.')}")
         }
         if (thirdParty) evidence.add("scope: third-party library class (analysis only)")
+        if (serverEnforced) evidence.add("likely server-enforced (network value source)")
 
         return AnalysisResult(
             type = type,
@@ -2577,7 +2629,7 @@ object ApkAnalyzer {
             line = writtenField?.constIndex
                 ?: body.constLine.takeIf { body.hasConstTrue || body.hasConstFalse },
             confidence = confidence,
-            description = scopeNote + riskNote + description,
+            description = scopeNote + riskNote + description + if (serverEnforced) { " Likely server-enforced: the value comes from a network call with no local source, so the server may re-check." } else { "" },
             patchHint = when {
                 callerPatchable -> "Caller-side patch: $hint"
                 thirdParty -> "Manual-only SDK finding: $hint"
@@ -2591,6 +2643,7 @@ object ApkAnalyzer {
             patchable = patchable,
             callerPatchable = callerPatchable,
             callerSignatures = callerSignatures,
+            serverEnforced = serverEnforced,
             branchFlip = branchFlip,
             branchIndex = candidate.branchIndex,
             branchTakeTarget = candidate.branchTakeTarget,
