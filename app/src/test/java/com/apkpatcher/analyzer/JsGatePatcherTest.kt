@@ -161,13 +161,13 @@ class JsGatePatcherTest {
             isPremium=true;
             if (false){a();}
             if (true){b();}
-            if(isPremium!==!1){keep();}
+            if (true){keep();}
             isPremium!=!1;
             isPremium=!10;
             """.trimIndent(),
             result.text
         )
-        assertEquals(5, result.edits)
+        assertEquals(6, result.edits)
     }
 
     @Test

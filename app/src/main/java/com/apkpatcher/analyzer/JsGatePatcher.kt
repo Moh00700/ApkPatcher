@@ -175,10 +175,10 @@ object JsGatePatcher {
             // 7c. Ternary assignments: gate = cond ? !0 : !1 (and true/false forms).
             // Only the false branch literal is flipped, making the gate true either way.
             val ternaryTrueFirst = Regex(
-                "(?i)(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(?:true|!0)(\\s*:\\s*)(?:false|!1)$after"
+                "(?i)(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(true|!0)(\\s*:\\s*)(?:false|!1)$after"
             )
             val r7e = replaceCode(out, ternaryTrueFirst) { m ->
-                m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + "true"
+                m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + m.groupValues[4] + "true"
             }
             if (r7e != null) {
                 out = r7e.first
