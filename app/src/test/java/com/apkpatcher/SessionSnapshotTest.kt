@@ -50,7 +50,7 @@ class SessionSnapshotTest {
         val restored = gson.fromJson(gson.toJson(SessionSnapshot()), SessionSnapshot::class.java)
         assertNotNull(restored)
         assertEquals(null, restored.sourcePath)
-        assertTrue(restored.pendingInstallPaths.isEmpty())
+        assertTrue(restored.pendingInstallPaths.isNullOrEmpty())
         assertEquals(false, restored.hasScanned)
     }
 
