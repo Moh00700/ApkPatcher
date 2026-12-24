@@ -104,10 +104,15 @@ internal object DeviceApkSigner {
             error("Could not replace the previous signed APK.")
         }
         try {
+            // JAR (v1) signatures are ignored on Android 7+ when v2/v3 are
+            // present, and apksig's verifier short-circuits on v1 signer
+            // errors even when v2/v3 verify cleanly. Only emit v1 for
+            // apps whose minSdk actually needs it (< 24).
+            val effectiveV1 = useV1 && manifestMinSdk(input) < 24
             ApkSigner.Builder(listOf(signer))
                 .setInputApk(input)
                 .setOutputApk(output)
-                .setV1SigningEnabled(useV1)
+                .setV1SigningEnabled(effectiveV1)
                 .setV2SigningEnabled(true)
                 .setV3SigningEnabled(true)
                 .setMinSdkVersion(MIN_SUPPORTED_SDK)
@@ -120,6 +125,14 @@ internal object DeviceApkSigner {
             output.delete()
             throw error
         }
+    }
+
+    /** minSdkVersion from the APK manifest, or [MIN_SUPPORTED_SDK] if unreadable. */
+    private fun manifestMinSdk(input: File): Int = try {
+        @Suppress("DEPRECATION")
+        com.android.apksig.internal.apk.ApkUtils.getMinSdkVersionFromApk(input)
+    } catch (_: Throwable) {
+        MIN_SUPPORTED_SDK
     }
 
     private fun createSigningKey() {
