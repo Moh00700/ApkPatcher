@@ -1957,6 +1957,17 @@ private fun ResultsContent(
     }
 }
 
+private val INSTALLER_PRESETS = listOf(
+    "Play Store" to "com.android.vending",
+    "Amazon Appstore" to "com.amazon.venezia",
+    "Samsung Galaxy" to "com.sec.android.app.samsungapps",
+    "F-Droid" to "org.fdroid.fdroid"
+)
+
+/** Friendly store name for a target package (the package itself if custom). */
+private fun installerStoreLabel(targetPackage: String): String =
+    INSTALLER_PRESETS.firstOrNull { it.second == targetPackage }?.first ?: targetPackage
+
 @Composable
 private fun InstallSourceCard(
     checked: Boolean,
@@ -2034,7 +2045,7 @@ private fun InstallSourceCard(
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (checked) {
-                            "On · detected installer checks will return \"$targetPackage\""
+                            "On · detected installer checks will report as \"${installerStoreLabel(targetPackage)}\""
                         } else {
                             "Off · leave the installer source untouched"
                         },
@@ -2090,12 +2101,7 @@ private fun InstallSourceCard(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val presets = listOf(
-                        "Play Store" to "com.android.vending",
-                        "Amazon Appstore" to "com.amazon.venezia",
-                        "Samsung Galaxy" to "com.sec.android.app.samsungapps",
-                        "F-Droid" to "org.fdroid.fdroid"
-                    )
+                    val presets = INSTALLER_PRESETS
                     presets.forEachIndexed { index, (label, pkg) ->
                         if (index > 0) Spacer(Modifier.width(6.dp))
                         FilterChipBox(
