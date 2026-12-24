@@ -156,7 +156,7 @@ class ScannerViewModel @Inject constructor(
     private var pendingKeystoreFile: File? = null
     val installedApps = mutableStateListOf<InstalledAppItem>()
     val isLoadingInstalledApps = mutableStateOf(false)
-    val themeModeState = mutableStateOf(ThemeMode.CYBER)
+    val themeModeState = mutableStateOf(ThemeMode.CLASSIC)
     val themeStyleState = mutableStateOf(ThemeStyle.DARK)
     val saveHistory = mutableStateOf(true)
     val confettiEnabled = mutableStateOf(true)
@@ -188,10 +188,10 @@ class ScannerViewModel @Inject constructor(
         includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
         themeModeState.value = try {
             ThemeMode.valueOf(
-                prefs.getString(KEY_THEME, ThemeMode.CYBER.name) ?: ThemeMode.CYBER.name
+                prefs.getString(KEY_THEME, ThemeMode.CLASSIC.name) ?: ThemeMode.CLASSIC.name
             )
         } catch (_: Throwable) {
-            ThemeMode.CYBER
+            ThemeMode.CLASSIC
         }
         themeStyleState.value = try {
             ThemeStyle.valueOf(

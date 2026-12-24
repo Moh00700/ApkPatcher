@@ -2,6 +2,7 @@ package com.apkpatcher.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,14 +45,16 @@ internal fun BottomNav(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(scheme.surface)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .clip(RoundedCornerShape(28.dp))
+                .background(scheme.surfaceVariant)
+                .border(1.dp, scheme.outline, RoundedCornerShape(28.dp))
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomNavItem(
@@ -108,11 +111,11 @@ private fun BottomNavItem(
     val selected = tab == selectedTab
     val haptics = LocalHapticFeedback.current
     val pillColor by animateColorAsState(
-        if (selected) scheme.primary else Color.Transparent,
+        if (selected) scheme.primaryContainer else Color.Transparent,
         label = "navPill"
     )
     val iconColor by animateColorAsState(
-        if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+        if (selected) scheme.primary else scheme.onSurfaceVariant,
         label = "navIcon"
     )
     Column(
@@ -128,7 +131,7 @@ private fun BottomNavItem(
             Modifier
                 .width(48.dp)
                 .height(32.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(pillColor),
             contentAlignment = Alignment.Center
         ) {

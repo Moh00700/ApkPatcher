@@ -95,7 +95,7 @@ fun HistoryContent(
     ) {
         OutlinedCard(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -132,7 +132,7 @@ fun HistoryContent(
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("Search label, package, file…", fontSize = 12.sp) },
                         singleLine = true,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     )
                     Spacer(Modifier.height(10.dp))
                 }
@@ -288,7 +288,7 @@ private fun DiffSection(title: String, color: Color, lines: List<String>) {
             Modifier
                 .fillMaxWidth()
                 .padding(bottom = 4.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(color.copy(alpha = 0.10f))
                 .padding(horizontal = 8.dp, vertical = 5.dp)
         ) {
@@ -315,8 +315,8 @@ private fun HistoryRow(
     onToggleCompare: () -> Unit = {}
 ) {
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen),
-        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onOpen),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -332,14 +332,14 @@ private fun HistoryRow(
                     contentDescription = null,
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+                        .clip(RoundedCornerShape(12.dp)),
                     contentScale = ContentScale.Crop
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -422,7 +422,7 @@ fun SettingsContent(
     confettiEnabled: Boolean = true,
     includeThirdParty: Boolean = false,
     appVersion: String,
-    themeMode: ThemeMode = ThemeMode.CYBER,
+    themeMode: ThemeMode = ThemeMode.CLASSIC,
     themeStyle: ThemeStyle = ThemeStyle.DARK,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onThemeStyleChange: (ThemeStyle) -> Unit = {},
@@ -450,7 +450,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -472,21 +472,15 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        ThemeChoice(ThemeMode.AURORA, themeMode) { onThemeModeChange(it) }
-                        ThemeChoice(ThemeMode.SAKURA, themeMode) { onThemeModeChange(it) }
-                        ThemeChoice(ThemeMode.CYBER, themeMode) { onThemeModeChange(it) }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        ThemeChoice(ThemeMode.OCEAN, themeMode) { onThemeModeChange(it) }
-                        ThemeChoice(ThemeMode.VIOLET, themeMode) { onThemeModeChange(it) }
-                        ThemeChoice(ThemeMode.EMBER, themeMode) { onThemeModeChange(it) }
+                    ThemeMode.entries.chunked(3).forEach { rowModes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            rowModes.forEach { mode ->
+                                ThemeChoice(mode, themeMode) { onThemeModeChange(it) }
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(18.dp))
@@ -498,7 +492,7 @@ fun SettingsContent(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "Dark is the default. Light uses bright surfaces with the same accent colour. System follows the device setting.",
+                    "Classic follows System / Dark / Light. The other themes keep their own light or dark look.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -535,7 +529,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -587,7 +581,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -623,14 +617,14 @@ fun SettingsContent(
                     label = { Text("Keystore password", fontSize = 12.sp) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(12.dp)
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = onPickKeystoreFile,
                         modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(28.dp)
                     ) {
                         Text("Pick .p12/.pfx", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
@@ -638,7 +632,7 @@ fun SettingsContent(
                         onClick = { onUnlockKeystore(keystorePassword) },
                         enabled = keystorePassword.isNotBlank(),
                         modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(28.dp)
                     ) {
                         Text("Use imported keystore", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
@@ -657,7 +651,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -718,7 +712,7 @@ private fun PreferenceRow(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
@@ -763,7 +757,7 @@ private fun PreferenceActionRow(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
@@ -794,12 +788,12 @@ private fun ThemeStyleChoice(
     Box(
         modifier = modifier
             .height(42.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (selected) scheme.primary else scheme.surfaceVariant)
             .border(
                 1.dp,
                 if (selected) scheme.primary else scheme.outline.copy(alpha = 0.55f),
-                RoundedCornerShape(8.dp)
+                RoundedCornerShape(12.dp)
             )
             .clickable { onSelect(option) },
         contentAlignment = Alignment.Center
@@ -856,23 +850,35 @@ private fun ThemeChoice(option: ThemeMode, current: ThemeMode, onSelect: (ThemeM
 @Composable
 private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
     val colors = when (mode) {
-        ThemeMode.AURORA -> listOf(
-            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFF6366F1)
+        ThemeMode.CLASSIC -> listOf(
+            Color(0xFF2B2B2B), Color(0xFF2B2B2B), Color(0xFF303030), Color(0xFFC4B5FD)
         )
-        ThemeMode.SAKURA -> listOf(
-            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFEC4899)
+        ThemeMode.GLASS -> listOf(
+            Color(0xFF171B3D), Color(0xFF0E4452), Color(0xFF232B52), Color(0xFF9ED8FF)
         )
-        ThemeMode.CYBER -> listOf(
-            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFA855F7)
+        ThemeMode.FROST -> listOf(
+            Color(0xFFE4ECFF), Color(0xFFF3E6FF), Color(0xFFFFFFFF), Color(0xFF4A5BD6)
+        )
+        ThemeMode.MIDNIGHT -> listOf(
+            Color(0xFF000000), Color(0xFF000000), Color(0xFF1A1A1A), Color(0xFF8AB4FF)
         )
         ThemeMode.OCEAN -> listOf(
-            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFF2DD4BF)
+            Color(0xFF0B1E2D), Color(0xFF0A2E3E), Color(0xFF17384F), Color(0xFF5EEAD4)
         )
-        ThemeMode.VIOLET -> listOf(
-            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFA855F7)
+        ThemeMode.FOREST -> listOf(
+            Color(0xFF101A14), Color(0xFF101A14), Color(0xFF1E3326), Color(0xFF86EFAC)
         )
-        ThemeMode.EMBER -> listOf(
-            Color(0xFF050505), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFFFF8A4C)
+        ThemeMode.SUNSET -> listOf(
+            Color(0xFF1F1420), Color(0xFF2E1A16), Color(0xFF38222F), Color(0xFFFFA77A)
+        )
+        ThemeMode.CYBER -> listOf(
+            Color(0xFF0A0A12), Color(0xFF0A0A12), Color(0xFF1B1B2E), Color(0xFF00F0FF)
+        )
+        ThemeMode.SAND -> listOf(
+            Color(0xFFFBF6EE), Color(0xFFFBF6EE), Color(0xFFE8DCC6), Color(0xFF8A4B14)
+        )
+        ThemeMode.MINT -> listOf(
+            Color(0xFFF2FBF6), Color(0xFFF2FBF6), Color(0xFFCDE9D9), Color(0xFF0F766E)
         )
     }
     val ringColor = MaterialTheme.colorScheme.primary

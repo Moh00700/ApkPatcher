@@ -54,7 +54,7 @@ fun PatchReportCard(
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
@@ -167,7 +167,7 @@ private fun ReportSection(
                     Modifier
                         .fillMaxWidth()
                         .padding(bottom = 3.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(color.copy(alpha = 0.08f))
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                 ) {

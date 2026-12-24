@@ -47,7 +47,7 @@ fun TamperCard(risks: List<TamperRisk>) {
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.10f))
     ) {
@@ -100,14 +100,14 @@ private fun RiskRow(risk: TamperRisk) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(color.copy(alpha = 0.16f))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
@@ -174,7 +174,7 @@ fun TamperWarningDialog(
     ) {
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(0.92f),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
@@ -234,7 +234,7 @@ fun TamperWarningDialog(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onConfirm,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Red(),
                             contentColor = Color(0xFF1A0005)
