@@ -366,6 +366,39 @@ class HermesBytecodeTest {
     }
 
     @Test
+    fun opcodeTablesMatchUpstreamLengthsAndLoadConstOpcodes() {
+        // Lengths are the opcode counts in hermes-dec (BytecodeList.def) /
+        // r2hermes for HBC 93-94. A regenerated table that shifts entries
+        // (e.g. by indexing the instruction list instead of the opcode
+        // number) or truncates the tail fails here instead of silently
+        // mis-walking real bundles.
+        val expectedLengths = mapOf(
+            83 to 185, 84 to 199, 85 to 201, 86 to 201, 87 to 204,
+            89 to 204, 90 to 204, 92 to 206, 93 to 204, 94 to 206,
+            95 to 206, 96 to 206, 97 to 197, 98 to 219, 99 to 220
+        )
+        assertEquals(expectedLengths.keys, HermesOpcodeTables.SIZES.keys)
+        for ((version, length) in expectedLengths) {
+            val sizes = HermesOpcodeTables.SIZES.getValue(version)
+            assertEquals("HBC v$version opcode count", length, sizes.size)
+            assertTrue(sizes.all { it in 1..18 })
+            val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE.getValue(version)
+            val trueOpcode = HermesOpcodeTables.LOAD_CONST_TRUE.getValue(version)
+            // LoadConstTrue immediately precedes LoadConstFalse in every
+            // published table; both are opcode + Reg8 = 2 bytes, which is
+            // what makes the in-place flip same-size.
+            assertEquals("HBC v$version LCT", falseOpcode - 1, trueOpcode)
+            assertEquals("HBC v$version LoadConstFalse size", 2, sizes[falseOpcode])
+            assertEquals("HBC v$version LoadConstTrue size", 2, sizes[trueOpcode])
+        }
+        // Spot checks that catch the classic off-by-one shift at Inc (37):
+        // Inc is Reg8, Reg8 in every version that has it.
+        for (version in listOf(93, 94, 95, 96)) {
+            assertEquals("HBC v$version Inc size", 3, HermesOpcodeTables.SIZES.getValue(version)[37])
+        }
+    }
+
+    @Test
     fun rejectsGarbage() {
         assertFalse(HermesBytecode.looksLike(ByteArray(128) { 1 }))
         assertNull(HermesBytecode.parseHeader(ByteArray(128) { 1 }))

@@ -1,0 +1,132 @@
+package com.apkpatcher.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.apkpatcher.analyzer.AnalysisResult
+
+/**
+ * Builds a plain-text summary of one finding for the copy/share sheet.
+ */
+internal fun copyText(r: AnalysisResult): String = buildString {
+    appendLine("${r.type} · ${r.confidence}% · ${r.location}")
+    appendLine(r.description)
+    if (r.evidence.isNotEmpty()) {
+        appendLine("Evidence: " + r.evidence.joinToString("; "))
+    }
+    r.steps.forEachIndexed { i, s -> appendLine("${i + 1}. $s") }
+    if (r.patchHint.isNotBlank()) {
+        appendLine("Hint: ${r.patchHint}")
+    }
+}
+
+/**
+ * Human-readable size label for a workflow (e.g. Hermes bundle) byte count.
+ */
+internal fun workflowSizeLabel(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = bytes / 1024.0
+    return if (kb >= 1024.0) {
+        val mb = kb / 1024.0
+        val whole = mb.toLong()
+        val tenth = ((mb - whole) * 10).toInt().coerceIn(0, 9)
+        "$whole.$tenth MB"
+    } else {
+        "${kb.toLong().coerceAtLeast(1)} KB"
+    }
+}
+
+/**
+ * Pill-shaped badge showing a finding type with its color.
+ */
+@Composable
+internal fun TypeBadge(type: AnalysisResult.Type, color: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            typeLabel(type),
+            color = color,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            letterSpacing = 0.5.sp
+        )
+    }
+}
+
+/**
+ * Display label for a finding type.
+ */
+internal fun typeLabel(type: AnalysisResult.Type): String = when (type) {
+    AnalysisResult.Type.PAIRIP_GUARD -> "PAIRIP LICENSE"
+    AnalysisResult.Type.PAIRIP_NATIVE -> "PAIRIP NATIVE"
+    AnalysisResult.Type.TRACKER_CALL -> "TRACKER / ADS"
+    AnalysisResult.Type.INSTALL_SOURCE -> "INSTALL SOURCE"
+    AnalysisResult.Type.TAMPER_CHECK -> "TAMPER CHECK"
+    AnalysisResult.Type.PROMOTED_CONTENT -> "PROMOTED CONTENT"
+    AnalysisResult.Type.ROOT_GATE -> "ROOT GATE"
+    AnalysisResult.Type.BILLING_GATE -> "BILLING GATE"
+    AnalysisResult.Type.PREF_GATE -> "PREFS GATE"
+    AnalysisResult.Type.NETWORK_VERIFY -> "NETWORK CHECK"
+    AnalysisResult.Type.FLAG_TOGGLE -> "FLAG TOGGLE"
+    AnalysisResult.Type.BRANCH_GATE -> "BRANCH GATE"
+    AnalysisResult.Type.OBSCURED_LOGIC -> "OBFUSCATED"
+    AnalysisResult.Type.PREMIUM_CHECK -> "PREMIUM CHECK"
+    AnalysisResult.Type.LICENSE_GATE -> "LICENSE GATE"
+    AnalysisResult.Type.COROUTINE_GATE -> "COROUTINES / FLOW"
+    AnalysisResult.Type.ENCRYPTED_CONFIG -> "ENCRYPTED CONFIG"
+    AnalysisResult.Type.WEB_GATE -> "WEB / JS GATE"
+    AnalysisResult.Type.HERMES_GATE -> "HERMES BYTECODE"
+    AnalysisResult.Type.NATIVE_GATE -> "NATIVE GATE"
+    AnalysisResult.Type.RESOURCE_GATE -> "PAYWALL COPY"
+    AnalysisResult.Type.UNITY_METADATA -> "UNITY METADATA"
+    AnalysisResult.Type.FLUTTER_SNAPSHOT -> "FLUTTER DART"
+    AnalysisResult.Type.XAMARIN_ASSEMBLY -> "XAMARIN .NET"
+    AnalysisResult.Type.GODOT_SCRIPT -> "GODOT PCK"
+    AnalysisResult.Type.UNREAL_PAK -> "UNREAL PAK"
+}
+
+/**
+ * Color for a finding type badge.
+ */
+@Composable
+internal fun typeColor(type: AnalysisResult.Type): Color = when (type) {
+    AnalysisResult.Type.PAIRIP_GUARD -> Purple()
+    AnalysisResult.Type.PAIRIP_NATIVE -> Indigo()
+    AnalysisResult.Type.TRACKER_CALL -> Blue()
+    AnalysisResult.Type.INSTALL_SOURCE -> Teal()
+    AnalysisResult.Type.TAMPER_CHECK -> Red()
+    AnalysisResult.Type.PROMOTED_CONTENT -> Pink()
+    AnalysisResult.Type.ROOT_GATE -> Gold()
+    AnalysisResult.Type.BILLING_GATE -> Purple()
+    AnalysisResult.Type.PREF_GATE -> Teal()
+    AnalysisResult.Type.NETWORK_VERIFY -> Red()
+    AnalysisResult.Type.FLAG_TOGGLE -> Green()
+    AnalysisResult.Type.BRANCH_GATE -> Blue()
+    AnalysisResult.Type.OBSCURED_LOGIC -> Orange()
+    AnalysisResult.Type.PREMIUM_CHECK -> Accent()
+    AnalysisResult.Type.LICENSE_GATE -> Blue()
+    AnalysisResult.Type.COROUTINE_GATE -> Teal()
+    AnalysisResult.Type.ENCRYPTED_CONFIG -> Orange()
+    AnalysisResult.Type.WEB_GATE -> Pink()
+    AnalysisResult.Type.HERMES_GATE -> Indigo()
+    AnalysisResult.Type.NATIVE_GATE -> Purple()
+    AnalysisResult.Type.RESOURCE_GATE -> Gold()
+    AnalysisResult.Type.UNITY_METADATA -> Green()
+    AnalysisResult.Type.FLUTTER_SNAPSHOT -> Blue()
+    AnalysisResult.Type.XAMARIN_ASSEMBLY -> Teal()
+    AnalysisResult.Type.GODOT_SCRIPT -> Orange()
+    AnalysisResult.Type.UNREAL_PAK -> Lime()
+}

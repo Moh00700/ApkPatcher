@@ -1,0 +1,443 @@
+package com.apkpatcher.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import com.apkpatcher.analyzer.AppProfile
+import com.apkpatcher.analyzer.EngineWorkflow
+
+/**
+ * A tappable filter chip with optional active state styling.
+ */
+@Composable
+internal fun FilterChipBox(
+    label: String,
+    color: Color,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50.dp))
+            .background(if (active) color.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            label,
+            color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            letterSpacing = 0.5.sp
+        )
+    }
+}
+
+/**
+ * A tappable chip for one patch group. Shows how many findings in the group are
+ * selected (e.g. "2/3") and is filled once the whole group is selected, so the
+ * user can toggle an entire defense layer with one tap.
+ */
+@Composable
+internal fun PatchGroupChip(
+    label: String,
+    color: Color,
+    total: Int,
+    selectedCount: Int,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val allSelected = total > 0 && selectedCount == total
+    val anySelected = selectedCount > 0
+    val active = allSelected || anySelected
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50.dp))
+            .background(
+                when {
+                    allSelected -> color.copy(alpha = 0.30f)
+                    anySelected -> color.copy(alpha = 0.16f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                }
+            )
+            .border(
+                width = 1.dp,
+                color = if (active) color.copy(alpha = 0.6f) else Color.Transparent,
+                shape = RoundedCornerShape(50.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.5.sp
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "$selectedCount/$total",
+            color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.5.sp
+        )
+    }
+}
+
+/**
+ * Notice shown when viewing history without a loaded APK.
+ */
+@Composable
+internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.10f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text(
+                "HISTORY VIEW · The APK is not loaded. Reload it to auto-patch, or tap NEW and select a file.",
+                color = Orange(),
+                fontSize = 11.5.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            if (canReload) {
+                Button(
+                    onClick = onReload,
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Orange(),
+                        contentColor = Color(0xFF1A0E00)
+                    )
+                ) {
+                    Text("Reload APK & scan", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            } else {
+                Text(
+                    "No saved file link for this scan. Tap NEW and select it again.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.5.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Banner summarising the detected engine profile (patchable / not).
+ */
+@Composable
+internal fun ProfileBanner(profile: AppProfile) {
+    val accent = if (profile.dexPatchable) Teal() else Orange()
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = accent.copy(alpha = 0.10f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Engine",
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    profile.label.uppercase(),
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.5.sp
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(profile.summary, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp)
+            profile.notes.forEach { note ->
+                Spacer(Modifier.height(5.dp))
+                Row {
+                    Text("•", color = accent, fontSize = 12.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Card showing the detected engine workflow (files, commands, steps) with copy support.
+ */
+@Composable
+internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
+    val accent = Teal()
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(
+                "Engine workflow",
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 1.sp
+            )
+
+            if (workflow.files.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                workflow.files.forEachIndexed { index, file ->
+                    if (index > 0) Spacer(Modifier.height(6.dp))
+                    Text(
+                        file.role,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                    Text(
+                        file.path,
+                        color = accent,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp
+                    )
+                    val meta = listOf(file.detail, workflowSizeLabel(file.sizeBytes))
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.5.sp)
+                    }
+                }
+            }
+
+            if (workflow.commands.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Commands",
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(workflow.commands.joinToString("\n")))
+                            Toast.makeText(context, "Copied commands", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Copy", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                    }
+                }
+                workflow.commands.forEach { command ->
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            "$ $command",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+
+            if (workflow.steps.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Steps",
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp
+                )
+                workflow.steps.forEachIndexed { index, step ->
+                    Spacer(Modifier.height(5.dp))
+                    Row {
+                        Text(
+                            "${index + 1}.",
+                            color = accent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(step, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Progress card shown while patching is in progress.
+ */
+@Composable
+internal fun PatchProgress(status: String?) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(12.dp))
+            Text(status ?: "Working…", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+        }
+    }
+}
+
+/**
+ * Card shown when a patched APK is ready, with install/share/export actions.
+ */
+@Composable
+internal fun PatchedCard(
+    path: String,
+    onInstall: () -> Unit,
+    onShareApk: () -> Unit,
+    onExportApk: () -> Unit
+) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(
+                "Patched APK ready",
+                color = Gold(),
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                letterSpacing = 0.5.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                path,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onInstall,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Gold(), contentColor = Color(0xFF1A1400))
+            ) {
+                Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onShareApk,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        "Share APK",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+                OutlinedButton(
+                    onClick = onExportApk,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        "Export APK",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("Uninstall the original app first (different signature).", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+        }
+    }
+}
+
+/**
+ * Error card with a dismiss button.
+ */
+@Composable
+internal fun ErrorCard(message: String, onDismiss: () -> Unit) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text("Error", color = Red(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(message, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                Text("Dismiss", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+        }
+    }
+}

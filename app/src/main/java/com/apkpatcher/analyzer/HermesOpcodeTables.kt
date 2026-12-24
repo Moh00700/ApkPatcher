@@ -8,8 +8,12 @@ package com.apkpatcher.analyzer
  * (src/hermes_dec/parsers/hbc_opcodes/hbc*.py), which are themselves
  * generated from Meta's official BytecodeList.def; each entry is
  * 1 + the sum of its operand widths (binary_size in hermes-dec).
- * Versions without a table here (e.g. HBC 88/91/93/94) have no entry:
- * the walker refuses to guess and Hermes findings stay manual-only.
+ * HBC 93/94 have no hermes-dec table; theirs comes from r2hermes
+ * (src/lib/opcodes/v93.inc.c / v94.inc.c, binary_size per opcode),
+ * which agrees with hermes-dec on every version both publish.
+ * Versions without a table here (HBC 88/91) have no entry: those
+ * versions don't appear in any public Hermes source, so the walker
+ * refuses to guess and Hermes findings stay manual-only.
  */
 internal object HermesOpcodeTables {
     val SIZES: Map<Int, IntArray> = mapOf(
@@ -53,6 +57,16 @@ internal object HermesOpcodeTables {
         5,6,8,6,8,6,8,6,8,4,5,7,5,7,4,7,5,5,7,4,4,4,6,5,6,4,4,4,5,5,6,7,7,7,7,4,7,3,2,2,3,2,3,1,1,3,5,7,5,7,5,7,4,4,3,
         6,3,6,10,4,6,4,6,2,2,2,2,2,2,3,2,3,3,3,3,4,3,2,14,18,1,3,1,5,7,3,4,3,2,5,3,6,3,6,3,6,2,5,4,7,4,7,4,7,4,7,4,7,4,
         7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,4,4,4,4,4,4,4,4,4,4,4,4,4),
+        93 to intArrayOf(
+        1,10,14,2,3,8,10,4,3,9,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,3,3,4,4,3,4,5,4,5,4,5,2,2,2,5,5,6,
+        8,6,8,6,8,6,8,4,5,7,5,7,4,7,5,5,7,4,4,4,6,5,6,4,4,4,5,5,6,7,7,7,7,4,7,3,2,2,3,2,3,1,1,3,5,7,5,7,5,7,4,4,3,6,3,
+        6,10,4,6,4,6,2,2,2,2,2,2,3,2,3,3,3,3,4,3,2,14,18,1,3,1,5,7,3,4,3,2,5,3,6,3,6,3,6,2,5,4,7,4,7,4,7,4,7,4,7,4,7,4,
+        7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,4,4,4,4,4,4,4,4,4,4,4,4,4),
+        94 to intArrayOf(
+        1,10,14,2,3,8,10,4,3,9,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,3,3,4,4,3,4,5,4,5,4,5,2,2,2,7,5,5,
+        5,6,8,6,8,6,8,6,8,4,5,7,5,7,4,7,5,5,7,4,4,4,6,5,6,4,4,4,5,5,6,7,7,7,7,4,7,3,2,2,3,2,3,1,1,3,5,7,5,7,5,7,4,4,3,
+        6,3,6,10,4,6,4,6,2,2,2,2,2,2,3,2,3,3,3,3,4,3,2,14,18,1,3,1,5,7,3,4,3,2,5,3,6,3,6,3,6,2,5,4,7,4,7,4,7,4,7,4,7,4,
+        7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,7,4,4,4,4,4,4,4,4,4,4,4,4,4,4),
         95 to intArrayOf(
         1,10,14,2,3,8,10,4,3,9,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,3,3,4,4,3,4,5,4,5,4,5,2,2,2,7,5,5,
         5,6,8,6,8,6,8,6,8,4,5,7,5,7,4,7,5,5,7,4,4,4,6,5,6,4,4,4,5,5,6,7,7,7,7,4,7,3,2,2,4,2,3,1,1,3,5,7,5,7,5,7,4,4,3,
@@ -91,6 +105,8 @@ internal object HermesOpcodeTables {
         89 to 119,
         90 to 119,
         92 to 121,
+        93 to 119,
+        94 to 121,
         95 to 121,
         96 to 121,
         97 to 129,
@@ -107,6 +123,8 @@ internal object HermesOpcodeTables {
         89 to 118,
         90 to 118,
         92 to 120,
+        93 to 118,
+        94 to 120,
         95 to 120,
         96 to 120,
         97 to 128,
