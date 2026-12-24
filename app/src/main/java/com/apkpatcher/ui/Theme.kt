@@ -25,27 +25,27 @@ import com.apkpatcher.R
 // Each semantic color has a neon dark-theme variant (the original values)
 // and a darker light-theme variant: the neon values have poor contrast on
 // the light schemes' near-white surfaces.
-private val AccentDark = Color(0xFF00E5FF)
+private val AccentDark = Color(0xFF22D3EE)
 private val AccentLight = Color(0xFF0E7490)
 private val GoldDark = Color(0xFFFFD54F)
 private val GoldLight = Color(0xFFB45309)
-private val RedDark = Color(0xFFFF5370)
+private val RedDark = Color(0xFFFF5C7A)
 private val RedLight = Color(0xFFD32F2F)
 private val GreenDark = Color(0xFF00E676)
 private val GreenLight = Color(0xFF15803D)
-private val BlueDark = Color(0xFF448AFF)
+private val BlueDark = Color(0xFF4B8BF5)
 private val BlueLight = Color(0xFF1D4ED8)
-private val OrangeDark = Color(0xFFFF9100)
+private val OrangeDark = Color(0xFFFF9500)
 private val OrangeLight = Color(0xFFC2410C)
-private val PurpleDark = Color(0xFF7C4DFF)
+private val PurpleDark = Color(0xFFA855F7)
 private val PurpleLight = Color(0xFF6D28D9)
-private val TealDark = Color(0xFF26A69A)
+private val TealDark = Color(0xFF2DD4BF)
 private val TealLight = Color(0xFF0F766E)
-private val PinkDark = Color(0xFFFF4081)
+private val PinkDark = Color(0xFFF472B6)
 private val PinkLight = Color(0xFFBE185D)
-private val IndigoDark = Color(0xFF7986CB)
+private val IndigoDark = Color(0xFF818CF8)
 private val IndigoLight = Color(0xFF4F46E5)
-private val LimeDark = Color(0xFFCDDC39)
+private val LimeDark = Color(0xFFA3E635)
 private val LimeLight = Color(0xFF4D7C0F)
 
 /** True when the currently applied scheme is one of the light variants. */
@@ -269,13 +269,13 @@ private val AuroraDark = darkColorScheme(
     onTertiary = Color(0xFF2E1065),
     tertiaryContainer = Color(0xFF4C1D95),
     onTertiaryContainer = Color(0xFFEDE9FE),
-    background = Color(0xFF0A0A14),
-    onBackground = Color(0xFFECEBFF),
-    surface = Color(0xFF12121F),
-    onSurface = Color(0xFFECEBFF),
-    surfaceVariant = Color(0xFF1B1B2C),
-    onSurfaceVariant = Color(0xFFA9A7C7),
-    outline = Color(0xFF32324A),
+    background = Color(0xFF050505),
+    onBackground = Color(0xFFF5F5F5),
+    surface = Color(0xFF0A0A0A),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF111111),
+    onSurfaceVariant = Color(0xFF9BA0A6),
+    outline = Color(0xFF262626),
     error = Color(0xFFFB7185),
     onError = Color(0xFF3D0A16)
 )
@@ -294,38 +294,38 @@ private val SakuraDark = darkColorScheme(
     onTertiary = Color(0xFF3B0764),
     tertiaryContainer = Color(0xFF581C87),
     onTertiaryContainer = Color(0xFFF3E8FF),
-    background = Color(0xFF150A10),
-    onBackground = Color(0xFFFCE7EF),
-    surface = Color(0xFF201018),
-    onSurface = Color(0xFFFCE7EF),
-    surfaceVariant = Color(0xFF2C1822),
-    onSurfaceVariant = Color(0xFFC9A8B6),
-    outline = Color(0xFF4A2A38),
+    background = Color(0xFF050505),
+    onBackground = Color(0xFFF5F5F5),
+    surface = Color(0xFF0A0A0A),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF111111),
+    onSurfaceVariant = Color(0xFF9BA0A6),
+    outline = Color(0xFF262626),
     error = Color(0xFFFB7185),
     onError = Color(0xFF3D0A16)
 )
 
 /** Cyber Dark \u2014 the original dark cyan theme. */
 private val CyberDark = darkColorScheme(
-    primary = Color(0xFF00E5FF),
-    onPrimary = Color(0xFF00141A),
-    primaryContainer = Color(0xFF064E5E),
-    onPrimaryContainer = Color(0xFFCFFAFE),
-    secondary = Color(0xFF7C4DFF),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFF12312E),
-    onSecondaryContainer = Color(0xFFB9F5EA),
-    tertiary = Color(0xFFFFD54F),
-    onTertiary = Color(0xFF1A1400),
-    tertiaryContainer = Color(0xFF3A2E0D),
-    onTertiaryContainer = Color(0xFFFFE9A8),
-    background = Color(0xFF060A12),
-    onBackground = Color(0xFFE6EEF8),
-    surface = Color(0xFF0E1524),
-    onSurface = Color(0xFFE6EEF8),
-    surfaceVariant = Color(0xFF131C2E),
-    onSurfaceVariant = Color(0xFF8FA3BF),
-    outline = Color(0xFF2A3A52),
+    primary = Color(0xFFA855F7),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF2A1540),
+    onPrimaryContainer = Color(0xFFD8B4FE),
+    secondary = Color(0xFF22D3EE),
+    onSecondary = Color(0xFF00333D),
+    secondaryContainer = Color(0xFF0A2E3A),
+    onSecondaryContainer = Color(0xFFA5F3FC),
+    tertiary = Color(0xFF00E676),
+    onTertiary = Color(0xFF00331A),
+    tertiaryContainer = Color(0xFF06301C),
+    onTertiaryContainer = Color(0xFFA7F3D0),
+    background = Color(0xFF050505),
+    onBackground = Color(0xFFF5F5F5),
+    surface = Color(0xFF0A0A0A),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF111111),
+    onSurfaceVariant = Color(0xFF9BA0A6),
+    outline = Color(0xFF262626),
     error = Color(0xFFFF5370),
     onError = Color(0xFF2A0008)
 )
@@ -344,13 +344,13 @@ private val OceanDark = darkColorScheme(
     onTertiary = Color(0xFF3A2503),
     tertiaryContainer = Color(0xFF3A2A08),
     onTertiaryContainer = Color(0xFFFDE68A),
-    background = Color(0xFF06121C),
-    onBackground = Color(0xFFE6F1F5),
-    surface = Color(0xFF0B1E2E),
-    onSurface = Color(0xFFE6F1F5),
-    surfaceVariant = Color(0xFF12293D),
-    onSurfaceVariant = Color(0xFF8FB3C7),
-    outline = Color(0xFF21435C),
+    background = Color(0xFF050505),
+    onBackground = Color(0xFFF5F5F5),
+    surface = Color(0xFF0A0A0A),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF111111),
+    onSurfaceVariant = Color(0xFF9BA0A6),
+    outline = Color(0xFF262626),
     error = Color(0xFFFB7185),
     onError = Color(0xFF3D0A16)
 )
@@ -369,13 +369,13 @@ private val VioletDark = darkColorScheme(
     onTertiary = Color(0xFF3A2503),
     tertiaryContainer = Color(0xFF3A2A08),
     onTertiaryContainer = Color(0xFFFDE68A),
-    background = Color(0xFF0B0714),
-    onBackground = Color(0xFFF3EEFF),
-    surface = Color(0xFF151027),
-    onSurface = Color(0xFFF3EEFF),
-    surfaceVariant = Color(0xFF211A38),
-    onSurfaceVariant = Color(0xFFB8AED4),
-    outline = Color(0xFF3D3260),
+    background = Color(0xFF050505),
+    onBackground = Color(0xFFF5F5F5),
+    surface = Color(0xFF0A0A0A),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF111111),
+    onSurfaceVariant = Color(0xFF9BA0A6),
+    outline = Color(0xFF262626),
     error = Color(0xFFFB7185),
     onError = Color(0xFF3D0A16)
 )
@@ -394,23 +394,23 @@ private val EmberDark = darkColorScheme(
     onTertiary = Color(0xFF3A0A0A),
     tertiaryContainer = Color(0xFF4A1C1C),
     onTertiaryContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF110A08),
-    onBackground = Color(0xFFF7ECE6),
-    surface = Color(0xFF1B1210),
-    onSurface = Color(0xFFF7ECE6),
-    surfaceVariant = Color(0xFF2A1D19),
-    onSurfaceVariant = Color(0xFFC7B3AA),
-    outline = Color(0xFF4C3A33),
+    background = Color(0xFF050505),
+    onBackground = Color(0xFFF5F5F5),
+    surface = Color(0xFF0A0A0A),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF111111),
+    onSurfaceVariant = Color(0xFF9BA0A6),
+    outline = Color(0xFF262626),
     error = Color(0xFFFF6B81),
     onError = Color(0xFF3D0A12)
 )
 
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(10.dp),
+    extraLarge = RoundedCornerShape(12.dp)
 )
 
 private val SoraFontFamily = FontFamily(
@@ -431,12 +431,14 @@ private val AppTypography: Typography = Typography().let { base ->
         titleLarge = base.titleLarge.copy(fontFamily = SoraFontFamily),
         titleMedium = base.titleMedium.copy(fontFamily = SoraFontFamily),
         titleSmall = base.titleSmall.copy(fontFamily = SoraFontFamily),
-        bodyLarge = base.bodyLarge.copy(fontFamily = SoraFontFamily),
-        bodyMedium = base.bodyMedium.copy(fontFamily = SoraFontFamily),
-        bodySmall = base.bodySmall.copy(fontFamily = SoraFontFamily),
-        labelLarge = base.labelLarge.copy(fontFamily = SoraFontFamily),
-        labelMedium = base.labelMedium.copy(fontFamily = SoraFontFamily),
-        labelSmall = base.labelSmall.copy(fontFamily = SoraFontFamily)
+        // Body and labels are monospace, UnoRouter-style; headings stay
+        // geometric sans (Sora) like the reference screenshots.
+        bodyLarge = base.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+        bodyMedium = base.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        bodySmall = base.bodySmall.copy(fontFamily = FontFamily.Monospace),
+        labelLarge = base.labelLarge.copy(fontFamily = FontFamily.Monospace),
+        labelMedium = base.labelMedium.copy(fontFamily = FontFamily.Monospace),
+        labelSmall = base.labelSmall.copy(fontFamily = FontFamily.Monospace)
     )
 }
 

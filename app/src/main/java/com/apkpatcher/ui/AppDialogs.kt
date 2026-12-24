@@ -95,7 +95,7 @@ fun HistoryContent(
     ) {
         OutlinedCard(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -132,7 +132,7 @@ fun HistoryContent(
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("Search label, package, file…", fontSize = 12.sp) },
                         singleLine = true,
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(8.dp)
                     )
                     Spacer(Modifier.height(10.dp))
                 }
@@ -315,8 +315,8 @@ private fun HistoryRow(
     onToggleCompare: () -> Unit = {}
 ) {
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onOpen),
-        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -331,14 +331,14 @@ private fun HistoryRow(
                     contentDescription = null,
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp)),
+                        .clip(RoundedCornerShape(8.dp)),
                     contentScale = ContentScale.Crop
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -444,7 +444,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -529,7 +529,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -576,7 +576,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -612,7 +612,7 @@ fun SettingsContent(
                     label = { Text("Keystore password", fontSize = 12.sp) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(8.dp)
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -640,7 +640,7 @@ fun SettingsContent(
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
@@ -699,7 +699,7 @@ private fun PreferenceRow(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(scheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
@@ -743,7 +743,7 @@ private fun PreferenceActionRow(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(scheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
@@ -774,12 +774,12 @@ private fun ThemeStyleChoice(
     Box(
         modifier = modifier
             .height(42.dp)
-            .clip(RoundedCornerShape(21.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(if (selected) scheme.primary else scheme.surfaceVariant)
             .border(
                 1.dp,
                 if (selected) scheme.primary else scheme.outline.copy(alpha = 0.55f),
-                RoundedCornerShape(21.dp)
+                RoundedCornerShape(8.dp)
             )
             .clickable { onSelect(option) },
         contentAlignment = Alignment.Center

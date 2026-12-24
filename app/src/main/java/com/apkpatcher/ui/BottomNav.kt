@@ -128,7 +128,7 @@ private fun BottomNavItem(
             Modifier
                 .width(48.dp)
                 .height(32.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(pillColor),
             contentAlignment = Alignment.Center
         ) {

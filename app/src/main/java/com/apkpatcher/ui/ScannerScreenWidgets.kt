@@ -127,7 +127,7 @@ internal fun PatchGroupChip(
 internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.10f))
     ) {
@@ -142,7 +142,7 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
                 Button(
                     onClick = onReload,
                     modifier = Modifier.fillMaxWidth().height(42.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Orange(),
                         contentColor = Color(0xFF1A0E00)
@@ -169,7 +169,7 @@ internal fun ProfileBanner(profile: AppProfile) {
     val accent = if (profile.dexPatchable) Teal() else Orange()
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = accent.copy(alpha = 0.10f))
     ) {
@@ -216,7 +216,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -327,7 +327,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
 internal fun PatchProgress(status: String?) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -354,7 +354,7 @@ internal fun PatchedCard(
 ) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -379,7 +379,7 @@ internal fun PatchedCard(
             Button(
                 onClick = onInstall,
                 modifier = Modifier.fillMaxWidth().height(46.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Gold(), contentColor = Color(0xFF1A1400))
             ) {
                 Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -392,7 +392,7 @@ internal fun PatchedCard(
                 OutlinedButton(
                     onClick = onShareApk,
                     modifier = Modifier.weight(1f).height(42.dp),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
                         "Share APK",
@@ -404,7 +404,7 @@ internal fun PatchedCard(
                 OutlinedButton(
                     onClick = onExportApk,
                     modifier = Modifier.weight(1f).height(42.dp),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
                         "Export APK",
@@ -427,7 +427,7 @@ internal fun PatchedCard(
 internal fun ErrorCard(message: String, onDismiss: () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
