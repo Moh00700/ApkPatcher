@@ -3,6 +3,7 @@ package com.apkpatcher.patcher
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.android.apksig.ApkSigner
+import com.android.apksig.KeyConfig
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
@@ -75,7 +76,7 @@ internal object DeviceApkSigner {
         val key = importedPrivateKey ?: return null
         val certs = importedCertificates ?: return null
         val alias = importedAlias ?: return null
-        return ApkSigner.SignerConfig.Builder(alias, key, certs).build()
+        return ApkSigner.SignerConfig.Builder(alias, KeyConfig.Jca(key), certs).build()
     }
 
     private fun deviceSignerConfig(): ApkSigner.SignerConfig {
@@ -86,7 +87,7 @@ internal object DeviceApkSigner {
         val certificate = keyStore.getCertificate(KEY_ALIAS) as? X509Certificate
             ?: error("Device signing certificate is unavailable.")
         return ApkSigner.SignerConfig.Builder(
-            KEY_ALIAS, privateKey, listOf(certificate)
+            KEY_ALIAS, KeyConfig.Jca(privateKey), listOf(certificate)
         ).build()
     }
 

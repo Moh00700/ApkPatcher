@@ -1,5 +1,6 @@
 package com.apkpatcher.analyzer
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
@@ -192,7 +193,8 @@ object PairIpDisabler {
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
         val container = try {
             DexFileFactory.loadDexContainer(apkFile, Opcodes.forApi(28))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("PairIpDisabler", "Could not load dex container ${apkFile.name}; scan skipped", e)
             return@withContext
         }
 

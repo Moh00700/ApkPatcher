@@ -99,7 +99,7 @@ data class InstalledAppItem(
  * a history record carries, plus live-session extras (selections, rename
  * inputs, patched output, interrupted-scan flags).
  */
-private data class SessionSnapshot(
+internal data class SessionSnapshot(
     val sourcePath: String? = null,
     val sourceUri: String? = null,
     val targetName: String? = null,
@@ -115,10 +115,11 @@ private data class SessionSnapshot(
     val renameLabel: String = "",
     val packageId: String = "",
     val patchedPath: String? = null,
-    val pendingInstallPaths: List<String> = emptyList(),
+    val pendingInstallPaths: List<String>? = null,
     val reportJson: String? = null,
     val historyView: Boolean = false,
-    val currentHistoryUri: String? = null
+    val currentHistoryUri: String? = null,
+    val generation: Int = 0
 )
 
 @HiltViewModel
@@ -171,6 +172,13 @@ class ScannerViewModel @Inject constructor(
     }
 
 
+    // Session writes are serialised on one thread and generation-tagged,
+    // so a queued write can never resurrect state a later reset/cancel
+    // already superseded (the old parallel launches raced each other).
+    private val sessionDispatcher =
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
     private var activeBundle: ApkBundle? = null
     private var activeSourceUri: String? = null
     private var pendingInstall: List<File> = emptyList()
@@ -178,6 +186,7 @@ class ScannerViewModel @Inject constructor(
     private var pendingApkExport: File? = null
     private var currentJob: Job? = null
     private var patchJob: Job? = null
+    private var installedImportJob: Job? = null
     init {
         autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
         spoofInstallSource.value = prefs.getBoolean(KEY_SPOOF_INSTALL_SOURCE, false)
@@ -234,8 +243,9 @@ class ScannerViewModel @Inject constructor(
         if (bundle == null && results.isEmpty() && appInfoState.value == null &&
             patchedApk.value == null && !historyView.value
         ) {
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { sessionFile().delete() }
+            val gen = sessionGeneration.incrementAndGet()
+            sessionScopeLaunch {
+                if (sessionGeneration.get() == gen) runCatching { sessionFile().delete() }
             }
             return
         }
@@ -259,13 +269,30 @@ class ScannerViewModel @Inject constructor(
             pendingInstallPaths = pendingInstall.map { it.absolutePath },
             reportJson = patchReport.value?.let { gson.toJson(it) },
             historyView = historyView.value,
-            currentHistoryUri = currentHistoryUri.value
+            currentHistoryUri = currentHistoryUri.value,
+            generation = sessionGeneration.incrementAndGet()
         )
-        viewModelScope.launch(Dispatchers.IO) {
+        val json = try {
+            gson.toJson(snapshot)
+        } catch (_: Throwable) {
+            return
+        }
+        sessionScopeLaunch {
             runCatching {
-                sessionFile().writeText(gson.toJson(snapshot), Charsets.UTF_8)
+                // Atomic publish: write temp file, then rename over the old one.
+                val tmp = File(appContext.filesDir, "session.json.tmp")
+                tmp.writeText(json, Charsets.UTF_8)
+                val target = sessionFile()
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
             }
         }
+    }
+
+    private fun sessionScopeLaunch(block: suspend () -> Unit) {
+        viewModelScope.launch(sessionDispatcher) { block() }
     }
 
     /** Restores a snapshot taken before the process died, if one exists. */
@@ -283,6 +310,20 @@ class ScannerViewModel @Inject constructor(
                 snap.findingsJson?.let { gson.fromJson(it, findingsListType) } ?: emptyList()
             } catch (_: Throwable) {
                 emptyList()
+            }
+            val safeFindings = findings.map {
+                it.copy(
+                    steps = it.steps.orEmpty(),
+                    evidence = it.evidence.orEmpty(),
+                    className = it.className.orEmpty(),
+                    classType = it.classType.orEmpty(),
+                    methodSignature = it.methodSignature.orEmpty(),
+                    returnType = it.returnType.orEmpty(),
+                    location = it.location.orEmpty(),
+                    method = it.method.orEmpty(),
+                    description = it.description.orEmpty(),
+                    patchHint = it.patchHint.orEmpty()
+                )
             }
             val appInfo: AppInfo? = try {
                 snap.appInfoJson?.let { gson.fromJson(it, AppInfo::class.java) }
@@ -319,7 +360,7 @@ class ScannerViewModel @Inject constructor(
                 null
             }
             val patched = snap.patchedPath?.let { File(it) }?.takeIf { it.isFile }
-            val pending = snap.pendingInstallPaths.map { File(it) }.filter { it.isFile }
+            val pending = snap.pendingInstallPaths.orEmpty().map { File(it) }.filter { it.isFile }
 
             withContext(Dispatchers.Main) {
                 // A fresh import/scan may have started meanwhile; don't clobber it.
@@ -340,10 +381,12 @@ class ScannerViewModel @Inject constructor(
                 appInfoState.value = appInfo?.copy(icon = decodeAppIcon(snap.iconPng))
                 tamperRisks.value = risks
                 results.clear()
-                results.addAll(findings)
+                results.addAll(safeFindings)
                 selectedFindings.clear()
                 selectedFindings.putAll(selected)
-                hasScanned.value = snap.hasScanned && !snap.wasScanning && !snap.wasImporting
+                // Partial results stay visible (hasScanned) so the user can
+                // see what was found; the banner below explains the rerun.
+                hasScanned.value = snap.hasScanned || safeFindings.isNotEmpty()
                 historyView.value = snap.historyView && bundle == null
                 canReloadHistory.value = historyView.value && !snap.currentHistoryUri.isNullOrBlank()
                 currentHistoryUri.value = if (historyView.value) snap.currentHistoryUri else null
@@ -352,9 +395,15 @@ class ScannerViewModel @Inject constructor(
                 if (patched != null) {
                     patchedApk.value = patched
                     pendingInstall = pending
+                }
+                if (report != null) {
                     patchReport.value = report
                 }
-                if (snap.wasScanning || snap.wasImporting) {
+                if (bundle == null && !snap.historyView && safeFindings.isNotEmpty()) {
+                    errorMessage.value =
+                        "The original file is no longer available (cache was cleared). " +
+                            "Re-pick it to patch these findings."
+                } else if (snap.wasScanning || snap.wasImporting) {
                     errorMessage.value =
                         "The app was closed during scanning. Results found so far are kept — " +
                             "tap Scan & analyze to run it again."
@@ -522,10 +571,15 @@ class ScannerViewModel @Inject constructor(
      * saved history and settings are stored outside the cache and survive.
      */
     fun clearCache() {
+        if (isImporting.value || isScanning.value || isPatching.value) {
+            errorMessage.value = "Wait for the current operation to finish, then clear the cache."
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             FileUtil.clearCacheContents(appContext.cacheDir)
+            val size = FileUtil.directorySizeBytes(appContext.cacheDir)
             withContext(Dispatchers.Main) {
-                cacheSizeBytes.value = FileUtil.directorySizeBytes(appContext.cacheDir)
+                cacheSizeBytes.value = size
                 if (activeBundle != null) {
                     activeBundle = null
                     activeSourceUri = null
@@ -535,6 +589,7 @@ class ScannerViewModel @Inject constructor(
                     hasScanned.value = false
                     scanKey.value++
                     selectedFindings.clear()
+                    persistSession()
                 }
             }
         }
@@ -612,13 +667,25 @@ class ScannerViewModel @Inject constructor(
 
     fun deleteHistory(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { historyDao.deleteById(id) }
+            try {
+                historyDao.deleteById(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort delete.
+            }
         }
     }
 
     fun clearHistory() {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { historyDao.clear() }
+            try {
+                historyDao.clear()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort clear.
+            }
         }
     }
 
@@ -670,7 +737,8 @@ class ScannerViewModel @Inject constructor(
     fun importInstalledApp(packageName: String) {
         if (isImporting.value || isScanning.value) return
         isLoadingInstalledApps.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
             try {
                 val ai = appContext.packageManager.getApplicationInfo(packageName, 0)
                 val sources = listOfNotNull(ai.sourceDir) + (ai.splitSourceDirs?.toList() ?: emptyList())
@@ -697,16 +765,24 @@ class ScannerViewModel @Inject constructor(
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    isLoadingInstalledApps.value = false
-                    processUri(Uri.fromFile(zipFile))
+                    // A newer pick/import supersedes this one; don't hijack it.
+                    if (installedImportJob === thisJob) {
+                        isLoadingInstalledApps.value = false
+                        processUri(Uri.fromFile(zipFile))
+                    }
                 }
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
-                    isLoadingInstalledApps.value = false
-                    errorMessage.value = t.message ?: t.toString()
+                    if (installedImportJob === thisJob) {
+                        isLoadingInstalledApps.value = false
+                        errorMessage.value = t.message ?: t.toString()
+                    }
                 }
             }
         }
+        installedImportJob = job
     }
 
     private fun processUri(
@@ -714,6 +790,8 @@ class ScannerViewModel @Inject constructor(
         unreadableMessage: String = "Could not read the selected file",
         autoScan: Boolean = false
     ) {
+        installedImportJob?.cancel()
+        installedImportJob = null
         currentJob?.cancel()
         currentJob = null
         patchJob?.cancel()
@@ -742,6 +820,7 @@ class ScannerViewModel @Inject constructor(
         packageId.value = ""
         scanKey.value++
         selectedFindings.clear()
+        persistSession()
 
         val sourceUri = uri.toString()
         val shouldSaveHistory = saveHistory.value
@@ -751,7 +830,7 @@ class ScannerViewModel @Inject constructor(
             val thisJob = coroutineContext[Job]
             try {
                 FileUtil.cleanStaleCache(appContext.cacheDir)
-                val file = FileUtil.copyUriToCache(uri, appContext)
+                val file = FileUtil.copyUriToCache(uri, appContext, job = thisJob)
                     ?: throw IllegalStateException(unreadableMessage)
                 withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) targetName.value = file.name
@@ -870,7 +949,8 @@ class ScannerViewModel @Inject constructor(
                     ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.splits, installerTarget.value)
                 } catch (t: CancellationException) {
                     throw t
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    Log.w("ApkPatcher", "Patch planning failed; previews unavailable", e)
                     emptyList()
                 }
                 withContext(Dispatchers.Main) {
@@ -881,7 +961,7 @@ class ScannerViewModel @Inject constructor(
                     }
                 }
 
-                if (shouldSaveHistory && thisJob != null && currentJob === thisJob &&
+                if (shouldSaveHistory && currentJob === thisJob &&
                     thisJob.isActive && appInfo != null
                 ) {
                     val record = ScanRecord(
@@ -941,6 +1021,7 @@ class ScannerViewModel @Inject constructor(
         plans.value = emptyMap()
         scanKey.value++
         selectedFindings.clear()
+        persistSession()
     }
 
     private suspend fun detectTamper(apks: List<File>): List<TamperRisk> {
@@ -950,8 +1031,10 @@ class ScannerViewModel @Inject constructor(
                 for (risk in TamperDetector.detect(apk)) {
                     out.putIfAbsent("${risk.kind}|${risk.location}", risk)
                 }
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
                 // Tamper detection is advisory; never fail the scan.
+                Log.w("ApkPatcher", "Tamper detection failed for ${apk.name}", e)
             }
         }
         return out.values
@@ -972,8 +1055,9 @@ class ScannerViewModel @Inject constructor(
             }
         } catch (t: CancellationException) {
             throw t
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             // Asset scanning is best-effort; never fail the dex scan.
+            Log.w("ApkPatcher", "Asset scan failed for ${apk.name}", e)
         }
     }
 
@@ -987,8 +1071,9 @@ class ScannerViewModel @Inject constructor(
             }
         } catch (t: CancellationException) {
             throw t
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             // Native/resource scanning is best-effort; never fail the dex scan.
+            Log.w("ApkPatcher", "Native/resource scan failed", e)
         }
     }
 
@@ -1006,8 +1091,9 @@ class ScannerViewModel @Inject constructor(
             }
         } catch (t: CancellationException) {
             throw t
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             // Engine-specific scanning is best-effort; never fail the dex scan.
+            Log.w("ApkPatcher", "Engine scan failed ($engine)", e)
         }
     }
 
@@ -1049,7 +1135,10 @@ class ScannerViewModel @Inject constructor(
         newPackage: String?,
         installerTargetValue: String
     ) {
-        val bundle = activeBundle ?: return
+        val bundle = activeBundle ?: run {
+            errorMessage.value = "Source file is no longer available. Re-pick the app to patch."
+            return
+        }
         if (isPatching.value) return
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val currentPackage = appInfoState.value?.packageName
@@ -1075,7 +1164,9 @@ class ScannerViewModel @Inject constructor(
         patchJob = viewModelScope.launch(Dispatchers.IO) {
             val thisJob = coroutineContext[Job]
             try {
-                val outDir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+                val outDir = File(
+                appContext.getExternalFilesDir(null) ?: appContext.filesDir, "patched"
+            ).apply { mkdirs() }
                 if (bundle.splits.isNotEmpty()) {
                     val report = ApkPatcher.patchBundle(
                         appContext,
@@ -1347,6 +1438,7 @@ class ScannerViewModel @Inject constructor(
         currentHistoryUri.value = record.sourceUri
         scanKey.value++
         selectedFindings.clear()
+        persistSession()
     }
 
     private fun rescanUri(raw: String?) {
@@ -1367,7 +1459,12 @@ class ScannerViewModel @Inject constructor(
 
     fun installPatched() {
         val apks = pendingInstall
-        if (apks.isEmpty()) return
+        if (apks.isEmpty()) {
+            if (patchedApk.value != null) {
+                errorMessage.value = "Patched output is missing. Patch the app again."
+            }
+            return
+        }
         if (!canInstallPackages()) {
             requestInstallPermission()
             return

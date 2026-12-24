@@ -48,7 +48,7 @@ fun TamperCard(risks: List<TamperRisk>) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.10f))
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -133,8 +133,8 @@ private fun RiskRow(risk: TamperRisk) {
         Text(
             risk.location,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 9.5.sp,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 10.5.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
@@ -146,8 +146,8 @@ private fun RiskRow(risk: TamperRisk) {
                 Text(
                     "• $line",
                     color = color,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 9.5.sp,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.5.sp,
                     lineHeight = 13.sp
                 )
                 Spacer(Modifier.height(2.dp))
@@ -175,7 +175,7 @@ fun TamperWarningDialog(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(0.92f),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -207,8 +207,8 @@ fun TamperWarningDialog(
                             Text(
                                 risk.location,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 9.5.sp,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -237,7 +237,7 @@ fun TamperWarningDialog(
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Red(),
-                            contentColor = Color(0xFF1A0005)
+                            contentColor = contrastingContentColor(Red())
                         )
                     ) {
                         Text("Patch anyway", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)

@@ -66,27 +66,6 @@ fun SortIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun HeartIcon(color: Color, modifier: Modifier = Modifier, filled: Boolean = false) {
-    Canvas(modifier.size(22.dp)) {
-        val heart = Path().apply {
-            moveTo(fx(0.50f), fy(0.88f))
-            cubicTo(fx(0.10f), fy(0.62f), fx(0.04f), fy(0.44f), fx(0.04f), fy(0.31f))
-            cubicTo(fx(0.04f), fy(0.17f), fx(0.15f), fy(0.07f), fx(0.28f), fy(0.07f))
-            cubicTo(fx(0.39f), fy(0.07f), fx(0.47f), fy(0.13f), fx(0.50f), fy(0.21f))
-            cubicTo(fx(0.53f), fy(0.13f), fx(0.61f), fy(0.07f), fx(0.72f), fy(0.07f))
-            cubicTo(fx(0.85f), fy(0.07f), fx(0.96f), fy(0.17f), fx(0.96f), fy(0.31f))
-            cubicTo(fx(0.96f), fy(0.44f), fx(0.90f), fy(0.62f), fx(0.50f), fy(0.88f))
-            close()
-        }
-        if (filled) {
-            drawPath(heart, color)
-        } else {
-            drawPath(heart, color, style = stroke())
-        }
-    }
-}
-
-@Composable
 fun HomeIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(22.dp)) {
         val path = Path().apply {
@@ -288,11 +267,12 @@ private data class ConfettiPiece(
 @Composable
 fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
     if (!enabled) return
-    val palette = remember {
-        listOf(
-            Color(0xFF2DD4BF), Color(0xFF7C4DFF), Color(0xFF00E5FF),
-            Color(0xFF8FA3BF), Color(0xFF5EEAD4)
-        )
+    val confettiAccent = Accent()
+    val confettiTeal = Teal()
+    val confettiPurple = Purple()
+    val confettiGold = Gold()
+    val palette = remember(confettiAccent, confettiTeal, confettiPurple, confettiGold) {
+        listOf(confettiTeal, confettiPurple, confettiAccent, confettiGold)
     }
     val pieces = remember {
         val rnd = Random(20241219)

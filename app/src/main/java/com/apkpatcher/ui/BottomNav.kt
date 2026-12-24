@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -85,14 +87,14 @@ internal fun BottomNav(
                 selectedTab = selected,
                 label = "History",
                 onClick = onHistory
-            ) { color -> ClockIcon(color = color, modifier = Modifier.size(21.dp)) }
+            ) { color -> ClockIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.SETTINGS,
                 selectedTab = selected,
                 label = "Settings",
                 onClick = onSettings
-            ) { color -> GearIcon(color = color, modifier = Modifier.size(21.dp)) }
+            ) { color -> GearIcon(color = color, modifier = Modifier.size(23.dp)) }
         }
     }
 }
@@ -111,7 +113,7 @@ private fun BottomNavItem(
     val selected = tab == selectedTab
     val haptics = LocalHapticFeedback.current
     val pillColor by animateColorAsState(
-        if (selected) scheme.primaryContainer else Color.Transparent,
+        if (selected) scheme.primary.copy(alpha = 0.22f) else Color.Transparent,
         label = "navPill"
     )
     val iconColor by animateColorAsState(
@@ -120,7 +122,7 @@ private fun BottomNavItem(
     )
     Column(
         modifier = modifier
-            .clickable {
+            .selectable(selected = selected, role = Role.Tab) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
@@ -149,7 +151,7 @@ private fun BottomNavItem(
                         if (badgeCount > 99) "99+" else badgeCount.toString(),
                         color = scheme.onError,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         maxLines = 1
                     )
                 }

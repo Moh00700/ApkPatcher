@@ -64,7 +64,7 @@ object JsGatePatcher {
 
             // 1. if (!gate) / if (!this.gate())
             val negIf = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*!\\s*$thisId" +
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*!\\s*$thisId" +
                     "(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
             val r1 = replaceCode(out, negIf) { "if (false)" }
@@ -76,7 +76,7 @@ object JsGatePatcher {
 
             // 2. if (gate) / if (this.gate())
             val plainIf = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId" +
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId" +
                     "(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
             val r2 = replaceCode(out, plainIf) { "if (true)" }
@@ -88,7 +88,7 @@ object JsGatePatcher {
 
             // 3. if (gate === false) / if (gate == false) / minified !1 forms
             val falseCmp = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId\\s*===?\\s*(?:false|!1)\\s*\\)"
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*===?\\s*(?:false|!1)\\s*\\)"
             )
             val r3 = replaceCode(out, falseCmp) { "if (false)" }
             if (r3 != null) {
@@ -99,7 +99,7 @@ object JsGatePatcher {
 
             // 4. if (gate === true) / if (gate == true) / minified !0 forms
             val trueCmp = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId\\s*===?\\s*(?:true|!0)\\s*\\)"
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*===?\\s*(?:true|!0)\\s*\\)"
             )
             val r4 = replaceCode(out, trueCmp) { "if (true)" }
             if (r4 != null) {
@@ -112,7 +112,7 @@ object JsGatePatcher {
             // The (?<![!]) before '=' keeps != comparisons from matching as
             // assignments (gate != !1 must not become gate = true).
             val assign = Regex(
-                "(?i)(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*)(?<![!])=(?!=)(\\s*)(?:false|!1)$after"
+                "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*)(?<![!])=(?!=)(\\s*)(?:false|!1)$after"
             )
             val r5 = replaceCode(out, assign) { m ->
                 m.groupValues[1] + "=" + m.groupValues[2] + "true"
@@ -124,7 +124,7 @@ object JsGatePatcher {
             }
 
             // 6. { gate: false } / { gate: !1 } (unquoted property key)
-            val prop = Regex("(?i)([{,]\\s*$esc$after\\s*:\\s*)(?:false|!1)$after")
+            val prop = Regex("([{,]\\s*$esc$after\\s*:\\s*)(?:false|!1)$after")
             val r6 = replaceCode(out, prop) { m -> m.groupValues[1] + "true" }
             if (r6 != null) {
                 out = r6.first
@@ -134,7 +134,7 @@ object JsGatePatcher {
 
             // 7a. Reversed comparisons: if (!1 === gate) / if (true == gate) ...
             val falseRev = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*(?:false|!1)\\s*===?\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*\\)"
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*(?:false|!1)\\s*===?\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
             val r7a = replaceCode(out, falseRev) { "if (false)" }
             if (r7a != null) {
@@ -143,7 +143,7 @@ object JsGatePatcher {
                 details.add("if (false/!1 === $token) → if (false) ×${r7a.second}")
             }
             val trueRev = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*(?:true|!0)\\s*===?\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*\\)"
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*(?:true|!0)\\s*===?\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
             val r7b = replaceCode(out, trueRev) { "if (true)" }
             if (r7b != null) {
@@ -154,7 +154,7 @@ object JsGatePatcher {
 
             // 7b. Negated comparisons: if (gate !== !1) -> if (true), if (gate != true) -> if (false)
             val negFalseCmp = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*!==?\\s*(?:false|!1)\\s*\\)"
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*!==?\\s*(?:false|!1)\\s*\\)"
             )
             val r7c = replaceCode(out, negFalseCmp) { "if (true)" }
             if (r7c != null) {
@@ -163,7 +163,7 @@ object JsGatePatcher {
                 details.add("if ($token !== false/!1) → if (true) ×${r7c.second}")
             }
             val negTrueCmp = Regex(
-                "(?i)(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*!==?\\s*(?:true|!0)\\s*\\)"
+                "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*!==?\\s*(?:true|!0)\\s*\\)"
             )
             val r7d = replaceCode(out, negTrueCmp) { "if (false)" }
             if (r7d != null) {
@@ -175,7 +175,7 @@ object JsGatePatcher {
             // 7c. Ternary assignments: gate = cond ? !0 : !1 (and true/false forms).
             // Only the false branch literal is flipped, making the gate true either way.
             val ternaryTrueFirst = Regex(
-                "(?i)(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(true|!0)(\\s*:\\s*)(?:false|!1)$after"
+                "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(true|!0)(\\s*:\\s*)(?:false|!1)$after"
             )
             val r7e = replaceCode(out, ternaryTrueFirst) { m ->
                 m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + m.groupValues[4] + "true"
@@ -186,7 +186,7 @@ object JsGatePatcher {
                 details.add("$token = cond ? true : false/!1 → both true ×${r7e.second}")
             }
             val ternaryFalseFirst = Regex(
-                "(?i)(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(?:false|!1)(\\s*:\\s*)(true|!0)$after"
+                "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(?:false|!1)(\\s*:\\s*)(true|!0)$after"
             )
             val r7f = replaceCode(out, ternaryFalseFirst) { m ->
                 m.groupValues[1] + m.groupValues[2] + "true" + m.groupValues[3] + m.groupValues[4]
@@ -234,6 +234,10 @@ object JsGatePatcher {
             val end = m.range.last + 1
             if (start < 0 || end <= start) continue
             val repl = replacement(m)
+            // Replacements rebuilt from masked match groups can contain
+            // the mask placeholder where the original had a string/comment;
+            // emitting it would corrupt the bundle. Skip those edits.
+            if (repl.contains(MASK_CHAR)) continue
             if (text.substring(start, end) != repl) {
                 edits.add(Edit(start, end, repl))
             }

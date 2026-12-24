@@ -22,7 +22,7 @@ object DatabaseModule {
     fun provideDatabase(@dagger.hilt.android.qualifiers.ApplicationContext app: android.content.Context): AnalysisDatabase {
         return Room.databaseBuilder(app, AnalysisDatabase::class.java, "analysis.db")
             .addMigrations(AnalysisDatabase.MIGRATION_4_5)
-            .fallbackToDestructiveMigration()
+            .fallbackToDestructiveMigration(true)
             .build()
     }
 

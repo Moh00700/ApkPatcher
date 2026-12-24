@@ -23,6 +23,8 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction12x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction32x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21t
@@ -117,7 +119,7 @@ object ApkPatcher {
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
-        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE,
+        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -1696,8 +1698,7 @@ object ApkPatcher {
                 type == AnalysisResult.Type.PROMOTED_CONTENT)
         val enumSpoof = enumConstant != null &&
             method.returnType.startsWith("L")
-        val suspendBool = type == AnalysisResult.Type.COROUTINE_GATE &&
-            method.returnType == "Ljava/lang/Object;" &&
+        val suspendBool = method.returnType == "Ljava/lang/Object;" &&
             method.parameterTypes.lastOrNull()?.toString() == "Lkotlin/coroutines/Continuation;"
         val flowKind = when (method.returnType) {
             "Lkotlinx/coroutines/flow/Flow;" -> "flow"
@@ -1705,6 +1706,8 @@ object ApkPatcher {
             "Lkotlinx/coroutines/flow/MutableStateFlow;" -> "stateflow"
             "Landroidx/lifecycle/LiveData;",
             "Landroidx/lifecycle/MutableLiveData;" -> "livedata"
+            "Lkotlinx/coroutines/flow/SharedFlow;",
+            "Lkotlinx/coroutines/flow/MutableSharedFlow;" -> "sharedflow"
             else -> null
         }
         if (method.returnType != "Z" && method.returnType != "I" &&
@@ -1802,7 +1805,7 @@ object ApkPatcher {
                     "value is always stored as true"
         }
 
-        if (prefWrite) {
+        if (prefWrite && !suspendBool && flowKind == null) {
             val hasPut = instructions.any { ins ->
                 ins is ReferenceInstruction &&
                     (ins.reference as? MethodReference)?.let { ref ->
@@ -1817,7 +1820,7 @@ object ApkPatcher {
                 "flip the literal false putBoolean write to true"
         }
 
-        if (prefReadDefaultFlip) {
+        if (prefReadDefaultFlip && !suspendBool && flowKind == null) {
             val hasGet = instructions.any { ins ->
                 ins is ReferenceInstruction &&
                     (ins.reference as? MethodReference)?.let { ref ->
@@ -1867,7 +1870,7 @@ object ApkPatcher {
                 "flip the false given to the reactive premium holder to true at the call site"
         }
 
-        if (jsonDefaultFlip) {
+        if (jsonDefaultFlip && !suspendBool && flowKind == null) {
             val hasOpt = instructions.any { ins ->
                 ins is ReferenceInstruction &&
                     (ins.reference as? MethodReference)?.let { ref ->
@@ -1908,6 +1911,8 @@ object ApkPatcher {
                 "return a new MutableStateFlow(true) instead of the original flow"
             "livedata" -> return Strategy.LIVEDATA_TRUE to
                 "return a new MutableLiveData(true) instead of the original LiveData"
+            "sharedflow" -> return Strategy.SHARED_FLOW_TRUE to
+                "return a new MutableSharedFlow(true) instead of the original flow"
         }
 
         if (method.returnType == "V") {
@@ -2320,8 +2325,12 @@ object ApkPatcher {
     internal fun buildSuspendTrue(method: Method): MethodImplementation? {
         val impl = method.implementation ?: return null
         val regCount = maxOf(impl.registerCount, parameterWidth(method) + 1, 2)
+        // The continuation is the last parameter, i.e. register regCount-1,
+        // which exceeds format 35c's v0-v15 range on real state machines.
+        // Copy it into v1 first (when it isn't already there).
         val contReg = regCount - 1
         val boolReg = 0
+        val contCopyReg = 1
         val mutable = MutableMethodImplementation(regCount)
         mutable.addInstruction(
             BuilderInstruction21c(
@@ -2330,11 +2339,23 @@ object ApkPatcher {
                 ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
             )
         )
+        if (contReg != contCopyReg) {
+            // 12x move-object only encodes v0-v15; /16 (32x) is the wide form.
+            if (contReg > 15) {
+                mutable.addInstruction(
+                    BuilderInstruction32x(Opcode.MOVE_OBJECT_16, contCopyReg, contReg)
+                )
+            } else {
+                mutable.addInstruction(
+                    BuilderInstruction12x(Opcode.MOVE_OBJECT, contCopyReg, contReg)
+                )
+            }
+        }
         mutable.addInstruction(
             BuilderInstruction35c(
                 Opcode.INVOKE_INTERFACE,
                 2,
-                contReg, boolReg, 0, 0, 0,
+                contCopyReg, boolReg, 0, 0, 0,
                 ImmutableMethodReference(
                     "Lkotlin/coroutines/Continuation;",
                     "resumeWith",
@@ -2442,6 +2463,69 @@ object ApkPatcher {
     internal fun buildLiveDataTrue(method: Method): MethodImplementation? =
         buildHolderTrue(method, "Landroidx/lifecycle/MutableLiveData;")
 
+    /**
+     * SharedFlow<Boolean> getter construction: new MutableSharedFlow(1, 0,
+     * DROP_OLDEST) with true pre-emitted, returned directly. tryEmit on a
+     * replay=1 flow with no collectors buffers the value for subscribers.
+     */
+    internal fun buildSharedFlowTrue(method: Method): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val regCount = maxOf(impl.registerCount, parameterWidth(method) + 4, 4)
+        val mutable = MutableMethodImplementation(regCount)
+        mutable.addInstruction(
+            BuilderInstruction21c(
+                Opcode.NEW_INSTANCE, 0,
+                ImmutableTypeReference("Lkotlinx/coroutines/flow/MutableSharedFlowImpl;")
+            )
+        )
+        mutable.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 1))
+        mutable.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 2, 0))
+        mutable.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT, 3,
+                ImmutableFieldReference(
+                    "Lkotlinx/coroutines/flow/BufferOverflow;",
+                    "DROP_OLDEST",
+                    "Lkotlinx/coroutines/flow/BufferOverflow;"
+                )
+            )
+        )
+        mutable.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_DIRECT,
+                4,
+                0, 1, 2, 3, 0,
+                ImmutableMethodReference(
+                    "Lkotlinx/coroutines/flow/MutableSharedFlowImpl;",
+                    "<init>",
+                    listOf("I", "I", "Lkotlinx/coroutines/flow/BufferOverflow;"),
+                    "V"
+                )
+            )
+        )
+        mutable.addInstruction(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT, 1,
+                ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+            )
+        )
+        mutable.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                2,
+                0, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lkotlinx/coroutines/flow/MutableSharedFlowImpl;",
+                    "tryEmit",
+                    listOf("Ljava/lang/Object;"),
+                    "Z"
+                )
+            )
+        )
+        mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        return mutable
+    }
+
     private fun hasMethodInvoke(impl: MethodImplementation, definingClass: String, name: String): Boolean =
         try {
             impl.instructions.any { ins ->
@@ -2467,16 +2551,21 @@ object ApkPatcher {
                 } == true
         }
         if (resumeIndex < 0) return false
-        return instructions.take(resumeIndex).any { ins ->
+        // The resumeWith first argument (registerC) must be the register
+        // loaded with Boolean.TRUE — guards against a truncated 35c
+        // encoding resuming with the wrong register.
+        val trueReg = instructions.take(resumeIndex).lastOrNull { ins ->
             ins.opcode == Opcode.SGET_OBJECT &&
                 (ins as? ReferenceInstruction)?.let { instr ->
                     (instr.reference as? FieldReference)?.let { ref ->
                         ref.definingClass == BOXED_BOOLEAN && ref.name == "TRUE"
                     } == true
                 } == true
-        }
+        }?.let { (it as? OneRegisterInstruction)?.registerA }
+        if (trueReg == null) return false
+        val invoke = instructions[resumeIndex] as? FiveRegisterInstruction ?: return false
+        return invoke.registerC == trueReg
     }
-
     private fun applyStrategy(
         method: Method,
         target: Target
@@ -2515,6 +2604,7 @@ object ApkPatcher {
             Strategy.FLOW_TRUE -> buildFlowTrue(method)
             Strategy.STATEFLOW_TRUE -> buildStateFlowTrue(method)
             Strategy.LIVEDATA_TRUE -> buildLiveDataTrue(method)
+            Strategy.SHARED_FLOW_TRUE -> buildSharedFlowTrue(method)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -3164,7 +3254,7 @@ object ApkPatcher {
                     continue
                 }
             }
-            val isLiveDataSet = ref.definingClass == "Landroidx/lifecycle/LiveData;" &&
+            val isLiveDataSet = (ref.definingClass == "Landroidx/lifecycle/LiveData;" || ref.definingClass == "Landroidx/lifecycle/MutableLiveData;") &&
                 (ref.name == "setValue" || ref.name == "postValue") &&
                 (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
             if (isLiveDataSet && receiverFieldIsPremiumPatcher(instructions, i, five.registerC)) {
@@ -4013,20 +4103,23 @@ object ApkPatcher {
 
                     FileOutputStream(tmp).use { fos ->
                         val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
-                        val dos = DeflaterOutputStream(fos, deflater, 64 * 1024)
-                        zip.getInputStream(entry).use { input ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                crc.update(buf, 0, n)
-                                size += n
-                                dos.write(buf, 0, n)
+                        try {
+                            val dos = DeflaterOutputStream(fos, deflater, 64 * 1024)
+                            zip.getInputStream(entry).use { input ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    crc.update(buf, 0, n)
+                                    size += n
+                                    dos.write(buf, 0, n)
+                                }
                             }
+                            dos.finish()
+                            dos.flush()
+                        } finally {
+                            deflater.end()
                         }
-                        dos.finish()
-                        dos.flush()
-                        deflater.end()
                     }
 
                     entries.add(

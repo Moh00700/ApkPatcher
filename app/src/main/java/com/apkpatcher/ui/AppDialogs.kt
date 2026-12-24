@@ -41,6 +41,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,7 +98,7 @@ fun HistoryContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth().weight(1f),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -207,6 +209,7 @@ fun HistoryContent(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Clear all history?") },
             text = {
                 Text("This permanently deletes every saved scan. The APK files themselves are not affected.")
@@ -233,6 +236,7 @@ fun HistoryContent(
         val diff = diffFindings(parsedFindings(before), parsedFindings(after))
         AlertDialog(
             onDismissRequest = { diffPair = null },
+            shape = RoundedCornerShape(24.dp),
             title = {
                 Text(
                     "Scan diff: ${before.appLabel ?: before.fileName} → " +
@@ -295,7 +299,7 @@ private fun DiffSection(title: String, color: Color, lines: List<String>) {
             Text(
                 line,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 10.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -317,7 +321,7 @@ private fun HistoryRow(
     OutlinedCard(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onOpen),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column {
@@ -370,7 +374,7 @@ private fun HistoryRow(
                     Text(
                         pkgLine,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -403,11 +407,17 @@ private fun HistoryRow(
                     )
                 }
                 if (!rec.sourceUri.isNullOrBlank()) {
-                    TextButton(onClick = onRescan) {
+                    TextButton(
+                        onClick = onRescan,
+                        modifier = Modifier.semantics { contentDescription = "Rescan" }
+                    ) {
                         Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                TextButton(onClick = onDelete) {
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier.semantics { contentDescription = "Delete scan" }
+                ) {
                     Text("✕", color = Red(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -451,7 +461,7 @@ fun SettingsContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
@@ -530,7 +540,7 @@ fun SettingsContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -582,7 +592,7 @@ fun SettingsContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
@@ -617,13 +627,13 @@ fun SettingsContent(
                     label = { Text("Keystore password", fontSize = 12.sp) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp)
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = onPickKeystoreFile,
-                        modifier = Modifier.weight(1f).height(44.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
                         Text("Pick .p12/.pfx", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -631,7 +641,7 @@ fun SettingsContent(
                     Button(
                         onClick = { onUnlockKeystore(keystorePassword) },
                         enabled = keystorePassword.isNotBlank(),
-                        modifier = Modifier.weight(1f).height(44.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
                         Text("Use imported keystore", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -652,7 +662,7 @@ fun SettingsContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -713,7 +723,7 @@ private fun PreferenceRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(accent.copy(alpha = 0.16f)),
+                .background(scheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             icon(accent)
@@ -758,7 +768,7 @@ private fun PreferenceActionRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(accent.copy(alpha = 0.16f)),
+                .background(scheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             icon(accent)
@@ -787,12 +797,12 @@ private fun ThemeStyleChoice(
     val selected = option == current
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) scheme.primary else scheme.surfaceVariant)
             .border(
                 1.dp,
-                if (selected) scheme.primary else scheme.outline.copy(alpha = 0.55f),
+                if (selected) scheme.primary else scheme.outlineVariant,
                 RoundedCornerShape(12.dp)
             )
             .clickable { onSelect(option) },

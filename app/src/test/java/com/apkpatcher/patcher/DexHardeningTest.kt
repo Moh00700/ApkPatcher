@@ -1490,6 +1490,83 @@ class DexHardeningTest {
     }
 
     @Test
+    fun suspendGetterIsDetectedRegardlessOfFindingType() {
+        // Analyzer precedence puts BILLING_GATE ahead of COROUTINE_GATE, so
+        // a suspend billing getter must still get the suspend construction.
+        val method = objectReturnMethod(
+            "isPremium",
+            "Ljava/lang/Object;",
+            listOf(
+                org.jf.dexlib2.immutable.ImmutableMethodParameter(
+                    "Lkotlin/coroutines/Continuation;",
+                    emptySet<org.jf.dexlib2.iface.Annotation>(),
+                    null
+                )
+            )
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            null
+        )
+        assertEquals(ApkPatcher.Strategy.SUSPEND_TRUE, strategy)
+    }
+
+    @Test
+    fun suspendTrueCopiesContinuationIntoLowRegisterWhenWide() {
+        // registerCount 20 => continuation lives in v19, outside 35c range.
+        val impl = MutableMethodImplementation(20)
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "isPremium",
+            listOf(
+                org.jf.dexlib2.immutable.ImmutableMethodParameter(
+                    "Lkotlin/coroutines/Continuation;",
+                    emptySet<org.jf.dexlib2.iface.Annotation>(),
+                    null
+                )
+            ),
+            "Ljava/lang/Object;",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val built = ApkPatcher.buildSuspendTrue(method)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        val move = instructions.first { it.opcode == Opcode.MOVE_OBJECT_16 }
+        val invoke = instructions.first { it.opcode == Opcode.INVOKE_INTERFACE }
+        val five = invoke as org.jf.dexlib2.iface.instruction.formats.Instruction35c
+        assertEquals(1, five.registerC)
+        assertNotNull(move)
+    }
+
+    @Test
+    fun sharedFlowGetterUsesSharedFlowTrueConstruction() {
+        val method = objectReturnMethod(
+            "isPremiumShared",
+            "Lkotlinx/coroutines/flow/SharedFlow;"
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.COROUTINE_GATE,
+            null,
+            null
+        )
+        assertEquals(ApkPatcher.Strategy.SHARED_FLOW_TRUE, strategy)
+
+        val built = ApkPatcher.buildSharedFlowTrue(method)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertTrue(instructions.any { it.opcode == Opcode.NEW_INSTANCE })
+        assertTrue(instructions.any { it.opcode == Opcode.INVOKE_VIRTUAL })
+        assertEquals(Opcode.RETURN_OBJECT, instructions.last().opcode)
+    }
+
+    @Test
     fun flowGetterUsesFlowTrueConstruction() {
         val method = objectReturnMethod(
             "isPremiumFlow",

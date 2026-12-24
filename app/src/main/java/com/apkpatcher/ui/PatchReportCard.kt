@@ -55,7 +55,7 @@ fun PatchReportCard(
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -74,10 +74,10 @@ fun PatchReportCard(
                 Text(
                     "${report.applied.size} applied · ${report.skipped.size} skipped",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp
+                    fontSize = 11.sp
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (expanded) "▲" else "▼", color = Gold(), fontSize = 10.sp)
+                Text(if (expanded) "▲" else "▼", color = Gold(), fontSize = 11.sp)
             }
 
             if (expanded) {
@@ -154,7 +154,7 @@ private fun ReportSection(
         title,
         color = color,
         fontWeight = FontWeight.Bold,
-        fontSize = 10.sp,
+        fontSize = 11.sp,
         letterSpacing = 1.sp
     )
     Spacer(Modifier.height(5.dp))
@@ -174,8 +174,8 @@ private fun ReportSection(
                     Text(
                         line,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )

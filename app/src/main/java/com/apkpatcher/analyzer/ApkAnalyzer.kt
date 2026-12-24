@@ -1,6 +1,9 @@
 package com.apkpatcher.analyzer
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.Opcode
@@ -439,7 +442,8 @@ object ApkAnalyzer {
     ) = withContext(Dispatchers.IO) {
         val container = try {
             DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("ApkAnalyzer", "Could not load dex container ${apkFile.name}; scan skipped", e)
             return@withContext
         }
 
@@ -458,6 +462,7 @@ object ApkAnalyzer {
                 null
             } ?: continue
             for (cls: ClassDef in dexFile.classes) {
+                currentCoroutineContext().ensureActive()
                 if (cls.superclass != "Ljava/lang/Enum;") continue
                 val constants = cls.fields
                     .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
@@ -481,6 +486,7 @@ object ApkAnalyzer {
             } ?: continue
 
             for (cls: ClassDef in dexFile.classes) {
+                currentCoroutineContext().ensureActive()
                 val classType = cls.type
                 allClassTypes.add(classType)
                 classSuper[classType] = cls.superclass
@@ -764,7 +770,7 @@ object ApkAnalyzer {
                         method, classType, classContext, instructions, impl
                     )
                     val setterForce = setterInfo != null
-                    if (setterForce && fieldWrite == null && setterInfo != null) {
+                    if (setterForce && fieldWrite == null) {
                         fieldWrite = BooleanFieldWrite(
                             constIndex = setterInfo.index,
                             register = setterInfo.paramRegister,
@@ -1858,6 +1864,7 @@ object ApkAnalyzer {
         "Lkotlinx/coroutines/flow/StateFlow",
         "Lkotlinx/coroutines/flow/MutableStateFlow",
         "Landroidx/lifecycle/LiveData",
+        "Landroidx/lifecycle/MutableLiveData",
         "Lio/reactivex/subjects/BehaviorSubject",
         "Lio/reactivex/subjects/ReplaySubject",
         "Lio/reactivex/rxjava3/subjects/BehaviorSubject",
@@ -1916,7 +1923,8 @@ object ApkAnalyzer {
                     return true
                 }
             }
-            val isLiveDataSet = ref.definingClass == "Landroidx/lifecycle/LiveData;" &&
+            val isLiveDataSet = (ref.definingClass == "Landroidx/lifecycle/LiveData;" ||
+                ref.definingClass == "Landroidx/lifecycle/MutableLiveData;") &&
                 (ref.name == "setValue" || ref.name == "postValue") &&
                 (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
             if (isLiveDataSet && receiverFieldIsPremium(instructions, i, five.registerC)) {

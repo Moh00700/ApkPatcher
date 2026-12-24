@@ -1,5 +1,6 @@
 package com.apkpatcher.util
 
+import kotlinx.coroutines.CancellationException
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -28,7 +29,12 @@ object FileUtil {
      * user-facing message when the file is too large or there is not enough free
      * space before copying; returns null on ordinary I/O failure.
      */
-    fun copyUriToCache(uri: Uri, context: Context, maxBytes: Long = MAX_PICK_BYTES): File? {
+    fun copyUriToCache(
+        uri: Uri,
+        context: Context,
+        maxBytes: Long = MAX_PICK_BYTES,
+        job: kotlinx.coroutines.Job? = null
+    ): File? {
         val dir = File(context.cacheDir, "picks/${System.currentTimeMillis()}")
         return try {
             dir.mkdirs()
@@ -54,6 +60,7 @@ object FileUtil {
                     val buf = ByteArray(256 * 1024)
                     var copied = 0L
                     while (true) {
+                        if (job?.isActive == false) throw CancellationException()
                         val n = ins.read(buf)
                         if (n < 0) break
                         copied += n
@@ -67,6 +74,9 @@ object FileUtil {
                 }
             }
             cacheFile
+        } catch (e: CancellationException) {
+            dir.deleteRecursively()
+            throw e
         } catch (e: IllegalStateException) {
             dir.deleteRecursively()
             throw e
@@ -87,6 +97,7 @@ object FileUtil {
                 val name = f.name
                 val work = name.startsWith("bundle_") || name.startsWith("plan_") ||
                     name.startsWith("patch_") || name.startsWith("resign_") ||
+                    name.startsWith("installed-") ||
                     (name.startsWith("temp_") && name.endsWith(".apk"))
                 if (work && f.lastModified() < cutoff) {
                     f.deleteRecursively()
@@ -122,19 +133,28 @@ object FileUtil {
     /** Keeps only the newest [keep] patch runs in the output directory. */
     fun pruneOldOutputs(dir: File, keep: Int = 3) {
         try {
-            val files = dir.listFiles()?.filter { f ->
+            val stampRegex = Regex("-(\\d+)\\.(apk|apks)$")
+            val stamped = dir.listFiles()?.filter { f ->
                 f.isFile && (f.name.startsWith("patched-") ||
                     f.name.contains("-patched-") ||
-                    f.name.startsWith("base-") || f.name.startsWith("split-"))
+                    f.name.startsWith("base-") || f.name.startsWith("split-")) &&
+                    stampRegex.containsMatchIn(f.name)
             } ?: return
-            val stampRegex = Regex("-(\\d+)\\.(apk|apks)$")
-            val byStamp = files.groupBy { f ->
+            if (stamped.isEmpty()) return
+            val byStamp = stamped.groupBy { f ->
                 stampRegex.find(f.name)?.groupValues?.get(1) ?: f.name
             }
             val keepStamps = byStamp.keys
                 .sortedByDescending { it.toLongOrNull() ?: 0L }
                 .take(keep)
                 .toSet()
+                .toMutableSet()
+            // Never delete the most recently modified run, even if the
+            // device clock moved backwards and its stamp sorts last.
+            val newest = stamped.maxByOrNull { it.lastModified() }
+            if (newest != null) {
+                stampRegex.find(newest.name)?.groupValues?.get(1)?.let { keepStamps.add(it) }
+            }
             byStamp.forEach { (stamp, group) ->
                 if (stamp !in keepStamps) group.forEach { it.delete() }
             }

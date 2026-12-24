@@ -153,6 +153,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.handleIncomingIntent(intent)
+    }
+
     override fun onStop() {
         // Persist the session so background process death (Android may
         // kill a cached process within seconds under memory pressure)

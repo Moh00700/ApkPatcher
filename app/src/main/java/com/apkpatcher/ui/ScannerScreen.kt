@@ -57,12 +57,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -77,7 +79,6 @@ import com.apkpatcher.R
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
-import com.apkpatcher.analyzer.EngineWorkflow
 import com.apkpatcher.analyzer.FridaHookGenerator
 import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.TamperRisk
@@ -665,8 +666,7 @@ fun SectionLabel(text: String) {
     Text(
         text,
         color = MaterialTheme.colorScheme.onSurface,
-        fontWeight = FontWeight.Bold,
-        fontSize = 15.sp
+        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold)
     )
 }
 
@@ -674,14 +674,22 @@ fun SectionLabel(text: String) {
 private fun CircleIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
     content: @Composable () -> Unit
 ) {
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(RoundedCornerShape(50.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -791,15 +799,16 @@ private fun NoScanContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Text(
                     title,
                     color = scheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold
+                    )
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -823,7 +832,7 @@ private fun NoScanContent(
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onOpenStart,
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(28.dp)
                 ) {
                     Text(
@@ -848,15 +857,16 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text(
                 "Import from APK",
                 color = scheme.onSurface,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold
+                )
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -908,6 +918,7 @@ private fun InstalledAppPickerDialog(
     val scheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
         title = { Text("Pick installed app") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
@@ -959,19 +970,16 @@ private fun InstalledAppPickerDialog(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val tileAccent = listOf(
-                                    Green(), Purple(), Blue(), Pink(), Orange(), Teal(), Accent()
-                                )[(app.label.firstOrNull()?.uppercaseChar()?.code ?: 0) % 7]
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(tileAccent.copy(alpha = 0.16f)),
+                                        .background(scheme.primary.copy(alpha = 0.12f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         app.label.take(1).uppercase(java.util.Locale.getDefault()),
-                                        color = tileAccent,
+                                        color = scheme.primary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp
                                     )
@@ -989,7 +997,7 @@ private fun InstalledAppPickerDialog(
                                     Text(
                                         app.packageName,
                                         color = scheme.onSurfaceVariant,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 10.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1071,7 +1079,7 @@ private fun LoadedAppInfoCard(
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -1149,7 +1157,7 @@ private fun LoadedAppInfoCard(
                         Text(
                             packageName,
                             color = scheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1200,7 +1208,7 @@ private fun LoadedAppInfoCard(
                         Text(
                             fileName,
                             color = scheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1244,7 +1252,7 @@ private fun CapabilitiesCard() {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -1327,7 +1335,7 @@ private fun CapabilityMatrixCard() {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -1339,7 +1347,7 @@ private fun CapabilityMatrixCard() {
                     "ENGINE",
                     color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.5.sp,
                     letterSpacing = 0.8.sp,
                     modifier = Modifier.width(110.dp)
                 )
@@ -1347,7 +1355,7 @@ private fun CapabilityMatrixCard() {
                     "AUTO-PATCHABLE",
                     color = Green(),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.5.sp,
                     letterSpacing = 0.8.sp,
                     modifier = Modifier.weight(1f)
                 )
@@ -1355,7 +1363,7 @@ private fun CapabilityMatrixCard() {
                     "MANUAL ONLY",
                     color = Orange(),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.5.sp,
                     letterSpacing = 0.8.sp,
                     modifier = Modifier.weight(1f)
                 )
@@ -1427,7 +1435,7 @@ private fun CapabilityRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(accent.copy(alpha = 0.16f)),
+                .background(scheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             icon(accent)
@@ -1483,7 +1491,7 @@ private fun ScanActionCard(
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -1692,7 +1700,7 @@ private fun ResultsContent(
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Row(
@@ -1791,7 +1799,7 @@ private fun ResultsContent(
                     placeholder = { Text("Search class, method, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
@@ -1801,7 +1809,7 @@ private fun ResultsContent(
                     )
                 )
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton(onClick = onCycleSort) {
+                CircleIconButton(onClick = onCycleSort, contentDescription = "Sort findings") {
                     SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
@@ -1846,8 +1854,9 @@ private fun ResultsContent(
                     Text(
                         "Findings",
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 22.sp, fontWeight = FontWeight.Bold
+                        )
                     )
                     Text(
                         if (isScanning) {
@@ -1905,7 +1914,7 @@ private fun ResultsContent(
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -1948,7 +1957,7 @@ private fun InstallSourceCard(
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(
             1.dp,
-            if (checked) Teal().copy(alpha = 0.55f) else scheme.outline.copy(alpha = 0.55f)
+            if (checked) Teal().copy(alpha = 0.55f) else scheme.outlineVariant
         ),
         colors = CardDefaults.outlinedCardColors(
             containerColor = scheme.surface
@@ -1972,11 +1981,14 @@ private fun InstallSourceCard(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton(onClick = { showDetails = !showDetails }) {
+                CircleIconButton(onClick = { showDetails = !showDetails }, contentDescription = "Install source settings") {
                     GearIcon(color = accent, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton(onClick = { expanded = !expanded }) {
+                CircleIconButton(
+                    onClick = { expanded = !expanded },
+                    contentDescription = if (expanded) "Collapse install source card" else "Expand install source card"
+                ) {
                     Text(if (expanded) "▾" else "▸", color = accent, fontSize = 14.sp)
                 }
             }
@@ -1991,7 +2003,7 @@ private fun InstallSourceCard(
             ) {
                 Switch(
                     checked = checked,
-                    onCheckedChange = { onChange(it) },
+                    onCheckedChange = null,
                     enabled = canEdit,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = scheme.onPrimary,
@@ -2088,8 +2100,8 @@ private fun InstallSourceCard(
                     singleLine = true,
                     label = { Text("Custom store package", fontSize = 12.sp) },
                     placeholder = { Text("com.android.vending", fontSize = 12.5.sp) },
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = TextStyle(color = scheme.onSurface, fontSize = 13.sp),
+                    shape = RoundedCornerShape(14.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = scheme.primary,
                         unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
@@ -2224,7 +2236,7 @@ private fun PatchContent(
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -2263,7 +2275,7 @@ private fun PatchContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -2308,8 +2320,8 @@ private fun PatchContent(
                         )
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = TextStyle(color = scheme.onSurface, fontSize = 13.sp),
+                    shape = RoundedCornerShape(14.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = scheme.primary,
                         unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
@@ -2367,7 +2379,7 @@ private fun PatchContent(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -2384,7 +2396,7 @@ private fun PatchContent(
                             "Current package: ${currentPackage ?: "unknown"}",
                             color = scheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -2413,8 +2425,8 @@ private fun PatchContent(
                     },
                     singleLine = true,
                     isError = packageError != null,
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = TextStyle(color = scheme.onSurface, fontSize = 13.sp),
+                    shape = RoundedCornerShape(14.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = scheme.primary,
                         unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
@@ -2495,7 +2507,7 @@ private fun PatchContent(
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -2515,7 +2527,7 @@ private fun PatchContent(
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = onOpenScan,
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = scheme.primary,
@@ -2532,7 +2544,7 @@ private fun PatchContent(
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -2625,16 +2637,12 @@ private fun PatchContent(
                         ) {
                             Checkbox(
                                 checked = checked,
-                                onCheckedChange = if (canEdit) {
-                                    { _: Boolean -> onToggleSelect(r) }
-                                } else {
-                                    null
-                                },
+                                onCheckedChange = null,
                                 enabled = canEdit,
                                 colors = CheckboxDefaults.colors(
                                     checkedColor = color,
-                                    checkmarkColor = Color(0xFF06131A),
-                                    uncheckedColor = scheme.outline
+                                    checkmarkColor = contrastingContentColor(color),
+                                    uncheckedColor = scheme.onSurfaceVariant
                                 )
                             )
                             Spacer(Modifier.width(4.dp))
@@ -2680,7 +2688,7 @@ private fun PatchContent(
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.10f))
             ) {
                 Text(
@@ -2697,7 +2705,7 @@ private fun PatchContent(
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.08f))
             ) {
                 Text(
@@ -2831,12 +2839,12 @@ private fun ResultCard(
                 ) {
                     Checkbox(
                         checked = selected,
-                        onCheckedChange = { onToggleSelect() },
+                        onCheckedChange = null,
                         modifier = Modifier.size(24.dp),
                         colors = CheckboxDefaults.colors(
                             checkedColor = color,
                             uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            checkmarkColor = Color(0xFF04121A)
+                            checkmarkColor = contrastingContentColor(color)
                         )
                     )
                     Spacer(Modifier.width(8.dp))
@@ -2856,7 +2864,7 @@ private fun ResultCard(
             Text(
                 r.location,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 12.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -2882,7 +2890,9 @@ private fun ResultCard(
 
             Spacer(Modifier.height(12.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                modifier = Modifier.fillMaxWidth()
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -2923,7 +2933,7 @@ private fun ResultCard(
                             Text(
                                 plan.detail,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.5.sp
                             )
                             if (plan.before.isNotBlank() && plan.after.isNotBlank()) {
@@ -2939,7 +2949,7 @@ private fun ResultCard(
                                 Text(
                                     plan.before,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp
                                 )
                                 Spacer(Modifier.height(6.dp))
@@ -2954,7 +2964,7 @@ private fun ResultCard(
                                 Text(
                                     plan.after,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp
                                 )
                             }
@@ -2984,10 +2994,8 @@ private fun ResultCard(
                             Text(
                                 e,
                                 color = color,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.5.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.5.sp
                             )
                         }
                     }
@@ -3008,7 +3016,7 @@ private fun ResultCard(
                         Text(
                             "${index + 1}.",
                             color = color,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.5.sp,
                             modifier = Modifier.width(22.dp)
                         )
@@ -3056,7 +3064,7 @@ private fun ResultCard(
                         Text(
                             r.patchHint,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -3116,7 +3124,7 @@ private fun ResultCard(
                         singleLine = true,
                         label = { Text("RVA (hex)", fontSize = 12.sp) },
                         placeholder = { Text("0x1A2B0", fontSize = 12.5.sp) },
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     )
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
@@ -3126,7 +3134,7 @@ private fun ResultCard(
                         singleLine = true,
                         label = { Text("Patch bytes (hex)", fontSize = 12.sp) },
                         placeholder = { Text("31 C0 C3", fontSize = 12.5.sp) },
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     )
                     if (rvaError != null) {
                         Spacer(Modifier.height(4.dp))
@@ -3144,8 +3152,8 @@ private fun ResultCard(
                                 onCustomRvaPatch(r, rvaText.trim(), rvaBytesText.trim())
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(28.dp)
                     ) {
                         Text("Apply RVA patch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                     }

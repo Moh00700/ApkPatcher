@@ -238,4 +238,48 @@ class JsGatePatcherTest {
         assertEquals(first.text, second.text)
         assertTrue(second.applied.isEmpty())
     }
+
+    @Test
+    fun ternaryWithStringInConditionIsNotCorrupted() {
+        // The condition contains a string literal: the ternary rewrite must
+        // never re-emit masked placeholder chars into the output bundle.
+        val input = """isPremium = getFlag("premium_vip") ? !0 : !1;"""
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium"))
+        assertFalse(result.text.contains('\u0001'))
+        assertTrue(
+            result.text == input ||
+                result.text == """isPremium = getFlag("premium_vip") ? !0 : true;"""
+        )
+    }
+
+    @Test
+    fun ternaryWithCommentInConditionIsNotCorrupted() {
+        val input = """isPremium = /* gate */ cond ? !0 : !1;"""
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium"))
+        assertFalse(result.text.contains('\u0001'))
+        assertTrue(
+            result.text == input ||
+                result.text == """isPremium = /* gate */ cond ? !0 : true;"""
+        )
+    }
+
+    @Test
+    fun identifiersAreCaseSensitive() {
+        val input = """
+            ISPREMIUM = false;
+            isPremium = false;
+        """.trimIndent()
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium"))
+        assertTrue(result.text.contains("ISPREMIUM = false;"))
+        assertTrue(result.text.contains("isPremium = true;"))
+        assertEquals(1, result.edits)
+    }
+
+    @Test
+    fun comparisonWithCallSuffixIsRewritten() {
+        val input = """if (isPremium() === false) { paywall(); }"""
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium"))
+        assertEquals("""if (false) { paywall(); }""", result.text)
+        assertEquals(1, result.edits)
+    }
 }

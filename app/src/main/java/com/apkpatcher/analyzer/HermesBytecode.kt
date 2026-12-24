@@ -369,9 +369,10 @@ object HermesBytecode {
         bytes: ByteArray,
         bundle: Bundle,
         stringIds: Set<Int>,
-        maxResults: Int = 5
+        maxResults: Int = 5,
+        isActive: () -> Boolean = { true }
     ): Map<Int, List<Int>> =
-        findStringXrefDetails(bytes, bundle, stringIds, maxResults)
+        findStringXrefDetails(bytes, bundle, stringIds, maxResults, isActive)
             .mapValues { entry -> entry.value.map { it.functionIndex } }
 
     /**
@@ -384,8 +385,9 @@ object HermesBytecode {
         bytes: ByteArray,
         bundle: Bundle,
         stringIds: Set<Int>,
-        maxResults: Int = 5
-    ): Map<Int, List<StringXref>> = scanStringXrefs(bytes, bundle, stringIds, maxResults, width = 4)
+        maxResults: Int = 5,
+        isActive: () -> Boolean = { true }
+    ): Map<Int, List<StringXref>> = scanStringXrefs(bytes, bundle, stringIds, maxResults, width = 4, isActive = isActive)
 
     /**
      * Finds candidate functions whose bytecode contains a string id as a
@@ -397,16 +399,18 @@ object HermesBytecode {
         bytes: ByteArray,
         bundle: Bundle,
         stringIds: Set<Int>,
-        maxResults: Int = 5
-    ): Map<Int, List<StringXref>> = scanStringXrefs(bytes, bundle, stringIds, maxResults, width = 2)
+        maxResults: Int = 5,
+        isActive: () -> Boolean = { true }
+    ): Map<Int, List<StringXref>> = scanStringXrefs(bytes, bundle, stringIds, maxResults, width = 2, isActive = isActive)
 
     fun findStringXrefs16(
         bytes: ByteArray,
         bundle: Bundle,
         stringIds: Set<Int>,
-        maxResults: Int = 5
+        maxResults: Int = 5,
+        isActive: () -> Boolean = { true }
     ): Map<Int, List<Int>> =
-        findStringXrefDetails16(bytes, bundle, stringIds, maxResults)
+        findStringXrefDetails16(bytes, bundle, stringIds, maxResults, isActive)
             .mapValues { entry -> entry.value.map { it.functionIndex } }
 
     private fun scanStringXrefs(
@@ -414,7 +418,8 @@ object HermesBytecode {
         bundle: Bundle,
         stringIds: Set<Int>,
         maxResults: Int,
-        width: Int
+        width: Int,
+        isActive: () -> Boolean = { true }
     ): Map<Int, List<StringXref>> {
         if (stringIds.isEmpty() || bundle.functions.isEmpty() || maxResults <= 0) {
             return emptyMap()
@@ -422,6 +427,7 @@ object HermesBytecode {
         val counts = HashMap<Int, HashMap<Int, StringXref>>()
         val total = bytes.size
         for (fn in bundle.functions) {
+            if (!isActive()) break
             val start = fn.bytecodeOffset
             val end = minOf(total.toLong(), start.toLong() + fn.bytecodeSize.toLong()).toInt()
             if (start < 0 || end - start < width) continue
@@ -431,11 +437,25 @@ object HermesBytecode {
             // in opcode/immediate bytes of other instructions are filtered.
             // No table / failed walk falls back to the unfiltered scan.
             val ranges = instructionRanges(bytes, bundle, fn.index)
+            // Operand-offset lookup for this function (O(1) per hit test
+            // instead of scanning every range for every byte offset).
+            val operandOffsets: BooleanArray? = ranges?.let { rs ->
+                BooleanArray(end - start).also { marks ->
+                    for (r in rs) {
+                        var o = maxOf(r.first + 1, start)
+                        val last = minOf(r.last, end - 1)
+                        while (o <= last) {
+                            marks[o - start] = true
+                            o++
+                        }
+                    }
+                }
+            }
             var local: HashMap<Int, StringXref>? = null
             var p = start
             while (p + width <= end) {
                 val value = if (width == 4) u32(bytes, p).toInt() else u16(bytes, p).toInt()
-                val boundaryOk = ranges == null || ranges.any { p in it && p != it.first }
+                val boundaryOk = operandOffsets == null || operandOffsets[p - start]
                 if (value in stringIds && boundaryOk) {
                     if (local == null) local = HashMap()
                     val previous = local[value]
@@ -488,7 +508,14 @@ object HermesBytecode {
      */
     internal fun instructionRanges(bytes: ByteArray, bundle: Bundle, functionIndex: Int): List<IntRange>? {
         val sizes = HermesOpcodeTables.SIZES[bundle.header.version] ?: return null
-        val fn = bundle.functions.firstOrNull { it.index == functionIndex } ?: return null
+        // Functions are parsed in index order; binary search with a linear
+        // fallback keeps this O(log n) without assuming it blindly.
+        val foundIndex = bundle.functions.binarySearchBy(functionIndex) { it.index }
+        val fn = if (foundIndex >= 0) {
+            bundle.functions[foundIndex]
+        } else {
+            bundle.functions.firstOrNull { it.index == functionIndex }
+        } ?: return null
         val end = fn.bytecodeOffset + fn.bytecodeSize
         if (fn.bytecodeOffset < 0 || end > bytes.size) return null
         val ranges = ArrayList<IntRange>()
@@ -518,11 +545,18 @@ object HermesBytecode {
      */
     fun patchSingleLoadConstFalse(bytes: ByteArray, bundle: Bundle, functionIndex: Int): HermesPatchResult {
         val version = bundle.header.version
+        val sizes = HermesOpcodeTables.SIZES[version]
+        val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE[version]
         val trueOpcode = HermesOpcodeTables.LOAD_CONST_TRUE[version]
-            ?: return HermesPatchResult(
+        if (sizes == null || falseOpcode == null || trueOpcode == null ||
+            falseOpcode !in sizes.indices || trueOpcode !in sizes.indices ||
+            sizes[falseOpcode] != 2 || sizes[trueOpcode] != 2
+        ) {
+            return HermesPatchResult(
                 null,
-                "no opcode table for HBC v$version — manual patch only"
+                "LoadConst opcodes are not single-byte/Reg8 in HBC v$version — manual patch only"
             )
+        }
         val sites = findLoadConstFalseSites(bytes, bundle, functionIndex)
         if (sites.size != 1) {
             return HermesPatchResult(
@@ -536,6 +570,9 @@ object HermesBytecode {
             ?: return HermesPatchResult(null, "patched bundle no longer parses; refusing the write")
         if (reparsed.header.version != version) {
             return HermesPatchResult(null, "patched bundle header changed unexpectedly; refusing the write")
+        }
+        if (findLoadConstFalseSites(patched, reparsed, functionIndex).isNotEmpty()) {
+            return HermesPatchResult(null, "patched bundle still contains LoadConstFalse; refusing the write")
         }
         return HermesPatchResult(
             patched,

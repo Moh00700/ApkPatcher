@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,10 +54,12 @@ internal fun FilterChipBox(
 ) {
     Box(
         modifier = Modifier
+            .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(50.dp))
             .background(if (active) color.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             label,
@@ -100,6 +103,7 @@ internal fun PatchGroupChip(
                 color = if (active) color.copy(alpha = 0.6f) else Color.Transparent,
                 shape = RoundedCornerShape(50.dp)
             )
+            .heightIn(min = 40.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -128,8 +132,8 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        colors = CardDefaults.outlinedCardColors(containerColor = Orange().copy(alpha = 0.10f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Text(
@@ -141,11 +145,11 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
             if (canReload) {
                 Button(
                     onClick = onReload,
-                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(28.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Orange(),
-                        contentColor = Color(0xFF1A0E00)
+                        contentColor = contrastingContentColor(Orange())
                     )
                 ) {
                     Text("Reload APK & scan", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -170,8 +174,8 @@ internal fun ProfileBanner(profile: AppProfile) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        colors = CardDefaults.outlinedCardColors(containerColor = accent.copy(alpha = 0.10f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -217,7 +221,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -242,7 +246,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                     Text(
                         file.path,
                         color = accent,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.5.sp
                     )
                     val meta = listOf(file.detail, workflowSizeLabel(file.sizeBytes))
@@ -285,7 +289,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                         Text(
                             "$ $command",
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.5.sp
                         )
                     }
@@ -328,7 +332,7 @@ internal fun PatchProgress(status: String?) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(
@@ -355,7 +359,7 @@ internal fun PatchedCard(
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -370,7 +374,7 @@ internal fun PatchedCard(
             Text(
                 path,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 10.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -378,9 +382,9 @@ internal fun PatchedCard(
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = onInstall,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(28.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Gold(), contentColor = Color(0xFF1A1400))
+                colors = ButtonDefaults.buttonColors(containerColor = Gold(), contentColor = contrastingContentColor(Gold()))
             ) {
                 Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
@@ -391,7 +395,7 @@ internal fun PatchedCard(
             ) {
                 OutlinedButton(
                     onClick = onShareApk,
-                    modifier = Modifier.weight(1f).height(42.dp),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(28.dp)
                 ) {
                     Text(
@@ -403,7 +407,7 @@ internal fun PatchedCard(
                 }
                 OutlinedButton(
                     onClick = onExportApk,
-                    modifier = Modifier.weight(1f).height(42.dp),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(28.dp)
                 ) {
                     Text(
@@ -428,7 +432,7 @@ internal fun ErrorCard(message: String, onDismiss: () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {

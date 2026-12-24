@@ -11,9 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -26,27 +24,27 @@ import com.apkpatcher.R
 // and a darker light-theme variant: the neon values have poor contrast on
 // the light schemes' near-white surfaces.
 private val AccentDark = Color(0xFF00E5FF)
-private val AccentLight = Color(0xFF0E7490)
+private val AccentLight = Color(0xFF0B5A70)
 private val GoldDark = Color(0xFFFFD54F)
-private val GoldLight = Color(0xFFB45309)
-private val RedDark = Color(0xFFFF5370)
-private val RedLight = Color(0xFFD32F2F)
+private val GoldLight = Color(0xFF92400E)
+private val RedDark = Color(0xFFFF8595)
+private val RedLight = Color(0xFFB91C1C)
 private val GreenDark = Color(0xFF00E676)
-private val GreenLight = Color(0xFF15803D)
-private val BlueDark = Color(0xFF448AFF)
-private val BlueLight = Color(0xFF1D4ED8)
+private val GreenLight = Color(0xFF166534)
+private val BlueDark = Color(0xFF6EA8FF)
+private val BlueLight = Color(0xFF1E40AF)
 private val OrangeDark = Color(0xFFFF9100)
-private val OrangeLight = Color(0xFFC2410C)
-private val PurpleDark = Color(0xFF7C4DFF)
-private val PurpleLight = Color(0xFF6D28D9)
-private val TealDark = Color(0xFF26A69A)
-private val TealLight = Color(0xFF0F766E)
-private val PinkDark = Color(0xFFFF4081)
-private val PinkLight = Color(0xFFBE185D)
-private val IndigoDark = Color(0xFF7986CB)
-private val IndigoLight = Color(0xFF4F46E5)
+private val OrangeLight = Color(0xFF9A3412)
+private val PurpleDark = Color(0xFFC4B5FD)
+private val PurpleLight = Color(0xFF5B21B6)
+private val TealDark = Color(0xFF2DD4BF)
+private val TealLight = Color(0xFF115E59)
+private val PinkDark = Color(0xFFFF8FBB)
+private val PinkLight = Color(0xFF9D174D)
+private val IndigoDark = Color(0xFFA5B4FC)
+private val IndigoLight = Color(0xFF4338CA)
 private val LimeDark = Color(0xFFCDDC39)
-private val LimeLight = Color(0xFF4D7C0F)
+private val LimeLight = Color(0xFF3F6212)
 
 /** True when the currently applied scheme is one of the light variants. */
 @Composable
@@ -85,6 +83,22 @@ internal fun Indigo(): Color = if (isLightSemanticScheme()) IndigoLight else Ind
 
 @Composable
 internal fun Lime(): Color = if (isLightSemanticScheme()) LimeLight else LimeDark
+
+/**
+ * Content color that stays readable on a saturated semantic container
+ * (buttons, checkboxes): near-black ink on bright containers, white on
+ * dark ones. Replaces per-site hardcoded on-colors that broke in themes
+ * where the container flips light/dark.
+ */
+@Composable
+internal fun contrastingContentColor(container: Color): Color =
+    if (container.luminance() > 0.35f) Color(0xFF1E1B2E) else Color.White
+
+/** JetBrains Mono for code/paths/evidence (bundled from Il2Patch). */
+internal val JetBrainsMonoFontFamily = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_regular, FontWeight.Bold)
+)
 
 enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT }
 
@@ -306,9 +320,10 @@ fun ApkPatcherTheme(
 
     SideEffect {
         activity?.window?.apply {
-            WindowCompat.setDecorFitsSystemWindows(this, false)
-            statusBarColor = Color.Transparent.toArgb()
-            navigationBarColor = scheme.background.toArgb()
+            // Edge-to-edge (enableEdgeToEdge in MainActivity) draws behind
+            // transparent bars; statusBarColor/navigationBarColor are
+            // deprecated and ignored on targetSdk 35, so only the icon
+            // appearance needs to follow the scheme.
             val controller = WindowCompat.getInsetsController(this, view)
             val lightBars = scheme.background.luminance() > 0.45f
             controller.isAppearanceLightStatusBars = lightBars

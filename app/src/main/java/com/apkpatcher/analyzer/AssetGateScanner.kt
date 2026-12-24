@@ -117,6 +117,7 @@ object AssetGateScanner {
     )
 
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
+        val scanJob = currentCoroutineContext()[kotlinx.coroutines.Job]
         val findings = ArrayList<AnalysisResult>()
         try {
             ZipFile(apk).use { zip ->
@@ -287,8 +288,12 @@ object AssetGateScanner {
 
         val stringIds = selected.mapNotNull { it.hermesInfo?.stringId }.toSet()
         if (stringIds.isEmpty()) return selected
-        val xrefs = HermesBytecode.findStringXrefDetails(bytes, bundle, stringIds)
-        val xrefs16 = HermesBytecode.findStringXrefDetails16(bytes, bundle, stringIds)
+        val xrefs = HermesBytecode.findStringXrefDetails(
+            bytes, bundle, stringIds, isActive = { scanJob?.isActive != false }
+        )
+        val xrefs16 = HermesBytecode.findStringXrefDetails16(
+            bytes, bundle, stringIds, isActive = { scanJob?.isActive != false }
+        )
         if (xrefs.isEmpty() && xrefs16.isEmpty()) return selected
         val nameByStringId = HashMap<Int, String>()
         for (entry in bundle.strings) nameByStringId[entry.id] = entry.value
