@@ -1479,15 +1479,16 @@ private fun ScanActionCard(
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text(
                 "Scan & analyze",
-                color = scheme.primary,
+                color = scheme.onSurfaceVariant,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                letterSpacing = 1.sp
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -1533,8 +1534,8 @@ private fun ScanActionCard(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = scheme.error,
-                            contentColor = scheme.onError
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.error
                         )
                     ) {
                         Text("Stop scan", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
@@ -2779,8 +2780,8 @@ private fun ResultCard(
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.30f)),
-        colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.06f))
+        border = BorderStroke(1.dp, color.copy(alpha = 0.55f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2878,12 +2879,12 @@ private fun ResultCard(
                         autoPatchable -> "How to patch"
                         else -> "Manual patch steps"
                     },
-                    color = MaterialTheme.colorScheme.primary,
+                    color = color,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.weight(1f))
-                Text(if (expanded) "▲" else "▼", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
+                Text(if (expanded) "▲" else "▼", color = color, fontSize = 11.sp)
             }
 
             if (expanded) {
@@ -2895,7 +2896,7 @@ private fun ResultCard(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(pColor.copy(alpha = 0.10f))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .padding(10.dp)
                     ) {
                         Column {
@@ -2965,7 +2966,7 @@ private fun ResultCard(
                                 .fillMaxWidth()
                                 .padding(bottom = 4.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(color.copy(alpha = 0.10f))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
                             Text(
@@ -2994,7 +2995,7 @@ private fun ResultCard(
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                         Text(
                             "${index + 1}.",
-                            color = MaterialTheme.colorScheme.primary,
+                            color = color,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.5.sp,
                             modifier = Modifier.width(22.dp)
@@ -3024,7 +3025,7 @@ private fun ResultCard(
                             }) {
                                 Text(
                                     "Copy",
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = color,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.5.sp
                                 )
@@ -3042,7 +3043,7 @@ private fun ResultCard(
                     ) {
                         Text(
                             r.patchHint,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(10.dp)
@@ -3056,7 +3057,7 @@ private fun ResultCard(
                 }) {
                     Text(
                         "Copy steps",
-                        color = MaterialTheme.colorScheme.primary,
+                        color = color,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
                     )
@@ -3068,7 +3069,7 @@ private fun ResultCard(
                 }) {
                     Text(
                         "Copy Frida hook",
-                        color = MaterialTheme.colorScheme.primary,
+                        color = color,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
                     )

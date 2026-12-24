@@ -119,23 +119,27 @@ fun AppInfoCard(
                             meta,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.5.sp,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
                 Spacer(Modifier.width(8.dp))
+                val scanned = hasScanned || results.isNotEmpty()
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .background(
+                            if (scanned) Green().copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (hasScanned || results.isNotEmpty()) "${results.size} findings" else "Not scanned",
-                        color = MaterialTheme.colorScheme.primary,
+                        if (scanned) "${results.size} findings" else "Not scanned",
+                        color = if (scanned) Green() else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         maxLines = 1
