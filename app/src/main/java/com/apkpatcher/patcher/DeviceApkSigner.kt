@@ -129,8 +129,13 @@ internal object DeviceApkSigner {
 
     /** minSdkVersion from the APK manifest, or [MIN_SUPPORTED_SDK] if unreadable. */
     private fun manifestMinSdk(input: File): Int = try {
-        @Suppress("DEPRECATION")
-        com.android.apksig.internal.apk.ApkUtils.getMinSdkVersionFromApk(input)
+        val manifest = java.util.zip.ZipFile(input).use { zip ->
+            zip.getEntry("AndroidManifest.xml")
+                ?.let { zip.getInputStream(it).readBytes() }
+        } ?: return MIN_SUPPORTED_SDK
+        com.android.apksig.apk.ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(
+            java.nio.ByteBuffer.wrap(manifest)
+        )
     } catch (_: Throwable) {
         MIN_SUPPORTED_SDK
     }
