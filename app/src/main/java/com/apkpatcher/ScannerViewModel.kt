@@ -315,6 +315,7 @@ class ScannerViewModel @Inject constructor(
                 it.copy(
                     steps = it.steps.orEmpty(),
                     evidence = it.evidence.orEmpty(),
+                    callerSignatures = it.callerSignatures.orEmpty(),
                     className = it.className.orEmpty(),
                     classType = it.classType.orEmpty(),
                     methodSignature = it.methodSignature.orEmpty(),

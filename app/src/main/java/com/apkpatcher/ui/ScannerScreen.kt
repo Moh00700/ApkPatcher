@@ -92,7 +92,7 @@ import com.apkpatcher.ui.PatchGroup
 
 /** True when this finding has an auto-patcher that can run for the detected engine. */
 private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
-    r.patchable && !r.thirdParty && (
+    r.patchable && (r.callerPatchable || !r.thirdParty) && (
         r.patchEngine != null ||
             r.type == AnalysisResult.Type.PAIRIP_GUARD ||
             r.type == AnalysisResult.Type.PAIRIP_NATIVE ||

@@ -1567,6 +1567,91 @@ class DexHardeningTest {
     }
 
     @Test
+    fun callerSidePatchForcesCapturedResultTrue() {
+        val gateSig = "Ltest/Sdk;->isPremium()Z"
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                0,
+                0, 0, 0, 0, 0,
+                ImmutableMethodReference("Ltest/Sdk;", "isPremium", emptyList(), "Z")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 0))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val caller = ImmutableMethod(
+            "Ltest/App;",
+            "checkPremium",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        assertEquals(1, ApkPatcher.callerSideSites(impl, gateSig))
+
+        val target = ApkPatcher.Target(
+            method = caller,
+            signature = "Ltest/App;->checkPremium()Z",
+            strategy = ApkPatcher.Strategy.CALLER_SIDE_TRUE,
+            detail = "test",
+            gateSignature = gateSig
+        )
+        val built = ApkPatcher.buildCallerSideTrue(caller, target)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertEquals(Opcode.CONST_4, instructions[1].opcode)
+        assertEquals(
+            1,
+            (instructions[1] as org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction)
+                .narrowLiteral
+        )
+        assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig))
+    }
+
+    @Test
+    fun callerSidePatchForcesBoxedResultTrue() {
+        val gateSig = "Ltest/Sdk;->isPremium()Ljava/lang/Boolean;"
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                0,
+                0, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Ltest/Sdk;", "isPremium", emptyList(), "Ljava/lang/Boolean;"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, 0))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        val caller = ImmutableMethod(
+            "Ltest/App;",
+            "checkPremium",
+            emptyList(),
+            "Ljava/lang/Boolean;",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val target = ApkPatcher.Target(
+            method = caller,
+            signature = "Ltest/App;->checkPremium()Ljava/lang/Boolean;",
+            strategy = ApkPatcher.Strategy.CALLER_SIDE_TRUE,
+            detail = "test",
+            gateSignature = gateSig
+        )
+        val built = ApkPatcher.buildCallerSideTrue(caller, target)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertEquals(Opcode.SGET_OBJECT, instructions[1].opcode)
+        assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig))
+    }
+
+    @Test
     fun flowGetterUsesFlowTrueConstruction() {
         val method = objectReturnMethod(
             "isPremiumFlow",

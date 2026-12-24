@@ -36,6 +36,14 @@ data class AnalysisResult(
     val returnType: String = "",
     val steps: List<String> = emptyList(),
     val patchable: Boolean = false,
+    /**
+     * True when this (SDK/third-party) gate cannot be patched in place but
+     * app-owned callers invoke it with a boolean result that caller-side
+     * patching can force at the call site instead. [callerSignatures]
+     * lists the app-owned caller methods (full signatures).
+     */
+    val callerPatchable: Boolean = false,
+    val callerSignatures: List<String> = emptyList(),
     val callerCount: Int = 0,
     val evidence: List<String> = emptyList(),
     /** Set for findings inside a plain JS asset (React Native / Cordova / Ionic). */
@@ -1115,6 +1123,11 @@ object ApkAnalyzer {
         val incoming = HashMap<String, MutableSet<String>>()
         val entryMethods = HashSet<String>()
         var graphEdges = 0
+        // App-owned call sites invoking a candidate gate whose boolean
+        // result is captured by the following move-result: the patch
+        // targets for caller-side patching of SDK/third-party gates.
+        val callerPatchSites = HashMap<String, MutableList<String>>()
+        val candidateReturns = candidates.values.associate { it.signature to it.returnType }
 
         for (entryName in entryNames) {
             val dexFile = try {
@@ -1131,12 +1144,25 @@ object ApkAnalyzer {
                     if (entryClass) entryMethods.add(signatureOf(cls.type, method))
 
                     var callerNode: String? = null
-                    for (instr in impl.instructions) {
+                    val instrList = impl.instructions.toList()
+                    for ((instrIndex, instr) in instrList.withIndex()) {
                         if (instr !is ReferenceInstruction) continue
                         val ref = instr.reference as? MethodReference ?: continue
 
                         val target = signatureOfRef(ref)
                         val targetIsCandidate = target in appSignatures
+                        if (targetIsCandidate && isAppOwn(cls.type, appRoots)) {
+                            val ret = candidateReturns[target]
+                            val nextOpcode = instrList.getOrNull(instrIndex + 1)?.opcode
+                            val capturesResult =
+                                (ret == "Z" && nextOpcode == Opcode.MOVE_RESULT) ||
+                                    (ret == BOXED_BOOLEAN && nextOpcode == Opcode.MOVE_RESULT_OBJECT)
+                            if (capturesResult) {
+                                val sites = callerPatchSites.getOrPut(target) { ArrayList() }
+                                val callerFullSig = signatureOf(cls.type, method)
+                                if (callerFullSig !in sites) sites.add(callerFullSig)
+                            }
+                        }
                         if (targetIsCandidate) {
                             callers.getOrPut(target) { ArrayList() }.add(callerSig)
                         }
@@ -1364,7 +1390,8 @@ object ApkAnalyzer {
                     entryPath = s.entryPath,
                     fieldWriter = s.fieldWriter,
                     originalCertSha256 = originalCertSha256,
-                    sourceApkName = apkFile.name
+                    sourceApkName = apkFile.name,
+                    callerSignatures = callerPatchSites[s.candidate.signature].orEmpty()
                 )
             )
         }
@@ -2090,6 +2117,27 @@ object ApkAnalyzer {
         return body
     }
 
+    private fun buildCallerSideSteps(
+        candidate: CandidateInfo,
+        callerSignatures: List<String>
+    ): List<String> {
+        val out = ArrayList<String>()
+        out.add(
+            "Open ${candidate.dottedClass} in jadx/apktool: this gate lives in SDK/library " +
+                "code, so patching its body is not attempted. AUTO-PATCH instead forces " +
+                "the returned boolean to true at each app-owned call site below."
+        )
+        for (caller in callerSignatures.take(5)) {
+            out.add("Call site: $caller — the result is forced to true right after the call.")
+        }
+        if (callerSignatures.size > 5) {
+            out.add("…and ${callerSignatures.size - 5} more app-owned call site(s).")
+        }
+        out.add("Rebuild the APK and sign it with your own key (AUTO-PATCH does this).")
+        out.add("Launch the app and verify the premium feature is unlocked.")
+        return out
+    }
+
     private fun buildResult(
         candidate: CandidateInfo,
         callers: List<String>,
@@ -2100,7 +2148,8 @@ object ApkAnalyzer {
         entryPath: List<String>? = null,
         fieldWriter: String? = null,
         originalCertSha256: String? = null,
-        sourceApkName: String? = null
+        sourceApkName: String? = null,
+        callerSignatures: List<String> = emptyList()
     ): AnalysisResult {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
@@ -2361,10 +2410,17 @@ object ApkAnalyzer {
                 "Force the method result to the expected success value."
         }
 
-        val steps = buildSteps(candidate, type, body, callers, entryPath, fieldWriter)
+        val callerPatchable = thirdParty && candidate.hasImplementation &&
+            callerSignatures.isNotEmpty() &&
+            (candidate.returnType == "Z" || candidate.returnType == BOXED_BOOLEAN)
+        val steps = if (callerPatchable) {
+            buildCallerSideSteps(candidate, callerSignatures)
+        } else {
+            buildSteps(candidate, type, body, callers, entryPath, fieldWriter)
+        }
         val fieldPatch = writtenField != null &&
             isPremiumFieldName(writtenField.fieldName, candidate.classContext)
-        val patchable = !thirdParty && candidate.hasImplementation && (
+        val patchable = callerPatchable || (!thirdParty && candidate.hasImplementation && (
             fieldPatch ||
                 (candidate.installerSpoof && candidate.returnType == "Ljava/lang/String;") ||
                 (candidate.signatureHash && candidate.returnType == "Ljava/lang/String;") ||
@@ -2386,8 +2442,11 @@ object ApkAnalyzer {
                 candidate.returnType == "Z" ||
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
-            )
-        val scopeNote = if (thirdParty) {
+            ))
+        val scopeNote = if (callerPatchable) {
+            "Third-party library/SDK class, but app-owned call sites invoke it — " +
+                "patching forces the result true at those call sites instead. "
+        } else if (thirdParty) {
             "Third-party library/SDK class (manual-only; not app-owned). "
         } else {
             ""
@@ -2415,13 +2474,19 @@ object ApkAnalyzer {
                 ?: body.constLine.takeIf { body.hasConstTrue || body.hasConstFalse },
             confidence = confidence,
             description = scopeNote + riskNote + description,
-            patchHint = if (thirdParty) "Manual-only SDK finding: $hint" else hint,
+            patchHint = when {
+                callerPatchable -> "Caller-side patch: $hint"
+                thirdParty -> "Manual-only SDK finding: $hint"
+                else -> hint
+            },
             className = candidate.dottedClass,
             classType = candidate.classType,
             methodSignature = candidate.signature,
             returnType = candidate.returnType,
             steps = steps,
             patchable = patchable,
+            callerPatchable = callerPatchable,
+            callerSignatures = callerSignatures,
             callerCount = callers.size,
             evidence = evidence,
             thirdParty = thirdParty,

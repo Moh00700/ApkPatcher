@@ -119,7 +119,7 @@ object ApkPatcher {
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
-        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE,
+        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE, CALLER_SIDE_TRUE,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -192,7 +192,9 @@ object ApkPatcher {
         val filterElementClass: String? = null,
         val filterGetterName: String? = null,
         val targetIndex: Int = -1,
-        val isPrefsSetter: Boolean = false
+        val isPrefsSetter: Boolean = false,
+        /** For CALLER_SIDE_TRUE: signature of the gate invoked by [method]. */
+        val gateSignature: String? = null
     )
 
     /** Describes what would happen without touching the APK. */
@@ -224,7 +226,7 @@ object ApkPatcher {
                         val (before, after) = patchPreview(t)
                         out.add(
                             PlannedPatch(
-                                signature = t.signature,
+                                signature = t.gateSignature ?: t.signature,
                                 className = t.signature.substringBefore("->")
                                     .removePrefix("L").removeSuffix(";").replace('/', '.'),
                                 methodName = t.method.name,
@@ -316,7 +318,10 @@ object ApkPatcher {
         // every dex in the bundle for a stamp that is already present would
         // be wasted work on large bundles.
         val classTypesByApk: Map<File, Set<String>> =
-            if (splits.isEmpty() || dexFindings.all { hasUnambiguousOwner(it) }) {
+            if (splits.isEmpty() ||
+                (dexFindings.all { hasUnambiguousOwner(it) } &&
+                    dexFindings.none { it.callerPatchable })
+            ) {
                 emptyMap()
             } else {
                 val routeTempDir = File(context.cacheDir, "route_$stamp")
@@ -339,7 +344,21 @@ object ApkPatcher {
         val splitWanted = HashMap<File, LinkedHashMap<String, AnalysisResult>>()
         for ((sig, f) in wanted) {
             val assetPath = f.assetPath
-            if (assetPath.isNullOrEmpty() && f.patchEngine == null) {
+            if (f.callerPatchable && assetPath.isNullOrEmpty() && f.patchEngine == null) {
+                // The gate may live in another APK; the patch lands in the
+                // APK that defines the app-owned caller class.
+                val callerClass = f.callerSignatures.firstOrNull()?.substringBefore("->")
+                val owner = callerClass?.let { cc ->
+                    allBundleApks.firstOrNull { apk ->
+                        classTypesByApk[apk]?.contains(cc) == true
+                    }
+                } ?: bundleDexOwner(f, baseApk, splits, classTypesByApk)
+                if (owner == baseApk) {
+                    baseWanted[sig] = f
+                } else {
+                    splitWanted.getOrPut(owner) { LinkedHashMap() }[sig] = f
+                }
+            } else if (assetPath.isNullOrEmpty() && f.patchEngine == null) {
                 val owner = bundleDexOwner(f, baseApk, splits, classTypesByApk)
                 if (owner == baseApk) {
                     baseWanted[sig] = f
@@ -565,6 +584,7 @@ object ApkPatcher {
 
                     for (t in targets) {
                         found.add(t.signature)
+                        t.gateSignature?.let { found.add(it) }
                         if (t.strategy == Strategy.SKIP) {
                             skipped.add("${t.signature} — ${t.detail}")
                         }
@@ -1278,6 +1298,9 @@ object ApkPatcher {
                 val sig = signatureOf(cls.type, method)
                 if (sig !in wanted || !seen.add(sig)) continue
                 val finding = wanted[sig]
+                // Caller-side findings are patched at app-owned call sites,
+                // never inside the SDK/third-party gate body itself.
+                if (finding?.callerPatchable == true && finding.thirdParty) continue
                 val hashValue = when {
                     finding?.type == AnalysisResult.Type.TAMPER_CHECK &&
                         method.returnType == "Ljava/lang/String;" &&
@@ -1371,6 +1394,52 @@ object ApkPatcher {
                         SAFE_EXPIRY
                     )
                 )
+            }
+        }
+
+        // Caller-side targets: for SDK/third-party gates the finding cannot
+        // be patched in place, so force the captured result to true at each
+        // app-owned call site in this dex instead.
+        val callerFindings = wanted.values.filter { it.callerPatchable && it.thirdParty }
+        if (callerFindings.isNotEmpty()) {
+            val callerSeen = HashSet<String>()
+            for (finding in callerFindings) {
+                val gateSig = finding.methodSignature
+                var siteCount = 0
+                for (cls in dex.classes) {
+                    for (method in cls.methods) {
+                        val impl = method.implementation ?: continue
+                        val callerSig = signatureOf(cls.type, method)
+                        if (!callerSeen.add(callerSig + "|" + gateSig)) continue
+                        val sites = try {
+                            callerSideSites(impl, gateSig)
+                        } catch (_: Throwable) {
+                            0
+                        }
+                        if (sites == 0) continue
+                        siteCount += sites
+                        out.add(
+                            Target(
+                                method, callerSig, Strategy.CALLER_SIDE_TRUE,
+                                "force the result of $gateSig to true at this call site " +
+                                    "($sites invoke(s) with captured result)",
+                                gateSignature = gateSig
+                            )
+                        )
+                    }
+                }
+                if (siteCount == 0) {
+                    out.add(
+                        Target(
+                            // Placeholder target carries the gate signature for
+                            // reporting; it has no method of its own in this dex.
+                            dex.classes.firstOrNull()?.methods?.firstOrNull()
+                                ?: continue,
+                            gateSig, Strategy.SKIP,
+                            "no app-owned call site with a captured boolean result in this dex"
+                        )
+                    )
+                }
             }
         }
 
@@ -2198,32 +2267,54 @@ object ApkPatcher {
         skipped: MutableList<String>,
         patchedTargets: MutableList<Target>
     ): ClassDef? {
-        val bySig = targets.associateBy { it.signature }
+        // Grouped (not associated): one caller method can carry several
+        // caller-side targets (one per SDK gate it invokes).
+        val bySig = targets.groupBy { it.signature }
         val newMethods = ArrayList<Method>()
         var changed = false
 
         for (method in cls.methods) {
-            val target = bySig[signatureOf(cls.type, method)]
-            if (target == null) {
+            val methodTargets = bySig[signatureOf(cls.type, method)]
+            if (methodTargets.isNullOrEmpty()) {
                 newMethods.add(method)
                 continue
             }
 
-            val impl = try {
-                applyStrategy(method, target)
-            } catch (t: Throwable) {
-                null
+            var impl = method.implementation
+            var methodChanged = false
+            for (target in methodTargets) {
+                val current = impl ?: break
+                val staged = ImmutableMethod(
+                    method.definingClass,
+                    method.name,
+                    method.parameters,
+                    method.returnType,
+                    method.accessFlags,
+                    method.annotations,
+                    method.hiddenApiRestrictions,
+                    current
+                )
+                val next = try {
+                    applyStrategy(staged, target)
+                } catch (t: Throwable) {
+                    null
+                }
+                if (next == null) {
+                    skipped.add("${target.signature} — rewrite failed (${target.strategy})")
+                    continue
+                }
+                impl = next
+                methodChanged = true
+                patchedTargets.add(target)
+                applied.add("${target.signature} — ${target.strategy} · ${target.detail}")
             }
 
-            if (impl == null) {
-                skipped.add("${target.signature} — rewrite failed (${target.strategy})")
+            if (!methodChanged || impl == null) {
                 newMethods.add(method)
                 continue
             }
 
             changed = true
-            patchedTargets.add(target)
-            applied.add("${target.signature} — ${target.strategy} · ${target.detail}")
             newMethods.add(
                 ImmutableMethod(
                     method.definingClass,
@@ -2380,6 +2471,94 @@ object ApkPatcher {
         mutable.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, boolReg))
         mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, boolReg))
         return mutable
+    }
+
+    /** Counts invokes of [gateSig] whose result is captured by the next move-result. */
+    internal fun callerSideSites(impl: MethodImplementation, gateSig: String): Int {
+        val instructions = impl.instructions.toList()
+        var sites = 0
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (signatureOfRef(ref) != gateSig) continue
+            val next = instructions.getOrNull(i + 1) ?: continue
+            if (next.opcode == Opcode.MOVE_RESULT || next.opcode == Opcode.MOVE_RESULT_OBJECT) {
+                sites++
+            }
+        }
+        return sites
+    }
+
+    /**
+     * Caller-side construction: at every invoke of the gate method inside
+     * this (app-owned) caller, replace the following move-result with
+     * const/4 1 (Z) or sget Boolean.TRUE (boxed), so the caller observes
+     * "entitled" without touching the SDK/library gate body.
+     */
+    internal fun buildCallerSideTrue(method: Method, target: Target): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val gateSig = target.gateSignature ?: target.signature
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        var changed = false
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (signatureOfRef(ref) != gateSig) continue
+            val next = instructions.getOrNull(i + 1) ?: continue
+            val dest = (next as? OneRegisterInstruction)?.registerA ?: continue
+            when (next.opcode) {
+                Opcode.MOVE_RESULT -> {
+                    mutable.replaceInstruction(i + 1, BuilderInstruction11n(Opcode.CONST_4, dest, 1))
+                    changed = true
+                }
+                Opcode.MOVE_RESULT_OBJECT -> {
+                    mutable.replaceInstruction(
+                        i + 1,
+                        BuilderInstruction21c(
+                            Opcode.SGET_OBJECT, dest,
+                            ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
+                        )
+                    )
+                    changed = true
+                }
+            }
+        }
+        return if (changed) mutable else null
+    }
+
+    /** Every invoke of the gate in this body is followed by a forced-true load, not a move-result. */
+    internal fun verifiedCallerSideTrue(impl: MethodImplementation, gateSig: String): Boolean {
+        val instructions = impl.instructions.toList()
+        var invites = 0
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (signatureOfRef(ref) != gateSig) continue
+            invites++
+            val next = instructions.getOrNull(i + 1) ?: return false
+            val forced = when (next.opcode) {
+                Opcode.CONST_4 ->
+                    (next as? NarrowLiteralInstruction)?.narrowLiteral == 1
+                Opcode.SGET_OBJECT ->
+                    (next as? ReferenceInstruction)?.let { instr ->
+                        (instr.reference as? FieldReference)?.let { f ->
+                            f.definingClass == BOXED_BOOLEAN && f.name == "TRUE"
+                        } == true
+                    } == true
+                else -> false
+            }
+            if (!forced) return false
+        }
+        return invites > 0
+    }
+
+    private fun signatureOfRef(ref: MethodReference): String {
+        val params = ref.parameterTypes.joinToString("") { it.toString() }
+        return "${ref.definingClass}->${ref.name}($params)${ref.returnType}"
     }
 
     /** Flow<Boolean> getter construction: return `flowOf(true)` via a one-element Boolean array. */
@@ -2605,6 +2784,7 @@ object ApkPatcher {
             Strategy.STATEFLOW_TRUE -> buildStateFlowTrue(method)
             Strategy.LIVEDATA_TRUE -> buildLiveDataTrue(method)
             Strategy.SHARED_FLOW_TRUE -> buildSharedFlowTrue(method)
+            Strategy.CALLER_SIDE_TRUE -> buildCallerSideTrue(method, target)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -3713,6 +3893,9 @@ object ApkPatcher {
             Strategy.LONG_EXPIRY_FUTURE -> allReturnsWideConst(impl, SAFE_EXPIRY_MILLIS)
             Strategy.REACTIVE_FLIP_TRUE -> verifiedReactiveFlip(impl)
             Strategy.SUSPEND_TRUE -> verifiedSuspendTrue(impl)
+            Strategy.CALLER_SIDE_TRUE -> verifiedCallerSideTrue(
+                impl, target.gateSignature ?: target.signature
+            )
             Strategy.FLOW_TRUE -> hasMethodInvoke(
                 impl,
                 "Lkotlinx/coroutines/flow/FlowKt;",
