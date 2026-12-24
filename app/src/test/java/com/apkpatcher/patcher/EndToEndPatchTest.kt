@@ -515,7 +515,11 @@ class EndToEndPatchTest {
             "package",
             packageName,
             "uses-sdk",
-            "minSdkVersion"
+            "minSdkVersion",
+            "targetSdkVersion",
+            "versionCode",
+            "versionName",
+            "1.0"
         )
         fun u16(out: ByteArrayOutputStream, v: Int) {
             out.write(v and 0xFF); out.write((v ushr 8) and 0xFF)
@@ -581,10 +585,27 @@ class EndToEndPatchTest {
         // startNamespace prefix=0 uri=1
         val ns = node(0x0100, 24); u32(ns, 0); u32(ns, 1)
         body.write(ns.toByteArray())
-        // <manifest package="test.app">
-        body.write(startElement(2, listOf(intArrayOf(-1, 3, 4, 3, 4))))
-        // <uses-sdk android:minSdkVersion="26">
-        body.write(startElement(5, listOf(intArrayOf(1, 6, -1, 0x10, 26))))
+        // <manifest package="test.app" android:versionCode="1" android:versionName="1.0">
+        body.write(
+            startElement(
+                2,
+                listOf(
+                    intArrayOf(-1, 3, 4, 3, 4),
+                    intArrayOf(1, 8, -1, 0x10, 1),
+                    intArrayOf(1, 9, 10, 3, 10)
+                )
+            )
+        )
+        // <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35">
+        body.write(
+            startElement(
+                5,
+                listOf(
+                    intArrayOf(1, 6, -1, 0x10, 26),
+                    intArrayOf(1, 7, -1, 0x10, 35)
+                )
+            )
+        )
         body.write(endElement(5))
         body.write(endElement(2))
         // endNamespace
