@@ -122,9 +122,279 @@ class EndToEndPatchTest {
         }
     }
 
+    @Test
+    fun bundlePatchPreservesEntryNamesAndPatchesBase() = runBlocking {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = Files.createTempDirectory("e2e-bundle").toFile()
+        try {
+            // Base: AppGate + Caller. Split: SdkGate (gate in another APK
+            // than its caller — caller-side detection is per-APK today).
+            val baseApk = File(dir, "base.apk")
+            val splitApk = File(dir, "split_config.arm64_v8a.apk")
+            writeZipApk(
+                baseApk,
+                dexBytes(
+                    listOf(
+                        gateClass("Ltest/app/AppGate;"),
+                        callerClass()
+                    )
+                )
+            )
+            writeZipApk(
+                splitApk,
+                dexBytes(listOf(gateClass("Ltest/sdk/SdkGate;")))
+            )
+            val bundleFile = File(dir, "sample.apks")
+            ZipOutputStream(bundleFile.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("base.apk"))
+                zip.write(baseApk.readBytes()); zip.closeEntry()
+                zip.putNextEntry(ZipEntry("split_config.arm64_v8a.apk"))
+                zip.write(splitApk.readBytes()); zip.closeEntry()
+            }
+
+            val bundle = ApkContainer.open(bundleFile, dir)
+            val results = ArrayList<AnalysisResult>()
+            ApkAnalyzer.scan(bundle.base, includeThirdParty = true) { results.add(it) }
+            ApkAnalyzer.scan(bundle.splits.single(), includeThirdParty = true) { results.add(it) }
+
+            val appGate = results.first { it.methodSignature.contains("AppGate") }
+            val sdkGate = results.first { it.methodSignature.contains("SdkGate") }
+            assertTrue(appGate.patchable)
+            // Cross-APK caller is out of scope for v1: documented limitation.
+            assertTrue(!sdkGate.callerPatchable)
+
+            val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
+            DeviceApkSigner.importPkcs12(p12, "testpass")
+            try {
+                val outDir = File(dir, "out").apply { mkdirs() }
+                val report = ApkPatcher.patchBundle(
+                    context, bundle.base, bundle.splits, outDir, results,
+                    renameTo = null, newPackage = null, outputStem = "sample"
+                ) { }
+                assertTrue(report.archive.name.startsWith("sample-patched-"))
+                assertTrue(report.archive.name.endsWith(".apks"))
+                val entryNames = ZipFile(report.archive).use { zip ->
+                    zip.entries().toList().map { it.name }
+                }
+                assertEquals(
+                    listOf("base.apk", "split_config.arm64_v8a.apk"),
+                    entryNames
+                )
+            } finally {
+                DeviceApkSigner.clearImported()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun plainJsAssetIsRewrittenEndToEnd() = runBlocking {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = Files.createTempDirectory("e2e-js").toFile()
+        try {
+            val apk = File(dir, "js.apk")
+            val js = "function check(){ if (isPremium===!1) { showPaywall(); } }"
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(minimalBinaryManifest("test.app")); zip.closeEntry()
+                zip.putNextEntry(ZipEntry("assets/index.android.bundle"))
+                zip.write(js.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+            }
+            val findings = com.apkpatcher.analyzer.AssetGateScanner.scan(apk)
+            val finding = findings.firstOrNull { it.assetToken == "isPremium" }
+            assertNotNull("JS finding missing: $findings", finding)
+            assertTrue(finding!!.patchable)
+
+            val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
+            DeviceApkSigner.importPkcs12(p12, "testpass")
+            try {
+                val out = File(dir, "patched.apk")
+                ApkPatcher.patch(context, apk, out, listOf(finding), null, null) { }
+                val patchedJs = ZipFile(out).use { zip ->
+                    val entry = zip.getEntry("assets/index.android.bundle")!!
+                    String(zip.getInputStream(entry).readBytes(), Charsets.UTF_8)
+                }
+                assertTrue(patchedJs.contains("if (false)"))
+            } finally {
+                DeviceApkSigner.clearImported()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun hermesAssetMultiSiteGetterIsBodyReplacedEndToEnd() = runBlocking {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = Files.createTempDirectory("e2e-hermes").toFile()
+        try {
+            // v99 getter: LCF r0; Mov r0,r1; LCF r1; Ret r0 (two false sites).
+            val code = byteArrayOf(150.toByte(), 0, 16, 0, 1, 150.toByte(), 1, 118, 0)
+            val hbc = buildHbc99(listOf("isPremium"), listOf(code))
+            val apk = File(dir, "hermes.apk")
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(minimalBinaryManifest("test.app")); zip.closeEntry()
+                zip.putNextEntry(ZipEntry("assets/index.android.bundle"))
+                zip.write(hbc); zip.closeEntry()
+            }
+            val findings = com.apkpatcher.analyzer.AssetGateScanner.scan(apk)
+            val finding = findings.firstOrNull { it.assetToken == "isPremium" }
+            assertNotNull("Hermes finding missing: $findings", finding)
+            assertTrue(
+                "Hermes finding must be auto-patchable: ${finding!!.patchEngine}",
+                finding.patchable
+            )
+
+            val p12 = javaClass.getResourceAsStream("/test-signing.p12")!!.readBytes()
+            DeviceApkSigner.importPkcs12(p12, "testpass")
+            try {
+                val out = File(dir, "patched.apk")
+                ApkPatcher.patch(context, apk, out, listOf(finding), null, null) { }
+                val patchedHbc = ZipFile(out).use { zip ->
+                    val entry = zip.getEntry("assets/index.android.bundle")!!
+                    zip.getInputStream(entry).readBytes()
+                }
+                val reparsed = com.apkpatcher.analyzer.HermesBytecode.parse(patchedHbc)!!
+                val fn = reparsed.functions.single()
+                assertEquals(149, patchedHbc[fn.bytecodeOffset].toInt() and 0xFF)
+                assertEquals(118, patchedHbc[fn.bytecodeOffset + 2].toInt() and 0xFF)
+                assertTrue(
+                    com.apkpatcher.analyzer.HermesBytecode
+                        .findLoadConstFalseSites(patchedHbc, reparsed, fn.index).isEmpty()
+                )
+            } finally {
+                DeviceApkSigner.clearImported()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // ------------------------------------------------------------------
     // Synthetic APK construction (dex via dexlib2, manifest hand-built)
     // ------------------------------------------------------------------
+
+    private fun gateClass(classType: String) = ImmutableClassDef(
+        classType, 0x1, "Ljava/lang/Object;", emptyList(), null, emptySet(),
+        emptyList(), listOf(boolGateMethod(classType, "isPremium"))
+    )
+
+    private fun callerClass() = ImmutableClassDef(
+        "Ltest/app/Caller;", 0x1, "Ljava/lang/Object;", emptyList(), null, emptySet(),
+        emptyList(),
+        listOf(
+            ImmutableMethod(
+                "Ltest/app/Caller;", "checkPremium", emptyList(), "Z", 0x9,
+                emptySet(), emptySet(),
+                MutableMethodImplementation(1).apply {
+                    addInstruction(
+                        BuilderInstruction35c(
+                            DexOpcode.INVOKE_STATIC, 0, 0, 0, 0, 0, 0,
+                            ImmutableMethodReference(
+                                "Ltest/sdk/SdkGate;", "isPremium", emptyList(), "Z"
+                            )
+                        )
+                    )
+                    addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT, 0))
+                    addInstruction(BuilderInstruction11x(DexOpcode.RETURN, 0))
+                }
+            )
+        )
+    )
+
+    private fun dexBytes(classes: List<ImmutableClassDef>): ByteArray {
+        val tmp = File.createTempFile("synthetic", ".dex")
+        try {
+            val pool = DexPool(Opcodes.getDefault())
+            classes.forEach { pool.internClass(it) }
+            val store = org.jf.dexlib2.writer.io.FileDataStore(tmp)
+            try {
+                pool.writeTo(store)
+            } finally {
+                store.close()
+            }
+            return tmp.readBytes()
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun writeZipApk(file: File, dex: ByteArray) {
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zip.write(minimalBinaryManifest("test.app")); zip.closeEntry()
+            zip.putNextEntry(ZipEntry("classes.dex"))
+            zip.write(dex); zip.closeEntry()
+        }
+    }
+
+    /** Minimal HBC v99 bundle (12-byte function headers, no overflow). */
+    private fun buildHbc99(strings: List<String>, funcBytecode: List<ByteArray>): ByteArray {
+        val storage = ByteArrayOutputStream()
+        val small = ArrayList<Int>()
+        for (s in strings) {
+            val data = s.toByteArray(Charsets.UTF_8)
+            small.add((storage.size() shl 1) or (data.size shl 24))
+            storage.write(data)
+        }
+        val funcCount = funcBytecode.size
+        val kindsOff = 128 + funcCount * 12
+        val hashesOff = kindsOff + 4
+        val smallOff = hashesOff + 4
+        val overflowOff = smallOff + strings.size * 4
+        val storageOff = overflowOff
+        val bytecodeBase = storageOff + storage.size()
+        val totalLen = bytecodeBase + funcBytecode.sumOf { it.size } + 20
+
+        fun putU32(buf: ByteArray, off: Int, v: Int) {
+            buf[off] = (v and 0xFF).toByte()
+            buf[off + 1] = ((v ushr 8) and 0xFF).toByte()
+            buf[off + 2] = ((v ushr 16) and 0xFF).toByte()
+            buf[off + 3] = ((v ushr 24) and 0xFF).toByte()
+        }
+        fun putU64(buf: ByteArray, off: Int, v: Long) {
+            putU32(buf, off, v.toInt()); putU32(buf, off + 4, (v ushr 32).toInt())
+        }
+        fun u32le(v: Int): ByteArray = byteArrayOf(
+            (v and 0xFF).toByte(), ((v ushr 8) and 0xFF).toByte(),
+            ((v ushr 16) and 0xFF).toByte(), ((v ushr 24) and 0xFF).toByte()
+        )
+
+        val header = ByteArray(128)
+        putU64(header, 0, com.apkpatcher.analyzer.HermesBytecode.MAGIC)
+        putU32(header, 8, 99)
+        putU32(header, 32, totalLen)
+        putU32(header, 36, 0)
+        putU32(header, 40, funcCount)
+        putU32(header, 44, 1)
+        putU32(header, 48, 1)
+        putU32(header, 52, strings.size)
+        putU32(header, 56, 0)
+        putU32(header, 60, storage.size())
+
+        val out = ByteArrayOutputStream()
+        out.write(header)
+        var offset = bytecodeBase
+        for ((i, blob) in funcBytecode.withIndex()) {
+            val word1 = offset and 0x1FFFFFF
+            val word2 = (blob.size and 0x7FFF) or ((i and 0x1FFFF) shl 15)
+            out.write(u32le(word1))
+            out.write(u32le(word2))
+            out.write(u32le(0))
+            offset += blob.size
+        }
+        out.write(u32le(1)) // one string kind, count 1, not identifier
+        out.write(ByteArray(4)) // identifier hashes
+        for (value in small) out.write(u32le(value))
+        out.write(storage.toByteArray())
+        for (blob in funcBytecode) out.write(blob)
+        out.write(ByteArray(20))
+        val bytes = out.toByteArray()
+        assertEquals(totalLen, bytes.size)
+        return bytes
+    }
 
     private fun boolGateMethod(classType: String, name: String) =
         ImmutableMethod(

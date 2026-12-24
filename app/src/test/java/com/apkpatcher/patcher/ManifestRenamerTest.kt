@@ -373,4 +373,203 @@ class ManifestRenamerTest {
         putU16(data, offset, value)
         putU16(data, offset + 2, value ushr 16)
     }
+
+    // ------------------------------------------------------------------
+    // Richer fixture: <manifest package> + <application label> +
+    // <activity label>, pool encoded UTF-8 or UTF-16 on demand.
+    // ------------------------------------------------------------------
+
+    private fun syntheticRichManifest(
+        utf16: Boolean,
+        pkg: String?,
+        appLabel: String?,
+        activityLabel: String?
+    ): ByteArray {
+        val strings = ArrayList<String>()
+        fun idx(value: String): Int {
+            val existing = strings.indexOf(value)
+            if (existing >= 0) return existing
+            strings.add(value)
+            return strings.size - 1
+        }
+        val uriIdx = idx("http://schemas.android.com/apk/res/android")
+        val manifestIdx = idx("manifest")
+        val packageIdx = idx("package")
+        val pkgIdx = pkg?.let { idx(it) } ?: -1
+        val applicationIdx = idx("application")
+        val labelIdx = idx("label")
+        val appLabelIdx = appLabel?.let { idx(it) } ?: -1
+        val activityIdx = idx("activity")
+        val activityLabelIdx = activityLabel?.let { idx(it) } ?: -1
+
+        val poolData = ByteArrayOutputStream()
+        val offsets = IntArray(strings.size)
+        for ((i, value) in strings.withIndex()) {
+            offsets[i] = poolData.size()
+            if (utf16) {
+                val u16Len = value.length
+                poolData.write(u16Len and 0xFF); poolData.write((u16Len ushr 8) and 0xFF)
+                val encoded = value.toByteArray(Charsets.UTF_16LE)
+                poolData.write(encoded)
+                poolData.write(0); poolData.write(0)
+            } else {
+                val data = value.toByteArray(Charsets.UTF_8)
+                check(data.size < 0x80 && value.length < 0x80)
+                poolData.write(data.size)
+                poolData.write(data.size)
+                poolData.write(data)
+                poolData.write(0)
+            }
+            while (poolData.size() % 4 != 0) poolData.write(0)
+        }
+        val stringsStart = 28 + strings.size * 4
+        val poolBytes = poolData.toByteArray()
+        val poolSize = stringsStart + poolBytes.size
+        val pool = ByteArray(poolSize)
+        putU16(pool, 0, 0x0001)
+        putU16(pool, 2, 28)
+        putU32(pool, 4, poolSize)
+        putU32(pool, 8, strings.size)
+        putU32(pool, 12, 0)
+        putU32(pool, 16, if (utf16) 0 else 0x100)
+        putU32(pool, 20, stringsStart)
+        putU32(pool, 24, 0)
+        for (i in strings.indices) putU32(pool, 28 + i * 4, offsets[i])
+        poolBytes.copyInto(pool, stringsStart)
+
+        fun startElement(nameIndex: Int, attrs: List<IntArray>): ByteArray {
+            val b = ByteArray(36 + 20 * attrs.size)
+            putU16(b, 0, 0x0102)
+            putU16(b, 2, 16)
+            putU32(b, 4, b.size)
+            putU32(b, 8, 1)
+            putU32(b, 16, -1)
+            putU32(b, 20, nameIndex)
+            putU16(b, 24, 20)
+            putU16(b, 26, 20)
+            putU16(b, 28, attrs.size)
+            attrs.forEachIndexed { i, a ->
+                val p = 36 + i * 20
+                putU32(b, p, a[0])
+                putU32(b, p + 4, a[1])
+                putU32(b, p + 8, a[2])
+                putU16(b, p + 12, 8)
+                b[p + 15] = a[3].toByte()
+                putU32(b, p + 16, a[4])
+            }
+            return b
+        }
+        fun endElement(nameIndex: Int): ByteArray {
+            val b = ByteArray(24)
+            putU16(b, 0, 0x0103)
+            putU16(b, 2, 16)
+            putU32(b, 4, b.size)
+            putU32(b, 16, -1)
+            putU32(b, 20, nameIndex)
+            return b
+        }
+
+        val chunks = ArrayList<ByteArray>()
+        chunks.add(pool)
+        val manifestAttrs = if (pkgIdx >= 0) {
+            listOf(intArrayOf(-1, packageIdx, pkgIdx, 3, pkgIdx))
+        } else {
+            emptyList()
+        }
+        chunks.add(startElement(manifestIdx, manifestAttrs))
+        val appAttrs = if (appLabelIdx >= 0) {
+            listOf(intArrayOf(uriIdx, labelIdx, appLabelIdx, 3, appLabelIdx))
+        } else {
+            emptyList()
+        }
+        chunks.add(startElement(applicationIdx, appAttrs))
+        val actAttrs = if (activityLabelIdx >= 0) {
+            listOf(intArrayOf(uriIdx, labelIdx, activityLabelIdx, 3, activityLabelIdx))
+        } else {
+            emptyList()
+        }
+        chunks.add(startElement(activityIdx, actAttrs))
+        chunks.add(endElement(activityIdx))
+        chunks.add(endElement(applicationIdx))
+        chunks.add(endElement(manifestIdx))
+
+        val total = 8 + chunks.sumOf { it.size }
+        val out = ByteArray(total)
+        putU16(out, 0, 0x0003)
+        putU16(out, 2, 8)
+        putU32(out, 4, total)
+        var pos = 8
+        for (chunk in chunks) {
+            chunk.copyInto(out, pos)
+            pos += chunk.size
+        }
+        return out
+    }
+
+    private fun utf16Text(bytes: ByteArray): String = String(bytes, Charsets.UTF_16LE)
+
+    @Test
+    fun renameReplacesUtf8Labels() {
+        val manifest = syntheticRichManifest(
+            utf16 = false, pkg = "com.example.app",
+            appLabel = "Old App", activityLabel = "Old Activity"
+        )
+        val renamed = ManifestRenamer.rename(manifest, "Shiny New App")
+        assertTrue(String(renamed, Charsets.ISO_8859_1).contains("Shiny New App"))
+        // Result must stay parseable: a second rename can replace its label again.
+        val renamedTwice = ManifestRenamer.rename(renamed, "Another Name")
+        assertTrue(String(renamedTwice, Charsets.ISO_8859_1).contains("Another Name"))
+    }
+
+    @Test
+    fun renameInsertsUtf16LabelWithUnicodeAndEmoji() {
+        val manifest = syntheticRichManifest(
+            utf16 = true, pkg = "com.example.app",
+            appLabel = null, activityLabel = null
+        )
+        val renamed = ManifestRenamer.rename(manifest, "Café 😀 Premium")
+        assertTrue(utf16Text(renamed).contains("Café 😀 Premium"))
+    }
+
+    @Test
+    fun renameReplacesUtf16Labels() {
+        val manifest = syntheticRichManifest(
+            utf16 = true, pkg = "com.example.app",
+            appLabel = "Old Label", activityLabel = "Old Activity"
+        )
+        val renamed = ManifestRenamer.rename(manifest, "تطبيق جديد")
+        assertTrue(utf16Text(renamed).contains("تطبيق جديد"))
+        val renamedTwice = ManifestRenamer.rename(renamed, "Second Rename")
+        assertTrue(utf16Text(renamedTwice).contains("Second Rename"))
+    }
+
+    @Test
+    fun renamePackageUtf16() {
+        val manifest = syntheticRichManifest(
+            utf16 = true, pkg = "com.old.app",
+            appLabel = "Old Label", activityLabel = null
+        )
+        val renamed = ManifestRenamer.renamePackage(manifest, "com.new.package")
+        assertTrue(utf16Text(renamed).contains("com.new.package"))
+    }
+
+    @Test
+    fun renamePackageUtf8LongerAppendsString() {
+        val manifest = syntheticRichManifest(
+            utf16 = false, pkg = "a.b",
+            appLabel = "Old Label", activityLabel = null
+        )
+        val renamed = ManifestRenamer.renamePackage(manifest, "com.example.much.longer.package")
+        assertTrue(String(renamed, Charsets.ISO_8859_1).contains("com.example.much.longer.package"))
+    }
+
+    @Test
+    fun renamePackageSplitManifestWithoutPackageAttrIsUnchanged() {
+        val manifest = syntheticRichManifest(
+            utf16 = true, pkg = null,
+            appLabel = "Split Label", activityLabel = null
+        )
+        val renamed = ManifestRenamer.renamePackage(manifest, "com.new.package")
+        assertTrue(renamed.contentEquals(manifest))
+    }
 }
