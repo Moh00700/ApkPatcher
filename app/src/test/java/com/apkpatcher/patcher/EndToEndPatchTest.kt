@@ -582,6 +582,19 @@ class EndToEndPatchTest {
 
         val body = ByteArrayOutputStream()
         body.write(pool.toByteArray())
+        // Resource map chunk: apksig identifies attributes (minSdkVersion
+        // etc.) by resource ID, so map the well-known android attrs.
+        val resourceIds = intArrayOf(
+            0, 0, 0, 0, 0, 0,
+            0x0101020c, // minSdkVersion (string idx 6)
+            0x01010270, // targetSdkVersion (7)
+            0x0101021b, // versionCode (8)
+            0x0101021c  // versionName (9)
+        )
+        val mapOut = ByteArrayOutputStream()
+        u16(mapOut, 0x0180); u16(mapOut, 8); u32(mapOut, 8 + 4 * resourceIds.size)
+        for (id in resourceIds) u32(mapOut, id)
+        body.write(mapOut.toByteArray())
         // startNamespace prefix=0 uri=1
         val ns = node(0x0100, 24); u32(ns, 0); u32(ns, 1)
         body.write(ns.toByteArray())
