@@ -17,6 +17,7 @@ import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.immutable.ImmutableClassDef
 import org.jf.dexlib2.immutable.ImmutableMethod
+import org.jf.dexlib2.immutable.ImmutableMethodParameter
 import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
 import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
 import org.jf.dexlib2.immutable.reference.ImmutableStringReference
@@ -704,7 +705,14 @@ class EndToEndPatchTest {
             listOf(
                 ImmutableMethod(
                     "Ltest/app/services/Capabilities;", "get",
-                    listOf("Ltest/app/services/Cap;"), "Z", 0x1,
+                    listOf(
+                        ImmutableMethodParameter(
+                            "Ltest/app/services/Cap;",
+                            emptySet<org.jf.dexlib2.iface.Annotation>(),
+                            null
+                        )
+                    ),
+                    "Z", 0x1,
                     emptySet(), emptySet(),
                     MutableMethodImplementation(3).apply {
                         addInstruction(
