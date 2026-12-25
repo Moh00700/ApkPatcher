@@ -1378,6 +1378,7 @@ object ApkPatcher {
                     setterForce = finding?.setterForce == true,
                     prefWrite = finding?.prefWrite == true,
                     expiryGate = finding?.expiryGate == true,
+                    adShowGate = finding?.adShowGate == true,
                     jsonDefaultFlip = finding?.jsonDefaultFlip == true,
                     prefReadDefaultFlip = finding?.prefReadDefaultFlip == true,
                     longExpiryGate = finding?.longExpiryGate == true,
@@ -1824,6 +1825,7 @@ object ApkPatcher {
         setterForce: Boolean = false,
         prefWrite: Boolean = false,
         expiryGate: Boolean = false,
+        adShowGate: Boolean = false,
         jsonDefaultFlip: Boolean = false,
         prefReadDefaultFlip: Boolean = false,
         longExpiryGate: Boolean = false,
@@ -1981,10 +1983,10 @@ object ApkPatcher {
                 "flip the literal false getBoolean(key, false) default to true"
         }
 
-        if (expiryGate) {
+        if (expiryGate || adShowGate) {
             if (method.returnType != "Z" && method.returnType != BOXED_BOOLEAN) {
                 return Strategy.SKIP to
-                    "expiry gate must return boolean (Z) or boxed boolean"
+                    "gate must return boolean (Z) or boxed boolean"
             }
             val returns = instructions.count {
                 it.opcode == Opcode.RETURN ||
@@ -1992,7 +1994,11 @@ object ApkPatcher {
             }
             if (returns == 0) return Strategy.SKIP to "no return instruction to redirect"
             return Strategy.FORCE_FALSE to
-                "force expiry gate to the NOT-expired side (false)"
+                if (adShowGate) {
+                    "force ad-visibility gate to false (hide ads)"
+                } else {
+                    "force expiry gate to the NOT-expired side (false)"
+                }
         }
 
         if (longExpiryGate) {

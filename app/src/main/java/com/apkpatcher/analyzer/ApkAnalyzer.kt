@@ -81,6 +81,8 @@ data class AnalysisResult(
     val prefWrite: Boolean = false,
     /** This finding detects an isExpired/isTrialExpired gate that should be forced false (not-expired side). */
     val expiryGate: Boolean = false,
+    /** This finding is an ad-visibility gate (showAds/shouldShowAds/...) forced false. */
+    val adShowGate: Boolean = false,
     /** This finding flips a JSONObject.optBoolean/optInt premium-key default from false/0 to true/1. */
     val jsonDefaultFlip: Boolean = false,
     /** This finding flips a SharedPreferences.getBoolean(key, false) default to true. */
@@ -185,8 +187,11 @@ object ApkAnalyzer {
     /** Method names that suggest a gate when combined with coroutine / crypto evidence. */
     private val GATE_NAME_HINT = Regex(
         "(?i)(premium|vip|\\bpro\\b|subscri|licen[cs]|purchas|unlock|paywall|" +
-            "trial|entitle|billing|upgrade|access|feature|gate|entitled|active)"
+            "trial|entitle|billing|upgrade|access|feature|gate|entitled|active|hideads)"
     )
+
+    /** Boolean methods whose true value means "show an ad" (force the false side). */
+    private val AD_SHOW_NAME = Regex("(?i)(show.*ads)")
 
     /** Method names that suggest a signature / integrity check. */
     private val SIGNATURE_CHECK_NAME = Regex(
@@ -283,7 +288,8 @@ object ApkAnalyzer {
         "isPremiumUser", "isProUser", "isVipUser", "isPremiumMember", "isProMember",
         "getIsPremium", "getIsPro", "getIsVip", "userIsPremium", "userIsPro",
         "isUnlocked", "isSubscribedUser", "isPaidUser", "isPurchased", "hasPurchased",
-        "isEntitled", "isAdFree", "hasNoAds", "isPremiumUnlocked", "isProUnlocked",
+        "isEntitled", "isAdFree", "hasNoAds", "getHideAds", "getCan", "getHas",
+        "isPremiumUnlocked", "isProUnlocked",
         "isSubscriptionActive", "isLicenseValid", "isLicenseVerified", "validateLicense",
         "verifyLicenseKey", "checkLicenseValid", "isTrialActive", "getPremiumStatus",
         "getPurchaseState", "getIsSubscribed", "isUserPremium", "isUserPro", "isUserVip",
@@ -296,7 +302,7 @@ object ApkAnalyzer {
         "premium", "vip", "subscription", "subscriptions", "subscribed", "subscribe",
         "license", "licence", "licensing", "billing", "purchase", "purchases",
         "purchased", "entitlement", "entitlements", "paywall", "iap", "unlock",
-        "unlocked", "pro", "sku"
+        "unlocked", "pro", "sku", "capability", "capabilities"
     )
 
     /** UI/entry class markers that make a premium-sounding class name a false positive. */
@@ -318,17 +324,17 @@ object ApkAnalyzer {
 
     /** Enum constant names that represent the paid entitlement exactly. */
     private val PREMIUM_ENUM_CONSTANT = Regex(
-        "(?i)^(premium|pro|plus|paid|subscribed|gold|vip|full|unlocked)$"
+        "(?i)^(premium|pro|plus|paid|subscribed|gold|vip|full|unlocked|patron|lifetime|ultimate|elite)$"
     )
 
     /** Enum constant names that look like a paid tier when not exact. */
     private val PREMIUM_ENUM_HINT = Regex(
-        "(?i)(premium|plus|paid|subscribed|gold|vip|unlocked)"
+        "(?i)(premium|plus|paid|subscribed|gold|vip|unlocked|patron|lifetime|ultimate)"
     )
 
     /** Names suggesting an entitlement/subscription state holder or getter. */
     private val STATE_NAME_HINT = Regex(
-        "(?i)(entitle|premium|subscri|plus|tier|plan|access|state)"
+        "(?i)(entitle|premium|subscri|plus|tier|plan|access|state|status)"
     )
 
     /** Class-name markers for entitlement/billing state holders. */
@@ -426,6 +432,7 @@ object ApkAnalyzer {
         val setterFieldName: String? = null,
         val prefWrite: Boolean = false,
         val expiryGate: Boolean = false,
+        val adShowGate: Boolean = false,
         val jsonDefaultFlip: Boolean = false,
         val featureFlagSdk: Boolean = false,
         val prefReadDefaultFlip: Boolean = false,
@@ -548,7 +555,7 @@ object ApkAnalyzer {
                 // packages (store/billing, compose/subscribe, ...) still
                 // carry gate context from their package segments.
                 val packageContext = hasPremiumPackageContext(dotted)
-                val classContext = !isUiLikeClass(simple) &&
+                val namedContext = !isUiLikeClass(simple) &&
                     ((classHasContext(simple) && !obfuscatedClass) || packageContext)
                 val riskyCompanionField = cls.fields.any { field ->
                     val t = field.type
@@ -556,15 +563,18 @@ object ApkAnalyzer {
                         RISKY_COMPANION_FIELD.containsMatchIn(field.name)
                 }
                 // Pooled class-level evidence (premium strings / billing SDK
-                // touches anywhere in the class). Only needed when the class
-                // has no name/package context, e.g. a fully obfuscated VIP
-                // repository holding its keys in other methods. Lazily
-                // computed to avoid a second instruction scan otherwise.
-                val classPremiumEvidence = if (classContext) {
+                // touches / entitlement-model getter shape anywhere in the
+                // class). Only needed when the class has no name/package
+                // context, e.g. a fully obfuscated VIP repository holding its
+                // keys in other methods. Lazily computed to avoid a second
+                // instruction scan otherwise. Evidence counts as context for
+                // structural/medium candidacy of this class's getters.
+                val classPremiumEvidence = if (namedContext) {
                     false
                 } else {
                     classPremiumEvidence(cls)
                 }
+                val classContext = namedContext || classPremiumEvidence
 
                 for (method: Method in cls.methods) {
                     if (method.name.startsWith("access$")) continue
@@ -774,6 +784,8 @@ object ApkAnalyzer {
                                     trimCall = true
                                 }
                                 if ((dc == "Ljava/util/Set;" && ref.name == "contains") ||
+                                    (dc == "Ljava/util/List;" && ref.name == "contains") ||
+                                    (dc == "Ljava/util/Collection;" && ref.name == "contains") ||
                                     (dc == "Ljava/util/Map;" && ref.name == "containsKey")
                                 ) {
                                     setContainsCall = true
@@ -866,6 +878,16 @@ object ApkAnalyzer {
                     val expiryGate = detectExpiryGate(method)
                     if (expiryGate && evidence.size < 6) {
                         evidence.add("negative expiry gate ${method.name}")
+                    }
+
+                    // Ad-visibility gate: showAds/shouldShowAds/getShowAds ->
+                    // force false (no ads), the opposite side from premium gates.
+                    val adShowGate = impl != null &&
+                        isBoolRet &&
+                        AD_SHOW_NAME.containsMatchIn(method.name) &&
+                        method.name !in LIFECYCLE_NAMES
+                    if (adShowGate && evidence.size < 6) {
+                        evidence.add("ad-visibility gate ${method.name}")
                     }
 
                     // JSONObject.optBoolean/optInt default flip on a premium key.
@@ -1055,7 +1077,9 @@ object ApkAnalyzer {
                     val featureGate = impl != null &&
                         isBoolRet &&
                         method.parameterTypes.size == 1 &&
-                        method.parameterTypes[0].toString() == "Ljava/lang/String;" &&
+                        // String feature keys, or enum/object capability
+                        // values (e.g. Capabilities.get(Capability)).
+                        method.parameterTypes[0].toString().startsWith("L") &&
                         setContainsCall &&
                         method.name !in LIFECYCLE_NAMES &&
                         instructions.size in 2..24
@@ -1085,7 +1109,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
+                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
                     ) continue
 
                     // Keep the candidate set bounded on huge APKs.
@@ -1093,7 +1117,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch &&
+                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch &&
                         candidates.size >= MAX_CANDIDATES
                     ) continue
 
@@ -1142,6 +1166,7 @@ object ApkAnalyzer {
                         setterIsPrefs = setterInfo?.isPrefs ?: false,
                         prefWrite = prefWrite,
                         expiryGate = expiryGate,
+                        adShowGate = adShowGate,
                         jsonDefaultFlip = jsonDefaultFlip,
                         featureFlagSdk = featureFlagSdk,
                         prefReadDefaultFlip = prefReadDefaultFlip,
@@ -1287,6 +1312,7 @@ object ApkAnalyzer {
                 c.setterForce ||
                 c.prefWrite ||
                 c.expiryGate ||
+                c.adShowGate ||
                 c.jsonDefaultFlip ||
                 c.featureFlagSdk ||
                 c.prefReadDefaultFlip ||
@@ -1355,6 +1381,7 @@ object ApkAnalyzer {
             if (c.entitlementFlag) score += 18
             if (c.featureGate) score += 18
             if (c.expiryGate) score += 18
+            if (c.adShowGate) score += 18
             if (c.jsonDefaultFlip) score += 18
             if (c.featureFlagSdk) score += 18
             if (c.prefReadDefaultFlip) score += 18
@@ -1566,6 +1593,8 @@ object ApkAnalyzer {
      * still expose its derived-state getters as candidates.
      */
     private fun classPremiumEvidence(cls: ClassDef): Boolean {
+        var simpleBoolGetters = 0
+        var gateNamedGetter = false
         for (method in cls.methods) {
             val impl = method.implementation ?: continue
             val instructions = try {
@@ -1573,7 +1602,14 @@ object ApkAnalyzer {
             } catch (_: Exception) {
                 continue
             }
+            var methodInvokes = false
+            var methodFieldRead = false
             for (instr in instructions) {
+                val opName = instr.opcode.name.lowercase(Locale.US)
+                if (opName.startsWith("invoke")) methodInvokes = true
+                if (opName.startsWith("iget") || opName.startsWith("sget")) {
+                    methodFieldRead = true
+                }
                 val ref = (instr as? ReferenceInstruction)?.reference ?: continue
                 when (ref) {
                     is StringReference -> if (isPremiumString(ref.string)) return true
@@ -1589,8 +1625,22 @@ object ApkAnalyzer {
                     else -> {}
                 }
             }
+            // Entitlement-model shape: several zero-arg boolean/boxed
+            // getters that only read a field (e.g. MemberAccount's many
+            // getCan*/getHideAds getters), at least one gate-named.
+            val ret = method.returnType.toString()
+            if ((ret == "Z" || ret == BOXED_BOOLEAN) &&
+                method.parameterTypes.isEmpty() &&
+                instructions.size in 1..24 &&
+                !methodInvokes && methodFieldRead
+            ) {
+                simpleBoolGetters++
+                if (!gateNamedGetter && GATE_NAME_HINT.containsMatchIn(method.name)) {
+                    gateNamedGetter = true
+                }
+            }
         }
-        return false
+        return simpleBoolGetters >= 2 && gateNamedGetter
     }
 
     private fun classHasContext(simple: String): Boolean {
@@ -2454,6 +2504,7 @@ object ApkAnalyzer {
             candidate.prefWrite -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.longExpiryGate -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.expiryGate -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.adShowGate -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.jsonDefaultFlip -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.featureFlagSdk -> AnalysisResult.Type.BILLING_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
@@ -2551,6 +2602,8 @@ object ApkAnalyzer {
                     "Long expiry getter `${candidate.methodName}()`. $callerTrace. It returns the stored expiry timestamp; forcing it to a far-future date keeps `now < expiry` checks on the entitled side past the stored date."
                 } else if (candidate.expiryGate) {
                     "Negative expiry gate `${candidate.methodName}()`. $callerTrace. Its boolean means \"the entitlement/trial has ended\", so forcing it to false keeps the feature unlocked past the stored expiry date."
+                } else if (candidate.adShowGate) {
+                    "Ad-visibility gate `${candidate.methodName}()`. $callerTrace. Its boolean means \"show an ad\", so forcing it to false hides ad slots."
                 } else if (candidate.jsonDefaultFlip) {
                     "JSON default flip under key `${candidate.setterFieldName}`. $callerTrace. The app parses `JSONObject.optBoolean/optInt(key, default)` with a false/0 default, so the local parse starts unentitled when the server field is missing. Flip the default to true/1 so the parse starts entitled."
                 } else if (candidate.setterForce) {
@@ -2649,6 +2702,8 @@ object ApkAnalyzer {
                     "Force ${candidate.methodName} to return a far-future timestamp (2099-12-31) instead of the stored expiry."
                 } else if (candidate.expiryGate) {
                     "Force ${candidate.methodName} to return false (the NOT-expired side) — its boolean means the entitlement/trial has ended."
+                } else if (candidate.adShowGate) {
+                    "Force ${candidate.methodName} to return false so no ad slot is shown."
                 } else if (candidate.jsonDefaultFlip) {
                     "Change the `JSONObject.optBoolean/optInt(key, default)` default literal at instruction #${info?.constIndex ?: 0} from `0x0` to `0x1` so the `${candidate.setterFieldName}` parse starts entitled."
                 } else if (candidate.setterForce) {
@@ -2811,6 +2866,7 @@ object ApkAnalyzer {
             setterFieldName = candidate.setterFieldName,
             prefWrite = candidate.prefWrite,
             expiryGate = candidate.expiryGate,
+            adShowGate = candidate.adShowGate,
             jsonDefaultFlip = candidate.jsonDefaultFlip,
             featureFlagSdk = candidate.featureFlagSdk,
             prefReadDefaultFlip = candidate.prefReadDefaultFlip,
@@ -2903,6 +2959,9 @@ object ApkAnalyzer {
                 } else if (candidate.expiryGate) {
                     steps += "This is a negative expiry gate (`isExpired`/`isTrialExpired`). Force it to return `false` (the NOT-expired side)."
                     steps += "Replace the body with `const/4 v0, 0x0` followed by `return v0` (or `return Boolean.FALSE` for boxed booleans)."
+                } else if (candidate.adShowGate) {
+                    steps += "This boolean decides whether an ad is shown. Force it to return `false` so the ad slot stays hidden."
+                    steps += "Replace the body with `const/4 v0, 0x0` followed by `return v0` (or `return Boolean.FALSE` for boxed booleans); AUTO-PATCH performs this rewrite."
                 } else if (candidate.jsonDefaultFlip) {
                     steps += "Locate `const/4 v${info?.register ?: 0}, 0x0` (instruction #${info?.constIndex ?: 0}) immediately before the `JSONObject.optBoolean/optInt(key, default)` call."
                     steps += "Change the literal `0x0` to `0x1` so the `${candidate.setterFieldName}` parse starts entitled; AUTO-PATCH performs this same-size rewrite."

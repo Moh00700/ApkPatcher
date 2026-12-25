@@ -655,6 +655,198 @@ class EndToEndPatchTest {
         }
     }
 
+    @Test
+    fun letterboxdStyleGatesAreDetected() = runBlocking {
+        // Letterboxd pattern: entitlement lives in model-class boxed
+        // getters (getCan*/getHideAds/getHas* reading server fields), a
+        // Capabilities.get(enum) contains-check, and showAds helpers that
+        // must be forced false. None use strong premium names/context.
+        fun boxedGetter(classType: String, name: String, field: String) = ImmutableMethod(
+            classType, name, emptyList(), "Ljava/lang/Boolean;", 0x1,
+            emptySet(), emptySet(),
+            MutableMethodImplementation(2).apply {
+                addInstruction(
+                    BuilderInstruction22c(
+                        DexOpcode.IGET_OBJECT, 1, 0,
+                        ImmutableFieldReference(classType, field, "Ljava/lang/Boolean;")
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.RETURN_OBJECT, 1))
+            }
+        )
+
+        val model = ImmutableClassDef(
+            "Ltest/app/model/MemberAccount;", 0x1, "Ljava/lang/Object;",
+            emptyList(), null, emptySet(), emptyList(),
+            listOf(
+                boxedGetter(
+                    "Ltest/app/model/MemberAccount;", "getCanComment", "canComment"
+                ),
+                boxedGetter(
+                    "Ltest/app/model/MemberAccount;", "getHideAds", "hideAds"
+                ),
+                boxedGetter(
+                    "Ltest/app/model/MemberAccount;",
+                    "getHasActiveSubscription", "hasActiveSubscription"
+                )
+            )
+        )
+
+        val capabilities = ImmutableClassDef(
+            "Ltest/app/services/Capabilities;", 0x1, "Ljava/lang/Object;",
+            emptyList(), null, emptySet(), emptyList(),
+            listOf(
+                ImmutableMethod(
+                    "Ltest/app/services/Capabilities;", "get",
+                    listOf("Ltest/app/services/Cap;"), "Z", 0x1,
+                    emptySet(), emptySet(),
+                    MutableMethodImplementation(3).apply {
+                        addInstruction(
+                            BuilderInstruction22c(
+                                DexOpcode.IGET_OBJECT, 2, 0,
+                                ImmutableFieldReference(
+                                    "Ltest/app/services/Capabilities;",
+                                    "caps", "Ljava/util/List;"
+                                )
+                            )
+                        )
+                        addInstruction(
+                            BuilderInstruction35c(
+                                DexOpcode.INVOKE_VIRTUAL, 2, 2, 1, 0, 0, 0,
+                                ImmutableMethodReference(
+                                    "Ljava/util/List;", "contains",
+                                    listOf("Ljava/lang/Object;"), "Z"
+                                )
+                            )
+                        )
+                        addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT, 2))
+                        addInstruction(BuilderInstruction11x(DexOpcode.RETURN, 2))
+                    }
+                )
+            )
+        )
+
+        val adHelper = ImmutableClassDef(
+            "Ltest/app/helper/AdmobHelper;", 0x1, "Ljava/lang/Object;",
+            emptyList(), null, emptySet(), emptyList(),
+            listOf(
+                ImmutableMethod(
+                    "Ltest/app/helper/AdmobHelper;", "showAds",
+                    emptyList(), "Z", 0x1, emptySet(), emptySet(),
+                    MutableMethodImplementation(1).apply {
+                        addInstruction(BuilderInstruction11n(DexOpcode.CONST_4, 0, 0))
+                        addInstruction(BuilderInstruction11x(DexOpcode.RETURN, 0))
+                    }
+                )
+            )
+        )
+
+        fun callerInvoke(
+            defining: String, name: String, ret: String,
+            params: List<String>, boxed: Boolean
+        ) = BuilderInstruction35c(
+            DexOpcode.INVOKE_VIRTUAL,
+            if (params.isEmpty()) 1 else 2,
+            0, 0, 0, 0, 0,
+            ImmutableMethodReference(defining, name, params, ret)
+        ).let { invoke ->
+            val isBoxed = boxed
+            listOf(
+                invoke,
+                BuilderInstruction11x(
+                    if (isBoxed) DexOpcode.MOVE_RESULT_OBJECT else DexOpcode.MOVE_RESULT, 0
+                )
+            )
+        }
+
+        fun callerMethod(
+            name: String,
+            calls: List<Triple<String, String, List<String>>>,
+            boxed: Boolean
+        ): ImmutableMethod {
+            val impl = MutableMethodImplementation(1)
+            calls.forEach { (defining, target, params) ->
+                repeat(2) {
+                    val parts = callerInvoke(
+                        defining, target,
+                        if (boxed) "Ljava/lang/Boolean;" else "Z",
+                        params, boxed
+                    )
+                    parts.forEach { impl.addInstruction(it) }
+                }
+            }
+            impl.addInstruction(BuilderInstruction10x(DexOpcode.RETURN_VOID))
+            return ImmutableMethod(
+                "Ltest/app/Caller;", name, emptyList(), "V", 0x1,
+                emptySet(), emptySet(), impl
+            )
+        }
+
+        val caller = ImmutableClassDef(
+            "Ltest/app/Caller;", 0x1, "Ljava/lang/Object;", emptyList(), null,
+            emptySet(), emptyList(),
+            listOf(
+                callerMethod(
+                    "checkModel",
+                    listOf(
+                        Triple(
+                            "Ltest/app/model/MemberAccount;",
+                            "getCanComment", emptyList<String>()
+                        ),
+                        Triple(
+                            "Ltest/app/model/MemberAccount;",
+                            "getHideAds", emptyList<String>()
+                        ),
+                        Triple(
+                            "Ltest/app/model/MemberAccount;",
+                            "getHasActiveSubscription", emptyList<String>()
+                        )
+                    ),
+                    boxed = true
+                ),
+                callerMethod(
+                    "checkCaps",
+                    listOf(
+                        Triple(
+                            "Ltest/app/services/Capabilities;", "get",
+                            listOf("Ltest/app/services/Cap;")
+                        )
+                    ),
+                    boxed = false
+                ),
+                callerMethod(
+                    "checkAds",
+                    listOf(
+                        Triple("Ltest/app/helper/AdmobHelper;", "showAds", emptyList<String>())
+                    ),
+                    boxed = false
+                )
+            )
+        )
+
+        val dir = Files.createTempDirectory("letterboxd-gates").toFile()
+        try {
+            val apk = File(dir, "letterboxd.apk")
+            writeZipApk(apk, dexBytes(listOf(model, capabilities, adHelper, caller)))
+            val results = ArrayList<AnalysisResult>()
+            ApkAnalyzer.scan(apk, includeThirdParty = false) { results.add(it) }
+            val bySig = results.associateBy { it.methodSignature }
+            val canComment = bySig["Ltest/app/model/MemberAccount;->getCanComment()Ljava/lang/Boolean;"]
+            assertNotNull("getCanComment missing: ${bySig.keys}", canComment)
+            assertTrue("getCanComment must be patchable", canComment!!.patchable)
+            val hideAds = bySig["Ltest/app/model/MemberAccount;->getHideAds()Ljava/lang/Boolean;"]
+            assertNotNull("getHideAds missing: ${bySig.keys}", hideAds)
+            val caps = bySig["Ltest/app/services/Capabilities;->get(Ltest/app/services/Cap;)Z"]
+            assertNotNull("Capabilities.get missing: ${bySig.keys}", caps)
+            assertEquals(AnalysisResult.Type.BILLING_GATE, caps!!.type)
+            val showAds = bySig["Ltest/app/helper/AdmobHelper;->showAds()Z"]
+            assertNotNull("showAds missing: ${bySig.keys}", showAds)
+            assertTrue("showAds must be adShowGate", showAds!!.adShowGate)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // ------------------------------------------------------------------
     // Synthetic APK construction (dex via dexlib2, manifest hand-built)
     // ------------------------------------------------------------------
