@@ -14,6 +14,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
 
+/** Scan duration label: "45s", "1m 05s", … */
+internal fun formatScanDuration(elapsedMs: Long): String {
+    val totalSeconds = (elapsedMs / 1000).coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return if (minutes > 0) {
+        "${minutes}m ${seconds.toString().padStart(2, '0')}s"
+    } else {
+        "${seconds}s"
+    }
+}
+
 /**
  * Builds a plain-text summary of one finding for the copy/share sheet.
  */

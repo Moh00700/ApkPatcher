@@ -52,6 +52,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -143,6 +144,10 @@ class ScannerViewModel @Inject constructor(
     val canReloadHistory = mutableStateOf(false)
     val currentHistoryUri = mutableStateOf<String?>(null)
     val scanKey = mutableLongStateOf(0L)
+    /** Live scan timer: ticks while scanning, holds the final duration after. */
+    val scanElapsedMs = mutableLongStateOf(0L)
+    /** Current scan phase label shown in the UI ("" when idle). */
+    val scanPhase = mutableStateOf("")
     val selectedFindings = mutableStateMapOf<String, Boolean>()
     private val prefs: android.content.SharedPreferences by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -162,6 +167,8 @@ class ScannerViewModel @Inject constructor(
     private var pendingReportExport: String? = null
     private var pendingApkExport: File? = null
     private var currentJob: Job? = null
+    private var scanTickerJob: Job? = null
+    private var scanStartedAtMs = 0L
     private var patchJob: Job? = null
     private var installedImportJob: Job? = null
     init {
@@ -955,6 +962,16 @@ class ScannerViewModel @Inject constructor(
         hasScanned.value = false
         scanKey.longValue++
         selectedFindings.clear()
+        scanStartedAtMs = System.currentTimeMillis()
+        scanElapsedMs.longValue = 0L
+        scanPhase.value = "Scanning code…"
+        scanTickerJob?.cancel()
+        scanTickerJob = viewModelScope.launch {
+            while (true) {
+                delay(250)
+                scanElapsedMs.longValue = System.currentTimeMillis() - scanStartedAtMs
+            }
+        }
         ScanForegroundService.setStatus("Scanning app…")
         updateForegroundState()
 
@@ -986,6 +1003,7 @@ class ScannerViewModel @Inject constructor(
                     if (currentJob === thisJob) results.toList() else emptyList()
                 }
                 if (currentJob !== thisJob) return@launch
+                scanPhase.value = "Preparing patch previews…"
                 val planned = try {
                     ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.splits, installerTarget.value)
                 } catch (t: CancellationException) {
@@ -1037,8 +1055,17 @@ class ScannerViewModel @Inject constructor(
                     }
                 }
             } finally {
+                scanTickerJob?.cancel()
+                scanTickerJob = null
                 withContext(NonCancellable + Dispatchers.Main) {
-                    if (currentJob === thisJob) isScanning.value = false
+                    if (currentJob === thisJob) {
+                        if (thisJob?.isActive == true) {
+                            scanElapsedMs.longValue =
+                                System.currentTimeMillis() - scanStartedAtMs
+                        }
+                        scanPhase.value = ""
+                        isScanning.value = false
+                    }
                 }
                 updateForegroundState()
             }
@@ -1048,6 +1075,10 @@ class ScannerViewModel @Inject constructor(
 
     fun cancelScan() {
         if (!isScanning.value) return
+        scanTickerJob?.cancel()
+        scanTickerJob = null
+        scanElapsedMs.longValue = 0L
+        scanPhase.value = ""
         currentJob?.cancel()
         currentJob = null
         isScanning.value = false
@@ -1079,6 +1110,7 @@ class ScannerViewModel @Inject constructor(
     }
 
     private suspend fun analyzeAssets(apk: File, job: Job?) {
+        scanPhase.value = "Scanning assets…"
         try {
             val findings = AssetGateScanner.scan(apk)
             if (findings.isNotEmpty()) {
@@ -1098,6 +1130,7 @@ class ScannerViewModel @Inject constructor(
     }
 
     private suspend fun analyzeNativeResources(apks: List<File>, job: Job?) {
+        scanPhase.value = "Scanning libraries & resources…"
         try {
             val findings = NativeResourceScanner.scan(apks)
             if (findings.isNotEmpty()) {
@@ -1118,6 +1151,7 @@ class ScannerViewModel @Inject constructor(
         engine: AppProfile.Engine,
         job: Job?
     ) {
+        scanPhase.value = "Scanning engine files…"
         try {
             val findings = EngineWorkflowScanner.scan(apks, engine)
             if (findings.isNotEmpty()) {
@@ -1138,6 +1172,7 @@ class ScannerViewModel @Inject constructor(
      * base + splits so cross-APK caller-side patching is detected.
      */
     private suspend fun analyzeDexBundle(apks: List<File>, job: Job?) {
+        scanPhase.value = "Scanning code…"
         try {
             ApkAnalyzer.scanBundle(apks, includeThirdParty.value) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
@@ -1161,6 +1196,7 @@ class ScannerViewModel @Inject constructor(
     }
 
     private suspend fun analyzeAux(apk: File, job: Job?, manifestApk: File = apk) {
+        scanPhase.value = "Checking protection…"
         try {
             PairIpDisabler.scan(apk) { result ->
                 viewModelScope.launch(Dispatchers.Main) {

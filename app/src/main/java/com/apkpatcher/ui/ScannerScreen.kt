@@ -146,6 +146,8 @@ fun ScannerScreen(
     confettiEnabled: Boolean = true,
     appVersion: String = "",
     scanKey: Long = 0,
+    scanElapsedMs: Long = 0,
+    scanPhase: String = "",
     selectedFindings: MutableMap<String, Boolean>,
     isHistoryView: Boolean = false,
     canReloadHistory: Boolean = false,
@@ -515,6 +517,8 @@ fun ScannerScreen(
                         onCycleSort = { sortMode = sortMode.next() },
                         onQuickFilterChange = { quickFilter = it },
                         scanKey = scanKey,
+                        scanElapsedMs = scanElapsedMs,
+                        scanPhase = scanPhase,
                         findSignal = findSignal,
                         isHistoryView = isHistoryView,
                         canReloadHistory = canReloadHistory,
@@ -1311,6 +1315,8 @@ private fun ScanActionCard(
     isHistoryView: Boolean,
     results: List<AnalysisResult>,
     profile: AppProfile?,
+    scanElapsedMs: Long = 0,
+    scanPhase: String = "",
     onPickApk: () -> Unit,
     onScan: () -> Unit,
     onCancelScan: () -> Unit
@@ -1319,13 +1325,12 @@ private fun ScanActionCard(
     val statusText = when {
         isImporting -> "Loading app info from the picked file\u2026"
         !hasApp -> "No app loaded yet. Pick an APK or bundle to load its info, then scan it."
-        isScanning -> if (results.isNotEmpty()) {
-            "Scanning the app for possible premium, billing, root and anti-tamper gates\u2026 ${results.size} finding(s) so far"
-        } else {
-            "Scanning the app for possible premium, billing, root and anti-tamper gates\u2026"
+        isScanning -> {
+            val phase = scanPhase.ifBlank { "Scanning" }.removeSuffix("\u2026")
+            "$phase \u00b7 ${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} finding(s) so far"
         }
         isHistoryView -> "Saved scan opened from history. Reload the APK below to scan it again."
-        hasScanned -> "Scan complete \u00b7 ${results.size} finding(s) \u00b7 ${results.count { isAutoPatchable(it, profile) }} patchable"
+        hasScanned -> "Scan complete in ${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} finding(s) \u00b7 ${results.count { isAutoPatchable(it, profile) }} patchable"
         else -> "App info is loaded. Tap Scan & analyze to look for possible findings."
     }
     OutlinedCard(
@@ -1441,6 +1446,8 @@ private fun ResultsContent(
     onCycleSort: () -> Unit = {},
     onQuickFilterChange: (QuickFilter) -> Unit = {},
     scanKey: Long,
+    scanElapsedMs: Long = 0,
+    scanPhase: String = "",
     findSignal: Int,
     isHistoryView: Boolean,
     canReloadHistory: Boolean,
@@ -1528,6 +1535,8 @@ private fun ResultsContent(
             isHistoryView = isHistoryView,
             results = results,
             profile = profile,
+            scanElapsedMs = scanElapsedMs,
+            scanPhase = scanPhase,
             onPickApk = onPickApk,
             onScan = onScan,
             onCancelScan = onCancelScan
@@ -1695,7 +1704,9 @@ private fun ResultsContent(
                     )
                     Text(
                         if (isScanning) {
-                            "Tracing call graph \u00b7 ${results.size} found \u00b7 sorted by ${sortMode.label()}"
+                            "${scanPhase.ifBlank { "Scanning" }} \u00b7 ${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} found"
+                        } else if (scanElapsedMs > 0) {
+                            "${filtered.size} of ${results.size} \u00b7 finished in ${formatScanDuration(scanElapsedMs)} \u00b7 showing ${quickFilter.label().lowercase()} \u00b7 sorted by ${sortMode.label()}"
                         } else {
                             "${filtered.size} of ${results.size} \u00b7 showing ${quickFilter.label().lowercase()} \u00b7 sorted by ${sortMode.label()}"
                         },
@@ -1732,7 +1743,7 @@ private fun ResultsContent(
                     item {
                     Text(
                         when {
-                            isScanning -> "Tracing call graph…"
+                            isScanning -> "${scanPhase.ifBlank { "Scanning" }} ${formatScanDuration(scanElapsedMs)}…"
                             results.isEmpty() -> "No premium gate findings were detected in this scan."
                             else -> "No findings match the current search or filter."
                         },

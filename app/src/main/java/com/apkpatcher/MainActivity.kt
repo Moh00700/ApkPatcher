@@ -111,6 +111,8 @@ class MainActivity : ComponentActivity() {
                     confettiEnabled = viewModel.confettiEnabled.value,
                     appVersion = selfVersion,
                     scanKey = viewModel.scanKey.longValue,
+                    scanElapsedMs = viewModel.scanElapsedMs.longValue,
+                    scanPhase = viewModel.scanPhase.value,
                     selectedFindings = viewModel.selectedFindings,
                     isHistoryView = viewModel.historyView.value,
                     canReloadHistory = viewModel.canReloadHistory.value,
