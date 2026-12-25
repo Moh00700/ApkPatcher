@@ -276,13 +276,13 @@ fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
     }
     val pieces = remember {
         val rnd = Random(20241219)
-        List(24) {
+        List(72) {
             ConfettiPiece(
                 x = rnd.nextFloat(),
                 y = rnd.nextFloat(),
                 size = 0.010f + rnd.nextFloat() * 0.016f,
                 color = palette[rnd.nextInt(palette.size)]
-                    .copy(alpha = 0.14f + rnd.nextFloat() * 0.12f),
+                    .copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
                 baseAngle = rnd.nextFloat() * 360f,
                 spin = if (rnd.nextBoolean()) 1f else -1f,
                 shape = rnd.nextInt(3),
