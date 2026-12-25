@@ -1238,19 +1238,19 @@ private fun CapabilitiesCard() {
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            CapabilityRow("Gate tracing", "Premium, billing and root gates with evidence", greenColor()) {
+            CapabilityRow("Gate tracing", "Finds premium, billing and VIP gates, with evidence", greenColor()) {
                 SearchIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Anti-tamper alerts", "Signature and integrity risk warnings", redColor()) {
-                ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp))
+            CapabilityRow("Many app types", "Android, React Native, Unity, Flutter, .NET and more. Full matrix in Settings.", tealColor()) {
+                GearIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Step-by-step fixes", "Exact patch instructions for every finding", blueColor()) {
+            CapabilityRow("Step-by-step fixes", "Exact steps for findings that cannot be auto-patched", blueColor()) {
                 ListIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patch dex/JS, rename, sign, verify, install", purpleColor()) {
+            CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patches gates, renames, changes package ID, signs and installs", purpleColor()) {
                 WrenchIcon(color = it, modifier = Modifier.size(22.dp))
             }
         }
