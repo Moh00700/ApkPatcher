@@ -25,21 +25,22 @@ internal object DeviceApkSigner {
     private const val KEY_ALIAS = "com.apkpatcher.device.apk-signing.v1"
     private const val MIN_SUPPORTED_SDK = 26
 
-    @Volatile
-    private var importedPrivateKey: PrivateKey? = null
+    /** Immutable signer snapshot so key, chain and alias can never mix. */
+    private data class ImportedSigner(
+        val alias: String,
+        val privateKey: PrivateKey,
+        val certificates: List<X509Certificate>
+    )
 
     @Volatile
-    private var importedCertificates: List<X509Certificate>? = null
-
-    @Volatile
-    private var importedAlias: String? = null
+    private var importedSigner: ImportedSigner? = null
 
     /** Alias of the currently unlocked imported keystore, if any. */
-    var importedLabel: String? = null
-        private set
+    val importedLabel: String?
+        get() = importedSigner?.alias
 
     val isImportedActive: Boolean
-        get() = importedPrivateKey != null
+        get() = importedSigner != null
 
     /**
      * Loads a PKCS12 keystore from [bytes] with [password] and makes its first
@@ -57,26 +58,22 @@ internal object DeviceApkSigner {
         val chain = ks.getCertificateChain(alias)?.filterIsInstance<X509Certificate>()
             ?.takeIf { it.isNotEmpty() }
             ?: error("No certificate found for alias '$alias'")
-        importedPrivateKey = key
-        importedCertificates = chain
-        importedAlias = alias
-        importedLabel = alias
+        importedSigner = ImportedSigner(alias, key, chain)
         return alias
     }
 
     /** Drops the imported key; signing falls back to the device key. */
     fun clearImported() {
-        importedPrivateKey = null
-        importedCertificates = null
-        importedAlias = null
-        importedLabel = null
+        importedSigner = null
     }
 
     private fun importedSignerConfig(): ApkSigner.SignerConfig? {
-        val key = importedPrivateKey ?: return null
-        val certs = importedCertificates ?: return null
-        val alias = importedAlias ?: return null
-        return ApkSigner.SignerConfig.Builder(alias, KeyConfig.Jca(key), certs).build()
+        val imported = importedSigner ?: return null
+        return ApkSigner.SignerConfig.Builder(
+            imported.alias,
+            KeyConfig.Jca(imported.privateKey),
+            imported.certificates
+        ).build()
     }
 
     private fun deviceSignerConfig(): ApkSigner.SignerConfig {

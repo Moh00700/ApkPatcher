@@ -282,4 +282,34 @@ class JsGatePatcherTest {
         assertEquals("""if (false) { paywall(); }""", result.text)
         assertEquals(1, result.edits)
     }
+
+    @Test
+    fun multipleTokenEditsWithDifferentLengthsKeepQuotedKeysAligned() {
+        val input = """isPremium = x ? false : true; const cfg = { "isVip": false, "isPremium": false };"""
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """isPremium = x ? true : true; const cfg = { "isVip": true, "isPremium": true };""",
+            result.text
+        )
+        assertEquals(3, result.edits)
+    }
+
+    @Test
+    fun repeatedQuotedKeysRemainAlignedAfterShrinkingAndGrowingEdits() {
+        val repeated = """const cfg = { "isPremium": false, a: 1, "isPremium": !1, b: 2, "isPremium": false };"""
+        val repeatedResult = JsGatePatcher.rewrite(repeated, listOf("isPremium"))
+        assertEquals(
+            """const cfg = { "isPremium": true, a: 1, "isPremium": true, b: 2, "isPremium": true };""",
+            repeatedResult.text
+        )
+        assertEquals(3, repeatedResult.edits)
+
+        val grown = """if (isPremium === false) {} const cfg = { "isPremium": false };"""
+        val grownResult = JsGatePatcher.rewrite(grown, listOf("isPremium"))
+        assertEquals(
+            """if (false) {} const cfg = { "isPremium": true };""",
+            grownResult.text
+        )
+        assertEquals(2, grownResult.edits)
+    }
 }

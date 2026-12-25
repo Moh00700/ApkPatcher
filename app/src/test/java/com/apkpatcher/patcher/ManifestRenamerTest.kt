@@ -572,4 +572,20 @@ class ManifestRenamerTest {
         val renamed = ManifestRenamer.renamePackage(manifest, "com.new.package")
         assertTrue(renamed.contentEquals(manifest))
     }
+
+    @Test
+    fun pairIpVmEncryptionGateDetectsUtf8AndUtf16Pools() {
+        val marker = "com.pairip.vmencryption.KeyImportAppComponentFactory"
+        assertTrue(ApkPatcher.hasPairIpVmEncryptionGate(marker.toByteArray(Charsets.UTF_8)))
+        assertTrue(ApkPatcher.hasPairIpVmEncryptionGate(marker.toByteArray(Charsets.UTF_16LE)))
+        val framed = byteArrayOf(0x2f.toByte(), 0x00.toByte()) +
+            marker.toByteArray(Charsets.UTF_16LE) +
+            byteArrayOf(0x00.toByte(), 0x00.toByte())
+        assertTrue(ApkPatcher.hasPairIpVmEncryptionGate(framed))
+
+        val legacy = "com.pairip.application.Application"
+        assertFalse(ApkPatcher.hasPairIpVmEncryptionGate(legacy.toByteArray(Charsets.UTF_8)))
+        assertFalse(ApkPatcher.hasPairIpVmEncryptionGate(legacy.toByteArray(Charsets.UTF_16LE)))
+        assertFalse(ApkPatcher.hasPairIpVmEncryptionGate(ByteArray(0)))
+    }
 }

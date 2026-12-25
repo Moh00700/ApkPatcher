@@ -446,7 +446,7 @@ object ApkPatcher {
                         context,
                         split,
                         out,
-                        splitFindings!!,
+                        splitFindings ?: emptyMap(),
                         null,
                         pkg,
                         onProgress,
@@ -789,12 +789,20 @@ object ApkPatcher {
      * gate; it prevents the real components from loading at all. Keep those
      * declarations intact for such builds.
      */
-    private fun hasPairIpVmEncryptionGate(manifest: ByteArray): Boolean {
-        val needle = "com.pairip.vmencryption.".toByteArray(Charsets.US_ASCII)
-        if (manifest.size < needle.size) return false
-        outer@ for (i in 0..manifest.size - needle.size) {
+    internal fun hasPairIpVmEncryptionGate(manifest: ByteArray): Boolean {
+        val marker = "com.pairip.vmencryption."
+        // String pools use either UTF-8 (ASCII bytes here) or UTF-16LE
+        // (older aapt), so scan for both encodings of the class prefix.
+        return containsBytes(manifest, marker.toByteArray(Charsets.US_ASCII)) ||
+            containsBytes(manifest, marker.toByteArray(Charsets.UTF_16LE))
+    }
+
+    private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty()) return true
+        if (haystack.size < needle.size) return false
+        outer@ for (i in 0..haystack.size - needle.size) {
             for (j in needle.indices) {
-                if (manifest[i + j] != needle[j]) continue@outer
+                if (haystack[i + j] != needle[j]) continue@outer
             }
             return true
         }
@@ -1382,13 +1390,13 @@ object ApkPatcher {
                 if (!seen.add(sig)) continue
                 if (method.returnType != "Ljava/lang/String;" ||
                     method.parameterTypes.isNotEmpty() ||
-                    method.implementation == null ||
                     !EXPIRY_GETTER_NAME.containsMatchIn(method.name)
                 ) {
                     continue
                 }
+                val implementation = method.implementation ?: continue
                 val returns = try {
-                    method.implementation!!.instructions.count {
+                    implementation.instructions.count {
                         it.opcode == Opcode.RETURN_OBJECT && it is OneRegisterInstruction
                     }
                 } catch (_: Throwable) {
@@ -2373,7 +2381,17 @@ object ApkPatcher {
                     val attempt = if (candidateStrategy == target.strategy) {
                         target
                     } else {
-                        target.copy(strategy = candidateStrategy)
+                        target.copy(
+                            strategy = candidateStrategy,
+                            // FIELD_TRUE applied as a fallback is not tied to
+                            // the original target's field/key name; verify the
+                            // flipped const-0 store generically.
+                            fieldName = if (candidateStrategy == Strategy.FIELD_TRUE) {
+                                null
+                            } else {
+                                target.fieldName
+                            }
+                        )
                     }
                     next = try {
                         applyStrategy(staged, attempt)
@@ -2639,7 +2657,14 @@ object ApkPatcher {
             val dest = (next as? OneRegisterInstruction)?.registerA ?: continue
             when (next.opcode) {
                 Opcode.MOVE_RESULT -> {
-                    mutable.replaceInstruction(i + 1, BuilderInstruction11n(Opcode.CONST_4, dest, 1))
+                    // move-result destinations go up to v255, beyond const/4's
+                    // v0-v15 nibble range; const/16 covers the wide registers.
+                    val forced = if (dest in 0..15) {
+                        BuilderInstruction11n(Opcode.CONST_4, dest, 1)
+                    } else {
+                        BuilderInstruction21s(Opcode.CONST_16, dest, 1)
+                    }
+                    mutable.replaceInstruction(i + 1, forced)
                     changed = true
                 }
                 Opcode.MOVE_RESULT_OBJECT -> {
@@ -2670,7 +2695,7 @@ object ApkPatcher {
             invites++
             val next = instructions.getOrNull(i + 1) ?: return false
             val forced = when (next.opcode) {
-                Opcode.CONST_4 ->
+                Opcode.CONST_4, Opcode.CONST_16 ->
                     (next as? NarrowLiteralInstruction)?.narrowLiteral == 1
                 Opcode.SGET_OBJECT ->
                     (next as? ReferenceInstruction)?.let { instr ->
@@ -3960,9 +3985,10 @@ object ApkPatcher {
             for (cls in reloaded.classes) {
                 for (method in cls.methods) {
                     val sig = signatureOf(cls.type, method)
-                    if (targets.none { it.signature == sig }) continue
-                    val target = targets.first { it.signature == sig }
-                    patched[sig] = verifiedTrue(method, target)
+                    val matching = targets.filter { it.signature == sig }
+                    if (matching.isEmpty()) continue
+                    // A caller method can carry one target per gate it invokes.
+                    patched[sig] = matching.all { verifiedTrue(method, it) }
                 }
             }
 
@@ -3994,8 +4020,17 @@ object ApkPatcher {
             Strategy.EARLY_BOXED_TRUE -> earlyBoxedTrue(impl)
             Strategy.FINISH_ACTIVITY -> finishedActivity(impl)
             Strategy.FIELD_TRUE -> {
-                val expected = target.fieldName ?: return false
-                findFieldConst(impl.instructions.toList(), 1, expected) != null
+                val expected = target.fieldName
+                val instructions = try {
+                    impl.instructions.toList()
+                } catch (_: Throwable) {
+                    return false
+                }
+                if (expected == null) {
+                    findFieldConst(instructions, 1) != null
+                } else {
+                    findFieldConst(instructions, 1, expected) != null
+                }
             }
             Strategy.FILTER_PROMOTED_LIST -> containsPromotedFilter(impl)
             Strategy.RETURN_ENUM_VALUE -> {
@@ -4393,9 +4428,13 @@ object ApkPatcher {
                 if (patched != null) {
                     // Always store the real CRC of the rewritten bytes so standard
                     // ZIP readers (including Android's ZipFile) accept the entry.
+                    // Keep patched native libraries page-aligned (16 KB) so
+                    // extractNativeLibs=false apps can mmap them on 4 KB and
+                    // 16 KB page-size devices, matching the forceStored branch.
+                    val alignment = if (name.endsWith(".so")) 16384 else 4
                     entries.add(
                         OutEntry(
-                            name, ZipEntry.STORED, 4,
+                            name, ZipEntry.STORED, alignment,
                             crcOf(patched), patched.size.toLong(), patched.size.toLong()
                         ) { ByteArrayInputStream(patched) }
                     )

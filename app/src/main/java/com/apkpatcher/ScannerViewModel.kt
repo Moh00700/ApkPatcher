@@ -39,6 +39,7 @@ import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
 import com.apkpatcher.ui.ThemeMode
 import com.apkpatcher.ui.ThemeStyle
+import com.apkpatcher.ui.isAutoPatchable
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
@@ -337,8 +338,10 @@ class ScannerViewModel @Inject constructor(
             val pending = snap.pendingInstallPaths.orEmpty().map { File(it) }.filter { it.isFile }
 
             withContext(Dispatchers.Main) {
-                // A fresh import/scan may have started meanwhile; don't clobber it.
-                if (activeBundle != null || targetName.value != null ||
+                // A fresh import/scan/patch may have started meanwhile; don't clobber it.
+                if (currentJob != null || patchJob != null ||
+                    isImporting.value || isScanning.value || isPatching.value ||
+                    activeBundle != null || targetName.value != null ||
                     results.isNotEmpty() || appInfoState.value != null
                 ) {
                     return@withContext
@@ -598,12 +601,25 @@ class ScannerViewModel @Inject constructor(
             withContext(Dispatchers.Main) {
                 cacheSizeBytes.value = size
                 if (activeBundle != null) {
+                    // The imported source copy and its extracted files just
+                    // disappeared, so the loaded scan can no longer be patched
+                    // or re-scanned. Clear its UI state too; patched outputs
+                    // live in the external files dir and stay available.
                     activeBundle = null
                     activeSourceUri = null
                     targetName.value = null
+                    appInfoState.value = null
+                    profileState.value = null
+                    tamperRisks.value = emptyList()
                     results.clear()
                     plans.value = emptyMap()
                     hasScanned.value = false
+                    renameLabel.value = ""
+                    packageId.value = ""
+                    historyView.value = false
+                    canReloadHistory.value = false
+                    currentHistoryUri.value = null
+                    errorMessage.value = null
                     scanKey.value++
                     selectedFindings.clear()
                     persistSession()
@@ -993,14 +1009,7 @@ class ScannerViewModel @Inject constructor(
                         versionName = appInfo.versionName,
                         versionCode = appInfo.versionCode,
                         findingCount = snapshot.size,
-                        patchableCount = snapshot.count {
-                            it.patchable && (
-                                it.patchEngine != null ||
-                                    it.type == AnalysisResult.Type.PAIRIP_GUARD ||
-                                    it.type == AnalysisResult.Type.PAIRIP_NATIVE ||
-                                    (profile?.dexPatchable ?: true)
-                            )
-                        },
+                        patchableCount = snapshot.count { isAutoPatchable(it, profile) },
                         rootCount = snapshot.count { it.type == AnalysisResult.Type.ROOT_GATE },
                         appInfoJson = gson.toJson(appInfo),
                         profileJson = gson.toJson(profile),

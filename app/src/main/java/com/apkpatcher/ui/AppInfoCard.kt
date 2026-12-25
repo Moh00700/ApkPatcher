@@ -42,14 +42,7 @@ fun AppInfoCard(
     hasScanned: Boolean = true,
     profile: AppProfile? = null
 ) {
-    val patchable = results.count {
-        it.patchable && (
-            it.patchEngine != null ||
-                it.type == AnalysisResult.Type.PAIRIP_GUARD ||
-                it.type == AnalysisResult.Type.PAIRIP_NATIVE ||
-                (profile?.dexPatchable ?: true)
-        )
-    }
+    val patchable = results.count { isAutoPatchable(it, profile) }
     val root = results.count { it.type == AnalysisResult.Type.ROOT_GATE }
     val title = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName ?: "Target APK"
     val pkg = appInfo?.packageName

@@ -9,6 +9,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction31c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
@@ -1608,6 +1609,52 @@ class DexHardeningTest {
             1,
             (instructions[1] as org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction)
                 .narrowLiteral
+        )
+        assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig))
+    }
+
+    @Test
+    fun callerSidePatchUsesConst16ForWideResultRegister() {
+        val gateSig = "Ltest/Sdk;->isPremium()Z"
+        val impl = MutableMethodImplementation(18)
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC,
+                0,
+                0, 0, 0, 0, 0,
+                ImmutableMethodReference("Ltest/Sdk;", "isPremium", emptyList(), "Z")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 17))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 17))
+        val caller = ImmutableMethod(
+            "Ltest/App;",
+            "checkPremium",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val target = ApkPatcher.Target(
+            method = caller,
+            signature = "Ltest/App;->checkPremium()Z",
+            strategy = ApkPatcher.Strategy.CALLER_SIDE_TRUE,
+            detail = "test",
+            gateSignature = gateSig
+        )
+        val built = ApkPatcher.buildCallerSideTrue(caller, target)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertEquals(Opcode.CONST_16, instructions[1].opcode)
+        assertEquals(
+            17,
+            (instructions[1] as org.jf.dexlib2.iface.instruction.OneRegisterInstruction).registerA
+        )
+        assertEquals(
+            1,
+            (instructions[1] as NarrowLiteralInstruction).narrowLiteral
         )
         assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig))
     }

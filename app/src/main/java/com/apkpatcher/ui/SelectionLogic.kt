@@ -1,6 +1,16 @@
 package com.apkpatcher.ui
 
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppProfile
+
+/** True when this finding has an auto-patcher that can run for the detected engine. */
+internal fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
+    r.patchable && (r.callerPatchable || !r.thirdParty) && (
+        r.patchEngine != null ||
+            r.type == AnalysisResult.Type.PAIRIP_GUARD ||
+            r.type == AnalysisResult.Type.PAIRIP_NATIVE ||
+            (profile?.dexPatchable ?: true)
+    )
 
 /**
  * Extracts the `` `code` `` segments from a manual-patch step sentence, for

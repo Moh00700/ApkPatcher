@@ -35,7 +35,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -90,15 +89,6 @@ import java.util.Locale
 import com.apkpatcher.ui.QuickFilter
 import com.apkpatcher.ui.SortMode
 import com.apkpatcher.ui.PatchGroup
-
-/** True when this finding has an auto-patcher that can run for the detected engine. */
-private fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
-    r.patchable && (r.callerPatchable || !r.thirdParty) && (
-        r.patchEngine != null ||
-            r.type == AnalysisResult.Type.PAIRIP_GUARD ||
-            r.type == AnalysisResult.Type.PAIRIP_NATIVE ||
-            (profile?.dexPatchable ?: true)
-    )
 
 /**
  * Installer-source findings are opt-in through the "Spoof install source" card:
@@ -277,11 +267,12 @@ fun ScannerScreen(
     // install-source findings excluded by presetSelection's rules).
     val applyPreset: (PatchPreset) -> Unit = { preset ->
         val sigs = presetSelection(preset, results) { isAutoPatchable(it, profile) }
-        // Write explicit true/false for every patchable finding: merely
-        // clearing the map falls back to autoSelectAll in isFindingSelected,
-        // which would leave everything selected.
+        // Write explicit true/false for every other patchable finding:
+        // merely clearing the map falls back to autoSelectAll in
+        // isFindingSelected, which would leave everything selected.
+        // Install-source findings stay untouched (governed by the spoof switch).
         results.forEach { r ->
-            if (isAutoPatchable(r, profile)) {
+            if (isAutoPatchable(r, profile) && r.type != AnalysisResult.Type.INSTALL_SOURCE) {
                 selected[r.methodSignature] = r.methodSignature in sigs
             }
         }
@@ -1239,17 +1230,6 @@ private fun LoadedAppInfoCard(
                         )
                     }
                 }
-            }
-            if (isScanning || isImporting) {
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = scheme.primary,
-                    trackColor = scheme.surfaceVariant
-                )
             }
             Spacer(Modifier.height(12.dp))
             Button(

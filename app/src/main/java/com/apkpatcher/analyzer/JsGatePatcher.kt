@@ -32,8 +32,6 @@ object JsGatePatcher {
         val edits: Int
     )
 
-    private const val MASK_CHAR = '\u0001'
-
     private val REGEX_PREFIX_KEYWORDS = setOf(
         "return", "throw", "case", "delete", "void", "typeof", "instanceof",
         "in", "of", "new", "yield", "await", "else", "do"
@@ -41,14 +39,96 @@ object JsGatePatcher {
 
     private data class StringLiteral(val start: Int, val end: Int)
 
+    private data class Edit(val start: Int, val end: Int, val replacement: String)
+
     private data class Lexed(
         val mask: BooleanArray,
         val strings: List<StringLiteral>
     )
 
+    /**
+     * Mutable code view: source text, a code-position mask (false inside
+     * strings/comments/regexes/templates), and the same-length masked string
+     * used for pattern matching. Edits are spliced into all three together so
+     * the bundle is lexed once instead of once per token pattern.
+     */
+    private class CodeBuffer(
+        var text: String,
+        var mask: BooleanArray,
+        val strings: MutableList<StringLiteral>
+    ) {
+        var masked: String = maskedString(text, mask)
+
+        /** Applies code-only edits and returns how many were actually applied. */
+        fun apply(edits: List<Edit>): Int {
+            val sorted = edits.sortedBy { it.start }
+            val applied = ArrayList<Edit>(sorted.size)
+            var cursor = 0
+            for (edit in sorted) {
+                if (edit.start < cursor || edit.end < edit.start || edit.end > text.length) continue
+                applied.add(edit)
+                cursor = edit.end
+            }
+            if (applied.isEmpty()) return 0
+
+            val added = applied.sumOf { it.replacement.length - (it.end - it.start) }
+            val textOut = StringBuilder(text.length + added)
+            val maskedOut = StringBuilder(masked.length + added)
+            val maskOut = BooleanArray(mask.size + added)
+            var oldPos = 0
+            var newPos = 0
+            for (edit in applied) {
+                val segment = edit.start - oldPos
+                if (segment > 0) {
+                    textOut.append(text, oldPos, edit.start)
+                    maskedOut.append(masked, oldPos, edit.start)
+                    System.arraycopy(mask, oldPos, maskOut, newPos, segment)
+                    newPos += segment
+                    oldPos += segment
+                }
+                textOut.append(edit.replacement)
+                maskedOut.append(edit.replacement)
+                val replEnd = newPos + edit.replacement.length
+                maskOut.fill(true, newPos, replEnd)
+                newPos = replEnd
+                oldPos = edit.end
+            }
+            if (oldPos < text.length) {
+                textOut.append(text, oldPos, text.length)
+                maskedOut.append(masked, oldPos, masked.length)
+                System.arraycopy(mask, oldPos, maskOut, newPos, mask.size - oldPos)
+            }
+
+            // Code edits never overlap string literals; shift the literals
+            // that come after each edit so later property-key passes keep
+            // pointing at the right source positions.
+            if (strings.isNotEmpty()) {
+                var editIndex = 0
+                var shift = 0
+                for (i in strings.indices) {
+                    val literal = strings[i]
+                    while (editIndex < applied.size && applied[editIndex].end <= literal.start) {
+                        val e = applied[editIndex]
+                        shift += e.replacement.length - (e.end - e.start)
+                        editIndex++
+                    }
+                    if (shift != 0) {
+                        strings[i] = StringLiteral(literal.start + shift, literal.end + shift)
+                    }
+                }
+            }
+
+            text = textOut.toString()
+            masked = maskedOut.toString()
+            mask = maskOut
+            return applied.size
+        }
+    }
+
     fun rewrite(text: String, tokens: Collection<String>): TextResult {
         if (text.isEmpty()) return TextResult(text, emptyMap(), 0)
-        var out = text
+        val lexed = lex(text)
+        val buffer = CodeBuffer(text, lexed.mask, lexed.strings.toMutableList())
         val applied = LinkedHashMap<String, List<String>>()
         var totalEdits = 0
 
@@ -67,9 +147,8 @@ object JsGatePatcher {
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*!\\s*$thisId" +
                     "(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
-            val r1 = replaceCode(out, negIf) { "if (false)" }
+            val r1 = replaceCode(buffer, negIf) { "if (false)" }
             if (r1 != null) {
-                out = r1.first
                 totalEdits += r1.second
                 details.add("if (!$token) → if (false) ×${r1.second}")
             }
@@ -79,9 +158,8 @@ object JsGatePatcher {
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId" +
                     "(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
-            val r2 = replaceCode(out, plainIf) { "if (true)" }
+            val r2 = replaceCode(buffer, plainIf) { "if (true)" }
             if (r2 != null) {
-                out = r2.first
                 totalEdits += r2.second
                 details.add("if ($token) → if (true) ×${r2.second}")
             }
@@ -90,9 +168,8 @@ object JsGatePatcher {
             val falseCmp = Regex(
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*===?\\s*(?:false|!1)\\s*\\)"
             )
-            val r3 = replaceCode(out, falseCmp) { "if (false)" }
+            val r3 = replaceCode(buffer, falseCmp) { "if (false)" }
             if (r3 != null) {
-                out = r3.first
                 totalEdits += r3.second
                 details.add("if ($token === false/!1) → if (false) ×${r3.second}")
             }
@@ -101,9 +178,8 @@ object JsGatePatcher {
             val trueCmp = Regex(
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*===?\\s*(?:true|!0)\\s*\\)"
             )
-            val r4 = replaceCode(out, trueCmp) { "if (true)" }
+            val r4 = replaceCode(buffer, trueCmp) { "if (true)" }
             if (r4 != null) {
-                out = r4.first
                 totalEdits += r4.second
                 details.add("if ($token === true/!0) → if (true) ×${r4.second}")
             }
@@ -114,20 +190,18 @@ object JsGatePatcher {
             val assign = Regex(
                 "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*)(?<![!])=(?!=)(\\s*)(?:false|!1)$after"
             )
-            val r5 = replaceCode(out, assign) { m ->
+            val r5 = replaceCode(buffer, assign) { m ->
                 m.groupValues[1] + "=" + m.groupValues[2] + "true"
             }
             if (r5 != null) {
-                out = r5.first
                 totalEdits += r5.second
                 details.add("$token = false/!1 → true ×${r5.second}")
             }
 
             // 6. { gate: false } / { gate: !1 } (unquoted property key)
             val prop = Regex("([{,]\\s*$esc$after\\s*:\\s*)(?:false|!1)$after")
-            val r6 = replaceCode(out, prop) { m -> m.groupValues[1] + "true" }
+            val r6 = replaceCode(buffer, prop) { m -> m.groupValues[1] + "true" }
             if (r6 != null) {
-                out = r6.first
                 totalEdits += r6.second
                 details.add("$token: false/!1 → true ×${r6.second}")
             }
@@ -136,18 +210,16 @@ object JsGatePatcher {
             val falseRev = Regex(
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*(?:false|!1)\\s*===?\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
-            val r7a = replaceCode(out, falseRev) { "if (false)" }
+            val r7a = replaceCode(buffer, falseRev) { "if (false)" }
             if (r7a != null) {
-                out = r7a.first
                 totalEdits += r7a.second
                 details.add("if (false/!1 === $token) → if (false) ×${r7a.second}")
             }
             val trueRev = Regex(
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*(?:true|!0)\\s*===?\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*\\)"
             )
-            val r7b = replaceCode(out, trueRev) { "if (true)" }
+            val r7b = replaceCode(buffer, trueRev) { "if (true)" }
             if (r7b != null) {
-                out = r7b.first
                 totalEdits += r7b.second
                 details.add("if (true/!0 === $token) → if (true) ×${r7b.second}")
             }
@@ -156,18 +228,16 @@ object JsGatePatcher {
             val negFalseCmp = Regex(
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*!==?\\s*(?:false|!1)\\s*\\)"
             )
-            val r7c = replaceCode(out, negFalseCmp) { "if (true)" }
+            val r7c = replaceCode(buffer, negFalseCmp) { "if (true)" }
             if (r7c != null) {
-                out = r7c.first
                 totalEdits += r7c.second
                 details.add("if ($token !== false/!1) → if (true) ×${r7c.second}")
             }
             val negTrueCmp = Regex(
                 "(?<![A-Za-z0-9_$])if\\s*\\(\\s*$thisId(?:\\s*\\(\\s*\\))?\\s*!==?\\s*(?:true|!0)\\s*\\)"
             )
-            val r7d = replaceCode(out, negTrueCmp) { "if (false)" }
+            val r7d = replaceCode(buffer, negTrueCmp) { "if (false)" }
             if (r7d != null) {
-                out = r7d.first
                 totalEdits += r7d.second
                 details.add("if ($token !== true/!0) → if (false) ×${r7d.second}")
             }
@@ -177,30 +247,27 @@ object JsGatePatcher {
             val ternaryTrueFirst = Regex(
                 "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(true|!0)(\\s*:\\s*)(?:false|!1)$after"
             )
-            val r7e = replaceCode(out, ternaryTrueFirst) { m ->
+            val r7e = replaceCode(buffer, ternaryTrueFirst) { m ->
                 m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + m.groupValues[4] + "true"
             }
             if (r7e != null) {
-                out = r7e.first
                 totalEdits += r7e.second
                 details.add("$token = cond ? true : false/!1 → both true ×${r7e.second}")
             }
             val ternaryFalseFirst = Regex(
                 "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(?:false|!1)(\\s*:\\s*)(true|!0)$after"
             )
-            val r7f = replaceCode(out, ternaryFalseFirst) { m ->
+            val r7f = replaceCode(buffer, ternaryFalseFirst) { m ->
                 m.groupValues[1] + m.groupValues[2] + "true" + m.groupValues[3] + m.groupValues[4]
             }
             if (r7f != null) {
-                out = r7f.first
                 totalEdits += r7f.second
                 details.add("$token = cond ? false/!1 : true → both true ×${r7f.second}")
             }
 
             // 7. { "gate": false } / { 'gate': false }
-            val r7 = replaceQuotedProperties(out, token)
+            val r7 = replaceQuotedProperties(buffer, token)
             if (r7 != null) {
-                out = r7.first
                 totalEdits += r7.second
                 details.add("'$token': false → true ×${r7.second}")
             }
@@ -210,7 +277,7 @@ object JsGatePatcher {
             }
         }
 
-        return TextResult(out, applied, totalEdits)
+        return TextResult(buffer.text, applied, totalEdits)
     }
 
     /**
@@ -219,13 +286,11 @@ object JsGatePatcher {
      * match can never span a comment, string, template or regex literal.
      */
     private fun replaceCode(
-        text: String,
+        buffer: CodeBuffer,
         regex: Regex,
         replacement: (MatchResult) -> String
     ): Pair<String, Int>? {
-        val lexed = lex(text)
-        val masked = maskedString(text, lexed.mask)
-        val matches = regex.findAll(masked).toList()
+        val matches = regex.findAll(buffer.masked).toList()
         if (matches.isEmpty()) return null
 
         val edits = ArrayList<Edit>()
@@ -238,12 +303,14 @@ object JsGatePatcher {
             // the mask placeholder where the original had a string/comment;
             // emitting it would corrupt the bundle. Skip those edits.
             if (repl.contains(MASK_CHAR)) continue
-            if (text.substring(start, end) != repl) {
+            if (buffer.text.substring(start, end) != repl) {
                 edits.add(Edit(start, end, repl))
             }
         }
         if (edits.isEmpty()) return null
-        return applyEdits(text, edits) to edits.size
+        val count = buffer.apply(edits)
+        if (count == 0) return null
+        return buffer.text to count
     }
 
     /**
@@ -252,13 +319,14 @@ object JsGatePatcher {
      * that is in property-key position (after `{` or `,`, followed by `:`) is
      * considered, so a ternary like `cond ? "isPremium" : false` stays intact.
      */
-    private fun replaceQuotedProperties(text: String, token: String): Pair<String, Int>? {
-        val lexed = lex(text)
-        if (lexed.strings.isEmpty()) return null
+    private fun replaceQuotedProperties(buffer: CodeBuffer, token: String): Pair<String, Int>? {
+        if (buffer.strings.isEmpty()) return null
+        val text = buffer.text
+        val mask = buffer.mask
         val wanted = token.lowercase(Locale.US)
         val edits = ArrayList<Edit>()
 
-        for (literal in lexed.strings) {
+        for (literal in buffer.strings) {
             if (literal.end - literal.start < 2) continue
             val quote = text[literal.start]
             if ((quote != '\'' && quote != '"') || text[literal.end - 1] != quote) continue
@@ -268,14 +336,14 @@ object JsGatePatcher {
 
             // Property key must follow `{` or `,` (not a ternary `?`, label, etc.).
             var prev = literal.start - 1
-            while (prev >= 0 && lexed.mask[prev] && text[prev].isWhitespace()) prev--
-            if (prev < 0 || !lexed.mask[prev]) continue
+            while (prev >= 0 && mask[prev] && text[prev].isWhitespace()) prev--
+            if (prev < 0 || !mask[prev]) continue
             if (text[prev] != '{' && text[prev] != ',') continue
 
-            var p = skipCodeWhitespace(text, lexed.mask, literal.end)
-            if (p >= text.length || !lexed.mask[p] || text[p] != ':') continue
+            var p = skipCodeWhitespace(text, mask, literal.end)
+            if (p >= text.length || !mask[p] || text[p] != ':') continue
             if (p + 1 < text.length && text[p + 1] == ':') continue
-            p = skipCodeWhitespace(text, lexed.mask, p + 1)
+            p = skipCodeWhitespace(text, mask, p + 1)
             // Literal `false`, or minified `!1` (but not !10 etc.: the digit
             // after !1 must not continue a number literal).
             val literalLength = when {
@@ -287,7 +355,7 @@ object JsGatePatcher {
             if (p + literalLength > text.length) continue
             var code = true
             for (i in 0 until literalLength) {
-                if (!lexed.mask[p + i]) {
+                if (!mask[p + i]) {
                     code = false
                     break
                 }
@@ -299,45 +367,15 @@ object JsGatePatcher {
         }
 
         if (edits.isEmpty()) return null
-        return applyEdits(text, edits) to edits.size
+        val count = buffer.apply(edits)
+        if (count == 0) return null
+        return buffer.text to count
     }
 
     private fun skipCodeWhitespace(text: String, mask: BooleanArray, from: Int): Int {
         var p = from
         while (p < text.length && mask[p] && text[p].isWhitespace()) p++
         return p
-    }
-
-    private data class Edit(val start: Int, val end: Int, val replacement: String)
-
-    private fun applyEdits(text: String, rawEdits: List<Edit>): String {
-        val edits = rawEdits.sortedBy { it.start }
-        val sb = StringBuilder(text.length + edits.sumOf { it.replacement.length - (it.end - it.start) })
-        var last = 0
-        for (e in edits) {
-            if (e.start < last) continue
-            sb.append(text, last, e.start)
-            sb.append(e.replacement)
-            last = e.end
-        }
-        sb.append(text, last, text.length)
-        return sb.toString()
-    }
-
-    private fun maskedString(text: String, mask: BooleanArray): String {
-        var needsMask = false
-        for (b in mask) {
-            if (!b) {
-                needsMask = true
-                break
-            }
-        }
-        if (!needsMask) return text
-        val chars = CharArray(text.length)
-        for (i in text.indices) {
-            chars[i] = if (mask[i]) text[i] else MASK_CHAR
-        }
-        return String(chars)
     }
 
     /**
@@ -566,4 +604,22 @@ object JsGatePatcher {
 
     private fun isIdentifierPart(c: Char): Boolean =
         c == '_' || c == '$' || c.isLetterOrDigit() || c.code >= 0x80
+}
+
+private const val MASK_CHAR = '\u0001'
+
+private fun maskedString(text: String, mask: BooleanArray): String {
+    var needsMask = false
+    for (b in mask) {
+        if (!b) {
+            needsMask = true
+            break
+        }
+    }
+    if (!needsMask) return text
+    val chars = CharArray(text.length)
+    for (i in text.indices) {
+        chars[i] = if (mask[i]) text[i] else '\u0001'
+    }
+    return String(chars)
 }
