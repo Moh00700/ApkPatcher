@@ -23,7 +23,8 @@ import javax.security.auth.x500.X500Principal
 internal object DeviceApkSigner {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val KEY_ALIAS = "com.apkpatcher.device.apk-signing.v1"
-    private const val MIN_SUPPORTED_SDK = 26
+    /** Assumed manifest minSdk when it cannot be read; matches our own minSdk. */
+    private const val FALLBACK_MANIFEST_SDK = 26
 
     /** Immutable signer snapshot so key, chain and alias can never mix. */
     private data class ImportedSigner(
@@ -105,14 +106,23 @@ internal object DeviceApkSigner {
             // present, and apksig's verifier short-circuits on v1 signer
             // errors even when v2/v3 verify cleanly. Only emit v1 for
             // apps whose minSdk actually needs it (< 24).
-            val effectiveV1 = useV1 && manifestMinSdk(input) < 24
+            //
+            // The signer must also use the APK's own minSdkVersion (which
+            // defaults to 1 for splits without a uses-sdk element): forcing
+            // 26 makes apksig pick SHA-256 for the v1 signature, which the
+            // verifier rejects as unsupported on API 9-17
+            // (JAR_SIG_UNSUPPORTED_SIG_ALG, a signer-level error that leaves
+            // Result.errors empty while v2/v3 verify), failing verification
+            // of correctly signed APKs.
+            val inputMinSdk = manifestMinSdk(input)
+            val effectiveV1 = useV1 && inputMinSdk < 24
             ApkSigner.Builder(listOf(signer))
                 .setInputApk(input)
                 .setOutputApk(output)
                 .setV1SigningEnabled(effectiveV1)
                 .setV2SigningEnabled(true)
                 .setV3SigningEnabled(true)
-                .setMinSdkVersion(MIN_SUPPORTED_SDK)
+                .setMinSdkVersion(inputMinSdk.coerceAtLeast(1))
                 .build()
                 .sign()
             check(output.isFile && output.length() > 0L) {
@@ -124,17 +134,17 @@ internal object DeviceApkSigner {
         }
     }
 
-    /** minSdkVersion from the APK manifest, or [MIN_SUPPORTED_SDK] if unreadable. */
+    /** minSdkVersion from the APK manifest, or [FALLBACK_MANIFEST_SDK] if unreadable. */
     private fun manifestMinSdk(input: File): Int = try {
         val manifest = java.util.zip.ZipFile(input).use { zip ->
             zip.getEntry("AndroidManifest.xml")
                 ?.let { zip.getInputStream(it).readBytes() }
-        } ?: return MIN_SUPPORTED_SDK
+        } ?: return FALLBACK_MANIFEST_SDK
         com.android.apksig.apk.ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(
             java.nio.ByteBuffer.wrap(manifest)
         )
     } catch (_: Throwable) {
-        MIN_SUPPORTED_SDK
+        FALLBACK_MANIFEST_SDK
     }
 
     private fun createSigningKey() {

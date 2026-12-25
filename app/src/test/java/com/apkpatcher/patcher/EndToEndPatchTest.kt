@@ -326,6 +326,47 @@ class EndToEndPatchTest {
         }
     }
 
+    @Test
+    fun signingLegacyMinSdkApkVerifies() {
+        // Regression: the signer used to force minSdkVersion=26, so apksig
+        // produced a SHA-256 v1 signature for legacy APKs (minSdk < 18, and
+        // splits reporting the default 1). The verifier rejects that v1
+        // algorithm for API 9-17 with a signer-level
+        // JAR_SIG_UNSUPPORTED_SIG_ALG error, leaving Result.errors empty,
+        // isVerified=false and signerCertificates empty while v2/v3 verify.
+        val dir = Files.createTempDirectory("legacy-sign").toFile()
+        try {
+            val unsigned = File(dir, "legacy.apk")
+            ZipOutputStream(unsigned.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(minimalBinaryManifest("test.app", minSdkVersion = 16))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("classes.dex"))
+                zip.write(byteArrayOf(0x64, 0x65, 0x78, 0x0a))
+                zip.closeEntry()
+            }
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
+            DeviceApkSigner.importPkcs12(p12, "testpass")
+            try {
+                val signed = File(dir, "legacy-signed.apk")
+                DeviceApkSigner.sign(unsigned, signed)
+                val result = com.android.apksig.ApkVerifier.Builder(signed).build().verify()
+                assertTrue(
+                    "expected verified, errors=${result.allErrors} " +
+                        "warnings=${result.warnings}",
+                    result.isVerified
+                )
+                assertTrue("expected v1 verified", result.isVerifiedUsingV1Scheme)
+                assertTrue("expected v2 verified", result.isVerifiedUsingV2Scheme)
+                assertTrue("expected v3 verified", result.isVerifiedUsingV3Scheme)
+            } finally {
+                DeviceApkSigner.clearImported()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // ------------------------------------------------------------------
     // Synthetic APK construction (dex via dexlib2, manifest hand-built)
     // ------------------------------------------------------------------
@@ -515,7 +556,10 @@ class EndToEndPatchTest {
     }
 
     /** Minimal valid binary AndroidManifest (UTF-16 string pool). */
-    private fun minimalBinaryManifest(packageName: String): ByteArray {
+    private fun minimalBinaryManifest(
+        packageName: String,
+        minSdkVersion: Int = 26
+    ): ByteArray {
         val strings = listOf(
             "android",
             "http://schemas.android.com/apk/res/android",
@@ -622,7 +666,7 @@ class EndToEndPatchTest {
             startElement(
                 5,
                 listOf(
-                    intArrayOf(1, 6, -1, 0x10, 26),
+                    intArrayOf(1, 6, -1, 0x10, minSdkVersion),
                     intArrayOf(1, 7, -1, 0x10, 35)
                 )
             )

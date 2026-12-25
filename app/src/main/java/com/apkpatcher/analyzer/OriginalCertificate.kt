@@ -22,7 +22,14 @@ data class OriginalCertificate(
 object CertificateReader {
     fun read(apk: File): OriginalCertificate? = try {
         val result = ApkVerifier.Builder(apk).build().verify()
+        // signerCertificates is only populated when the APK verifies overall,
+        // so fall back to the clean scheme signers when it does not (e.g. a
+        // v1-only failure with v2/v3 verified).
         val cert = result.signerCertificates.firstOrNull()
+            ?: result.v3SchemeSigners.firstOrNull { !it.containsErrors() }?.certificate
+            ?: result.v31SchemeSigners.firstOrNull { !it.containsErrors() }?.certificate
+            ?: result.v2SchemeSigners.firstOrNull { !it.containsErrors() }?.certificate
+            ?: result.v1SchemeSigners.firstOrNull { !it.containsErrors() }?.certificate
         if (cert == null) {
             null
         } else {

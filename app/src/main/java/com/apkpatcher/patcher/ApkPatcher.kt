@@ -4342,8 +4342,25 @@ object ApkPatcher {
         } catch (t: Throwable) {
             throw IllegalStateException("Could not verify the signed APK: ${t.message}")
         }
-        if (!result.isVerified) {
-            val errors = result.errors.take(3).joinToString("; ")
+        // Result.errors only holds top-level issues; signer-level failures
+        // (e.g. a v1 JAR_SIG_* error) leave it empty while isVerified stays
+        // false and signerCertificates stays empty, even though v2/v3 verify
+        // cleanly. Use allErrors so the real failure is visible. Android 7+
+        // ignores v1 when a signing block is present, so when every failure
+        // is v1-only and v2/v3 are clean the APK still installs there:
+        // accept it and surface the v1 failure as a note instead of failing.
+        val allErrors = result.allErrors
+        val v1OnlyFailure = !result.isVerified &&
+            (result.isVerifiedUsingV2Scheme || result.isVerifiedUsingV3Scheme ||
+                result.isVerifiedUsingV31Scheme) &&
+            allErrors.isNotEmpty() &&
+            allErrors.all { it.issue.name.startsWith("JAR_SIG_") } &&
+            result.v2SchemeSigners.none { it.containsErrors() } &&
+            result.v3SchemeSigners.none { it.containsErrors() } &&
+            result.v31SchemeSigners.none { it.containsErrors() } &&
+            result.sourceStampInfo?.containsErrors() != true
+        if (!result.isVerified && !v1OnlyFailure) {
+            val errors = allErrors.ifEmpty { result.warnings }.take(3).joinToString("; ")
             throw IllegalStateException(
                 "APK signature verification failed: $errors " +
                     "(v1=${result.isVerifiedUsingV1Scheme}, " +
@@ -4365,7 +4382,15 @@ object ApkPatcher {
             if (result.isVerifiedUsingV3Scheme) add("v3")
         }.ifEmpty { listOf("unknown") }
 
-        verification.add("signature verified (${schemes.joinToString("+")}), $entries zip entries")
+        verification.add(
+            "signature verified (${schemes.joinToString("+")}), $entries zip entries" +
+                if (v1OnlyFailure) {
+                    "; v1 JAR signature failed (${allErrors.first()}) — " +
+                        "ignored on Android 7+, may not install on older Android"
+                } else {
+                    ""
+                }
+        )
     }
 
     /**
