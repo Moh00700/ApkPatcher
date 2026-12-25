@@ -367,7 +367,11 @@ object ApkAnalyzer {
         "Lcom/braze/", "Lcom/clevertap/", "Lcom/sentry/", "Lio/sentry/",
         "Lcom/bugsnag/", "Lcom/crashlytics/", "Lcom/flurry/", "Lcom/huawei/",
         "Lcom/bumptech/", "Lcom/airbnb/", "Lcom/jakewharton/", "Lcom/github/",
-        "Ldagger/", "Lio/reactivex/", "Lorg/reactivestreams/", "Lorg/greenrobot/"
+        "Ldagger/", "Lio/reactivex/", "Lorg/reactivestreams/", "Lorg/greenrobot/",
+        // Large ad-mediation / measurement SDKs whose class counts can rival
+        // the app's own code (e.g. Lumii ships ~425 com/iab classes vs ~472
+        // app classes): never app code, and must not win root detection.
+        "Lcom/iab/", "Lcom/bykv/", "Lcom/pgl/", "Lcom/apm/", "Lorg/chromium/"
     )
 
     private data class BooleanFieldWrite(
@@ -539,7 +543,12 @@ object ApkAnalyzer {
                 val dotted = classType.replace('/', '.').removePrefix("L").removeSuffix(";")
                 val simple = dotted.substringAfterLast('.')
                 val obfuscatedClass = isObfuscatedClass(classType)
-                val classContext = !obfuscatedClass && !isUiLikeClass(simple) && classHasContext(simple)
+                // Obfuscated classes (single-letter names) in premium-named
+                // packages (store/billing, compose/subscribe, ...) still
+                // carry gate context from their package segments.
+                val packageContext = hasPremiumPackageContext(dotted)
+                val classContext = !isUiLikeClass(simple) &&
+                    ((classHasContext(simple) && !obfuscatedClass) || packageContext)
                 val riskyCompanionField = cls.fields.any { field ->
                     val t = field.type
                     (t.startsWith("L") || t.startsWith("[") || t == "J") &&
@@ -875,7 +884,7 @@ object ApkAnalyzer {
                     }
 
                     // Reactive premium holder initialized/set to false.
-                    val reactiveFlip = detectReactiveFlip(instructions, classContext)
+                    val reactiveFlip = detectReactiveFlip(instructions, classContext, stringHit)
                     if (reactiveFlip && evidence.size < 6) {
                         evidence.add("reactive premium holder forced false")
                     }
@@ -1452,6 +1461,24 @@ object ApkAnalyzer {
             val best = manifestStrings
                 .filter { it.length in 4..100 && pkgRegex.matches(it) && !isKnownLibraryPackage(it) }
                 .distinct()
+                // A manifest string can be a package (the package attribute)
+                // or a fully-qualified component class name. Apps whose code
+                // lives in a vendor package different from the manifest
+                // package (e.g. Lumii: package photo.editor... but all code
+                // under com.camerasideas.*) only match via the class name's
+                // package, so consider the full string, its package part,
+                // and its two-segment root as candidates.
+                .flatMap { s ->
+                    val segments = s.split('.')
+                    buildList {
+                        add(s)
+                        if (segments.size > 2) {
+                            add(segments.dropLast(1).joinToString("."))
+                            add(segments.take(2).joinToString("."))
+                        }
+                    }
+                }
+                .distinct()
                 .map { pkg ->
                     val prefix = "L" + pkg.replace('.', '/') + "/"
                     pkg to classTypes.count { it.startsWith(prefix) }
@@ -1497,6 +1524,18 @@ object ApkAnalyzer {
         return parts.size <= 3 && parts[0].length <= 1
     }
 
+    /**
+     * True when any package segment of [dottedClass] names a premium
+     * context (billing, subscribe, vip, premium, purchase, ...). Covers
+     * obfuscated single-letter classes living in such packages, where the
+     * class-name token check sees nothing.
+     */
+    internal fun hasPremiumPackageContext(dottedClass: String): Boolean =
+        dottedClass.substringBeforeLast('.', "")
+            .split('.')
+            .filter { it.isNotEmpty() }
+            .any { classHasContext(it) }
+
     private fun classHasContext(simple: String): Boolean {
         val tokens = Regex("[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+")
             .findAll(simple)
@@ -1529,6 +1568,7 @@ object ApkAnalyzer {
             "com.amplitude.", "com.mixpanel.", "com.segment.", "com.braze.", "com.clevertap.",
             "com.sentry.", "io.sentry.", "com.bugsnag.", "com.crashlytics.", "com.flurry.",
             "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.", "com.github.",
+            "com.iab.", "com.bykv.", "com.pgl.", "com.apm.", "org.chromium.",
             "dagger.", "io.reactivex.", "org.reactivestreams.", "org.greenrobot."
         )
         return prefixes.any { pkg.startsWith(it, ignoreCase = true) }
@@ -1970,7 +2010,11 @@ object ApkAnalyzer {
      * `liveData.setValue/postValue(false)` on a premium-named field, or
      * `subject.onNext(Boolean.FALSE)` on a premium-named subject field.
      */
-    private fun detectReactiveFlip(instructions: List<Instruction>, classContext: Boolean): Boolean {
+    private fun detectReactiveFlip(
+        instructions: List<Instruction>,
+        classContext: Boolean,
+        stringHit: Boolean = false
+    ): Boolean {
         for (i in instructions.indices) {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
@@ -1984,7 +2028,9 @@ object ApkAnalyzer {
             val isStateFlowInit = ref.name == "<init>" &&
                 ref.definingClass.contains("StateFlow") &&
                 (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
-            if (isStateFlowInit && classContext) {
+            // A premium string literal in the same method (SKU, prefs key,
+            // log tag) is context enough for obfuscated holder classes.
+            if (isStateFlowInit && (classContext || stringHit)) {
                 if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
                     return true
                 }

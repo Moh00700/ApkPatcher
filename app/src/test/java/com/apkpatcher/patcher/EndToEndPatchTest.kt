@@ -367,6 +367,104 @@ class EndToEndPatchTest {
         }
     }
 
+    @Test
+    fun appRootsUseVendorPackageFromManifestComponentNames() {
+        // Lumii-style layout: the manifest package has no classes; all app
+        // code lives under a vendor package named by component FQCNs.
+        val dir = Files.createTempDirectory("approots-vendor").toFile()
+        try {
+            val apk = File(dir, "vendor.apk")
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(
+                    minimalBinaryManifest(
+                        "com.camerasideas.instashot.activity.PlayerActivity"
+                    )
+                )
+                zip.closeEntry()
+            }
+            val classTypes = listOf(
+                "Lcom/camerasideas/instashot/activity/A;",
+                "Lcom/camerasideas/instashot/activity/B;",
+                "Lcom/camerasideas/instashot/store/billing/C;"
+            ) + List(20) { "Lcom/example/adsdk/X$it;" }
+            val roots = ApkAnalyzer.detectAppRoots(apk, classTypes)
+            assertEquals(listOf("com/camerasideas"), roots)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun appRootsFallbackSkipsAdSdkPackages() {
+        // With no usable manifest strings, the dominant-cluster fallback
+        // must not pick a large ad-mediation SDK (com/iab) over app code.
+        val dir = Files.createTempDirectory("approots-fallback").toFile()
+        try {
+            val apk = File(dir, "fallback.apk")
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(byteArrayOf(0, 1, 2, 3))
+                zip.closeEntry()
+            }
+            val classTypes = List(30) { "Lcom/iab/mediate/X$it;" } +
+                List(5) { "Lcom/camerasideas/instashot/store/billing/C$it;" }
+            val roots = ApkAnalyzer.detectAppRoots(apk, classTypes)
+            assertEquals(listOf("com/camerasideas"), roots)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun premiumPackageContextCoversObfuscatedClasses() {
+        assertTrue(
+            ApkAnalyzer.hasPremiumPackageContext("com.example.store.billing.a")
+        )
+        assertTrue(
+            ApkAnalyzer.hasPremiumPackageContext(
+                "com.camerasideas.instashot.compose.subscribe.a"
+            )
+        )
+        assertTrue(!ApkAnalyzer.hasPremiumPackageContext("com.example.ui.Player"))
+        assertTrue(!ApkAnalyzer.hasPremiumPackageContext("com.example.a.b"))
+    }
+
+    @Test
+    fun nativeCertCheckAssetsAreTamperRisks() = runBlocking {
+        // Lumii-style native pins: assets/check/cer.json checked by
+        // libcer.so, plus libpglarmor.so integrity armor.
+        val dir = Files.createTempDirectory("native-cert").toFile()
+        try {
+            val apk = File(dir, "nativecert.apk")
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("assets/check/cer.json"))
+                zip.write("{}".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("assets/check/cer.cer"))
+                zip.write(byteArrayOf(1, 2, 3))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("lib/arm64-v8a/libcer.so"))
+                zip.write(byteArrayOf(4, 5, 6))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("lib/arm64-v8a/libpglarmor.so"))
+                zip.write(byteArrayOf(7, 8, 9))
+                zip.closeEntry()
+            }
+            val risks = com.apkpatcher.analyzer.TamperDetector.detect(apk)
+            assertTrue(
+                "expected SIGNATURE_CHECK risk, got $risks",
+                risks.any { it.kind == com.apkpatcher.analyzer.TamperRisk.Kind.SIGNATURE_CHECK }
+            )
+            assertTrue(
+                "expected PACKER risk, got $risks",
+                risks.any { it.kind == com.apkpatcher.analyzer.TamperRisk.Kind.PACKER }
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // ------------------------------------------------------------------
     // Synthetic APK construction (dex via dexlib2, manifest hand-built)
     // ------------------------------------------------------------------

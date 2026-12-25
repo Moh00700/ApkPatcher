@@ -417,31 +417,52 @@ object TamperDetector {
     }
 
     private fun nativeRisks(apk: File): List<TamperRisk> {
-        val hits = ArrayList<String>()
+        val packerHits = ArrayList<String>()
+        val certHits = ArrayList<String>()
         try {
             ZipFile(apk).use { zip ->
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
-                    if (entry.isDirectory || !entry.name.startsWith("lib/")) continue
-                    val base = entry.name.substringAfterLast('/')
-                    if (PACKER_LIBS.any { base.equals(it, ignoreCase = true) } ||
-                        PACKER_LIB_PREFIXES.any { base.startsWith(it, ignoreCase = true) }
+                    if (entry.isDirectory) continue
+                    val name = entry.name
+                    // Native signing-certificate pins shipped as data
+                    // (e.g. assets/check/cer.json + cer.cer checked by
+                    // libcer/libchk): re-signing breaks these even when no
+                    // dex signature check exists.
+                    if (name.startsWith("assets/check/") && certHits.size < 8) {
+                        certHits.add(name)
+                        continue
+                    }
+                    if (!name.startsWith("lib/")) continue
+                    val base = name.substringAfterLast('/')
+                    if (base.equals("libcer.so", ignoreCase = true) ||
+                        base.equals("libchk.so", ignoreCase = true)
                     ) {
-                        if (hits.size < 8) hits.add(entry.name)
+                        if (certHits.size < 8) certHits.add(name)
+                    } else if (
+                        PACKER_LIBS.any { base.equals(it, ignoreCase = true) } ||
+                        PACKER_LIB_PREFIXES.any { base.startsWith(it, ignoreCase = true) } ||
+                        base.contains("armor", ignoreCase = true)
+                    ) {
+                        if (packerHits.size < 8) packerHits.add(name)
                     }
                 }
             }
         } catch (_: Throwable) {
             return emptyList()
         }
-        if (hits.isEmpty()) return emptyList()
-        return listOf(
-            makeRisk(
-                TamperRisk.Kind.PACKER,
-                "lib/",
-                hits
-            )
+        return listOfNotNull(
+            if (packerHits.isEmpty()) {
+                null
+            } else {
+                makeRisk(TamperRisk.Kind.PACKER, "lib/", packerHits)
+            },
+            if (certHits.isEmpty()) {
+                null
+            } else {
+                makeRisk(TamperRisk.Kind.SIGNATURE_CHECK, certHits.first(), certHits)
+            }
         )
     }
 
