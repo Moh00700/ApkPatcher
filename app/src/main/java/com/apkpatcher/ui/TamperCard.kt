@@ -3,7 +3,6 @@ package com.apkpatcher.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,13 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,8 +29,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.apkpatcher.analyzer.TamperRisk
 
 @Composable
@@ -158,92 +152,6 @@ private fun RiskRow(risk: TamperRisk) {
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 10.5.sp
         )
-    }
-}
-
-@Composable
-fun TamperWarningDialog(
-    risks: List<TamperRisk>,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        OutlinedCard(
-            modifier = Modifier.fillMaxWidth(0.92f),
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(
-                    "Anti-tamper warning",
-                    color = redColor(),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    letterSpacing = 0.5.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "${risks.size} high-risk check(s) may block or re-lock the patched APK. The patcher will re-sign it with a different key.",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp
-                )
-                Spacer(Modifier.height(10.dp))
-                risks.take(4).forEach { risk ->
-                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                        Text("•", color = redColor(), fontSize = 12.sp)
-                        Spacer(Modifier.width(6.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                risk.title,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp
-                            )
-                            Text(
-                                risk.location,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                if (risks.size > 4) {
-                    Text(
-                        "+${risks.size - 4} more risk(s).",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 10.5.sp
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onConfirm,
-                        shape = RoundedCornerShape(28.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = redColor(),
-                            contentColor = contrastingContentColor(redColor())
-                        )
-                    ) {
-                        Text("Patch anyway", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
-                    }
-                }
-            }
-        }
     }
 }
 

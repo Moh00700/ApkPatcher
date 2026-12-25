@@ -216,14 +216,11 @@ fun ScannerScreen(
         val newName = renameLabel.trim().takeIf { it.isNotEmpty() && it != currentLabel }
         val newPkg = packageId.trim().takeIf { it.isNotEmpty() && it != appInfo?.packageName }
         if (chosen.isNotEmpty() || newName != null || newPkg != null) {
-            if (tamperRisks.any { it.severity == TamperRisk.Severity.HIGH }) {
-                pendingPatch = chosen
-                pendingRename = newName
-                pendingPackage = newPkg
-                pendingInstallerTarget = installerTarget
-            } else {
-                onAutoPatch(chosen, newName, newPkg, installerTarget)
-            }
+            // Always confirm with a summary of what will be patched.
+            pendingPatch = chosen
+            pendingRename = newName
+            pendingPackage = newPkg
+            pendingInstallerTarget = installerTarget
         }
     }
 
@@ -537,8 +534,12 @@ fun ScannerScreen(
     }
 
     pendingPatch?.let { chosen ->
-        TamperWarningDialog(
-            risks = tamperRisks,
+        PatchSummaryDialog(
+            findings = chosen,
+            plan = plan,
+            renameTo = pendingRename,
+            newPackage = pendingPackage,
+            spoofInstallSource = spoofInstallSource,
             onConfirm = {
                 pendingPatch = null
                 onAutoPatch(chosen, pendingRename, pendingPackage, pendingInstallerTarget ?: installerTarget)

@@ -116,13 +116,21 @@ internal object DeviceApkSigner {
             // of correctly signed APKs.
             val inputMinSdk = manifestMinSdk(input)
             val effectiveV1 = useV1 && inputMinSdk < 24
+            // EC keys cannot produce v1 signatures for minSdk < 18 (apksig
+            // throws "Failed to sign using signer ..." for splits reporting
+            // the default minSdk 1). Raise the engine floor for EC keys;
+            // verification of the resulting v2/v3 signatures is unaffected.
+            val keyAlgorithm = importedSigner?.privateKey?.algorithm ?: "RSA"
+            val signerMinSdk = inputMinSdk.coerceAtLeast(
+                if (keyAlgorithm.equals("EC", ignoreCase = true)) 18 else 1
+            )
             ApkSigner.Builder(listOf(signer))
                 .setInputApk(input)
                 .setOutputApk(output)
                 .setV1SigningEnabled(effectiveV1)
                 .setV2SigningEnabled(true)
                 .setV3SigningEnabled(true)
-                .setMinSdkVersion(inputMinSdk.coerceAtLeast(1))
+                .setMinSdkVersion(signerMinSdk)
                 .build()
                 .sign()
             check(output.isFile && output.length() > 0L) {
@@ -130,6 +138,13 @@ internal object DeviceApkSigner {
             }
         } catch (error: Exception) {
             output.delete()
+            // Surface the underlying cause: apksig wraps the real failure
+            // (unsupported key, algorithm mismatch, ...) as
+            // "Failed to sign using signer ..." with the detail in cause.
+            val causeMessage = error.cause?.message
+            if (causeMessage != null && causeMessage != error.message) {
+                throw IllegalStateException("${error.message}: $causeMessage")
+            }
             throw error
         }
     }

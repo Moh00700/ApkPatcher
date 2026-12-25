@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +41,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.patcher.ApkPatcher
 
 @Composable
@@ -183,6 +187,122 @@ private fun ReportSection(
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Confirmation shown before patching: what will be rewritten, in short. */
+@Composable
+fun PatchSummaryDialog(
+    findings: List<AnalysisResult>,
+    plan: Map<String, ApkPatcher.PlannedPatch>,
+    renameTo: String?,
+    newPackage: String?,
+    spoofInstallSource: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val strategies = findings
+        .mapNotNull { plan[it.methodSignature]?.strategy }
+        .groupingBy { it }
+        .eachCount()
+        .entries
+        .sortedByDescending { it.value }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(0.92f),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(
+                    "Patch summary",
+                    color = scheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    letterSpacing = 0.5.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (findings.isEmpty()) {
+                        "Nothing selected to patch."
+                    } else {
+                        "${findings.size} finding(s) will be patched:"
+                    },
+                    color = scheme.onSurface,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (strategies.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    strategies.forEach { (strategy, count) ->
+                        Row(Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
+                            Text("•", color = scheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${strategy.name} × $count",
+                                color = scheme.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                if (renameTo != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "• App name → \"$renameTo\"",
+                        color = scheme.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (newPackage != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "• Package ID → $newPackage",
+                        color = scheme.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (spoofInstallSource) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "• Install source will be spoofed",
+                        color = scheme.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text(
+                            "Cancel",
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = onConfirm,
+                        shape = RoundedCornerShape(28.dp)
+                    ) {
+                        Text("Patch", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
                 }
             }
         }
