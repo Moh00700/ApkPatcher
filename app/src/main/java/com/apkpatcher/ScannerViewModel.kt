@@ -10,11 +10,14 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.apkpatcher.analyzer.AnalysisResult
@@ -125,7 +128,7 @@ class ScannerViewModel @Inject constructor(
     val autoSelectAll = mutableStateOf(true)
     val spoofInstallSource = mutableStateOf(false)
     val installerTarget = mutableStateOf("com.android.vending")
-    val cacheSizeBytes = mutableStateOf(0L)
+    val cacheSizeBytes = mutableLongStateOf(0L)
     val keystoreFileName = mutableStateOf<String?>(null)
     val keystoreActive = mutableStateOf(false)
     private var pendingKeystoreFile: File? = null
@@ -139,7 +142,7 @@ class ScannerViewModel @Inject constructor(
     val historyView = mutableStateOf(false)
     val canReloadHistory = mutableStateOf(false)
     val currentHistoryUri = mutableStateOf<String?>(null)
-    val scanKey = mutableStateOf(0L)
+    val scanKey = mutableLongStateOf(0L)
     val selectedFindings = mutableStateMapOf<String, Boolean>()
     private val prefs: android.content.SharedPreferences by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -539,44 +542,44 @@ class ScannerViewModel @Inject constructor(
 
     fun onThemeModeChange(mode: ThemeMode) {
         themeModeState.value = mode
-        prefs.edit().putString(KEY_THEME, mode.name).apply()
+        prefs.edit { putString(KEY_THEME, mode.name) }
     }
 
     fun onThemeStyleChange(style: ThemeStyle) {
         themeStyleState.value = style
-        prefs.edit().putString(KEY_THEME_STYLE, style.name).apply()
+        prefs.edit { putString(KEY_THEME_STYLE, style.name) }
     }
 
     fun onAutoSelectAllChange(enabled: Boolean) {
         autoSelectAll.value = enabled
-        prefs.edit().putBoolean(KEY_AUTO_SELECT, enabled).apply()
+        prefs.edit { putBoolean(KEY_AUTO_SELECT, enabled) }
     }
 
     fun onInstallerTargetChange(target: String) {
         val clean = target.trim()
         if (clean.isEmpty()) return
         installerTarget.value = clean
-        prefs.edit().putString(KEY_INSTALLER_TARGET, clean).apply()
+        prefs.edit { putString(KEY_INSTALLER_TARGET, clean) }
     }
 
     fun onSpoofInstallSourceChange(enabled: Boolean) {
         spoofInstallSource.value = enabled
-        prefs.edit().putBoolean(KEY_SPOOF_INSTALL_SOURCE, enabled).apply()
+        prefs.edit { putBoolean(KEY_SPOOF_INSTALL_SOURCE, enabled) }
     }
 
     fun onSaveHistoryChange(enabled: Boolean) {
         saveHistory.value = enabled
-        prefs.edit().putBoolean(KEY_SAVE_HISTORY, enabled).apply()
+        prefs.edit { putBoolean(KEY_SAVE_HISTORY, enabled) }
     }
 
     fun onConfettiChange(enabled: Boolean) {
         confettiEnabled.value = enabled
-        prefs.edit().putBoolean(KEY_CONFETTI, enabled).apply()
+        prefs.edit { putBoolean(KEY_CONFETTI, enabled) }
     }
 
     fun onIncludeThirdPartyChange(enabled: Boolean) {
         includeThirdParty.value = enabled
-        prefs.edit().putBoolean(KEY_INCLUDE_THIRD_PARTY, enabled).apply()
+        prefs.edit { putBoolean(KEY_INCLUDE_THIRD_PARTY, enabled) }
     }
 
     fun refreshCacheSize() {
@@ -646,7 +649,7 @@ class ScannerViewModel @Inject constructor(
                 withContext(Dispatchers.Main) {
                     pendingKeystoreFile = dest
                     keystoreFileName.value = label
-                    prefs.edit().putString(KEY_KEYSTORE_LABEL, label).apply()
+                    prefs.edit { putString(KEY_KEYSTORE_LABEL, label) }
                 }
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
@@ -1435,14 +1438,14 @@ class ScannerViewModel @Inject constructor(
     }
 
     private fun canInstallPackages(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || appContext.packageManager.canRequestPackageInstalls()
+        appContext.packageManager.canRequestPackageInstalls()
 
     fun requestInstallPermission() {
         runCatching {
             appContext.startActivity(
                 Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${appContext.packageName}")
+                    "package:${appContext.packageName}".toUri()
                 ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             )
         }
@@ -1514,7 +1517,7 @@ class ScannerViewModel @Inject constructor(
             return
         }
         processUri(
-            Uri.parse(raw),
+            raw.toUri(),
             unreadableMessage = "The saved file can no longer be opened. Tap NEW and select it again.",
             autoScan = true
         )

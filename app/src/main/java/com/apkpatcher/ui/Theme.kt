@@ -52,37 +52,37 @@ private fun isLightSemanticScheme(): Boolean =
     MaterialTheme.colorScheme.background.luminance() > 0.45f
 
 @Composable
-internal fun Accent(): Color = if (isLightSemanticScheme()) AccentLight else AccentDark
+internal fun accentColor(): Color = if (isLightSemanticScheme()) AccentLight else AccentDark
 
 @Composable
-internal fun Gold(): Color = if (isLightSemanticScheme()) GoldLight else GoldDark
+internal fun goldColor(): Color = if (isLightSemanticScheme()) GoldLight else GoldDark
 
 @Composable
-internal fun Red(): Color = if (isLightSemanticScheme()) RedLight else RedDark
+internal fun redColor(): Color = if (isLightSemanticScheme()) RedLight else RedDark
 
 @Composable
-internal fun Green(): Color = if (isLightSemanticScheme()) GreenLight else GreenDark
+internal fun greenColor(): Color = if (isLightSemanticScheme()) GreenLight else GreenDark
 
 @Composable
-internal fun Blue(): Color = if (isLightSemanticScheme()) BlueLight else BlueDark
+internal fun blueColor(): Color = if (isLightSemanticScheme()) BlueLight else BlueDark
 
 @Composable
-internal fun Orange(): Color = if (isLightSemanticScheme()) OrangeLight else OrangeDark
+internal fun orangeColor(): Color = if (isLightSemanticScheme()) OrangeLight else OrangeDark
 
 @Composable
-internal fun Purple(): Color = if (isLightSemanticScheme()) PurpleLight else PurpleDark
+internal fun purpleColor(): Color = if (isLightSemanticScheme()) PurpleLight else PurpleDark
 
 @Composable
-internal fun Teal(): Color = if (isLightSemanticScheme()) TealLight else TealDark
+internal fun tealColor(): Color = if (isLightSemanticScheme()) TealLight else TealDark
 
 @Composable
-internal fun Pink(): Color = if (isLightSemanticScheme()) PinkLight else PinkDark
+internal fun pinkColor(): Color = if (isLightSemanticScheme()) PinkLight else PinkDark
 
 @Composable
-internal fun Indigo(): Color = if (isLightSemanticScheme()) IndigoLight else IndigoDark
+internal fun indigoColor(): Color = if (isLightSemanticScheme()) IndigoLight else IndigoDark
 
 @Composable
-internal fun Lime(): Color = if (isLightSemanticScheme()) LimeLight else LimeDark
+internal fun limeColor(): Color = if (isLightSemanticScheme()) LimeLight else LimeDark
 
 /**
  * Content color that stays readable on a saturated semantic container

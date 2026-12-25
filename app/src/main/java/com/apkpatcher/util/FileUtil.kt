@@ -3,9 +3,11 @@ package com.apkpatcher.util
 import kotlinx.coroutines.CancellationException
 import android.content.Context
 import android.net.Uri
+import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 /** Largest picked file we copy into cache before analysing. */
 private const val MAX_PICK_BYTES = 2L * 1024 * 1024 * 1024
@@ -47,7 +49,7 @@ object FileUtil {
                         "File is too large (${formatMb(declaredSize)}). Maximum supported size is ${formatMb(maxBytes)}."
                     )
                 }
-                if (dir.usableSpace < declaredSize + 32L * 1024 * 1024) {
+                if (allocatableBytes(context, dir) < declaredSize + 32L * 1024 * 1024) {
                     throw IllegalStateException(
                         "Not enough free storage to copy this file (${formatMb(declaredSize)} needed)."
                     )
@@ -84,6 +86,24 @@ object FileUtil {
             dir.deleteRecursively()
             null
         }
+    }
+
+    /**
+     * Free space the system can make available for [dir], including cache it
+     * may clear on our behalf when allocating. Falls back to plain free space.
+     */
+    private fun allocatableBytes(context: Context, dir: File): Long {
+        val storage = context.getSystemService(StorageManager::class.java)
+        if (storage != null) {
+            try {
+                return storage.getAllocatableBytes(storage.getUuidForPath(dir))
+            } catch (_: IOException) {
+                // Fall through to filesystem free space.
+            } catch (_: SecurityException) {
+                // Fall through to filesystem free space.
+            }
+        }
+        return dir.freeSpace
     }
 
     /** Deletes old cache picks, extracted bundles and patcher temp work dirs. */

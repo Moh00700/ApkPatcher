@@ -267,10 +267,10 @@ private data class ConfettiPiece(
 @Composable
 fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
     if (!enabled) return
-    val confettiAccent = Accent()
-    val confettiTeal = Teal()
-    val confettiPurple = Purple()
-    val confettiGold = Gold()
+    val confettiAccent = accentColor()
+    val confettiTeal = tealColor()
+    val confettiPurple = purpleColor()
+    val confettiGold = goldColor()
     val palette = remember(confettiAccent, confettiTeal, confettiPurple, confettiGold) {
         listOf(confettiTeal, confettiPurple, confettiAccent, confettiGold)
     }

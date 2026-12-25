@@ -67,7 +67,7 @@ fun PatchReportCard(
             ) {
                 Text(
                     "Patch report",
-                    color = Gold(),
+                    color = goldColor(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                     letterSpacing = 1.sp
@@ -79,7 +79,7 @@ fun PatchReportCard(
                     fontSize = 11.sp
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (expanded) "▲" else "▼", color = Gold(), fontSize = 11.sp)
+                Text(if (expanded) "▲" else "▼", color = goldColor(), fontSize = 11.sp)
             }
 
             if (expanded) {
@@ -126,14 +126,14 @@ fun PatchReportCard(
                 Spacer(Modifier.height(4.dp))
                 ReportSection(
                     title = "Applied",
-                    color = Green(),
+                    color = greenColor(),
                     lines = report.applied,
                     emptyText = "No rewrites were applied."
                 )
                 Spacer(Modifier.height(9.dp))
                 ReportSection(
                     title = "Skipped",
-                    color = Orange(),
+                    color = orangeColor(),
                     lines = report.skipped,
                     emptyText = "Nothing was skipped."
                 )

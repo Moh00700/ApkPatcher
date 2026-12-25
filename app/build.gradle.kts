@@ -89,6 +89,12 @@ android {
         warningsAsErrors = true
         checkReleaseBuilds = true
         textReport = true
+        // Toolchain/dependency versions are pinned deliberately (AGP 8.9
+        // supports compileSdk 35; Hilt 2.52 pairs with KSP 2.1.20). These
+        // update-nag checks are advisory and shouldn't fail the build.
+        disable += "AndroidGradlePluginVersion"
+        disable += "GradleDependency"
+        disable += "OldTargetApi"
     }
     buildFeatures { compose = true }
     testOptions {
@@ -127,5 +133,5 @@ dependencies {
     testImplementation(libs.robolectric)
     // REMOVED: axml dependency
     ksp(libs.androidx.room.compiler)
-    ksp("com.google.dagger:hilt-compiler:2.52")
+    ksp(libs.hilt.compiler)
 }

@@ -180,7 +180,7 @@ fun TamperWarningDialog(
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
                     "Anti-tamper warning",
-                    color = Red(),
+                    color = redColor(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     letterSpacing = 0.5.sp
@@ -194,7 +194,7 @@ fun TamperWarningDialog(
                 Spacer(Modifier.height(10.dp))
                 risks.take(4).forEach { risk ->
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                        Text("•", color = Red(), fontSize = 12.sp)
+                        Text("•", color = redColor(), fontSize = 12.sp)
                         Spacer(Modifier.width(6.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -235,8 +235,8 @@ fun TamperWarningDialog(
                         onClick = onConfirm,
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Red(),
-                            contentColor = contrastingContentColor(Red())
+                            containerColor = redColor(),
+                            contentColor = contrastingContentColor(redColor())
                         )
                     ) {
                         Text("Patch anyway", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
@@ -255,7 +255,7 @@ private fun severityRank(severity: TamperRisk.Severity): Int = when (severity) {
 
 @Composable
 private fun severityColor(severity: TamperRisk.Severity): Color = when (severity) {
-    TamperRisk.Severity.HIGH -> Red()
-    TamperRisk.Severity.MEDIUM -> Orange()
-    TamperRisk.Severity.LOW -> Blue()
+    TamperRisk.Severity.HIGH -> redColor()
+    TamperRisk.Severity.MEDIUM -> orangeColor()
+    TamperRisk.Severity.LOW -> blueColor()
 }

@@ -71,7 +71,9 @@ class MainActivity : ComponentActivity() {
             exportReport = { exportReportLauncher.launch(it) },
             exportApk = { exportApkLauncher.launch(it) },
             requestNotification = {
-                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                // Literal permission string avoids InlinedApi when minSdk < 33;
+                // ScannerViewModel calls this only on Android 13+.
+                notificationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
             }
         )
 

@@ -140,7 +140,7 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Text(
                 "HISTORY VIEW · The APK is not loaded. Reload it to auto-patch, or tap NEW and select a file.",
-                color = Orange(),
+                color = orangeColor(),
                 fontSize = 11.5.sp
             )
             Spacer(Modifier.height(8.dp))
@@ -150,8 +150,8 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(28.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Orange(),
-                        contentColor = contrastingContentColor(Orange())
+                        containerColor = orangeColor(),
+                        contentColor = contrastingContentColor(orangeColor())
                     )
                 ) {
                     Text("Reload APK & scan", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -172,7 +172,7 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
  */
 @Composable
 internal fun ProfileBanner(profile: AppProfile) {
-    val accent = if (profile.dexPatchable) Teal() else Orange()
+    val accent = if (profile.dexPatchable) tealColor() else orangeColor()
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -216,7 +216,7 @@ internal fun ProfileBanner(profile: AppProfile) {
  */
 @Composable
 internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
-    val accent = Teal()
+    val accent = tealColor()
     val clipboard = LocalClipboard.current
     val clipboardScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -375,7 +375,7 @@ internal fun PatchedCard(
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
                 "Patched APK ready",
-                color = Gold(),
+                color = goldColor(),
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
                 letterSpacing = 0.5.sp
@@ -394,7 +394,7 @@ internal fun PatchedCard(
                 onClick = onInstall,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(28.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Gold(), contentColor = contrastingContentColor(Gold()))
+                colors = ButtonDefaults.buttonColors(containerColor = goldColor(), contentColor = contrastingContentColor(goldColor()))
             ) {
                 Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
@@ -446,7 +446,7 @@ internal fun ErrorCard(message: String, onDismiss: () -> Unit) {
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("Error", color = Red(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Error", color = redColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Text(message, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {

@@ -121,7 +121,7 @@ fun HistoryContent(
                     }
                     if (records.isNotEmpty()) {
                         TextButton(onClick = { showClearConfirm = true }) {
-                            Text("Clear all", color = Red(), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                            Text("Clear all", color = redColor(), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                         }
                     }
                 }
@@ -220,7 +220,7 @@ fun HistoryContent(
                         onClear()
                     }
                 ) {
-                    Text("Clear all", color = Red(), fontWeight = FontWeight.Bold)
+                    Text("Clear all", color = redColor(), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -256,11 +256,11 @@ fun HistoryContent(
                         fontSize = 12.5.sp
                     )
                     Spacer(Modifier.height(10.dp))
-                    DiffSection("Added", Green(), diff.added.map { it.location })
-                    DiffSection("Removed", Red(), diff.removed.map { it.location })
+                    DiffSection("Added", greenColor(), diff.added.map { it.location })
+                    DiffSection("Removed", redColor(), diff.removed.map { it.location })
                     DiffSection(
                         "Changed",
-                        Gold(),
+                        goldColor(),
                         diff.changed.map { (old, new) ->
                             "${new.location}: ${old.confidence}%/${old.type} → ${new.confidence}%/${new.type}"
                         }
@@ -417,7 +417,7 @@ private fun HistoryRow(
                     onClick = onDelete,
                     modifier = Modifier.semantics { contentDescription = "Delete scan" }
                 ) {
-                    Text("✕", color = Red(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("✕", color = redColor(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -548,7 +548,7 @@ fun SettingsContent(
                     subtitle = "Animated particles drifting behind the app screens.",
                     checked = confettiEnabled,
                     onChange = onConfettiChange,
-                    accent = Accent()
+                    accent = accentColor()
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -556,7 +556,7 @@ fun SettingsContent(
                     subtitle = "Off by default. Shows SDK/library findings for analysis only; they are never auto-patched. Rescan to include them.",
                     checked = includeThirdParty,
                     onChange = onIncludeThirdPartyChange,
-                    accent = Blue()
+                    accent = blueColor()
                 ) { SearchIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -564,7 +564,7 @@ fun SettingsContent(
                     subtitle = "Pre-check every gate the patcher can rewrite.",
                     checked = autoSelectAll,
                     onChange = onAutoSelectAllChange,
-                    accent = Green()
+                    accent = greenColor()
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -572,7 +572,7 @@ fun SettingsContent(
                     subtitle = "Keep recent scans in the local database on this device.",
                     checked = saveHistory,
                     onChange = onSaveHistoryChange,
-                    accent = Orange()
+                    accent = orangeColor()
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
@@ -580,7 +580,7 @@ fun SettingsContent(
                     subtitle = "Allow ApkPatcher to install patched APKs.",
                     actionLabel = "Open",
                     onClick = onOpenInstallSettings,
-                    accent = Teal()
+                    accent = tealColor()
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
             }
         }
@@ -670,7 +670,7 @@ fun SettingsContent(
                     subtitle = "Imported APK copies, extracted bundles and patcher work files currently use $cacheSizeLabel. Clearing also unloads the currently imported app; saved history and settings are kept.",
                     actionLabel = "Clear",
                     onClick = onClearCache,
-                    accent = Purple()
+                    accent = purpleColor()
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }

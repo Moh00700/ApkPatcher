@@ -123,7 +123,7 @@ fun AppInfoCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50.dp))
                         .background(
-                            if (scanned) Green().copy(alpha = 0.16f)
+                            if (scanned) greenColor().copy(alpha = 0.16f)
                             else MaterialTheme.colorScheme.surfaceVariant
                         )
                         .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -131,7 +131,7 @@ fun AppInfoCard(
                 ) {
                     Text(
                         if (scanned) "${results.size} findings" else "Not scanned",
-                        color = if (scanned) Green() else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (scanned) greenColor() else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         maxLines = 1
@@ -152,7 +152,7 @@ fun AppInfoCard(
                     !hasScanned -> "Info loaded · tap Scan & analyze to find gates"
                     else -> "$patchable patchable · $root root gates"
                 },
-                color = if (root > 0) Gold() else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (root > 0) goldColor() else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )
         }

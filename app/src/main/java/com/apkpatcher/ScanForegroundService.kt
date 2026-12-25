@@ -45,7 +45,7 @@ class ScanForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildNotification(statusText)
-        val type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        val type = FOREGROUND_TYPE_DATA_SYNC
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
         if (!polling) {
             polling = true
@@ -104,6 +104,9 @@ class ScanForegroundService : Service() {
         const val CHANNEL_ID = "scan_progress"
         private const val NOTIFICATION_ID = 4201
         private const val POLL_MS = 700L
+        // Inlined value of ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        // (API 29); ServiceCompat ignores it below API 29 so minSdk 26 stays safe.
+        private const val FOREGROUND_TYPE_DATA_SYNC = 1
 
         @Volatile
         var statusText: String = "Working…"
