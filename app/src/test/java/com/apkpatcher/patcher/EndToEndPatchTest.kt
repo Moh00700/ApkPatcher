@@ -861,6 +861,125 @@ class EndToEndPatchTest {
         }
     }
 
+    @Test
+    fun sealedTierGetterIsSpoofedToPatronSingleton() = runBlocking {
+        // Letterboxd pattern: tier is a sealed class (MemberStatus with a
+        // Patron object subclass), not a Java enum. The getter must be
+        // detected and rewritten to return MemberStatus$Patron.INSTANCE.
+        val patronClass = ImmutableClassDef(
+            "Ltest/app/model/MemberStatus\$Patron;", 0x11, "Ltest/app/model/MemberStatus;",
+            emptyList(), null, emptySet(),
+            listOf(
+                org.jf.dexlib2.immutable.ImmutableField(
+                    "Ltest/app/model/MemberStatus\$Patron;", "INSTANCE",
+                    "Ltest/app/model/MemberStatus\$Patron;", 0x19,
+                    null, emptySet<org.jf.dexlib2.iface.Annotation>()
+                )
+            ),
+            emptyList()
+        )
+        val memberClass = ImmutableClassDef(
+            "Ltest/app/model/Member;", 0x1, "Ljava/lang/Object;",
+            emptyList(), null, emptySet(), emptyList(),
+            listOf(
+                ImmutableMethod(
+                    "Ltest/app/model/Member;", "getMemberStatus", emptyList(),
+                    "Ltest/app/model/MemberStatus;", 0x1, emptySet(), emptySet(),
+                    MutableMethodImplementation(2).apply {
+                        addInstruction(
+                            BuilderInstruction22c(
+                                DexOpcode.IGET_OBJECT, 1, 0,
+                                ImmutableFieldReference(
+                                    "Ltest/app/model/Member;",
+                                    "memberStatus", "Ltest/app/model/MemberStatus;"
+                                )
+                            )
+                        )
+                        addInstruction(BuilderInstruction11x(DexOpcode.RETURN_OBJECT, 1))
+                    }
+                )
+            )
+        )
+        val callerImpl = MutableMethodImplementation(1).apply {
+            repeat(2) {
+                addInstruction(
+                    BuilderInstruction35c(
+                        DexOpcode.INVOKE_VIRTUAL, 1, 0, 0, 0, 0, 0,
+                        ImmutableMethodReference(
+                            "Ltest/app/model/Member;", "getMemberStatus",
+                            emptyList(), "Ltest/app/model/MemberStatus;"
+                        )
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT_OBJECT, 0))
+            }
+            addInstruction(BuilderInstruction10x(DexOpcode.RETURN_VOID))
+        }
+        val caller = ImmutableClassDef(
+            "Ltest/app/Caller;", 0x1, "Ljava/lang/Object;", emptyList(), null,
+            emptySet(), emptyList(),
+            listOf(
+                ImmutableMethod(
+                    "Ltest/app/Caller;", "checkStatus", emptyList(), "V", 0x1,
+                    emptySet(), emptySet(), callerImpl
+                )
+            )
+        )
+
+        val dir = Files.createTempDirectory("sealed-tier").toFile()
+        try {
+            val apk = File(dir, "sealed.apk")
+            writeZipApk(apk, dexBytes(listOf(patronClass, memberClass, caller)))
+            val results = ArrayList<AnalysisResult>()
+            ApkAnalyzer.scan(apk, includeThirdParty = false) { results.add(it) }
+            val finding = results.firstOrNull {
+                it.methodSignature == "Ltest/app/model/Member;->getMemberStatus()Ltest/app/model/MemberStatus;"
+            }
+            assertNotNull("sealed-tier finding missing: ${results.map { it.methodSignature }}", finding)
+            assertEquals("Patron", finding!!.enumConstant)
+            assertEquals(
+                "Ltest/app/model/MemberStatus\$Patron;",
+                finding.enumDeclaringClass
+            )
+            assertEquals("INSTANCE", finding.enumFieldName)
+            assertTrue("sealed-tier finding must be patchable", finding.patchable)
+
+            val context = org.robolectric.RuntimeEnvironment.getApplication()
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
+            DeviceApkSigner.importPkcs12(p12, "testpass")
+            try {
+                val out = File(dir, "sealed-patched.apk")
+                ApkPatcher.patch(context, apk, out, listOf(finding), null, null) { }
+                assertTrue("patched apk missing", out.isFile)
+                val dexBytes = ZipFile(out).use { zip ->
+                    val entry = zip.getEntry("classes.dex") ?: zip.getEntry("classes2.dex")!!
+                    zip.getInputStream(entry).use { it.readBytes() }
+                }
+                val dexFile = File(dir, "patched.dex").apply { writeBytes(dexBytes) }
+                val dex = org.jf.dexlib2.DexFileFactory.loadDexFile(
+                    dexFile, org.jf.dexlib2.Opcodes.getDefault()
+                )
+                val getter = dex.classes
+                    .first { it.type == "Ltest/app/model/Member;" }
+                    .methods.first { it.name == "getMemberStatus" }
+                val hasPatronSget = getter.implementation!!.instructions.any { ins ->
+                    ins.opcode == DexOpcode.SGET_OBJECT &&
+                        ((ins as? org.jf.dexlib2.iface.instruction.ReferenceInstruction)
+                            ?.reference as? org.jf.dexlib2.iface.reference.FieldReference)
+                            ?.let {
+                                it.definingClass == "Ltest/app/model/MemberStatus\$Patron;" &&
+                                    it.name == "INSTANCE"
+                            } == true
+                }
+                assertTrue("patched getter must sget Patron.INSTANCE", hasPatronSget)
+            } finally {
+                DeviceApkSigner.clearImported()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // ------------------------------------------------------------------
     // Synthetic APK construction (dex via dexlib2, manifest hand-built)
     // ------------------------------------------------------------------

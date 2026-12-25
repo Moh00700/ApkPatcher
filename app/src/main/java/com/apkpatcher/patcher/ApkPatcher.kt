@@ -195,7 +195,11 @@ object ApkPatcher {
         val targetIndex: Int = -1,
         val isPrefsSetter: Boolean = false,
         /** For CALLER_SIDE_TRUE: signature of the gate invoked by [method]. */
-        val gateSignature: String? = null
+        val gateSignature: String? = null,
+        /** Sealed-tier RETURN_ENUM_VALUE: subclass declaring the singleton field. */
+        val enumDeclaringClass: String? = null,
+        /** Sealed-tier RETURN_ENUM_VALUE: singleton field name (e.g. INSTANCE). */
+        val enumFieldName: String? = null
     )
 
     /** Describes what would happen without touching the APK. */
@@ -1416,7 +1420,9 @@ object ApkPatcher {
                         } else {
                             finding?.setterIndex ?: -1
                         },
-                        isPrefsSetter = finding?.setterIsPrefs == true
+                        isPrefsSetter = finding?.setterIsPrefs == true,
+                        enumDeclaringClass = finding?.enumDeclaringClass,
+                        enumFieldName = finding?.enumFieldName
                     )
                 )
             }
@@ -2980,7 +2986,10 @@ object ApkPatcher {
                 }
             Strategy.RETURN_ENUM_VALUE -> {
                 val constant = target.fieldName ?: return null
-                overrideReturnsEnumValue(impl, method.returnType, constant)
+                overrideReturnsEnumValue(
+                    impl, method.returnType, constant,
+                    target.enumDeclaringClass, target.enumFieldName
+                )
             }
             Strategy.SETTER_FORCE_TRUE -> forceSetterValueTrue(method, target)
             Strategy.PREF_WRITE_TRUE ->
@@ -3077,7 +3086,9 @@ object ApkPatcher {
     private fun overrideReturnsEnumValue(
         impl: MethodImplementation,
         enumType: String,
-        constant: String
+        constant: String,
+        declaringClass: String? = null,
+        fieldName: String? = null
     ): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
@@ -3105,7 +3116,13 @@ object ApkPatcher {
             mutable.replaceInstruction(index, BuilderInstruction30t(Opcode.GOTO_32, label))
         }
 
-        val enumField = ImmutableFieldReference(enumType, constant, enumType)
+        // Sealed tiers: the premium value is a subclass singleton field
+        // (e.g. MemberStatus$Patron.INSTANCE typed as the subclass).
+        val enumField = if (declaringClass != null && fieldName != null) {
+            ImmutableFieldReference(declaringClass, fieldName, declaringClass)
+        } else {
+            ImmutableFieldReference(enumType, constant, enumType)
+        }
         for (r in registers) {
             mutable.addInstruction(BuilderInstruction21c(Opcode.SGET_OBJECT, r, enumField))
             mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, r))

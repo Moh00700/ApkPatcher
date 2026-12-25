@@ -69,6 +69,10 @@ data class AnalysisResult(
     val risky: Boolean = false,
     /** Premium enum constant for enum-state getters (for example "PREMIUM"). */
     val enumConstant: String? = null,
+    /** Sealed-tier spoof: subclass declaring the singleton field (null for real enums). */
+    val enumDeclaringClass: String? = null,
+    /** Sealed-tier spoof: singleton field name on [enumDeclaringClass] (e.g. INSTANCE). */
+    val enumFieldName: String? = null,
     /** This finding is a boolean setter whose stored value can be forced true. */
     val setterForce: Boolean = false,
     /** Instruction index of the field write / prefs put inside the setter. */
@@ -424,6 +428,8 @@ object ApkAnalyzer {
         val promotedGetter: Boolean = false,
         val enumStateGate: Boolean = false,
         val enumConstant: String? = null,
+        val enumDeclaringClass: String? = null,
+        val enumFieldName: String? = null,
         val entitlementFlag: Boolean = false,
         val featureGate: Boolean = false,
         val setterForce: Boolean = false,
@@ -521,14 +527,31 @@ object ApkAnalyzer {
 
         // ---- Pre-pass: enum constants per enum class (for state getters) ----
         val enumConstants = HashMap<String, List<String>>()
+        // Sealed-class tiers: superclass -> (declaring subclass, INSTANCE
+        // field name, tier name). E.g. MemberStatus$Patron.INSTANCE for a
+        // getter returning MemberStatus (Letterboxd-style sealed tiers).
+        val sealedTierConstants =
+            HashMap<String, MutableList<Triple<String, String, String>>>()
         for ((sourceApk, dexFile) in dexFiles) {
             for (cls: ClassDef in dexFile.classes) {
                 currentCoroutineContext().ensureActive()
-                if (cls.superclass != "Ljava/lang/Enum;") continue
-                val constants = cls.fields
+                if (cls.superclass == "Ljava/lang/Enum;") {
+                    val constants = cls.fields
+                        .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
+                        .map { it.name }
+                    if (constants.isNotEmpty()) enumConstants[cls.type] = constants
+                    continue
+                }
+                val superclass = cls.superclass ?: continue
+                val singletons = cls.fields
                     .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
-                    .map { it.name }
-                if (constants.isNotEmpty()) enumConstants[cls.type] = constants
+                if (singletons.isEmpty()) continue
+                val tierName = cls.type.removePrefix("L").removeSuffix(";")
+                    .substringAfterLast('$').substringAfterLast('/')
+                for (field in singletons) {
+                    sealedTierConstants.getOrPut(superclass) { ArrayList() }
+                        .add(Triple(cls.type, field.name, tierName))
+                }
             }
         }
 
@@ -1016,8 +1039,21 @@ object ApkAnalyzer {
                         ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it) }
                         ?: enumConstants[returnTypeName]
                             ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it) }
+                    // Sealed-class tiers (e.g. MemberStatus$Patron.INSTANCE):
+                    // the premium tier is a subclass singleton, not an enum
+                    // constant on the return type itself.
+                    val premiumSealedTier = if (premiumEnumConstant == null) {
+                        val tiers = sealedTierConstants[returnTypeName]
+                        tiers?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.third) }
+                            ?: tiers?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.third) }
+                    } else {
+                        null
+                    }
+                    val enumConstantName = premiumEnumConstant ?: premiumSealedTier?.third
+                    val enumDeclaringClass = premiumSealedTier?.first
+                    val enumFieldName = premiumSealedTier?.second
                     val enumStateGate = impl != null &&
-                        premiumEnumConstant != null &&
+                        enumConstantName != null &&
                         method.parameterTypes.isEmpty() &&
                         (STATE_NAME_HINT.containsMatchIn(method.name) ||
                             STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
@@ -1158,7 +1194,9 @@ object ApkAnalyzer {
                         delegateGate = delegateGate,
                         promotedGetter = promotedGetter,
                         enumStateGate = enumStateGate,
-                        enumConstant = if (enumStateGate) premiumEnumConstant else null,
+                        enumConstant = if (enumStateGate) enumConstantName else null,
+                        enumDeclaringClass = if (enumStateGate) enumDeclaringClass else null,
+                        enumFieldName = if (enumStateGate) enumFieldName else null,
                         entitlementFlag = entitlementFlag,
                         featureGate = featureGate,
                         setterForce = setterForce,
@@ -2860,6 +2898,8 @@ object ApkAnalyzer {
             thirdParty = thirdParty,
             risky = candidate.riskyGetter,
             enumConstant = candidate.enumConstant,
+            enumDeclaringClass = candidate.enumDeclaringClass,
+            enumFieldName = candidate.enumFieldName,
             setterForce = candidate.setterForce,
             setterIndex = candidate.setterIndex,
             setterIsPrefs = candidate.setterIsPrefs,
