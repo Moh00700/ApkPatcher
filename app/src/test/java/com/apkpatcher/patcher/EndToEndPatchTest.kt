@@ -7,14 +7,20 @@ import com.apkpatcher.util.ApkContainer
 import kotlinx.coroutines.runBlocking
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.builder.MutableMethodImplementation
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
+import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.immutable.ImmutableClassDef
 import org.jf.dexlib2.immutable.ImmutableMethod
+import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
 import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
+import org.jf.dexlib2.immutable.reference.ImmutableStringReference
+import org.jf.dexlib2.immutable.reference.ImmutableTypeReference
 import org.jf.dexlib2.writer.pool.DexPool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -460,6 +466,181 @@ class EndToEndPatchTest {
                 "expected PACKER risk, got $risks",
                 risks.any { it.kind == com.apkpatcher.analyzer.TamperRisk.Kind.PACKER }
             )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun obfuscatedVipRepositoryGettersAreDetected() = runBlocking {
+        // Lumii pattern: a fully obfuscated repository (no package, opaque
+        // name) holding entitlement in obfuscated StateFlow-like holders.
+        // Its only class-level signal is the "vip_type" prefs key. The
+        // derived getter (two holders) and the cached accessor (one holder,
+        // Boolean unbox) must both surface as reactive-accessor findings.
+        fun holderGetValue(): ImmutableMethodReference =
+            ImmutableMethodReference(
+                "Lx/y;", "getValue", emptyList(), "Ljava/lang/Object;"
+            )
+
+        fun accessorImpl(): MutableMethodImplementation =
+            MutableMethodImplementation(2).apply {
+                addInstruction(
+                    BuilderInstruction22c(
+                        DexOpcode.IGET_OBJECT, 1, 0,
+                        ImmutableFieldReference("Lrq9;", "e", "Lx/y;")
+                    )
+                )
+                addInstruction(
+                    BuilderInstruction35c(
+                        DexOpcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0, holderGetValue()
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT_OBJECT, 1))
+                addInstruction(
+                    BuilderInstruction21c(
+                        DexOpcode.CHECK_CAST, 1,
+                        ImmutableTypeReference("Ljava/lang/Boolean;")
+                    )
+                )
+                addInstruction(
+                    BuilderInstruction35c(
+                        DexOpcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0,
+                        ImmutableMethodReference(
+                            "Ljava/lang/Boolean;", "booleanValue", emptyList(), "Z"
+                        )
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT, 1))
+                addInstruction(BuilderInstruction11x(DexOpcode.RETURN, 1))
+            }
+
+        fun derivedImpl(): MutableMethodImplementation =
+            MutableMethodImplementation(3).apply {
+                // vipType holder -> intValue (unused result is fine here)
+                addInstruction(
+                    BuilderInstruction22c(
+                        DexOpcode.IGET_OBJECT, 1, 0,
+                        ImmutableFieldReference("Lrq9;", "f", "Lx/y;")
+                    )
+                )
+                addInstruction(
+                    BuilderInstruction35c(
+                        DexOpcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0, holderGetValue()
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT_OBJECT, 1))
+                addInstruction(
+                    BuilderInstruction21c(
+                        DexOpcode.CHECK_CAST, 1,
+                        ImmutableTypeReference("Ljava/lang/Number;")
+                    )
+                )
+                addInstruction(
+                    BuilderInstruction35c(
+                        DexOpcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0,
+                        ImmutableMethodReference(
+                            "Ljava/lang/Number;", "intValue", emptyList(), "I"
+                        )
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT, 1))
+                // isTempPro holder -> booleanValue, returned
+                addInstruction(
+                    BuilderInstruction22c(
+                        DexOpcode.IGET_OBJECT, 2, 0,
+                        ImmutableFieldReference("Lrq9;", "e", "Lx/y;")
+                    )
+                )
+                addInstruction(
+                    BuilderInstruction35c(
+                        DexOpcode.INVOKE_VIRTUAL, 1, 2, 0, 0, 0, 0, holderGetValue()
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT_OBJECT, 2))
+                addInstruction(
+                    BuilderInstruction21c(
+                        DexOpcode.CHECK_CAST, 2,
+                        ImmutableTypeReference("Ljava/lang/Boolean;")
+                    )
+                )
+                addInstruction(
+                    BuilderInstruction35c(
+                        DexOpcode.INVOKE_VIRTUAL, 1, 2, 0, 0, 0, 0,
+                        ImmutableMethodReference(
+                            "Ljava/lang/Boolean;", "booleanValue", emptyList(), "Z"
+                        )
+                    )
+                )
+                addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT, 2))
+                addInstruction(BuilderInstruction11x(DexOpcode.RETURN, 2))
+            }
+
+        fun boolMethod(name: String, impl: MutableMethodImplementation) = ImmutableMethod(
+            "Lrq9;", name, emptyList(), "Z", 0x1, emptySet(), emptySet(), impl
+        )
+
+        val loadImpl = MutableMethodImplementation(2).apply {
+            addInstruction(
+                BuilderInstruction21c(
+                    DexOpcode.CONST_STRING, 1,
+                    ImmutableStringReference("vip_type")
+                )
+            )
+            addInstruction(BuilderInstruction10x(DexOpcode.RETURN_VOID))
+        }
+        val repo = ImmutableClassDef(
+            "Lrq9;", 0x1, "Ljava/lang/Object;", emptyList(), null, emptySet(),
+            emptyList(),
+            listOf(
+                boolMethod("c", accessorImpl()),
+                boolMethod("b", derivedImpl()),
+                ImmutableMethod(
+                    "Lrq9;", "load", emptyList(), "V", 0x1,
+                    emptySet(), emptySet(), loadImpl
+                )
+            )
+        )
+
+        fun callerMethod(name: String, target: String): ImmutableMethod {
+            val impl = MutableMethodImplementation(1).apply {
+                repeat(2) {
+                    addInstruction(
+                        BuilderInstruction35c(
+                            DexOpcode.INVOKE_VIRTUAL, 1, 0, 0, 0, 0, 0,
+                            ImmutableMethodReference(
+                                "Lrq9;", target, emptyList(), "Z"
+                            )
+                        )
+                    )
+                    addInstruction(BuilderInstruction11x(DexOpcode.MOVE_RESULT, 0))
+                }
+                addInstruction(BuilderInstruction10x(DexOpcode.RETURN_VOID))
+            }
+            return ImmutableMethod(
+                "Ltest/app/Caller;", name, emptyList(), "V", 0x1,
+                emptySet(), emptySet(), impl
+            )
+        }
+        val caller = ImmutableClassDef(
+            "Ltest/app/Caller;", 0x1, "Ljava/lang/Object;", emptyList(), null,
+            emptySet(), emptyList(),
+            listOf(callerMethod("checkA", "c"), callerMethod("checkB", "b"))
+        )
+
+        val dir = Files.createTempDirectory("vip-repo").toFile()
+        try {
+            val apk = File(dir, "viprepo.apk")
+            writeZipApk(apk, dexBytes(listOf(repo, caller)))
+            val results = ArrayList<AnalysisResult>()
+            ApkAnalyzer.scan(apk, includeThirdParty = true) { results.add(it) }
+            val bySig = results.associateBy { it.methodSignature }
+            val accessor = bySig["Lrq9;->c()Z"]
+            assertNotNull("accessor finding missing: ${bySig.keys}", accessor)
+            assertTrue("accessor must be reactive", accessor!!.reactiveAccessor)
+            val derived = bySig["Lrq9;->b()Z"]
+            assertNotNull("derived finding missing: ${bySig.keys}", derived)
+            assertTrue("derived must be reactive", derived!!.reactiveAccessor)
         } finally {
             dir.deleteRecursively()
         }

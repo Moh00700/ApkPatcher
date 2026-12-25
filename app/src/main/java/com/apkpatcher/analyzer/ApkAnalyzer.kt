@@ -173,7 +173,8 @@ object ApkAnalyzer {
     /** Field names that are strong evidence of a premium flag (mIsVip, isPremium, isPro…). */
     internal val PREMIUM_FIELD = Regex(
         "(?i)(premium|vip|subscri|licen[cs]|purchas|entitle|paywall|unlock|" +
-            "trial|adfree|no_?ads|ispro\\b|haspro\\b|pro(?:user|member|version|mode|feature|unlock|access|plan|status|active|upgrade)|(?<![a-z])pro(?![a-z]))"
+            "trial|adfree|no_?ads|ispro\\b|haspro\\b|temp_?pro|pro$|" +
+            "pro(?:user|member|version|mode|feature|unlock|access|plan|status|active|upgrade)|(?<![a-z])pro(?![a-z]))"
     )
 
     /** Generic boolean field names accepted only inside a premium-named class. */
@@ -347,7 +348,7 @@ object ApkAnalyzer {
 
     /** Literals in the dex that are strong evidence of a paid gate. */
     private val PREMIUM_STRING = Regex(
-        "(premium|\\bvip\\b|subscri|licen[cs]|purchase|entitlement|paywall|unlock|in-?app|\\btrial\\b|upgrade|billing|\\bsku\\b)",
+        "(premium|vip|subscri|licen[cs]|purchase|entitlement|paywall|unlock|in-?app|\\btrial\\b|upgrade|billing|\\bsku\\b|temp_?pro)",
         RegexOption.IGNORE_CASE
     )
 
@@ -553,6 +554,16 @@ object ApkAnalyzer {
                     val t = field.type
                     (t.startsWith("L") || t.startsWith("[") || t == "J") &&
                         RISKY_COMPANION_FIELD.containsMatchIn(field.name)
+                }
+                // Pooled class-level evidence (premium strings / billing SDK
+                // touches anywhere in the class). Only needed when the class
+                // has no name/package context, e.g. a fully obfuscated VIP
+                // repository holding its keys in other methods. Lazily
+                // computed to avoid a second instruction scan otherwise.
+                val classPremiumEvidence = if (classContext) {
+                    false
+                } else {
+                    classPremiumEvidence(cls)
                 }
 
                 for (method: Method in cls.methods) {
@@ -878,7 +889,9 @@ object ApkAnalyzer {
                     }
 
                     // Boolean accessor delegating to a reactive value holder.
-                    val reactiveAccessor = detectReactiveBooleanAccessor(method, instructions, strong, classContext)
+                    val reactiveAccessor = detectReactiveBooleanAccessor(
+                        method, instructions, strong, classContext, classPremiumEvidence
+                    )
                     if (reactiveAccessor && evidence.size < 6) {
                         evidence.add("reactive value accessor ${method.name}")
                     }
@@ -1536,6 +1549,41 @@ object ApkAnalyzer {
             .filter { it.isNotEmpty() }
             .any { classHasContext(it) }
 
+    /**
+     * Class-level premium evidence pooled across all methods: any premium
+     * string literal or billing-SDK touch anywhere in the class. Lets an
+     * obfuscated state-holder class (single-letter name, no package context,
+     * keys such as "vip_type" only referenced from its loader methods)
+     * still expose its derived-state getters as candidates.
+     */
+    private fun classPremiumEvidence(cls: ClassDef): Boolean {
+        for (method in cls.methods) {
+            val impl = method.implementation ?: continue
+            val instructions = try {
+                impl.instructions.toList()
+            } catch (_: Exception) {
+                continue
+            }
+            for (instr in instructions) {
+                val ref = (instr as? ReferenceInstruction)?.reference ?: continue
+                when (ref) {
+                    is StringReference -> if (isPremiumString(ref.string)) return true
+                    is MethodReference -> {
+                        val dc = ref.definingClass
+                        if (dc.startsWith("Lcom/android/billingclient/") ||
+                            dc.startsWith("Lcom/revenuecat/purchases") ||
+                            dc.startsWith("Lcom/adapty/")
+                        ) {
+                            return true
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+        return false
+    }
+
     private fun classHasContext(simple: String): Boolean {
         val tokens = Regex("[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+")
             .findAll(simple)
@@ -1992,16 +2040,45 @@ object ApkAnalyzer {
         method: Method,
         instructions: List<Instruction>,
         strong: Boolean,
-        classContext: Boolean
+        classContext: Boolean,
+        classPremium: Boolean = false
     ): Boolean {
         val ret = method.returnType.toString()
         if (ret != "Z" && ret != BOXED_BOOLEAN) return false
-        if (!strong && !classContext) return false
-        return instructions.any { ins ->
-            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
-            ref != null && ref.name == "getValue" &&
-                REACTIVE_VALUE_TYPES.any { ref.definingClass.startsWith(it) }
+        if (!strong && !classContext && !classPremium) return false
+        var getValues = 0
+        var booleanUnbox = false
+        for (ins in instructions) {
+            if (ins.opcode == Opcode.CHECK_CAST && ins is ReferenceInstruction &&
+                (ins.reference as? org.jf.dexlib2.iface.reference.TypeReference)
+                    ?.type == BOXED_BOOLEAN
+            ) {
+                booleanUnbox = true
+            }
+            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+            if (ref.name == "getValue" &&
+                (REACTIVE_VALUE_TYPES.any { ref.definingClass.startsWith(it) } ||
+                    // Obfuscated flow implementations (e.g. a renamed
+                    // MutableStateFlowImpl): generic getValue() returning
+                    // Object, gated by class premium context/evidence.
+                    ((classPremium || classContext) &&
+                        ref.returnType.toString() == "Ljava/lang/Object;"))
+            ) {
+                getValues++
+            }
+            if (ref.name == "booleanValue" && ref.definingClass == BOXED_BOOLEAN) {
+                booleanUnbox = true
+            }
         }
+        if (getValues == 0) return false
+        // With only pooled class evidence (no strong name / class context),
+        // require the classic delegate shape: a Boolean unbox of the holder
+        // value, or a derived gate combining several holders
+        // (e.g. `vipType != 0 || isTempPro`).
+        if (!strong && !classContext) {
+            return booleanUnbox || getValues >= 2
+        }
+        return true
     }
 
     /**
