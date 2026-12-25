@@ -1534,6 +1534,15 @@ object ApkAnalyzer {
         val parts = classType.removePrefix("L").removeSuffix(";").split('/')
         if (parts.isEmpty() || parts.any { it.isEmpty() }) return false
         if (parts.all { it.length <= 2 }) return true
+        // Single-segment root-package classes with short lowercase/digit
+        // names are R8 output too (e.g. Lumii's VipStateRepository renamed
+        // Lo6a;/Lfla; per build); treating them as third-party filtered
+        // the real gate out entirely. Readable default-package names like
+        // "App" keep an uppercase letter and stay excluded.
+        if (parts.size == 1) {
+            val name = parts[0]
+            return name.length <= 4 && name.none { it.isUpperCase() }
+        }
         return parts.size <= 3 && parts[0].length <= 1
     }
 

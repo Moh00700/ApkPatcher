@@ -632,8 +632,17 @@ class EndToEndPatchTest {
         try {
             val apk = File(dir, "viprepo.apk")
             writeZipApk(apk, dexBytes(listOf(repo, caller)))
+            // Default scan (third-party off): the root-package repository
+            // class must still count as app-owned via the obfuscated-name
+            // rule, or its findings are filtered out entirely.
+            assertTrue(
+                ApkAnalyzer.isAppOwn("Lrq9;", listOf("test/app"))
+            )
+            assertTrue(
+                ApkAnalyzer.isAppOwn("Lfla;", listOf("com/camerasideas"))
+            )
             val results = ArrayList<AnalysisResult>()
-            ApkAnalyzer.scan(apk, includeThirdParty = true) { results.add(it) }
+            ApkAnalyzer.scan(apk, includeThirdParty = false) { results.add(it) }
             val bySig = results.associateBy { it.methodSignature }
             val accessor = bySig["Lrq9;->c()Z"]
             assertNotNull("accessor finding missing: ${bySig.keys}", accessor)
