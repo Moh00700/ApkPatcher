@@ -97,7 +97,8 @@ internal fun contrastingContentColor(container: Color): Color =
 /** JetBrains Mono for code/paths/evidence (bundled from Il2Patch). */
 internal val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
-    Font(R.font.jetbrains_mono_regular, FontWeight.Bold)
+    Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_bold, FontWeight.Bold)
 )
 
 enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT }
@@ -277,16 +278,45 @@ private val AppTypography: Typography = Typography().let { base ->
         headlineLarge = base.headlineLarge.copy(fontFamily = SpaceGroteskFontFamily),
         headlineMedium = base.headlineMedium.copy(fontFamily = SpaceGroteskFontFamily),
         headlineSmall = base.headlineSmall.copy(fontFamily = SpaceGroteskFontFamily),
-        titleLarge = base.titleLarge.copy(fontFamily = SpaceGroteskFontFamily),
-        titleMedium = base.titleMedium.copy(fontFamily = SpaceGroteskFontFamily),
-        titleSmall = base.titleSmall.copy(fontFamily = SpaceGroteskFontFamily),
+        titleLarge = base.titleLarge.copy(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold
+        ),
+        titleMedium = base.titleMedium.copy(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold
+        ),
+        titleSmall = base.titleSmall.copy(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold
+        ),
         // Il2Patch pairing: Space Grotesk Bold headings, Manrope body/labels.
-        bodyLarge = base.bodyLarge.copy(fontFamily = ManropeFontFamily),
-        bodyMedium = base.bodyMedium.copy(fontFamily = ManropeFontFamily),
-        bodySmall = base.bodySmall.copy(fontFamily = ManropeFontFamily),
-        labelLarge = base.labelLarge.copy(fontFamily = ManropeFontFamily),
-        labelMedium = base.labelMedium.copy(fontFamily = ManropeFontFamily),
-        labelSmall = base.labelSmall.copy(fontFamily = ManropeFontFamily)
+        // Body/labels default to SemiBold/Bold: Manrope Regular at small
+        // sizes rendered too thin on device.
+        bodyLarge = base.bodyLarge.copy(
+            fontFamily = ManropeFontFamily,
+            fontWeight = FontWeight.SemiBold
+        ),
+        bodyMedium = base.bodyMedium.copy(
+            fontFamily = ManropeFontFamily,
+            fontWeight = FontWeight.SemiBold
+        ),
+        bodySmall = base.bodySmall.copy(
+            fontFamily = ManropeFontFamily,
+            fontWeight = FontWeight.SemiBold
+        ),
+        labelLarge = base.labelLarge.copy(
+            fontFamily = ManropeFontFamily,
+            fontWeight = FontWeight.Bold
+        ),
+        labelMedium = base.labelMedium.copy(
+            fontFamily = ManropeFontFamily,
+            fontWeight = FontWeight.Bold
+        ),
+        labelSmall = base.labelSmall.copy(
+            fontFamily = ManropeFontFamily,
+            fontWeight = FontWeight.Bold
+        )
     )
 }
 
