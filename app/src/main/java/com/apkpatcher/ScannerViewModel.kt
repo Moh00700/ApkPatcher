@@ -188,7 +188,7 @@ class ScannerViewModel @Inject constructor(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            cacheSizeBytes.value = FileUtil.directorySizeBytes(appContext.cacheDir)
+            cacheSizeBytes.longValue = FileUtil.directorySizeBytes(appContext.cacheDir)
         }
 
         val storedKeystore = File(appContext.filesDir, "keystores/imported.p12")
@@ -584,7 +584,7 @@ class ScannerViewModel @Inject constructor(
 
     fun refreshCacheSize() {
         viewModelScope.launch(Dispatchers.IO) {
-            cacheSizeBytes.value = FileUtil.directorySizeBytes(appContext.cacheDir)
+            cacheSizeBytes.longValue = FileUtil.directorySizeBytes(appContext.cacheDir)
         }
     }
 
@@ -602,7 +602,7 @@ class ScannerViewModel @Inject constructor(
             FileUtil.clearCacheContents(appContext.cacheDir)
             val size = FileUtil.directorySizeBytes(appContext.cacheDir)
             withContext(Dispatchers.Main) {
-                cacheSizeBytes.value = size
+                cacheSizeBytes.longValue = size
                 if (activeBundle != null) {
                     // The imported source copy and its extracted files just
                     // disappeared, so the loaded scan can no longer be patched
@@ -623,7 +623,7 @@ class ScannerViewModel @Inject constructor(
                     canReloadHistory.value = false
                     currentHistoryUri.value = null
                     errorMessage.value = null
-                    scanKey.value++
+                    scanKey.longValue++
                     selectedFindings.clear()
                     persistSession()
                 }
@@ -854,7 +854,7 @@ class ScannerViewModel @Inject constructor(
         hasScanned.value = false
         renameLabel.value = ""
         packageId.value = ""
-        scanKey.value++
+        scanKey.longValue++
         selectedFindings.clear()
         persistSession()
 
@@ -953,7 +953,7 @@ class ScannerViewModel @Inject constructor(
         errorMessage.value = null
         isScanning.value = true
         hasScanned.value = false
-        scanKey.value++
+        scanKey.longValue++
         selectedFindings.clear()
         ScanForegroundService.setStatus("Scanning app…")
         updateForegroundState()
@@ -1054,7 +1054,7 @@ class ScannerViewModel @Inject constructor(
         hasScanned.value = false
         results.clear()
         plans.value = emptyMap()
-        scanKey.value++
+        scanKey.longValue++
         selectedFindings.clear()
         persistSession()
         updateForegroundState()
@@ -1506,7 +1506,7 @@ class ScannerViewModel @Inject constructor(
         historyView.value = true
         canReloadHistory.value = !record.sourceUri.isNullOrBlank()
         currentHistoryUri.value = record.sourceUri
-        scanKey.value++
+        scanKey.longValue++
         selectedFindings.clear()
         persistSession()
     }
@@ -1617,7 +1617,7 @@ class ScannerViewModel @Inject constructor(
         hasScanned.value = false
         renameLabel.value = ""
         packageId.value = ""
-        scanKey.value++
+        scanKey.longValue++
         selectedFindings.clear()
         persistSession()
         updateForegroundState()
