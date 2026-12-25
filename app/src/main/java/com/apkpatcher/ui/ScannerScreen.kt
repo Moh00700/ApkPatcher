@@ -277,8 +277,14 @@ fun ScannerScreen(
     // install-source findings excluded by presetSelection's rules).
     val applyPreset: (PatchPreset) -> Unit = { preset ->
         val sigs = presetSelection(preset, results) { isAutoPatchable(it, profile) }
-        selected.clear()
-        sigs.forEach { selected[it] = true }
+        // Write explicit true/false for every patchable finding: merely
+        // clearing the map falls back to autoSelectAll in isFindingSelected,
+        // which would leave everything selected.
+        results.forEach { r ->
+            if (isAutoPatchable(r, profile)) {
+                selected[r.methodSignature] = r.methodSignature in sigs
+            }
+        }
     }
 
     val hasLoaded = targetName != null || results.isNotEmpty() || isScanning || isImporting ||
@@ -2626,10 +2632,16 @@ private fun PatchContent(
             ) {
                 PatchPreset.entries.forEachIndexed { index, preset ->
                     if (index > 0) Spacer(Modifier.width(6.dp))
+                    val presetActive = presetSelection(preset, patchable) { true }.let { sigs ->
+                        sigs.isNotEmpty() &&
+                            patchable
+                                .filter { it.type != AnalysisResult.Type.INSTALL_SOURCE }
+                                .all { isSelected(it) == (it.methodSignature in sigs) }
+                    }
                     FilterChipBox(
                         label = preset.label,
                         color = presetColor(preset),
-                        active = false
+                        active = presetActive
                     ) { if (canEdit) onApplyPreset(preset) }
                 }
             }
