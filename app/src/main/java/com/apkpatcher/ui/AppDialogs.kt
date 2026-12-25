@@ -643,7 +643,7 @@ fun SettingsContent(
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Use imported keystore", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Unlock keystore", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 if (keystoreActive) {
