@@ -105,6 +105,9 @@ android {
 // repo1.maven.org rate-limits CI runners; point Robolectric's artifact
 // fetcher at the canonical host instead.
 tasks.withType<Test>().configureEach {
+    // Robolectric classes are independent (unique temp dirs); two forks
+    // roughly halve unit-test wall time on the 4-core CI runners.
+    maxParallelForks = 2
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     systemProperty("robolectric.dependency.repo.id", "central")
     testLogging {
