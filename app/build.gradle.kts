@@ -86,9 +86,8 @@ android {
     }
     lint {
         abortOnError = true
+        warningsAsErrors = true
         checkReleaseBuilds = true
-        // Warnings-as-errors for lint itself flips on once a first green
-        // lint run is confirmed in CI (see RELEASE_CHECKLIST.md).
     }
     buildFeatures { compose = true }
     testOptions {

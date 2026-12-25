@@ -932,6 +932,45 @@ object ApkPatcher {
                 continue
             }
 
+            if (findings.firstOrNull()?.patchEngine == HermesBytecode.PATCH_ENGINE) {
+                var working = data
+                val plannedFunctions = HashSet<Int>()
+                for (f in findings) {
+                    val fnIndex = f.assetToken.orEmpty().substringBefore(":").toIntOrNull()
+                    val bundle = HermesBytecode.parse(working)
+                    if (bundle == null || fnIndex == null) {
+                        out.add(
+                            assetPlan(
+                                f,
+                                Strategy.SKIP,
+                                "invalid Hermes patch token or unparseable bundle"
+                            )
+                        )
+                        continue
+                    }
+                    if (fnIndex in plannedFunctions) {
+                        out.add(
+                            assetPlan(
+                                f,
+                                Strategy.ASSET_REWRITE,
+                                "shares Hermes gate function #$fnIndex already planned above"
+                            )
+                        )
+                        continue
+                    }
+                    val outcome = HermesBytecode.patchHermesGateFunction(working, bundle, fnIndex)
+                    val patched = outcome.bytes
+                    if (patched == null) {
+                        out.add(assetPlan(f, Strategy.SKIP, outcome.detail))
+                    } else {
+                        working = patched
+                        plannedFunctions.add(fnIndex)
+                        out.add(assetPlan(f, Strategy.ASSET_REWRITE, outcome.detail))
+                    }
+                }
+                continue
+            }
+
             val text = decodeJsAsset(data)
             if (text == null) {
                 for (f in findings) {
@@ -973,21 +1012,26 @@ object ApkPatcher {
     private fun assetPlan(f: AnalysisResult, strategy: Strategy, detail: String): PlannedPatch {
         val dotnet = f.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE
         val pairIpElf = f.patchEngine == PairIpNativePatcher.PATCH_ENGINE
+        val hermes = f.patchEngine == HermesBytecode.PATCH_ENGINE
         return PlannedPatch(
             signature = f.methodSignature,
             className = when {
                 dotnet -> ".NET IL"
                 pairIpElf -> "Native ELF"
+                hermes -> "Hermes Bytecode"
                 else -> "JavaScript"
             },
             methodName = if (pairIpElf) {
                 f.assetPath.orEmpty().substringAfterLast('/')
+            } else if (hermes) {
+                "#${f.assetToken.orEmpty()}"
             } else {
                 f.assetToken.orEmpty()
             },
             returnType = when {
                 pairIpElf -> "ELF"
                 dotnet -> "bool"
+                hermes -> "HBC"
                 else -> "JS"
             },
             strategy = strategy,
@@ -1104,11 +1148,18 @@ object ApkPatcher {
                 if (findings.firstOrNull()?.patchEngine == HermesBytecode.PATCH_ENGINE) {
                     var working = bytes
                     var anyPatched = false
+                    val patchedFunctions = HashSet<Int>()
                     for (f in findings) {
                         val fnIndex = f.assetToken.orEmpty().substringBefore(":").toIntOrNull()
                         val bundle = HermesBytecode.parse(working)
                         if (bundle == null || fnIndex == null) {
                             skipped.add("${f.methodSignature} — invalid Hermes patch token or unparseable bundle")
+                            continue
+                        }
+                        if (fnIndex in patchedFunctions) {
+                            applied.add(
+                                "$path — ${f.method} shares Hermes gate function #$fnIndex already patched above"
+                            )
                             continue
                         }
                         val outcome = HermesBytecode.patchHermesGateFunction(working, bundle, fnIndex)
@@ -1118,6 +1169,7 @@ object ApkPatcher {
                         } else {
                             working = patched
                             anyPatched = true
+                            patchedFunctions.add(fnIndex)
                             applied.add("$path — ${outcome.detail}")
                         }
                     }

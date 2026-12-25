@@ -18,7 +18,9 @@ import java.util.zip.ZipFile
  * Plain-JS gate findings are auto-patchable by JsGatePatcher. Hermes bundles are
  * parsed with [HermesBytecode] so findings come from the real string table (id,
  * kind, storage offset, neighbouring strings) and carry version-specific HASM
- * patch guidance. Hermes bytecode is never auto-rewritten.
+ * patch guidance plus walker-verified in-place plans (direct string-xref
+ * candidates first, then a caller-site proximity heuristic fallback when the
+ * xref function itself has no safe LoadConstFalse plan).
  */
 object AssetGateScanner {
     private const val MAX_FILES = 80
@@ -115,7 +117,15 @@ object AssetGateScanner {
         val patchableFunctionIndex: Int? = null,
         val patchSiteOffset: Int? = null,
         /** GatePatchMode name (SINGLE/MULTI/BODY_REPLACE) for the AUTO-PATCH plan. */
-        val patchMode: String? = null
+        val patchMode: String? = null,
+        /** "direct" for a string-xref function, "proximity" for a nearby caller heuristic candidate. */
+        val patchSource: String? = null,
+        val proximityAnchorFunction: Int? = null,
+        val proximityDistance: Int? = null,
+        /** Nearby functions with walker-verified gate plans (caller-site proximity heuristic). */
+        val proximityFunctions: List<Int> = emptyList(),
+        val proximityLabels: List<String> = emptyList(),
+        val proximityDetails: List<String> = emptyList()
     )
 
     suspend fun scan(apk: File): List<AnalysisResult> = withContext(Dispatchers.IO) {
@@ -312,27 +322,22 @@ object AssetGateScanner {
                 "size 0x${x.functionSize.toString(16)}, " +
                 "(${x.hitCount} $suffix, first operand @0x${x.firstHitOffset.toString(16)})"
         }
-        return selected.map { hit ->
+        fun nearbyDetail(nearby: HermesBytecode.NearbyGate): String {
+            val site = nearby.plan.sites.first()
+            return "${label(nearby.functionIndex)} (distance ${nearby.indexDistance} from " +
+                "${label(nearby.anchorFunctionIndex)}, ${nearby.plan.mode.name}, " +
+                "first LoadConstFalse @0x${site.toString(16)})"
+        }
+        val enriched = ArrayList<Hit>(selected.size)
+        for (hit in selected) {
             val info = hit.hermesInfo
             val candidates = info?.let { xrefs[it.stringId] }.orEmpty()
             val candidates16 = info?.let { xrefs16[it.stringId] }.orEmpty()
             if (info == null || (candidates.isEmpty() && candidates16.isEmpty())) {
-                hit
-            } else {
-                // Walker-verified patchability on a 32-bit candidate: a pure
-                // getter accepts body replacement / multi-site flips, any
-                // function with exactly one LoadConstFalse accepts a flip.
-                var patchFunction: Int? = null
-                var patchSite: Int? = null
-                var patchMode: String? = null
-                for (cand in candidates) {
-                    val plan = HermesBytecode.gatePatchPlan(bytes, bundle, cand.functionIndex)
-                        ?: continue
-                    patchFunction = cand.functionIndex
-                    patchSite = plan.sites.first()
-                    patchMode = plan.mode.name
-                    break
-                }
+                enriched.add(hit)
+                continue
+            }
+            enriched.add(
                 hit.copy(
                     hermesInfo = info.copy(
                         candidateFunctions = candidates.map { it.functionIndex },
@@ -340,14 +345,94 @@ object AssetGateScanner {
                         candidateDetails = candidates.map { detail(it) },
                         candidate16Functions = candidates16.map { it.functionIndex },
                         candidate16Labels = candidates16.map { label(it.functionIndex) },
-                        candidate16Details = candidates16.map { detail(it) },
-                        patchableFunctionIndex = patchFunction,
-                        patchSiteOffset = patchSite,
-                        patchMode = patchMode
+                        candidate16Details = candidates16.map { detail(it) }
+                    )
+                )
+            )
+        }
+
+        // Direct walker-verified patch plans win over the proximity heuristic.
+        val claimedPatchFunctions = HashSet<Int>()
+        val directPass = ArrayList<Hit>(enriched.size)
+        for (hit in enriched) {
+            val info = hit.hermesInfo
+            if (info == null || info.candidateFunctions.isEmpty()) {
+                directPass.add(hit)
+                continue
+            }
+            var patchFunction: Int? = null
+            var patchSite: Int? = null
+            var patchMode: String? = null
+            for (cand in info.candidateFunctions) {
+                val plan = HermesBytecode.gatePatchPlan(bytes, bundle, cand) ?: continue
+                patchFunction = cand
+                patchSite = plan.sites.first()
+                patchMode = plan.mode.name
+                break
+            }
+            val chosen = patchFunction
+            if (chosen == null) {
+                directPass.add(hit)
+            } else {
+                claimedPatchFunctions.add(chosen)
+                directPass.add(
+                    hit.copy(
+                        hermesInfo = info.copy(
+                            patchableFunctionIndex = chosen,
+                            patchSiteOffset = patchSite,
+                            patchMode = patchMode,
+                            patchSource = "direct"
+                        )
                     )
                 )
             }
         }
+
+        // If a gate string only appears in a non-patchable accessor/helper,
+        // fall back to nearby functions with a walker-verified gate plan.
+        val proximityPass = ArrayList<Hit>(directPass.size)
+        for (hit in directPass) {
+            val info = hit.hermesInfo
+            if (info == null || info.patchableFunctionIndex != null ||
+                info.candidateFunctions.isEmpty()
+            ) {
+                proximityPass.add(hit)
+                continue
+            }
+            val nearby = HermesBytecode.findNearbyGateCandidates(
+                bytes = bytes,
+                bundle = bundle,
+                anchorFunctionIndices = info.candidateFunctions,
+                maxDistance = 4,
+                maxResults = 8,
+                isActive = isActive
+            )
+            val available = nearby
+                .filter { it.functionIndex !in claimedPatchFunctions }
+                .take(4)
+            if (available.isEmpty()) {
+                proximityPass.add(hit)
+                continue
+            }
+            val chosen = available.first()
+            claimedPatchFunctions.add(chosen.functionIndex)
+            proximityPass.add(
+                hit.copy(
+                    hermesInfo = info.copy(
+                        patchableFunctionIndex = chosen.functionIndex,
+                        patchSiteOffset = chosen.plan.sites.first(),
+                        patchMode = chosen.plan.mode.name,
+                        patchSource = "proximity",
+                        proximityAnchorFunction = chosen.anchorFunctionIndex,
+                        proximityDistance = chosen.indexDistance,
+                        proximityFunctions = available.map { it.functionIndex },
+                        proximityLabels = available.map { label(it.functionIndex) },
+                        proximityDetails = available.map { nearbyDetail(it) }
+                    )
+                )
+            )
+        }
+        return proximityPass
     }
 
     private fun hermesContext(strings: List<HermesBytecode.Entry>, index: Int): String {
@@ -820,21 +905,36 @@ object AssetGateScanner {
             AnalysisResult.Type.NETWORK_VERIFY -> "network entitlement check"
             else -> "premium/entitlement gate"
         }
+        val proximity = info.patchSource == "proximity"
         val description = buildString {
             append("Hermes v${info.version} string #${info.stringId} ($kind) \"${hit.token}\" is a $subtype in ${hit.path}.")
             if (hit.snippet.isNotBlank()) {
                 append(" Nearby strings: ${hit.snippet.take(140)}.")
             }
             if (info.patchableFunctionIndex != null) {
-                append(" AUTO-PATCH can patch candidate function #${info.patchableFunctionIndex} " +
-                    "(${patchModeLabel(info)} walker-verified) in place.")
+                if (proximity) {
+                    append(" AUTO-PATCH (caller-site proximity heuristic) can patch nearby function " +
+                        "#${info.patchableFunctionIndex} (${patchModeLabel(info)} walker-verified, " +
+                        "distance ${info.proximityDistance ?: 0} from xref #${info.proximityAnchorFunction ?: -1}) " +
+                        "in place; verify in HASM if it did not change the gate.")
+                } else {
+                    append(" AUTO-PATCH can patch candidate function #${info.patchableFunctionIndex} " +
+                        "(${patchModeLabel(info)} walker-verified) in place.")
+                }
             } else {
                 append(" App logic is compiled HBC bytecode, not plain JS or dex, so the auto-patcher cannot rewrite it (manual HASM patch below).")
             }
         }
         val hint = if (info.patchableFunctionIndex != null) {
-            "AUTO-PATCH ${patchModeVerb(info)} in function #${info.patchableFunctionIndex} " +
-                "(first LoadConstFalse at 0x${(info.patchSiteOffset ?: 0).toString(16)}) — no reassembly needed."
+            if (proximity) {
+                "AUTO-PATCH (proximity heuristic) ${patchModeVerb(info)} in nearby function " +
+                    "#${info.patchableFunctionIndex} (first LoadConstFalse at " +
+                    "0x${(info.patchSiteOffset ?: 0).toString(16)}; anchor string xref " +
+                    "#${info.proximityAnchorFunction ?: -1}) — confirm in HASM if the gate does not change."
+            } else {
+                "AUTO-PATCH ${patchModeVerb(info)} in function #${info.patchableFunctionIndex} " +
+                    "(first LoadConstFalse at 0x${(info.patchSiteOffset ?: 0).toString(16)}) — no reassembly needed."
+            }
         } else if (info.version <= 98) {
             "Guided Hermes patch: disassemble with hbctool/hermes-decomp, edit string #${info.stringId} xref to force the gate branch or return true, reassemble and re-sign."
         } else {
@@ -873,10 +973,26 @@ object AssetGateScanner {
                     " — verify in disassembly"
             )
         }
+        if (info.proximityFunctions.isNotEmpty()) {
+            val labels = when {
+                info.proximityDetails.isNotEmpty() -> info.proximityDetails
+                info.proximityLabels.isNotEmpty() -> info.proximityLabels
+                else -> info.proximityFunctions.map { "#$it" }
+            }
+            evidence.add(
+                "nearby caller-site candidates (proximity heuristic, not direct xrefs; verify in disassembly): " +
+                    labels.joinToString("; ")
+            )
+        }
         if (info.patchableFunctionIndex != null) {
+            val origin = if (proximity) {
+                "proximity heuristic from #${info.proximityAnchorFunction ?: -1}, distance ${info.proximityDistance ?: 0}"
+            } else {
+                "direct string xref"
+            }
             evidence.add(
                 "hermes patch: ${patchModeLabel(info)} at 0x${(info.patchSiteOffset ?: 0).toString(16)} " +
-                    "in function #${info.patchableFunctionIndex} (walker-verified)"
+                    "in function #${info.patchableFunctionIndex} (walker-verified; $origin)"
             )
         }
         if (hit.snippet.isNotBlank()) evidence.add("context: ${hit.snippet.take(180)}")
@@ -944,11 +1060,17 @@ object AssetGateScanner {
                 "This is Hermes v${info.version}, layout ${info.layoutClass}, ${info.stringCount} strings and ${info.functionCount} functions."
         )
         if (info.patchableFunctionIndex != null) {
+            val origin = if (info.patchSource == "proximity") {
+                "caller-site proximity heuristic: nearest safe function to gate-string xref " +
+                    "#${info.proximityAnchorFunction ?: -1}, distance ${info.proximityDistance ?: 0}"
+            } else {
+                "direct string-xref candidate"
+            }
             steps.add(
-                "AUTO-PATCH (when this finding is selected): ${patchModeVerb(info)} in function " +
+                "AUTO-PATCH (when this finding is selected, $origin): ${patchModeVerb(info)} in function " +
                     "#${info.patchableFunctionIndex} (first LoadConstFalse at file offset " +
                     "0x${(info.patchSiteOffset ?: 0).toString(16)}) — no HASM reassembly needed. " +
-                    "The manual steps below remain the fallback."
+                    "If it picks the wrong gate, confirm in disassembly and use the manual steps below."
             )
         }
         if (info.version <= 96) {
@@ -981,22 +1103,39 @@ object AssetGateScanner {
                     labels.joinToString("; ") +
                     ". These functions contain this string id as a 32-bit operand; start the HASM review there."
             )
-            if (info.candidate16Functions.isNotEmpty()) {
-                val labels16 = when {
-                    info.candidate16Details.isNotEmpty() -> info.candidate16Details
-                    info.candidate16Labels.isNotEmpty() -> info.candidate16Labels
-                    else -> info.candidate16Functions.map { "#$it" }
-                }
-                steps.add(
-                    "16-bit operand candidates (weaker byte-scan hints, verify in disassembly): " +
-                        labels16.joinToString("; ")
-                )
-            }
             val first = info.candidateFunctions.first()
             steps.add(
                 "Emit editable HASM for the top candidate: hermes-decomp emit-hasm '${hit.path}' " +
                     "--function $first -o func_$first.hasm " +
                     "(or use the matching function section in hbctool)."
+            )
+        }
+        if (info.candidate16Functions.isNotEmpty()) {
+            val labels16 = when {
+                info.candidate16Details.isNotEmpty() -> info.candidate16Details
+                info.candidate16Labels.isNotEmpty() -> info.candidate16Labels
+                else -> info.candidate16Functions.map { "#$it" }
+            }
+            val emitHint = if (info.candidateFunctions.isEmpty()) {
+                " Emit HASM for one with hermes-decomp emit-hasm '${hit.path}' --function <index> -o func.hasm."
+            } else {
+                ""
+            }
+            steps.add(
+                "16-bit operand candidates (weaker byte-scan hints, verify in disassembly): " +
+                    labels16.joinToString("; ") + "." + emitHint
+            )
+        }
+        if (info.proximityFunctions.isNotEmpty()) {
+            val labels = when {
+                info.proximityDetails.isNotEmpty() -> info.proximityDetails
+                info.proximityLabels.isNotEmpty() -> info.proximityLabels
+                else -> info.proximityFunctions.map { "#$it" }
+            }
+            steps.add(
+                "Nearby caller-site candidates (proximity heuristic, not direct string xrefs): " +
+                    labels.joinToString("; ") +
+                    ". These have walker-verified LoadConstFalse plans; confirm the caller/gate relationship in disassembly."
             )
         }
         if (info.version <= 98) {

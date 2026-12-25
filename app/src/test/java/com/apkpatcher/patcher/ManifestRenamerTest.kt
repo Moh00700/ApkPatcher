@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -383,7 +384,8 @@ class ManifestRenamerTest {
         utf16: Boolean,
         pkg: String?,
         appLabel: String?,
-        activityLabel: String?
+        activityLabel: String?,
+        styledCount: Int = 0
     ): ByteArray {
         val strings = ArrayList<String>()
         fun idx(value: String): Int {
@@ -422,20 +424,55 @@ class ManifestRenamerTest {
             }
             while (poolData.size() % 4 != 0) poolData.write(0)
         }
-        val stringsStart = 28 + strings.size * 4
-        val poolBytes = poolData.toByteArray()
-        val poolSize = stringsStart + poolBytes.size
+        check(styledCount <= strings.size)
+        val stringsStart = 28 + strings.size * 4 + styledCount * 4
+        val stringData = poolData.toByteArray()
+        val styleDataBuffer = ByteArrayOutputStream()
+        val styleOffsets = IntArray(styledCount)
+        for (i in 0 until styledCount) {
+            styleOffsets[i] = styleDataBuffer.size()
+            if (i % 2 == 0) {
+                // One span: name index 0, firstChar 0, lastChar 2.
+                val span = ByteArray(12)
+                putU32(span, 0, 0)
+                putU32(span, 4, 0)
+                putU32(span, 8, 2)
+                styleDataBuffer.write(span)
+            }
+            val endWord = ByteArray(4)
+            putU32(endWord, 0, -1)
+            styleDataBuffer.write(endWord)
+        }
+        if (styledCount > 0) {
+            // AOSP requires the final 12 bytes to be a full END span.
+            repeat(3) {
+                val endWord = ByteArray(4)
+                putU32(endWord, 0, -1)
+                styleDataBuffer.write(endWord)
+            }
+        }
+        val styleData = styleDataBuffer.toByteArray()
+        val stylesStart = if (styledCount > 0) stringsStart + stringData.size else 0
+        val poolSize = if (styledCount > 0) {
+            stylesStart + styleData.size
+        } else {
+            stringsStart + stringData.size
+        }
         val pool = ByteArray(poolSize)
         putU16(pool, 0, 0x0001)
         putU16(pool, 2, 28)
         putU32(pool, 4, poolSize)
         putU32(pool, 8, strings.size)
-        putU32(pool, 12, 0)
+        putU32(pool, 12, styledCount)
         putU32(pool, 16, if (utf16) 0 else 0x100)
         putU32(pool, 20, stringsStart)
-        putU32(pool, 24, 0)
+        putU32(pool, 24, stylesStart)
         for (i in strings.indices) putU32(pool, 28 + i * 4, offsets[i])
-        poolBytes.copyInto(pool, stringsStart)
+        for (i in 0 until styledCount) {
+            putU32(pool, 28 + (strings.size + i) * 4, styleOffsets[i])
+        }
+        stringData.copyInto(pool, stringsStart)
+        if (styledCount > 0) styleData.copyInto(pool, stylesStart)
 
         fun startElement(nameIndex: Int, attrs: List<IntArray>): ByteArray {
             val b = ByteArray(36 + 20 * attrs.size)
@@ -571,6 +608,157 @@ class ManifestRenamerTest {
         )
         val renamed = ManifestRenamer.renamePackage(manifest, "com.new.package")
         assertTrue(renamed.contentEquals(manifest))
+    }
+
+    @Test
+    fun renamePreservesStyledUtf8StringPool() {
+        assertRenamePreservesStyledPool(utf16 = false)
+    }
+
+    @Test
+    fun renamePreservesStyledUtf16StringPool() {
+        assertRenamePreservesStyledPool(utf16 = true)
+    }
+
+    private fun assertRenamePreservesStyledPool(utf16: Boolean) {
+        val manifest = syntheticRichManifest(
+            utf16 = utf16, pkg = "com.example.app",
+            appLabel = "Old Styled App", activityLabel = "Old Activity",
+            styledCount = 3
+        )
+        val originalPool = firstStringPool(manifest)
+        val originalCount = u32(originalPool, 8)
+        val originalStyleCount = u32(originalPool, 12)
+        val originalStringsStart = u32(originalPool, 20)
+        val originalStylesStart = u32(originalPool, 24)
+        assertEquals(3, originalStyleCount)
+        assertTrue(originalStylesStart > originalStringsStart)
+        val originalStyles = originalPool.copyOfRange(originalStylesStart, originalPool.size)
+        val originalStyleOffsets = IntArray(originalStyleCount) {
+            u32(originalPool, 28 + (originalCount + it) * 4)
+        }
+        val originalStringData = originalPool.copyOfRange(originalStringsStart, originalStylesStart)
+
+        val newLabel = if (utf16) "تطبيق منسق" else "Styled Renamed App"
+        val renamed = ManifestRenamer.rename(manifest, newLabel)
+        assertValidChunkSequence(renamed)
+        val renamedPool = firstStringPool(renamed)
+        val newCount = u32(renamedPool, 8)
+        assertEquals(originalCount + 1, newCount)
+        assertEquals(originalStyleCount, u32(renamedPool, 12))
+        val newStringsStart = u32(renamedPool, 20)
+        assertEquals(originalStringsStart + 4, newStringsStart)
+        val newStylesStart = u32(renamedPool, 24)
+        assertTrue(newStylesStart > originalStylesStart)
+        assertEquals(0, renamedPool.size % 4)
+
+        // Original string offsets and string data stay byte-identical at the front.
+        for (i in 0 until originalCount) {
+            assertEquals(u32(originalPool, 28 + i * 4), u32(renamedPool, 28 + i * 4))
+        }
+        assertTrue(
+            originalStringData.contentEquals(
+                renamedPool.copyOfRange(newStringsStart, newStringsStart + originalStringData.size)
+            )
+        )
+        // Style offsets keep their relative values; the style payload shifts intact.
+        for (i in 0 until originalStyleCount) {
+            assertEquals(
+                originalStyleOffsets[i],
+                u32(renamedPool, 28 + (newCount + i) * 4)
+            )
+        }
+        val newStyles = renamedPool.copyOfRange(newStylesStart, renamedPool.size)
+        assertTrue(originalStyles.contentEquals(newStyles))
+
+        // The appended string lives in string data before the shifted style block.
+        val appended = renamedPool.copyOfRange(
+            newStringsStart + originalStringData.size, newStylesStart
+        )
+        val labelBytes = newLabel.toByteArray(if (utf16) Charsets.UTF_16LE else Charsets.UTF_8)
+        assertTrue(appended.size >= labelBytes.size + 4)
+        val stringDataText = if (utf16) {
+            utf16Text(renamedPool.copyOfRange(newStringsStart, newStylesStart))
+        } else {
+            String(renamedPool.copyOfRange(newStringsStart, newStylesStart), Charsets.UTF_8)
+        }
+        assertTrue("new label missing from renamed pool", stringDataText.contains(newLabel))
+        // AOSP rejects styled pools unless the final 12 bytes are an END span.
+        for (i in 1..3) {
+            assertEquals(-1, u32(renamedPool, renamedPool.size - i * 4))
+        }
+
+        // A second rename keeps the style block valid too.
+        val secondLabel = if (utf16) "اسم ثان" else "Second Styled Name"
+        val renamedTwice = ManifestRenamer.rename(renamed, secondLabel)
+        assertValidChunkSequence(renamedTwice)
+        val twicePool = firstStringPool(renamedTwice)
+        assertEquals(originalStyleCount, u32(twicePool, 12))
+        val twiceStylesStart = u32(twicePool, 24)
+        assertTrue(twiceStylesStart > newStylesStart)
+        assertTrue(originalStyles.contentEquals(twicePool.copyOfRange(twiceStylesStart, twicePool.size)))
+        val twiceStringsStart = u32(twicePool, 20)
+        val twiceText = if (utf16) {
+            utf16Text(twicePool.copyOfRange(twiceStringsStart, twiceStylesStart))
+        } else {
+            String(twicePool.copyOfRange(twiceStringsStart, twiceStylesStart), Charsets.UTF_8)
+        }
+        assertTrue(twiceText.contains(secondLabel))
+    }
+
+    @Test
+    fun renamePackagePreservesStyledPool() {
+        val manifest = syntheticRichManifest(
+            utf16 = false, pkg = "com.old.app",
+            appLabel = "Styled App", activityLabel = null,
+            styledCount = 2
+        )
+        val originalPool = firstStringPool(manifest)
+        val originalStyles = originalPool.copyOfRange(u32(originalPool, 24), originalPool.size)
+        val renamed = ManifestRenamer.renamePackage(manifest, "com.example.much.longer.package")
+        assertValidChunkSequence(renamed)
+        val newPool = firstStringPool(renamed)
+        assertEquals(2, u32(newPool, 12))
+        val newStylesStart = u32(newPool, 24)
+        assertTrue(newStylesStart > u32(originalPool, 24))
+        assertTrue(originalStyles.contentEquals(newPool.copyOfRange(newStylesStart, newPool.size)))
+        val newStringsStart = u32(newPool, 20)
+        val stringData = String(
+            newPool.copyOfRange(newStringsStart, newStylesStart), Charsets.UTF_8
+        )
+        assertTrue(stringData.contains("com.example.much.longer.package"))
+    }
+
+    @Test
+    fun renameRejectsStyledPoolWithMissingStylesStart() {
+        val manifest = syntheticRichManifest(
+            utf16 = false, pkg = "com.example.app",
+            appLabel = "Old App", activityLabel = null
+        )
+        val corrupt = manifest.copyOf()
+        val poolOffset = firstStringPoolOffset(corrupt)
+        putU32(corrupt, poolOffset + 12, 1) // claim one style entry
+        putU32(corrupt, poolOffset + 24, 0) // but drop stylesStart
+        assertThrows(IllegalStateException::class.java) {
+            ManifestRenamer.rename(corrupt, "New Label")
+        }
+    }
+
+    private fun firstStringPoolOffset(manifest: ByteArray): Int {
+        var offset = u16(manifest, 2)
+        while (offset + 8 <= manifest.size) {
+            val type = u16(manifest, offset)
+            val size = u32(manifest, offset + 4)
+            if (type == 0x0001) return offset
+            if (size < 8) break
+            offset += size
+        }
+        throw AssertionError("manifest has no string pool")
+    }
+
+    private fun firstStringPool(manifest: ByteArray): ByteArray {
+        val offset = firstStringPoolOffset(manifest)
+        return manifest.copyOfRange(offset, offset + u32(manifest, offset + 4))
     }
 
     @Test

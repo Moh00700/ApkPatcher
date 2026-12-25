@@ -28,6 +28,8 @@ object HermesBytecode {
     private const val MAX_FUNCTIONS = 200_000
     private const val MAX_STRING_BYTES = 8_192
     private const val MAX_TOTAL_CHARS = 8_000_000
+    private const val MAX_PROXIMITY_FUNCTION_SIZE = 64 * 1024
+    private const val MAX_PROXIMITY_SCANS = 48
 
     data class Header(
         val version: Int,
@@ -95,6 +97,18 @@ object HermesBytecode {
         val functionSize: Int,
         val firstHitOffset: Int,
         val hitCount: Int
+    )
+
+    /**
+     * Caller-site proximity heuristic candidate: a function near a gate
+     * string's xref function that still has a walker-verified gate plan.
+     * Proximity is only a hint; the plan itself is walker-verified.
+     */
+    data class NearbyGate(
+        val functionIndex: Int,
+        val anchorFunctionIndex: Int,
+        val indexDistance: Int,
+        val plan: GatePatchPlan
     )
 
     private data class Layout(
@@ -412,6 +426,89 @@ object HermesBytecode {
     ): Map<Int, List<Int>> =
         findStringXrefDetails16(bytes, bundle, stringIds, maxResults, isActive)
             .mapValues { entry -> entry.value.map { it.functionIndex } }
+
+    /**
+     * Caller-site proximity heuristic. A gate string often lives in a helper
+     * or accessor function that is not itself a safe LoadConstFalse gate
+     * (e.g. `return user.isPremium`), while the patchable boolean gate sits
+     * in a neighbouring function that references it (a caller/component).
+     *
+     * Walks the function table outwards from [anchorFunctionIndices] (the
+     * direct string-xref candidates), examines functions within [maxDistance]
+     * table positions, and returns up to [maxResults] that still have a
+     * walker-verified [gatePatchPlan], ranked by nearest table position and
+     * then lowest function index. This is a heuristic hint only: the caller
+     * relationship is not decoded, so surfaced candidates must be verified
+     * in a disassembly; only the LoadConstFalse plan itself is verified.
+     */
+    fun findNearbyGateCandidates(
+        bytes: ByteArray,
+        bundle: Bundle,
+        anchorFunctionIndices: Collection<Int>,
+        maxDistance: Int = 4,
+        maxResults: Int = 4,
+        isActive: () -> Boolean = { true }
+    ): List<NearbyGate> {
+        if (anchorFunctionIndices.isEmpty() || bundle.functions.isEmpty() ||
+            maxDistance <= 0 || maxResults <= 0
+        ) {
+            return emptyList()
+        }
+        val anchorSet = anchorFunctionIndices.toHashSet()
+        val positionByIndex = HashMap<Int, Int>(bundle.functions.size * 2)
+        bundle.functions.forEachIndexed { position, fn -> positionByIndex[fn.index] = position }
+        val anchors = anchorFunctionIndices
+            .mapNotNull { index -> positionByIndex[index]?.let { index to it } }
+            .distinctBy { it.first }
+        if (anchors.isEmpty()) return emptyList()
+
+        val nearest = HashMap<Int, Pair<Int, Int>>() // functionIndex -> (distance, anchorIndex)
+        for ((anchorIndex, anchorPos) in anchors) {
+            for (distance in 1..maxDistance) {
+                val before = anchorPos - distance
+                val after = anchorPos + distance
+                for (pos in intArrayOf(before, after)) {
+                    if (pos !in bundle.functions.indices) continue
+                    val fn = bundle.functions[pos]
+                    if (fn.index in anchorSet) continue
+                    val previous = nearest[fn.index]
+                    if (previous == null ||
+                        distance < previous.first ||
+                        (distance == previous.first && anchorIndex < previous.second)
+                    ) {
+                        nearest[fn.index] = distance to anchorIndex
+                    }
+                }
+            }
+        }
+        if (nearest.isEmpty()) return emptyList()
+
+        val ordered = nearest.entries.sortedWith(
+            compareBy<Map.Entry<Int, Pair<Int, Int>>> { it.value.first }
+                .thenBy { it.key }
+                .thenBy { it.value.second }
+        )
+        val results = ArrayList<NearbyGate>(minOf(maxResults, ordered.size))
+        var scans = 0
+        for ((functionIndex, anchorInfo) in ordered) {
+            if (!isActive()) break
+            if (results.size >= maxResults || scans >= MAX_PROXIMITY_SCANS) break
+            val position = positionByIndex[functionIndex] ?: continue
+            val fn = bundle.functions[position]
+            if (fn.bytecodeSize > MAX_PROXIMITY_FUNCTION_SIZE) continue
+            scans++
+            val plan = gatePatchPlan(bytes, bundle, functionIndex) ?: continue
+            results.add(
+                NearbyGate(
+                    functionIndex = functionIndex,
+                    anchorFunctionIndex = anchorInfo.second,
+                    indexDistance = anchorInfo.first,
+                    plan = plan
+                )
+            )
+        }
+        return results
+    }
 
     private fun scanStringXrefs(
         bytes: ByteArray,

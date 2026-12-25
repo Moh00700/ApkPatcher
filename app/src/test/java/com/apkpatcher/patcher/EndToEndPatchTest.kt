@@ -291,6 +291,14 @@ class EndToEndPatchTest {
                 "Hermes finding must be auto-patchable: ${finding!!.patchEngine}",
                 finding.patchable
             )
+            val plans = ApkPatcher.plan(context, apk, listOf(finding))
+            val plan = plans.firstOrNull { it.signature == finding.methodSignature }
+            assertNotNull("no Hermes plan: $plans", plan)
+            val hermesPlan = plan!!
+            assertTrue("Hermes plan must be applicable: $hermesPlan", hermesPlan.applicable)
+            assertEquals(ApkPatcher.Strategy.ASSET_REWRITE, hermesPlan.strategy)
+            assertEquals("Hermes Bytecode", hermesPlan.className)
+            assertEquals("HBC", hermesPlan.returnType)
 
             val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
             DeviceApkSigner.importPkcs12(p12, "testpass")

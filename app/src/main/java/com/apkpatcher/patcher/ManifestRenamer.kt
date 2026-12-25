@@ -831,19 +831,28 @@ object ManifestRenamer {
     private fun decodeStrings(chunk: ByteArray): List<String> {
         val headerSize = u16(chunk, 2)
         val count = u32(chunk, 8)
+        val styleCount = u32(chunk, 12)
         val flags = u32(chunk, 16)
         val stringsStart = u32(chunk, 20)
+        val stylesStart = u32(chunk, 24)
         val utf8 = (flags and UTF8_FLAG) != 0
         if (count < 0 || headerSize < 28 || stringsStart < 0 || stringsStart > chunk.size) {
             throw IllegalStateException("Invalid manifest string pool")
         }
+        // Styled pools place span data after the string data, so cap reads at
+        // stylesStart when the style table is present and sane.
+        val dataEnd = if (styleCount > 0 && stylesStart > stringsStart && stylesStart <= chunk.size) {
+            stylesStart
+        } else {
+            chunk.size
+        }
         val out = ArrayList<String>(count)
         for (i in 0 until count) {
             val offPos = headerSize + i * 4
-            if (offPos + 4 > chunk.size) throw IllegalStateException("Truncated manifest string offsets")
+            if (offPos + 4 > dataEnd) throw IllegalStateException("Truncated manifest string offsets")
             val strOff = u32(chunk, offPos)
             var p = stringsStart + strOff
-            if (p < 0 || p >= chunk.size) {
+            if (p < 0 || p >= dataEnd) {
                 out.add("")
                 continue
             }
@@ -851,31 +860,31 @@ object ManifestRenamer {
                 val len = u8(chunk, p)
                 p++
                 if (len and 0x80 != 0) {
-                    if (p >= chunk.size) { out.add(""); continue }
+                    if (p >= dataEnd) { out.add(""); continue }
                     u8(chunk, p) // second character-count byte; byteLen below is authoritative
                     p++
                 }
-                if (p >= chunk.size) { out.add(""); continue }
+                if (p >= dataEnd) { out.add(""); continue }
                 var byteLen = u8(chunk, p)
                 p++
                 if (byteLen and 0x80 != 0) {
-                    if (p >= chunk.size) { out.add(""); continue }
+                    if (p >= dataEnd) { out.add(""); continue }
                     byteLen = ((byteLen and 0x7F) shl 8) or u8(chunk, p)
                     p++
                 }
-                val end = minOf(chunk.size, p + byteLen)
+                val end = minOf(dataEnd, p + byteLen)
                 out.add(String(chunk, p, (end - p).coerceAtLeast(0), Charsets.UTF_8))
             } else {
-                if (p + 2 > chunk.size) { out.add(""); continue }
+                if (p + 2 > dataEnd) { out.add(""); continue }
                 var len = u16(chunk, p)
                 p += 2
                 if (len and 0x8000 != 0) {
-                    if (p + 2 > chunk.size) { out.add(""); continue }
+                    if (p + 2 > dataEnd) { out.add(""); continue }
                     len = ((len and 0x7FFF) shl 16) or u16(chunk, p)
                     p += 2
                 }
                 val byteLen = len * 2
-                val end = minOf(chunk.size, p + byteLen)
+                val end = minOf(dataEnd, p + byteLen)
                 out.add(String(chunk, p, (end - p).coerceAtLeast(0), Charsets.UTF_16LE))
             }
         }
@@ -891,10 +900,25 @@ object ManifestRenamer {
         val stringsStart = u32(chunk, 20)
         val stylesStart = u32(chunk, 24)
         val utf8 = (flags and UTF8_FLAG) != 0
-        val styleStartAbs = if (stylesStart != 0) stylesStart else chunk.size
+        // Match ResStringPool: stylesStart is only meaningful when styleCount > 0.
+        val hasStyles = styleCount > 0
+        if (stringCount < 0 || styleCount < 0 ||
+            (hasStyles && (stylesStart <= stringsStart || stylesStart >= chunk.size))
+        ) {
+            throw IllegalStateException("Invalid manifest string pool style table")
+        }
+        val styleStartAbs = if (hasStyles) stylesStart else chunk.size
         val stringDataSize = styleStartAbs - stringsStart
-        if (stringCount < 0 || styleCount < 0 || stringDataSize < 0) {
+        if (stringDataSize < 0) {
             throw IllegalStateException("Invalid manifest string pool layout")
+        }
+        val offsetTableEnd = headerSize.toLong() +
+            (stringCount.toLong() + styleCount.toLong()) * 4L
+        if (offsetTableEnd > stringsStart.toLong() ||
+            offsetTableEnd > styleStartAbs.toLong() ||
+            offsetTableEnd > chunk.size.toLong()
+        ) {
+            throw IllegalStateException("Truncated manifest string/style offsets")
         }
 
         val encoded = values.map { encodePoolString(it, utf8) }
@@ -903,7 +927,11 @@ object ManifestRenamer {
         val rawDataSize = stringDataSize + addedBytes
         val pad = (4 - (rawDataSize % 4)) % 4
         val newStringsStart = stringsStart + offsetGrow
-        val newStylesStart = if (stylesStart != 0) stylesStart + offsetGrow + addedBytes + pad else 0
+        // Existing style offsets are relative to stylesStart and stay valid;
+        // the whole style block shifts past the grown string offset table and
+        // the appended string bytes. New strings are past styleCount, so they
+        // simply have no style spans.
+        val newStylesStart = if (hasStyles) stylesStart + offsetGrow + addedBytes + pad else 0
         val newSize = chunk.size + offsetGrow + addedBytes + pad
 
         val out = ByteArray(newSize)
@@ -916,7 +944,6 @@ object ManifestRenamer {
         putU32(out, 24, newStylesStart)
 
         val oldOffsetEnd = headerSize + stringCount * 4
-        if (oldOffsetEnd > chunk.size) throw IllegalStateException("Truncated manifest string offsets")
         chunk.copyInto(out, headerSize, headerSize, oldOffsetEnd)
 
         var writePos = oldOffsetEnd
@@ -928,7 +955,6 @@ object ManifestRenamer {
         }
 
         val oldStyleOffsetsEnd = oldOffsetEnd + styleCount * 4
-        if (oldStyleOffsetsEnd > chunk.size) throw IllegalStateException("Truncated manifest style offsets")
         if (styleCount > 0) {
             chunk.copyInto(out, writePos, oldOffsetEnd, oldStyleOffsetsEnd)
             writePos += styleCount * 4
@@ -942,8 +968,7 @@ object ManifestRenamer {
             enc.copyInto(out, dataPos)
             dataPos += enc.size
         }
-        dataPos += pad
-        if (stylesStart != 0) {
+        if (hasStyles) {
             val stylesLen = chunk.size - stylesStart
             if (stylesLen > 0) chunk.copyInto(out, newStylesStart, stylesStart, chunk.size)
         }

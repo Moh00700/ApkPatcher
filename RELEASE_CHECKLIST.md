@@ -44,10 +44,11 @@ patched outputs.
 2. JDK 17 (temurin) and Gradle 8.11.1 via the wrapper
    (`./gradlew`; `gradle/actions/setup-gradle` caches it without pinning).
 3. One invocation: `./gradlew lintDebug lintRelease testDebugUnitTest
-   assembleDebug assembleRelease --stacktrace` (lint aborts on errors;
-   warnings-as-errors for lint flips on after the first green lint run). The unit tests are pure-JVM (dex patcher hardening,
+   assembleDebug assembleRelease --stacktrace` (lint aborts on errors and
+   treats warnings as errors in both debug and release). The unit tests are
+   pure-JVM (dex patcher hardening,
    Hermes/JS/DotNet/PairIP parsers over synthetic fixtures, manifest
-   renamer, container import).
+   renamer including styled string pools, container import).
 4. The signing-key step (above) exports `RELEASE_*` into `$GITHUB_ENV`
    before the build.
 5. CI verifies with `apksigner verify --verbose --print-certs` and writes
@@ -86,9 +87,13 @@ shrinking is ever enabled.
 - [ ] Anti-tamper card appears; HIGH risk shows the "PATCH ANYWAY" dialog.
 - [ ] React Native / Cordova plain-JS gate: asset findings appear; safe rewrites
       are applied or marked manual-only with steps.
-- [ ] Hermes bytecode findings stay manual with version-specific HASM steps;
-      evidence shows HBC version, layout, string id/kind and candidate
-      functions (32-bit operand scan — verify in disassembly).
+- [ ] Hermes bytecode gate with a walker-verified LoadConstFalse plan is
+      auto-patchable (flip/body-replace) and the patched bundle re-verifies;
+      evidence shows HBC version, layout, string id/kind, candidate functions
+      (32-bit operand scan — verify in disassembly) and a nearby caller-site
+      proximity hint when the direct xref function itself has no safe plan.
+- [ ] Hermes bytecode gate without a safe plan stays manual with
+      version-specific HASM steps.
 - [ ] PairIP-protected APK: `PAIRIP LICENSE` and `PAIRIP NATIVE` findings appear;
       patched output redirects the PairIP manifest wrapper to the app-owned
       Application class, rewrites inline native termination syscalls to
@@ -130,10 +135,16 @@ layout assumptions and re-scan the fixtures before tagging.
 
 ## Known limitations
 
-- Hermes bytecode gates are not auto-patched.
+- Hermes auto-patching only rewrites a walker-verified pure getter body
+  (`LoadConstFalse`/`Move`/`Ret`) or one LoadConstFalse site. When a gate
+  string's direct xref function has no safe plan (e.g. an accessor that calls
+  a helper), AUTO-PATCH falls back to the nearest function-table neighbour
+  with a verified LoadConstFalse plan (caller-site proximity heuristic) —
+  table proximity is only a hint, so confirm in HASM if it picks the wrong
+  gate. Other functions stay manual.
 - Hermes candidate functions come from a 32-bit operand byte scan; 16-bit
-  operand references are not detected and coincidental matches are possible —
-  always confirm in HASM before patching.
+  operand references are surfaced as weaker hints in steps/evidence, and
+  coincidental matches are possible — always confirm in HASM before patching.
 - Server-side entitlement checks can re-lock features after syncing.
 - PairIP native patching is best-effort: it rewrites inline termination syscall
   numbers in `libpairipcore.so` (AArch64, ARM/Thumb, x86-64, x86-32 `int 0x80`) and redirects the

@@ -1,5 +1,6 @@
 package com.apkpatcher.analyzer
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -7,6 +8,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Pure-JVM regression tests for [HermesBytecode]. Fixtures are synthetic HBC
@@ -471,6 +476,175 @@ class HermesBytecodeTest {
         for (version in listOf(93, 94, 95, 96)) {
             assertEquals("HBC v$version Inc size", 3, HermesOpcodeTables.SIZES.getValue(version)[37])
         }
+    }
+
+    @Test
+    fun findsNearestWalkerVerifiedProximityCandidates() {
+        // v99: GetByIdLong (opcode 70, size 8) reads string id 0 but has no
+        // LoadConstFalse, so it is not a safe gate on its own.
+        val xrefNoGate = byteArrayOf(70, 1, 0, 0, 0, 0, 0, 0, 118, 0)
+        val getter = byteArrayOf(150.toByte(), 0, 118, 0)
+        val singleNonGetter = byteArrayOf(
+            144.toByte(), 0, 1, 0, 150.toByte(), 2, 118, 0
+        )
+        val filler = ByteArray(16) { 0xEE.toByte() }
+        val funcs = listOf(
+            xrefNoGate,      // #0 anchor, unpatchable
+            getter,          // #1 distance 1, BODY_REPLACE
+            filler,          // #2 walker rejects unknown opcode
+            singleNonGetter, // #3 distance 3, SINGLE
+            getter,          // #4 distance 4, BODY_REPLACE
+            getter           // #5 distance 5, outside default window
+        )
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello"), false to utf8("isPremium")),
+            listOf(false to 2),
+            0,
+            funcs
+        )
+        val bundle = HermesBytecode.parse(bytes)
+        assertNotNull(bundle)
+        val b = bundle!!
+
+        val nearby = HermesBytecode.findNearbyGateCandidates(
+            bytes, b, setOf(0), maxDistance = 4, maxResults = 4
+        )
+        assertEquals(listOf(1, 3, 4), nearby.map { it.functionIndex })
+        assertEquals(listOf(1, 3, 4), nearby.map { it.indexDistance })
+        assertTrue(nearby.all { it.anchorFunctionIndex == 0 })
+        assertEquals(HermesBytecode.GatePatchMode.BODY_REPLACE, nearby[0].plan.mode)
+        assertEquals(HermesBytecode.GatePatchMode.SINGLE, nearby[1].plan.mode)
+        assertEquals(1, HermesBytecode.findNearbyGateCandidates(
+            bytes, b, setOf(0), maxDistance = 4, maxResults = 1
+        ).size)
+        assertTrue(HermesBytecode.findNearbyGateCandidates(
+            bytes, b, emptySet()
+        ).isEmpty())
+        assertTrue(HermesBytecode.findNearbyGateCandidates(
+            bytes, b, setOf(999)
+        ).isEmpty())
+    }
+
+    private fun scanHermesBundle(bytes: ByteArray): List<AnalysisResult> {
+        val dir = Files.createTempDirectory("hermes-scan").toFile()
+        val apk = File(dir, "hermes.apk")
+        try {
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("assets/index.android.bundle"))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            return runBlocking { AssetGateScanner.scan(apk) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun proximityFixture(directPatchable: Boolean): ByteArray {
+        val xref = if (directPatchable) {
+            // GetByIdLong + LoadConstFalse r0 + Ret r0: one direct false site.
+            byteArrayOf(70, 1, 0, 0, 0, 0, 0, 0, 150.toByte(), 0, 118, 0)
+        } else {
+            // GetByIdLong + Ret r0: a real string xref with no false to flip.
+            byteArrayOf(70, 1, 0, 0, 0, 0, 0, 0, 118, 0)
+        }
+        val getter = byteArrayOf(150.toByte(), 0, 118, 0)
+        return buildHbc(
+            99, 12,
+            listOf(false to utf8("isPremium"), false to utf8("gateHelper")),
+            listOf(false to 2),
+            0,
+            listOf(xref, getter)
+        )
+    }
+
+    @Test
+    fun scannerFallsBackToProximityCallerCandidateWhenXrefIsNotPatchable() {
+        val bytes = proximityFixture(directPatchable = false)
+        val findings = scanHermesBundle(bytes)
+        val finding = findings.firstOrNull { it.type == AnalysisResult.Type.HERMES_GATE }
+        assertNotNull("Hermes proximity finding missing: $findings", finding)
+        val h = finding!!
+        assertTrue("proximity finding must be auto-patchable", h.patchable)
+        assertEquals(HermesBytecode.PATCH_ENGINE, h.patchEngine)
+        assertEquals("1", h.assetToken)
+        assertTrue(h.patchHint.contains("proximity", ignoreCase = true))
+        assertTrue(h.description.contains("proximity", ignoreCase = true))
+        assertTrue(h.evidence.any { it.contains("nearby caller-site", ignoreCase = true) })
+        assertTrue(h.evidence.any { it.contains("proximity heuristic", ignoreCase = true) })
+
+        val bundle = HermesBytecode.parse(bytes)!!
+        val outcome = HermesBytecode.patchHermesGateFunction(bytes, bundle, 1)
+        assertNotNull(outcome.detail, outcome.bytes)
+        val patched = outcome.bytes
+        assertNotNull(patched)
+        val reparsed = HermesBytecode.parse(patched!!)!!
+        assertTrue(
+            HermesBytecode.findLoadConstFalseSites(patched, reparsed, 1).isEmpty()
+        )
+        val fn = reparsed.functions.first { it.index == 1 }
+        assertEquals(149, patched[fn.bytecodeOffset].toInt() and 0xFF)
+    }
+
+    @Test
+    fun scannerPrefersDirectPatchableXrefOverProximityCandidate() {
+        val bytes = proximityFixture(directPatchable = true)
+        val findings = scanHermesBundle(bytes)
+        val h = findings.firstOrNull { it.type == AnalysisResult.Type.HERMES_GATE }
+        assertNotNull("Hermes direct finding missing: $findings", h)
+        assertTrue(h!!.patchable)
+        assertEquals("0", h.assetToken)
+        assertFalse(h.description.contains("proximity", ignoreCase = true))
+    }
+
+    @Test
+    fun proximityFallbackClaimsDistinctFunctionsForMultipleGateStrings() {
+        // Both gate strings xref function #0, which has no LoadConstFalse.
+        val idsInOne = byteArrayOf(
+            70, 1, 0, 0, 0, 0, 0, 0, // GetByIdLong string #0
+            70, 1, 0, 0, 1, 0, 0, 0, // GetByIdLong string #1
+            118, 0
+        )
+        val getter = byteArrayOf(150.toByte(), 0, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("isPremium"), false to utf8("isVip")),
+            listOf(false to 2),
+            0,
+            listOf(idsInOne, getter, getter)
+        )
+        val findings = scanHermesBundle(bytes)
+            .filter { it.type == AnalysisResult.Type.HERMES_GATE }
+        assertEquals(2, findings.size)
+        assertTrue(findings.all { it.patchable })
+        assertEquals(setOf("1", "2"), findings.mapNotNull { it.assetToken }.toSet())
+        assertTrue(findings.all { it.patchHint.contains("proximity", ignoreCase = true) })
+    }
+
+    @Test
+    fun scannerKeepsSharedDirectPatchableFunctionForBothGateStrings() {
+        // Both gate strings xref function #0, which has one LoadConstFalse.
+        val shared = byteArrayOf(
+            70, 1, 0, 0, 0, 0, 0, 0,
+            70, 1, 0, 0, 1, 0, 0, 0,
+            150.toByte(), 0,
+            118, 0
+        )
+        val getter = byteArrayOf(150.toByte(), 0, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("isPremium"), false to utf8("isVip")),
+            listOf(false to 2),
+            0,
+            listOf(shared, getter)
+        )
+        val findings = scanHermesBundle(bytes)
+            .filter { it.type == AnalysisResult.Type.HERMES_GATE }
+        assertEquals(2, findings.size)
+        assertTrue(findings.all { it.patchable })
+        assertEquals(setOf("0"), findings.mapNotNull { it.assetToken }.toSet())
+        assertTrue(findings.none { it.description.contains("proximity", ignoreCase = true) })
     }
 
     @Test
