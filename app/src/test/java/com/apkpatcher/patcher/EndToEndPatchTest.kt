@@ -873,7 +873,7 @@ class EndToEndPatchTest {
                 org.jf.dexlib2.immutable.ImmutableField(
                     "Ltest/app/model/MemberStatus\$Patron;", "INSTANCE",
                     "Ltest/app/model/MemberStatus\$Patron;", 0x19,
-                    null, org.jf.dexlib2.immutable.ImmutableSet.of(), null
+                    null, org.jf.dexlib2.immutable.util.ImmutableSet.of(), null
                 )
             ),
             emptyList()
