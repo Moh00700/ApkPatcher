@@ -38,7 +38,6 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.patcher.ApkPatcher
@@ -181,9 +180,7 @@ private fun ReportSection(
                         line,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        fontSize = 11.sp
                     )
                 }
             }
