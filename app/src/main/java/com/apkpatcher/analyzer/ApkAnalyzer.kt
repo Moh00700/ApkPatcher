@@ -593,7 +593,13 @@ object ApkAnalyzer {
                 // keys in other methods. Lazily computed to avoid a second
                 // instruction scan otherwise. Evidence counts as context for
                 // structural/medium candidacy of this class's getters.
-                val classPremiumEvidence = if (namedContext) {
+                val classPremiumEvidence = if (namedContext ||
+                    isUiLikeClass(simple) ||
+                    LIBRARY_PREFIXES.any { classType.startsWith(it) }
+                ) {
+                    // Library/UI classes dominate huge APKs; scanning their
+                    // instructions for evidence is pure overhead (third-party
+                    // candidates are manual-only anyway).
                     false
                 } else {
                     classPremiumEvidence(cls)
@@ -1656,20 +1662,23 @@ object ApkAnalyzer {
         var simpleBoolGetters = 0
         var gateNamedGetter = false
         var scannedInstructions = 0
-        for (method in cls.methods) {
-            // Bound the extra scan: evidence is a hint, not worth minutes
-            // on huge classes. Repository/model classes are small.
-            if (scannedInstructions > 6000) break
+        // Bound the extra scan: evidence is a hint, not worth minutes on
+        // huge classes. Repository/model classes are small; cap both the
+        // method count and total instructions examined.
+        for ((methodIndex, method) in cls.methods.withIndex()) {
+            if (methodIndex >= 48 || scannedInstructions > 6000) break
             val impl = method.implementation ?: continue
             val instructions = try {
-                impl.instructions.toList()
+                impl.instructions
             } catch (_: Exception) {
                 continue
             }
-            scannedInstructions += instructions.size
+            var methodInstructionCount = 0
             var methodInvokes = false
             var methodFieldRead = false
             for (instr in instructions) {
+                methodInstructionCount++
+                scannedInstructions++
                 val opName = instr.opcode.name.lowercase(Locale.US)
                 if (opName.startsWith("invoke")) methodInvokes = true
                 if (opName.startsWith("iget") || opName.startsWith("sget")) {
@@ -1696,7 +1705,7 @@ object ApkAnalyzer {
             val ret = method.returnType.toString()
             if ((ret == "Z" || ret == BOXED_BOOLEAN) &&
                 method.parameterTypes.isEmpty() &&
-                instructions.size in 1..24 &&
+                methodInstructionCount in 1..24 &&
                 !methodInvokes && methodFieldRead
             ) {
                 simpleBoolGetters++

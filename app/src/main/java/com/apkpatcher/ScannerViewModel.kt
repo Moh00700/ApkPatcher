@@ -989,13 +989,17 @@ class ScannerViewModel @Inject constructor(
                     "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=$engine"
                 )
                 analyzeDexBundle(bundle.allApks, thisJob)
+                persistSession()
                 for (apk in bundle.allApks) {
                     analyzeAux(apk, thisJob, bundle.base)
                 }
+                persistSession()
                 for (apk in bundle.allApks) {
                     analyzeAssets(apk, thisJob)
                 }
+                persistSession()
                 analyzeNativeResources(bundle.allApks, thisJob)
+                persistSession()
                 analyzeEngine(bundle.allApks, engine, thisJob)
                 if (currentJob !== thisJob || thisJob?.isActive != true) return@launch
 
@@ -1179,6 +1183,9 @@ class ScannerViewModel @Inject constructor(
                     if (currentJob === job) {
                         if (results.none { it.methodSignature == result.methodSignature }) {
                             results.add(result)
+                            // Checkpoint partial results so a process kill
+                            // mid-scan keeps findings found so far.
+                            if (results.size % 25 == 0) persistSession()
                         }
                         ScanForegroundService.setStatus("Scanning… ${results.size} finding(s) so far")
                     }
