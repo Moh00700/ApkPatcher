@@ -213,7 +213,7 @@ fun CapabilityMatrixCard() {
 }
 
 @Composable
-private fun CapabilityDivider() {
+internal fun CapabilityDivider() {
     Box(
         Modifier
             .fillMaxWidth()
