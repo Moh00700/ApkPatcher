@@ -405,7 +405,6 @@ fun ScannerScreen(
                         appInfo = appInfo,
                         results = results,
                         profile = profile,
-                        tamperRisks = tamperRisks,
                         isHistoryView = isHistoryView,
                         onPickApk = onPickApk,
                         onDismissError = onDismissError,
@@ -511,7 +510,6 @@ fun ScannerScreen(
                         profile = profile,
                         plan = plan,
                         appInfo = appInfo,
-                        tamperRisks = tamperRisks,
                         autoSelectAll = autoSelectAll,
                         spoofInstallSource = spoofInstallSource,
                         selected = selected,
@@ -723,7 +721,6 @@ private fun StartContent(
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
-    tamperRisks: List<TamperRisk>,
     isHistoryView: Boolean,
     onPickApk: () -> Unit,
     onDismissError: () -> Unit,
@@ -762,7 +759,6 @@ private fun StartContent(
             appInfo = appInfo,
             results = results,
             profile = profile,
-            tamperRisks = tamperRisks,
             isHistoryView = isHistoryView,
             hasCurrent = hasCurrent,
             onOpenCurrent = onOpenCurrent
@@ -1047,7 +1043,6 @@ private fun LoadedAppInfoCard(
     appInfo: AppInfo?,
     results: List<AnalysisResult>,
     profile: AppProfile?,
-    tamperRisks: List<TamperRisk>,
     isHistoryView: Boolean,
     hasCurrent: Boolean,
     onOpenCurrent: () -> Unit
@@ -1209,15 +1204,6 @@ private fun LoadedAppInfoCard(
                             fontSize = 10.5.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (hasCurrent && tamperRisks.isNotEmpty()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "Anti-tamper: ${tamperRisks.size} check(s)",
-                            color = orangeColor(),
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.5.sp
                         )
                     }
                     if (!fileName.isNullOrBlank() && fileName != title) {
@@ -1599,7 +1585,6 @@ private fun ResultsContent(
     profile: AppProfile?,
     plan: Map<String, ApkPatcher.PlannedPatch>,
     appInfo: AppInfo?,
-    tamperRisks: List<TamperRisk>,
     autoSelectAll: Boolean,
     spoofInstallSource: Boolean,
     selected: Map<String, Boolean>,
@@ -1666,7 +1651,6 @@ private fun ResultsContent(
         (if (isImporting || hasApp) 1 else 0) +
         (if (errorMessage != null) 1 else 0) +
         (if (isHistoryView) 1 else 0) +
-        (if (tamperRisks.isNotEmpty()) 1 else 0) +
         (if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             1 + if (profile.workflow != null) 1 else 0
         } else {
@@ -1747,9 +1731,6 @@ private fun ResultsContent(
         }
         if (isHistoryView) {
             item { HistoryNotice(canReloadHistory, onReloadHistory) }
-        }
-        if (tamperRisks.isNotEmpty()) {
-            item { TamperCard(tamperRisks) }
         }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             item { ProfileBanner(profile) }
