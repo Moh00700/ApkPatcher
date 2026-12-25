@@ -207,7 +207,7 @@ object PairIpDisabler {
         var detected = false
         var keyImportGate = false
         val seen = HashSet<String>()
-        val emitted = ArrayList<AnalysisResult>()
+        val pending = ArrayList<PendingCheck>()
 
         for (entryName in entries) {
             val dex = try {
@@ -234,7 +234,9 @@ object PairIpDisabler {
                     if (!seen.add(signature)) continue
 
                     val kind = strategyFor(cls.type, name, ret) ?: continue
-                    emitted.add(result(cls.type, dotted, name, params, ret, signature, kind, apkFile.name))
+                    pending.add(
+                        PendingCheck(cls.type, dotted, name, params, ret, signature, kind)
+                    )
                 }
             }
         }
@@ -244,21 +246,45 @@ object PairIpDisabler {
         // bytecode. Neutralising StartupLauncher / InitContextProvider or
         // stripping the factory here makes the app fail to launch instead of
         // bypassing the key gate, which is enforced by Play/Keystore.
-        val safeEmitted = if (keyImportGate) {
-            emitted.filterNot {
+        val safePending = if (keyImportGate) {
+            pending.filterNot {
                 it.classType == STARTUP_LAUNCHER_CLASS ||
                     it.classType == INIT_CONTEXT_PROVIDER_CLASS
             }
         } else {
-            emitted
+            pending
         }
 
-        if (safeEmitted.isNotEmpty()) {
-            safeEmitted.forEach(onResult)
+        if (safePending.isNotEmpty()) {
+            safePending.forEach {
+                onResult(
+                    result(
+                        it.classType,
+                        it.dotted,
+                        it.name,
+                        it.params,
+                        it.returnType,
+                        it.signature,
+                        it.kind,
+                        apkFile.name,
+                        keyImportGate
+                    )
+                )
+            }
         } else if (detected) {
-            onResult(advisory())
+            onResult(advisory(keyImportGate))
         }
     }
+
+    private data class PendingCheck(
+        val classType: String,
+        val dotted: String,
+        val name: String,
+        val params: String,
+        val returnType: String,
+        val signature: String,
+        val kind: String
+    )
 
     private fun result(
         classType: String,
@@ -268,7 +294,8 @@ object PairIpDisabler {
         returnType: String,
         signature: String,
         kind: String,
-        sourceApkName: String? = null
+        sourceApkName: String? = null,
+        keyImportGate: Boolean = false
     ): AnalysisResult {
         val neutralize = kind == "neutralize"
         val finishActivity = kind == "finish_activity"
@@ -297,12 +324,17 @@ object PairIpDisabler {
             else ->
                 "PairIP license-check entry point (bundled `com.pairip` wrapper). Neutralising it stops the local license verification, provider bootstrap and retry/exit path; native VM checks and server-side licensing are not bypassed."
         }
-        val steps = listOf(
-            "$dotted.$name is a bundled PairIP check under `com.pairip.*` (not your app's own code).",
-            action,
-            "PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid. The manifest application-class redirect only applies to PairIP builds without the plain-dex licensecheck flow; this build's manifest stays untouched.",
-            "If a Play Store error dialog still appears, also apply the PairIP findings for `LicenseContentProvider.onCreate`, `InitContextProvider.onCreate`, `StartupLauncher.launch`, `LicenseClient.checkLicense`/`initializeLicenseCheck`, `LicenseClient$1.run` and `LicenseActivity.onStart`."
-        )
+        val steps = buildList {
+            add("$dotted.$name is a bundled PairIP check under `com.pairip.*` (not your app's own code).")
+            add(action)
+            add("PairIP's native VM/integrity checks in `libpairipcore.so` run separately. If `lib/*/libpairipcore.so` is present, also select the PairIP Native finding: AUTO-PATCH rewrites inline termination syscalls to getpid. The manifest application-class redirect only applies to PairIP builds without the plain-dex licensecheck flow; this build's manifest stays untouched.")
+            if (keyImportGate) {
+                add("This build also bundles PairIP VM-encryption (`com.pairip.vmencryption.*`): the app's real bytecode is AES-GCM-encrypted behind a Play/Keystore key-import gate. `StartupLauncher`/`InitContextProvider` and the manifest components are deliberately left untouched so the app can load; this finding only neutralises the local DEX check.")
+                add("If a Play Store error dialog still appears, apply the other emitted PairIP findings (for example `LicenseClient`, `LicenseContentProvider`, `LicenseActivity`). Do not neutralise `StartupLauncher.launch` or `InitContextProvider.onCreate` on this variant — they are needed to load the encrypted bytecode.")
+            } else {
+                add("If a Play Store error dialog still appears, also apply the PairIP findings for `LicenseContentProvider.onCreate`, `InitContextProvider.onCreate`, `StartupLauncher.launch`, `LicenseClient.checkLicense`/`initializeLicenseCheck`, `LicenseClient$1.run` and `LicenseActivity.onStart`.")
+            }
+        }
         return AnalysisResult(
             type = AnalysisResult.Type.PAIRIP_GUARD,
             location = "$dotted.$name($params)",
@@ -332,20 +364,46 @@ object PairIpDisabler {
         )
     }
 
-    private fun advisory(): AnalysisResult = AnalysisResult(
-        type = AnalysisResult.Type.PAIRIP_GUARD,
-        location = "com.pairip.* (classes.dex)",
-        method = "",
-        confidence = 80,
-        description = "PairIP classes were found, but no plain-dex license/installer/signature check entry points (`LicenseClient` / `LicenseResponseHelper` / `SignatureCheck` methods) were detected. This PairIP build likely performs its checks natively: select any PAIRIP NATIVE finding to patch `libpairipcore.so` and redirect the manifest application class where possible.",
-        patchHint = "Native/VM-only PairIP variant: use the PAIRIP NATIVE finding for best-effort native + manifest patching.",
-        className = "com.pairip",
-        steps = listOf(
-            "Open the APK in jadx and inspect `com.pairip.*` to see which classes exist (LicenseClient, LicenseClientV3, LicenseResponseHelper, SignatureCheck, VMRunner).",
-            "If `lib/*/libpairipcore.so` exists, the native scanner emits a PAIRIP NATIVE finding; AUTO-PATCH rewrites inline termination syscalls and redirects a PairIP Application wrapper to its app-owned superclass when available.",
-            "Server-side license decisions and native integrity paths without inline syscalls still require manual Ghidra/IDA analysis and cannot be guaranteed locally."
-        ),
-        patchable = false,
-        evidence = listOf("PairIP classes present under com.pairip.*", "no plain-dex license entry point matched")
-    )
+    internal fun advisory(keyImportGate: Boolean = false): AnalysisResult {
+        if (keyImportGate) {
+            return AnalysisResult(
+                type = AnalysisResult.Type.PAIRIP_GUARD,
+                location = "com.pairip.vmencryption.* (classes.dex)",
+                method = "",
+                confidence = 80,
+                description = "PairIP's VM-encryption key-import wrapper (`com.pairip.vmencryption.*`) was found. The app's real bytecode is AES-GCM-encrypted behind a Play/Keystore key-import gate, and PairIP's `StartupLauncher`, `InitContextProvider` and component factory are required to load it. Those startup components and the manifest are therefore left untouched; the plain-dex license-check flow is not the gate here.",
+                patchHint = "VM-encryption key-import PairIP variant: startup components and manifest stay intact so the app can launch. Use the PAIRIP NATIVE finding only for best-effort native syscall patching.",
+                className = "com.pairip",
+                steps = listOf(
+                    "Open the APK in jadx and inspect `com.pairip.vmencryption.*` (especially `KeyImportAppComponentFactory`, `StartupLauncher` and `InitContextProvider`) to confirm the key-import wrapper.",
+                    "Do not neutralise `StartupLauncher.launch`, `InitContextProvider.onCreate` or remove PairIP manifest components on this variant: the AES-GCM-encrypted bytecode needs PairIP's startup path to load, so patching them makes the app fail to launch instead of bypassing the license gate.",
+                    "The key-import gate is enforced by Play/Keystore and cannot be bypassed locally. If `lib/*/libpairipcore.so` exists, the native scanner emits a PAIRIP NATIVE finding for best-effort inline termination-syscall rewrites only; server-side license decisions still require manual analysis."
+                ),
+                patchable = false,
+                evidence = listOf(
+                    "PairIP VM-encryption classes present under com.pairip.vmencryption.*",
+                    "startup components withheld and manifest kept untouched to keep the app loadable"
+                )
+            )
+        }
+        return AnalysisResult(
+            type = AnalysisResult.Type.PAIRIP_GUARD,
+            location = "com.pairip.* (classes.dex)",
+            method = "",
+            confidence = 80,
+            description = "PairIP classes were found, but no patchable plain-dex license/installer/signature check entry points (`LicenseClient` / `LicenseResponseHelper` / `SignatureCheck` methods) were detected. This PairIP build likely performs its checks natively or server-side: select any PAIRIP NATIVE finding to patch `libpairipcore.so`; a manifest application-class redirect applies only when the PairIP wrapper extends an app-owned Application and no plain-dex licensecheck flow is present.",
+            patchHint = "Native/VM-only PairIP variant: use the PAIRIP NATIVE finding for best-effort native patching and manifest-wrapper redirect where applicable.",
+            className = "com.pairip",
+            steps = listOf(
+                "Open the APK in jadx and inspect `com.pairip.*` to see which classes exist (LicenseClient, LicenseClientV3, LicenseResponseHelper, SignatureCheck, VMRunner).",
+                "If `lib/*/libpairipcore.so` exists, the native scanner emits a PAIRIP NATIVE finding; AUTO-PATCH rewrites inline termination syscalls and redirects a PairIP Application wrapper to its app-owned superclass when available and no plain-dex licensecheck flow is present.",
+                "Server-side license decisions and native integrity paths without inline syscalls still require manual Ghidra/IDA analysis and cannot be guaranteed locally."
+            ),
+            patchable = false,
+            evidence = listOf(
+                "PairIP classes present under com.pairip.*",
+                "no patchable plain-dex license entry point matched"
+            )
+        )
+    }
 }

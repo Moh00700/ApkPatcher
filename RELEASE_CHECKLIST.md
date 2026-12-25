@@ -151,7 +151,11 @@ layout assumptions and re-scan the fixtures before tagging.
   known manifest shell when it extends an app-owned Application class. It does
   not decrypt PairIP VM bytecode, rewrite `JNI_OnLoad`/`RegisterNatives`, or
   bypass server-side license decisions, and an unsupported/dynamic syscall
-  dispatch still needs manual Ghidra/IDA analysis.
+  dispatch still needs manual Ghidra/IDA analysis. PairIP VM-encryption
+  key-import builds (`com.pairip.vmencryption.*`, AES-GCM bytecode encrypted
+  behind a Play/Keystore gate) deliberately keep `StartupLauncher`,
+  `InitContextProvider` and the manifest untouched so the app can load; the
+  advisory finding explains why that gate cannot be bypassed locally.
 - Keeping original ZIP CRC-32 fields for modified PairIP entries means published
   entries intentionally no longer match their CRC; output is therefore signed
   with APK Signature Scheme v2 only (no v1 JAR signature) and verified via raw

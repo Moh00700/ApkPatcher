@@ -1,7 +1,9 @@
 package com.apkpatcher.analyzer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PairIpDisablerTest {
@@ -164,5 +166,35 @@ class PairIpDisablerTest {
                 "Ljava/lang/String;"
             )
         )
+    }
+
+    @Test
+    fun advisoryExplainsVmEncryptionKeyImportVariant() {
+        val advisory = PairIpDisabler.advisory(keyImportGate = true)
+        assertFalse(advisory.patchable)
+        assertTrue(advisory.location.contains("vmencryption"))
+        assertTrue(advisory.description.contains("com.pairip.vmencryption"))
+        assertTrue(advisory.description.contains("AES-GCM"))
+        assertTrue(advisory.description.contains("Play/Keystore"))
+        assertTrue(advisory.description.contains("left untouched"))
+        assertFalse(advisory.description.contains("no plain-dex"))
+        assertTrue(advisory.patchHint.contains("startup components and manifest stay intact"))
+        val steps = advisory.steps.joinToString("\n")
+        assertTrue(steps.contains("StartupLauncher.launch"))
+        assertTrue(steps.contains("Do not neutralise"))
+        assertTrue(steps.contains("KeyImportAppComponentFactory"))
+        assertTrue(advisory.evidence.any { it.contains("startup components withheld") })
+    }
+
+    @Test
+    fun advisoryForNativeOnlyPairIpPointsAtNativeFinding() {
+        val advisory = PairIpDisabler.advisory(keyImportGate = false)
+        assertFalse(advisory.patchable)
+        assertEquals("com.pairip.* (classes.dex)", advisory.location)
+        assertTrue(advisory.description.contains("no patchable plain-dex"))
+        assertTrue(advisory.description.contains("PAIRIP NATIVE"))
+        assertTrue(advisory.patchHint.contains("PAIRIP NATIVE"))
+        assertFalse(advisory.description.contains("vmencryption"))
+        assertTrue(advisory.steps.any { it.contains("libpairipcore.so") })
     }
 }
