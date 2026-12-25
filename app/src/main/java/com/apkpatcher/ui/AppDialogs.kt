@@ -586,6 +586,30 @@ fun SettingsContent(
         }
 
         Spacer(Modifier.height(18.dp))
+        SectionLabel("Reference")
+        Spacer(Modifier.height(10.dp))
+        var showCapabilityMatrix by remember { mutableStateOf(false) }
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                PreferenceActionRow(
+                    title = "Engine capability matrix",
+                    subtitle = "Which engines auto-patch, and which need manual steps.",
+                    actionLabel = "View",
+                    onClick = { showCapabilityMatrix = true },
+                    accent = tealColor()
+                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+            }
+        }
+        if (showCapabilityMatrix) {
+            CapabilityMatrixDialog(onDismiss = { showCapabilityMatrix = false })
+        }
+
+        Spacer(Modifier.height(18.dp))
         SectionLabel("Signing keystore")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(

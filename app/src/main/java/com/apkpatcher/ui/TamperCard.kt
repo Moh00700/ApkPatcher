@@ -216,7 +216,7 @@ fun TamperWarningDialog(
                 }
                 if (risks.size > 4) {
                     Text(
-                        "+${risks.size - 4} more risk(s) in the findings card.",
+                        "+${risks.size - 4} more risk(s).",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 10.5.sp
                     )
