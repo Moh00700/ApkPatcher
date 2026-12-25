@@ -73,6 +73,15 @@ jobs:
         # classes compiled for unit tests are reused by assembleDebug.
         run: ./gradlew lintDebug lintRelease testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
+      - name: Print lint reports on failure
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for f in app/build/reports/lint-results-*.txt; do
+            echo "===== $f ====="
+            grep -E ': (Error|Warning): ' "$f" || cat "$f"
+          done
+
       - name: Verify Release APK Signature
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"

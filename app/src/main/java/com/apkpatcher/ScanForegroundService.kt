@@ -1,5 +1,6 @@
 package com.apkpatcher
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -117,6 +118,9 @@ class ScanForegroundService : Service() {
             }
         }
 
+        // stopService matches the explicit component, not Intent object
+        // identity; AGP 8.9's ImplicitSamInstance check false-positives here.
+        @SuppressLint("ImplicitSamInstance")
         fun stop(context: Context) {
             runCatching {
                 context.stopService(Intent(context, ScanForegroundService::class.java))

@@ -88,6 +88,7 @@ android {
         abortOnError = true
         warningsAsErrors = true
         checkReleaseBuilds = true
+        textReport = true
     }
     buildFeatures { compose = true }
     testOptions {
