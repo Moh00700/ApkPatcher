@@ -933,7 +933,7 @@ object ApkPatcher {
             }
 
             if (findings.firstOrNull()?.patchEngine == HermesBytecode.PATCH_ENGINE) {
-                var working = data
+                var working: ByteArray = data
                 val plannedFunctions = HashSet<Int>()
                 for (f in findings) {
                     val fnIndex = f.assetToken.orEmpty().substringBefore(":").toIntOrNull()
