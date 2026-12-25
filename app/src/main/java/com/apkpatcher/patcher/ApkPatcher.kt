@@ -4110,7 +4110,10 @@ object ApkPatcher {
             Strategy.FILTER_PROMOTED_LIST -> containsPromotedFilter(impl)
             Strategy.RETURN_ENUM_VALUE -> {
                 val constant = target.fieldName ?: return false
-                allReturnsEnumValue(impl, method.returnType, constant)
+                allReturnsEnumValue(
+                    impl, method.returnType, constant,
+                    target.enumDeclaringClass, target.enumFieldName
+                )
             }
             Strategy.SETTER_FORCE_TRUE -> verifiedSetterForce(impl, target)
             Strategy.PREF_WRITE_TRUE -> {
@@ -4321,7 +4324,9 @@ object ApkPatcher {
     private fun allReturnsEnumValue(
         impl: MethodImplementation,
         enumType: String,
-        constant: String
+        constant: String,
+        declaringClass: String? = null,
+        fieldName: String? = null
     ): Boolean {
         val instructions = impl.instructions.toList()
         var returns = 0
@@ -4335,7 +4340,11 @@ object ApkPatcher {
             if (prev.opcode != Opcode.SGET_OBJECT || prev !is OneRegisterInstruction) return false
             if (prev.registerA != ret.registerA) return false
             val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
-            if (ref.definingClass != enumType || ref.name != constant) return false
+            // Sealed tiers load the subclass singleton (Patron.INSTANCE);
+            // plain enums load <enumType>.<CONSTANT>.
+            val expectedClass = declaringClass ?: enumType
+            val expectedName = fieldName ?: constant
+            if (ref.definingClass != expectedClass || ref.name != expectedName) return false
         }
         return returns > 0
     }
