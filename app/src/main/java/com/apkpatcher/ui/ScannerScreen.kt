@@ -1819,7 +1819,7 @@ private fun InstallSourceCard(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Makes the app think it was installed from a specific store (default: Google Play).",
+                        "Fake the install store (default: Google Play).",
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -1861,9 +1861,9 @@ private fun InstallSourceCard(
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (checked) {
-                            "On · detected installer checks will report as \"${installerStoreLabel(targetPackage)}\""
+                            "On · reports as \"${installerStoreLabel(targetPackage)}\""
                         } else {
-                            "Off · leave the installer source untouched"
+                            "Off · unchanged"
                         },
                         color = if (checked) tealColor() else scheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
@@ -1873,9 +1873,9 @@ private fun InstallSourceCard(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         if (detected > 0) {
-                            "$detected app-owned installer-source check(s) detected in this scan"
+                            "$detected check(s) found"
                         } else {
-                            "No app-owned installer-source check detected in this scan"
+                            "No installer check found"
                         },
                         color = if (detected > 0) scheme.onSurfaceVariant else orangeColor(),
                         fontSize = 11.sp,
@@ -1883,20 +1883,6 @@ private fun InstallSourceCard(
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "Useful when an app blocks features or shows errors because it detects it was not installed from the Play Store.",
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Only affects what the app itself sees. It does not change the real system install record.",
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
             if (showDetails) {
                 Spacer(Modifier.height(10.dp))
                 Box(
@@ -2092,7 +2078,7 @@ private fun PatchContent(
                         if (isHistoryView) {
                             "History view only shows the saved scan, not applied patches."
                         } else {
-                            "Choose findings below and tap Patch app. The patched APK plus Copy / Share / Export report actions appear here once patching finishes."
+                            "Tick findings above, then tap Patch app."
                         },
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
@@ -2107,7 +2093,7 @@ private fun PatchContent(
         SectionLabel("Rename app")
         Spacer(Modifier.height(6.dp))
         Text(
-            "Optional · writes a new launcher display name into AndroidManifest.xml when you patch.",
+            "Optional · change the name shown in the launcher.",
             color = scheme.onSurfaceVariant,
             fontSize = 12.sp,
             lineHeight = 17.sp
@@ -2192,7 +2178,7 @@ private fun PatchContent(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         if (renameActive) {
-                            "Will rename to \"$trimmedRename\" when you tap the patch button."
+                            "Will rename to \"$trimmedRename\"."
                         } else {
                             "Same as the current name."
                         },
@@ -2211,7 +2197,7 @@ private fun PatchContent(
         SectionLabel("Change package ID")
         Spacer(Modifier.height(6.dp))
         Text(
-            "Optional · rewrites the package attribute in AndroidManifest.xml on the base APK and every split, then re-signs. Data stays under the new ID, so the app installs alongside the original and starts with fresh app data. The old name is not migrated, and code, shortcuts, deep links, backup rules or license checks that hardcode the old ID can break.",
+            "Optional · installs alongside the original under a new ID, with fresh app data. Some features may break.",
             color = scheme.onSurfaceVariant,
             fontSize = 11.5.sp,
             lineHeight = 16.sp
@@ -2301,7 +2287,7 @@ private fun PatchContent(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         if (packageActive) {
-                            "Will rewrite the manifest package to $trimmedPackage on the base APK and all splits. If a split targetSdk/namespace depends on the old ID, installation may fail; verify with apksigner/aapt2 first."
+                            "Will change the package to $trimmedPackage. Install may fail if splits depend on the old ID."
                         } else {
                             "Same as the current package ID."
                         },
@@ -2333,7 +2319,7 @@ private fun PatchContent(
         SectionLabel("Patch app")
         Spacer(Modifier.height(6.dp))
         Text(
-            "Pick the patchable findings to rewrite. The APK is re-signed with the test key, so uninstall the original app before installing the patched build.",
+            "Uninstall the original app before installing the patched build.",
             color = scheme.onSurfaceVariant,
             fontSize = 12.5.sp,
             lineHeight = 18.sp
