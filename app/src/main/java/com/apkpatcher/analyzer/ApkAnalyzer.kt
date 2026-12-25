@@ -158,6 +158,7 @@ data class AnalysisResult(
  */
 object ApkAnalyzer {
     private const val MAX_RESULTS = 40
+    private const val MAX_SCORED_CANDIDATES = 240
     private const val MAX_CANDIDATES = 4000
     private const val MIN_CONFIDENCE = 45
     private const val ROOT_GATE_MIN_CALLERS = 2
@@ -292,7 +293,7 @@ object ApkAnalyzer {
         "isPremiumUser", "isProUser", "isVipUser", "isPremiumMember", "isProMember",
         "getIsPremium", "getIsPro", "getIsVip", "userIsPremium", "userIsPro",
         "isUnlocked", "isSubscribedUser", "isPaidUser", "isPurchased", "hasPurchased",
-        "isEntitled", "isAdFree", "hasNoAds", "getHideAds", "getCan", "getHas",
+        "isEntitled", "isAdFree", "hasNoAds", "getHideAds",
         "isPremiumUnlocked", "isProUnlocked",
         "isSubscriptionActive", "isLicenseValid", "isLicenseVerified", "validateLicense",
         "verifyLicenseKey", "checkLicenseValid", "isTrialActive", "getPremiumStatus",
@@ -1326,7 +1327,7 @@ object ApkAnalyzer {
         }
 
         // ---- Score + select ----
-        val scored = appCandidates.mapNotNull { c ->
+        val cheapScored = appCandidates.mapNotNull { c ->
             val callerList = callers[c.signature].orEmpty().distinct()
             val n = callerList.size
 
@@ -1430,6 +1431,27 @@ object ApkAnalyzer {
             if (c.adaptyTouch) score += 20
             if (c.installerSpoof) score += 5
             if (c.trackerInit) score += 5
+
+            // Cheap score only (no call-graph walk yet). Below 20 a
+            // candidate cannot reach MIN_CONFIDENCE even with both the
+            // entry-reach (+15) and field-writer (+10) bonuses.
+            if (score < 20) return@mapNotNull null
+            Triple(c, tier, score)
+        }
+
+        // Only the strongest candidates pay for the call-graph walk. On
+        // huge apps with thousands of candidates, ancestors() per
+        // candidate dominated scan time (minutes); the top 240 by
+        // (tier, cheap score) is far more than the 40 findings shown.
+        val phaseB = cheapScored
+            .sortedWith(
+                compareBy<Triple<CandidateInfo, Int, Int>> { it.second }
+                    .thenByDescending { it.third }
+            )
+            .take(MAX_SCORED_CANDIDATES)
+        val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
+            var score = cheapScore
+            val callerList = callers[c.signature].orEmpty().distinct()
 
             // Root-gate evidence: how many real UI entry points can reach this method.
             val reaches = GateGraph.ancestors(
@@ -1633,13 +1655,18 @@ object ApkAnalyzer {
     private fun classPremiumEvidence(cls: ClassDef): Boolean {
         var simpleBoolGetters = 0
         var gateNamedGetter = false
+        var scannedInstructions = 0
         for (method in cls.methods) {
+            // Bound the extra scan: evidence is a hint, not worth minutes
+            // on huge classes. Repository/model classes are small.
+            if (scannedInstructions > 6000) break
             val impl = method.implementation ?: continue
             val instructions = try {
                 impl.instructions.toList()
             } catch (_: Exception) {
                 continue
             }
+            scannedInstructions += instructions.size
             var methodInvokes = false
             var methodFieldRead = false
             for (instr in instructions) {
@@ -1676,6 +1703,7 @@ object ApkAnalyzer {
                 if (!gateNamedGetter && GATE_NAME_HINT.containsMatchIn(method.name)) {
                     gateNamedGetter = true
                 }
+                if (simpleBoolGetters >= 2 && gateNamedGetter) return true
             }
         }
         return simpleBoolGetters >= 2 && gateNamedGetter
