@@ -267,7 +267,8 @@ private val SpaceGroteskFontFamily = FontFamily(
 private val ManropeFontFamily = FontFamily(
     Font(R.font.manrope_regular, FontWeight.Normal),
     Font(R.font.manrope_semibold, FontWeight.SemiBold),
-    Font(R.font.manrope_semibold, FontWeight.Bold)
+    Font(R.font.manrope_bold, FontWeight.Bold),
+    Font(R.font.manrope_extrabold, FontWeight.ExtraBold)
 )
 
 private val AppTypography: Typography = Typography().let { base ->
@@ -291,31 +292,31 @@ private val AppTypography: Typography = Typography().let { base ->
             fontWeight = FontWeight.Bold
         ),
         // Il2Patch pairing: Space Grotesk Bold headings, Manrope body/labels.
-        // Body/labels default to SemiBold/Bold: Manrope Regular at small
-        // sizes rendered too thin on device.
+        // Body/labels default to Bold/ExtraBold: lighter weights rendered
+        // too thin at small sizes on device.
         bodyLarge = base.bodyLarge.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         ),
         bodyMedium = base.bodyMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         ),
         bodySmall = base.bodySmall.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         ),
         labelLarge = base.labelLarge.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.ExtraBold
         ),
         labelMedium = base.labelMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.ExtraBold
         ),
         labelSmall = base.labelSmall.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.ExtraBold
         )
     )
 }

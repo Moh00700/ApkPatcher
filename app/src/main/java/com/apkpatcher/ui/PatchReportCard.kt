@@ -180,6 +180,7 @@ private fun ReportSection(
                         line,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 11.sp
                     )
                 }
