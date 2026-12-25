@@ -116,14 +116,14 @@ internal object DeviceApkSigner {
             // of correctly signed APKs.
             val inputMinSdk = manifestMinSdk(input)
             val effectiveV1 = useV1 && inputMinSdk < 24
-            // EC keys cannot produce v1 signatures for minSdk < 18 (apksig
-            // throws "Failed to sign using signer ..." for splits reporting
-            // the default minSdk 1). Raise the engine floor for EC keys;
-            // verification of the resulting v2/v3 signatures is unaffected.
-            val keyAlgorithm = importedSigner?.privateKey?.algorithm ?: "RSA"
-            val signerMinSdk = inputMinSdk.coerceAtLeast(
-                if (keyAlgorithm.equals("EC", ignoreCase = true)) 18 else 1
-            )
+            // Floor the engine at 18 so apksig picks SHA-256 (not SHA-1)
+            // for v1: EC keys reject minSdk < 18 outright, and SHA1withRSA
+            // signing fails on modern Android security providers
+            // ("Failed to sign using SHA1withRSA"). Splits reporting the
+            // default minSdk 1 inherit the base APK's real minSdk for
+            // v2/v3 purposes, and verifyApk accepts a v1-only failure
+            // when v2/v3 verify cleanly.
+            val signerMinSdk = inputMinSdk.coerceAtLeast(18)
             ApkSigner.Builder(listOf(signer))
                 .setInputApk(input)
                 .setOutputApk(output)
@@ -138,12 +138,19 @@ internal object DeviceApkSigner {
             }
         } catch (error: Exception) {
             output.delete()
-            // Surface the underlying cause: apksig wraps the real failure
-            // (unsupported key, algorithm mismatch, ...) as
-            // "Failed to sign using signer ..." with the detail in cause.
-            val causeMessage = error.cause?.message
-            if (causeMessage != null && causeMessage != error.message) {
-                throw IllegalStateException("${error.message}: $causeMessage")
+            // Surface the underlying cause chain: apksig wraps the real
+            // failure (unsupported key, algorithm mismatch, ...) as
+            // "Failed to sign using signer ..." with details nested in
+            // cause(s), which the UI would otherwise hide.
+            val messages = mutableListOf<String>()
+            var cursor: Throwable? = error
+            while (cursor != null) {
+                val msg = cursor.message
+                if (!msg.isNullOrBlank() && msg !in messages) messages.add(msg)
+                cursor = cursor.cause
+            }
+            if (messages.size > 1) {
+                throw IllegalStateException(messages.joinToString(": "))
             }
             throw error
         }
