@@ -1614,6 +1614,45 @@ class DexHardeningTest {
     }
 
     @Test
+    fun callerSideVerifyIgnoresInvokeWithUncapturedResult() {
+        val gateSig = "Ltest/Sdk;->isPremium()Z"
+        val ref = ImmutableMethodReference("Ltest/Sdk;", "isPremium", emptyList(), "Z")
+        val impl = MutableMethodImplementation(2)
+        // Result ignored: buildCallerSideTrue must leave this invoke alone.
+        impl.addInstruction(BuilderInstruction35c(Opcode.INVOKE_STATIC, 0, 0, 0, 0, 0, 0, ref))
+        impl.addInstruction(BuilderInstruction10x(Opcode.NOP))
+        // Result captured: this one is forced true.
+        impl.addInstruction(BuilderInstruction35c(Opcode.INVOKE_STATIC, 0, 0, 0, 0, 0, 0, ref))
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 0))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val caller = ImmutableMethod(
+            "Ltest/App;",
+            "checkPremium",
+            emptyList(),
+            "Z",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val target = ApkPatcher.Target(
+            method = caller,
+            signature = "Ltest/App;->checkPremium()Z",
+            strategy = ApkPatcher.Strategy.CALLER_SIDE_TRUE,
+            detail = "test",
+            gateSignature = gateSig
+        )
+        val built = ApkPatcher.buildCallerSideTrue(caller, target)
+        assertNotNull(built)
+        assertEquals(Opcode.NOP, built!!.instructions.toList()[1].opcode)
+        assertEquals(
+            1,
+            (built.instructions.toList()[3] as NarrowLiteralInstruction).narrowLiteral
+        )
+        assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig))
+    }
+
+    @Test
     fun callerSidePatchUsesConst16ForWideResultRegister() {
         val gateSig = "Ltest/Sdk;->isPremium()Z"
         val impl = MutableMethodImplementation(18)

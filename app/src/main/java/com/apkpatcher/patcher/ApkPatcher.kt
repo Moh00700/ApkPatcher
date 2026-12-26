@@ -613,8 +613,12 @@ object ApkPatcher {
 
                     val check = verifyDex(entryName, bytes, patchedTargets, tempDir)
                     verification.addAll(check)
-                    if (check.any { it.contains("FAILED") }) {
-                        throw IllegalStateException("Patched dex failed verification: $entryName")
+                    val failures = check.filter { it.contains("FAILED") }
+                    if (failures.isNotEmpty()) {
+                        throw IllegalStateException(
+                            "Patched dex failed verification: $entryName\n" +
+                                failures.take(6).joinToString("\n")
+                        )
                     }
                 }
 
@@ -2778,7 +2782,11 @@ object ApkPatcher {
         return if (changed) mutable else null
     }
 
-    /** Every invoke of the gate in this body is followed by a forced-true load, not a move-result. */
+    /**
+     * Every result-capturing invoke of the gate in this body is followed by a
+     * forced-true load instead of a move-result. Invokes whose result is
+     * ignored are left untouched by [buildCallerSideTrue] and are not failures.
+     */
     internal fun verifiedCallerSideTrue(impl: MethodImplementation, gateSig: String): Boolean {
         val instructions = impl.instructions.toList()
         var invites = 0
@@ -2787,8 +2795,13 @@ object ApkPatcher {
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
             if (signatureOfRef(ref) != gateSig) continue
+            val next = instructions.getOrNull(i + 1) ?: continue
+            if (next.opcode != Opcode.MOVE_RESULT &&
+                next.opcode != Opcode.MOVE_RESULT_OBJECT
+            ) {
+                continue
+            }
             invites++
-            val next = instructions.getOrNull(i + 1) ?: return false
             val forced = when (next.opcode) {
                 Opcode.CONST_4, Opcode.CONST_16 ->
                     (next as? NarrowLiteralInstruction)?.narrowLiteral == 1
