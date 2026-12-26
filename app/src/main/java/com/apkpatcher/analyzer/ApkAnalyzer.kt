@@ -246,6 +246,7 @@ object ApkAnalyzer {
         "com.libgdx.", "com.badlogic.", "com.applovin.", "com.ironsource.", "com.vungle.",
         "com.chartboost.", "com.inmobi.", "com.tapjoy.", "com.adcolony.", "com.mopub.",
         "com.fyber.", "com.startapp.", "com.smaato.", "com.mintegral.", "com.bytedance.",
+        "io.bidmachine.", "com.moloco.", "com.ogury.", "com.teads.",
         "com.pangle.", "com.tencent.", "com.adjust.", "com.appsflyer.", "com.onesignal.",
         "com.amplitude.", "com.mixpanel.", "com.segment.", "com.braze.", "com.clevertap.",
         "com.sentry.", "io.sentry.", "com.bugsnag.", "com.crashlytics.", "com.flurry.",
@@ -301,7 +302,11 @@ object ApkAnalyzer {
         "Lcom/chartboost/",
         "Lcom/vungle/",
         "Lcom/inmobi/",
-        "Lcom/startapp/"
+        "Lcom/startapp/",
+        "Lio/bidmachine/",
+        "Lcom/moloco/",
+        "Lcom/ogury/",
+        "Lcom/teads/"
     )
 
     /** Android / lifecycle entry points never neutralised as tracker wrappers. */
@@ -383,7 +388,7 @@ object ApkAnalyzer {
      * (e.g. `getExpirationPeriodInseconds()` returning 60). Forcing a far-future
      * timestamp into a duration field can overflow downstream date math.
      */
-    private val DURATION_GETTER_NAME = Regex("(?i)(period|duration|interval|timeout|seconds|millis)")
+    private val DURATION_GETTER_NAME = Regex("(?i)(period|duration|interval|timeout|seconds|millis|left|remaining|ttl)")
 
     /** Boolean preference-loader wrapper names (`loadSavedPreferencesBoolean`, `getBoolean`, ...). */
     private val PREF_WRAPPER_NAME = Regex("(?i)(load|get|read)[a-z0-9_]*boolean")
@@ -427,7 +432,8 @@ object ApkAnalyzer {
         // Large ad-mediation / measurement SDKs whose class counts can rival
         // the app's own code (e.g. Lumii ships ~425 com/iab classes vs ~472
         // app classes): never app code, and must not win root detection.
-        "Lcom/iab/", "Lcom/bykv/", "Lcom/pgl/", "Lcom/apm/", "Lorg/chromium/"
+        "Lcom/iab/", "Lcom/bykv/", "Lcom/pgl/", "Lcom/apm/", "Lorg/chromium/",
+        "Lio/bidmachine/", "Lcom/moloco/", "Lcom/ogury/", "Lcom/teads/"
     )
 
     private data class BooleanFieldWrite(
@@ -1128,11 +1134,14 @@ object ApkAnalyzer {
                     }
 
                     // Long-returning expiry getter (getExpiryTime() -> far-future).
-                    // Duration getters (getExpirationPeriodInseconds()) are excluded:
-                    // they return a span, not a timestamp.
+                    // Duration getters are excluded: they return a span, not a
+                    // timestamp (getExpirationPeriodInseconds, calculateExpirationLeftMs,
+                    // calculateExpirationMs). Forcing 2099 into a remaining-time
+                    // getter corrupts downstream expiry scheduling.
                     val longExpiryGate = impl != null && returnTypeName == "J" &&
                         paramCount == 0 && LONG_EXPIRY_NAME.containsMatchIn(methodName) &&
-                        !DURATION_GETTER_NAME.containsMatchIn(methodName)
+                        !DURATION_GETTER_NAME.containsMatchIn(methodName) &&
+                        !methodName.endsWith("Ms")
                     if (longExpiryGate && evidence.size < 6) {
                         evidence.add("long expiry getter $methodName")
                     }
