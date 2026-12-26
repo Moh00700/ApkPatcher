@@ -494,6 +494,7 @@ object ApkAnalyzer {
         val featureFlagSdk: Boolean = false,
         val prefReadDefaultFlip: Boolean = false,
         val prefWrapperGate: Boolean = false,
+        val flowGate: Boolean = false,
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
@@ -1384,13 +1385,28 @@ object ApkAnalyzer {
                         (strong || coroutineNamed ||
                             ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(methodName)))
 
+                    // Flow-valued premium state in a premium-context class
+                    // (CCleaner PremiumService.ͺ(): Flow<Boolean> mapped from
+                    // StateFlow<LicenseInfo>). Obfuscated names carry no hint,
+                    // so class context + a constructed Flow body is the evidence.
+                    // StateFlow<License> getters are deliberately excluded:
+                    // forcing Boolean into them breaks collector casts.
+                    val flowGate = impl != null && flowReturn &&
+                        returnTypeName == "Lkotlinx/coroutines/flow/Flow;" &&
+                        classContext && invokesAnything &&
+                        methodName !in LIFECYCLE_NAMES &&
+                        instructions.size in 3..40
+                    if (flowGate && evidence.size < 6) {
+                        evidence.add("premium Flow state in a premium-context class")
+                    }
+
                     if (!strong && !structural &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
+                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !flowGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
                     ) continue
 
                     // Keep weak structural-only candidate sets bounded on huge APKs.
@@ -1404,6 +1420,7 @@ object ApkAnalyzer {
                         enumStateGate || entitlementFlag || featureGate || setterForce ||
                         prefWrite || expiryGate || adShowGate || jsonDefaultFlip ||
                         featureFlagSdk || prefReadDefaultFlip || prefWrapperGate ||
+                        flowGate ||
                         longExpiryGate || reactiveAccessor || reactiveFlip ||
                         revenueCatTouch || adaptyTouch
                     if (!directEvidence && candidates.size >= MAX_CANDIDATES) continue
@@ -1466,6 +1483,7 @@ object ApkAnalyzer {
                         featureFlagSdk = featureFlagSdk,
                         prefReadDefaultFlip = prefReadDefaultFlip,
                         prefWrapperGate = prefWrapperGate,
+                        flowGate = flowGate,
                         longExpiryGate = longExpiryGate,
                         reactiveAccessor = reactiveAccessor,
                         reactiveFlip = reactiveFlip,
@@ -1647,6 +1665,7 @@ object ApkAnalyzer {
                 c.jsonDefaultFlip ||
                 c.featureFlagSdk ||
                 c.prefReadDefaultFlip ||
+                c.flowGate ||
                 c.longExpiryGate ||
                 c.reactiveAccessor ||
                 c.reactiveFlip ||
@@ -1716,6 +1735,7 @@ object ApkAnalyzer {
             if (c.jsonDefaultFlip) score += 18
             if (c.featureFlagSdk) score += 18
             if (c.prefReadDefaultFlip) score += 18
+            if (c.flowGate) score += 18
             if (c.longExpiryGate) score += 18
             if (c.reactiveAccessor) score += 14
             if (c.reactiveFlip) score += 18
@@ -3258,7 +3278,9 @@ object ApkAnalyzer {
                 candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
                 candidate.enumStateGate ||
                 (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
-                candidate.flowReturn ||
+                candidate.flowGate ||
+                (candidate.flowReturn &&
+                    candidate.returnType == "Lkotlinx/coroutines/flow/Flow;") ||
                 candidate.returnType == "Landroidx/lifecycle/LiveData;" ||
                 candidate.returnType == "Landroidx/lifecycle/MutableLiveData;" ||
                 (candidate.nameMatch && isBooleanReturn(candidate.returnType)) ||
