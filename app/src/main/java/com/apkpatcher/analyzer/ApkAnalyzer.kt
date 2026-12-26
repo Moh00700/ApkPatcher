@@ -486,7 +486,7 @@ object ApkAnalyzer {
         apkFile: File,
         includeThirdParty: Boolean = false,
         onResult: (AnalysisResult) -> Unit
-    ) = scanBundle(listOf(apkFile), includeThirdParty, onResult)
+    ) = scanBundle(listOf(apkFile), includeThirdParty, onResult = onResult)
 
     /**
      * Bundle-aware scan: candidates and caller edges are pooled across
@@ -498,6 +498,7 @@ object ApkAnalyzer {
     suspend fun scanBundle(
         apkFiles: List<File>,
         includeThirdParty: Boolean = false,
+        onProgress: ((String) -> Unit)? = null,
         onResult: (AnalysisResult) -> Unit
     ) = withContext(Dispatchers.IO) {
         val dexFiles = ArrayList<Pair<File, org.jf.dexlib2.iface.DexFile>>()
@@ -563,7 +564,12 @@ object ApkAnalyzer {
         val fieldWrites = HashMap<String, MutableList<Pair<String, String>>>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
 
-        for ((sourceApk, dexFile) in dexFiles) {
+        for ((dexIndex, dexPair) in dexFiles.withIndex()) {
+            onProgress?.invoke(
+                "Scanning code… (dex ${dexIndex + 1}/${dexFiles.size})"
+            )
+            val dexFile = dexPair.second
+            val sourceApk = dexPair.first
 
             for (cls: ClassDef in dexFile.classes) {
                 currentCoroutineContext().ensureActive()
@@ -593,17 +599,19 @@ object ApkAnalyzer {
                 // keys in other methods. Lazily computed to avoid a second
                 // instruction scan otherwise. Evidence counts as context for
                 // structural/medium candidacy of this class's getters.
-                val classPremiumEvidence = if (namedContext ||
+                val evidenceOutcome = if (namedContext ||
                     isUiLikeClass(simple) ||
                     LIBRARY_PREFIXES.any { classType.startsWith(it) }
                 ) {
                     // Library/UI classes dominate huge APKs; scanning their
                     // instructions for evidence is pure overhead (third-party
                     // candidates are manual-only anyway).
-                    false
+                    false to emptyMap()
                 } else {
                     classPremiumEvidence(cls)
                 }
+                val classPremiumEvidence = evidenceOutcome.first
+                val instructionCache = evidenceOutcome.second
                 val classContext = namedContext || classPremiumEvidence
 
                 for (method: Method in cls.methods) {
@@ -613,11 +621,13 @@ object ApkAnalyzer {
                     val strong = strongNameMatch(method.name, method.returnType)
 
                     val impl = method.implementation
-                    val instructions: List<Instruction> = try {
-                        impl?.instructions?.toList().orEmpty()
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
+                    val instructions: List<Instruction> =
+                        instructionCache[signatureOf(classType, method)]
+                            ?: try {
+                                impl?.instructions?.toList().orEmpty()
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
 
                     var billingTouch = false
                     var revenueCatTouch = false
@@ -1259,6 +1269,7 @@ object ApkAnalyzer {
                 .add(c.signature)
         }
 
+        onProgress?.invoke("Tracing call graph…")
         // ---- Pass 2: count callers + build the app call graph ----
         val callers = HashMap<String, MutableList<String>>()
         val incoming = HashMap<String, MutableSet<String>>()
@@ -1280,16 +1291,25 @@ object ApkAnalyzer {
                     if (entryClass) entryMethods.add(signatureOf(cls.type, method))
 
                     var callerNode: String? = null
-                    val instrList = impl.instructions.toList()
-                    for ((instrIndex, instr) in instrList.withIndex()) {
-                        if (instr !is ReferenceInstruction) continue
-                        val ref = instr.reference as? MethodReference ?: continue
+                    // Iterate with one-instruction lookahead instead of
+                    // materializing a list per method (millions of tiny
+                    // allocations on huge APKs).
+                    val instrIterator = impl.instructions.iterator()
+                    var instr: Instruction? =
+                        if (instrIterator.hasNext()) instrIterator.next() else null
+                    while (instr != null) {
+                        val nextInstr: Instruction? =
+                            if (instrIterator.hasNext()) instrIterator.next() else null
+                        val currentInstr = instr
+                        instr = nextInstr
+                        if (currentInstr !is ReferenceInstruction) continue
+                        val ref = currentInstr.reference as? MethodReference ?: continue
 
                         val target = signatureOfRef(ref)
                         val targetIsCandidate = target in appSignatures
                         if (targetIsCandidate && isAppOwn(cls.type, appRoots)) {
                             val ret = candidateReturns[target]
-                            val nextOpcode = instrList.getOrNull(instrIndex + 1)?.opcode
+                            val nextOpcode = nextInstr?.opcode
                             val capturesResult =
                                 (ret == "Z" && nextOpcode == Opcode.MOVE_RESULT) ||
                                     (ret == BOXED_BOOLEAN && nextOpcode == Opcode.MOVE_RESULT_OBJECT)
@@ -1332,6 +1352,7 @@ object ApkAnalyzer {
             }
         }
 
+        onProgress?.invoke("Scoring findings…")
         // ---- Score + select ----
         val cheapScored = appCandidates.mapNotNull { c ->
             val callerList = callers[c.signature].orEmpty().distinct()
@@ -1658,10 +1679,15 @@ object ApkAnalyzer {
      * keys such as "vip_type" only referenced from its loader methods)
      * still expose its derived-state getters as candidates.
      */
-    private fun classPremiumEvidence(cls: ClassDef): Boolean {
+    private fun classPremiumEvidence(
+        cls: ClassDef
+    ): Pair<Boolean, Map<String, List<Instruction>>> {
         var simpleBoolGetters = 0
         var gateNamedGetter = false
         var scannedInstructions = 0
+        // Decoded instructions per method signature, reused by the main
+        // pass so each method's bytecode is decoded only once.
+        val cache = HashMap<String, List<Instruction>>()
         // Bound the extra scan: evidence is a hint, not worth minutes on
         // huge classes. Repository/model classes are small; cap both the
         // method count and total instructions examined.
@@ -1669,16 +1695,15 @@ object ApkAnalyzer {
             if (methodIndex >= 48 || scannedInstructions > 6000) break
             val impl = method.implementation ?: continue
             val instructions = try {
-                impl.instructions
+                impl.instructions.toList()
             } catch (_: Exception) {
                 continue
             }
-            var methodInstructionCount = 0
+            cache[signatureOf(cls.type, method)] = instructions
+            scannedInstructions += instructions.size
             var methodInvokes = false
             var methodFieldRead = false
             for (instr in instructions) {
-                methodInstructionCount++
-                scannedInstructions++
                 val opName = instr.opcode.name.lowercase(Locale.US)
                 if (opName.startsWith("invoke")) methodInvokes = true
                 if (opName.startsWith("iget") || opName.startsWith("sget")) {
@@ -1686,14 +1711,14 @@ object ApkAnalyzer {
                 }
                 val ref = (instr as? ReferenceInstruction)?.reference ?: continue
                 when (ref) {
-                    is StringReference -> if (isPremiumString(ref.string)) return true
+                    is StringReference -> if (isPremiumString(ref.string)) return true to cache
                     is MethodReference -> {
                         val dc = ref.definingClass
                         if (dc.startsWith("Lcom/android/billingclient/") ||
                             dc.startsWith("Lcom/revenuecat/purchases") ||
                             dc.startsWith("Lcom/adapty/")
                         ) {
-                            return true
+                            return true to cache
                         }
                     }
                     else -> {}
@@ -1705,17 +1730,19 @@ object ApkAnalyzer {
             val ret = method.returnType.toString()
             if ((ret == "Z" || ret == BOXED_BOOLEAN) &&
                 method.parameterTypes.isEmpty() &&
-                methodInstructionCount in 1..24 &&
+                instructions.size in 1..24 &&
                 !methodInvokes && methodFieldRead
             ) {
                 simpleBoolGetters++
                 if (!gateNamedGetter && GATE_NAME_HINT.containsMatchIn(method.name)) {
                     gateNamedGetter = true
                 }
-                if (simpleBoolGetters >= 2 && gateNamedGetter) return true
+                if (simpleBoolGetters >= 2 && gateNamedGetter) {
+                    return true to cache
+                }
             }
         }
-        return simpleBoolGetters >= 2 && gateNamedGetter
+        return (simpleBoolGetters >= 2 && gateNamedGetter) to cache
     }
 
     private fun classHasContext(simple: String): Boolean {

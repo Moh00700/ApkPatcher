@@ -1178,7 +1178,10 @@ class ScannerViewModel @Inject constructor(
     private suspend fun analyzeDexBundle(apks: List<File>, job: Job?) {
         scanPhase.value = "Scanning code…"
         try {
-            ApkAnalyzer.scanBundle(apks, includeThirdParty.value) { result ->
+            ApkAnalyzer.scanBundle(
+                apks, includeThirdParty.value,
+                onProgress = { phase -> if (currentJob === job) scanPhase.value = phase }
+            ) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
                     if (currentJob === job) {
                         if (results.none { it.methodSignature == result.methodSignature }) {
