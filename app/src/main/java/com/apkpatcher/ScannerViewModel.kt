@@ -252,7 +252,7 @@ class ScannerViewModel @Inject constructor(
             patchedPath = patchedApk.value?.absolutePath,
             pendingInstallPaths = pendingInstall.map { it.absolutePath },
             reportJson = patchReport.value?.let { gson.toJson(it) },
-            scanElapsedMs = scanElapsedMs.value,
+            scanElapsedMs = scanElapsedMs.longValue,
             historyView = historyView.value,
             currentHistoryUri = currentHistoryUri.value,
             generation = sessionGeneration.incrementAndGet()
