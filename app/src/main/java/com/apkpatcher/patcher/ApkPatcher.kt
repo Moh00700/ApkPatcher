@@ -4699,7 +4699,12 @@ object ApkPatcher {
                     continue
                 }
 
-                val forceStored = name == "resources.arsc" || name.endsWith(".so")
+                // Preserve the original compression method: entries aapt stored
+                // uncompressed (res/raw media, fonts, dex in Play bundles) must
+                // stay STORED — openRawResourceFd/openFd (MediaPlayer.create,
+                // mmap loaders) fail with "probably compressed" otherwise.
+                val forceStored = entry.method == ZipEntry.STORED ||
+                    name == "resources.arsc" || name.endsWith(".so")
                 if (forceStored) {
                     // 16 KB alignment keeps native libraries loadable on both
                     // 4 KB and 16 KB page-size Android devices.

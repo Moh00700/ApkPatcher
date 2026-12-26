@@ -132,6 +132,73 @@ class EndToEndPatchTest {
     }
 
     @Test
+    fun repackPreservesStoredRawEntries() = runBlocking {
+        // Nabaa 21.9 regression: res/raw/click_sound.mp3 is STORED in the
+        // original APK so MediaPlayer.create(resId) can mmap it. Repacking it
+        // DEFLATED crashed onboarding with "probably compressed".
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = Files.createTempDirectory("e2e-stored-raw").toFile()
+        try {
+            val apk = File(dir, "sample.apk")
+            val mp3 = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+            val dex = dexBytes(
+                listOf(
+                    ImmutableClassDef(
+                        "Ltest/app/AppGate;", 0x1, "Ljava/lang/Object;", emptyList(), null,
+                        emptySet(), emptyList(),
+                        listOf(boolGateMethod("Ltest/app/AppGate;", "isPremium"))
+                    )
+                )
+            )
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(minimalBinaryManifest("test.app")); zip.closeEntry()
+                zip.putNextEntry(ZipEntry("classes.dex"))
+                zip.write(dex); zip.closeEntry()
+                val rawEntry = ZipEntry("res/raw/click_sound.mp3").apply {
+                    method = ZipEntry.STORED
+                    size = mp3.size.toLong()
+                    crc = java.util.zip.CRC32().apply { update(mp3) }.value
+                }
+                zip.putNextEntry(rawEntry)
+                zip.write(mp3); zip.closeEntry()
+            }
+
+            val bundle = ApkContainer.open(apk, dir)
+            val results = ArrayList<AnalysisResult>()
+            ApkAnalyzer.scan(bundle.base, includeThirdParty = true) { results.add(it) }
+            assertTrue(
+                "AppGate finding missing: $results",
+                results.any { it.methodSignature.contains("AppGate") }
+            )
+
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
+            DeviceApkSigner.importPkcs12(p12, "testpass")
+            try {
+                val out = File(dir, "patched.apk")
+                val report = ApkPatcher.patch(
+                    context, bundle.base, out, results,
+                    renameTo = null, newPackage = null
+                ) { }
+                assertTrue(
+                    "AppGate not in applied: ${report.applied}",
+                    report.applied.any { it.contains("AppGate") }
+                )
+                ZipFile(out).use { zip ->
+                    val entry = zip.getEntry("res/raw/click_sound.mp3")!!
+                    assertEquals(ZipEntry.STORED, entry.method)
+                    val bytes = zip.getInputStream(entry).readBytes()
+                    assertTrue(mp3.contentEquals(bytes))
+                }
+            } finally {
+                DeviceApkSigner.clearImported()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun bundlePatchPreservesEntryNamesAndPatchesBase() = runBlocking {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val dir = Files.createTempDirectory("e2e-bundle").toFile()
