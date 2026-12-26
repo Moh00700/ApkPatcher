@@ -2137,4 +2137,33 @@ class DexHardeningTest {
         assertNull(ApkAnalyzer.detectPrefWrapperGate(implFor("isNightModeEnabled")))
     }
 
+    @Test
+    fun enumSpoofNeverAppliesToErasedObjectGetters() {
+        // CCleaner regression: Metro Factory.invoke(): Object was sealed-tier
+        // spoofed to return a PremiumFeaturesProvider singleton, breaking DI
+        // casts in ProjectApp.onCreate. Erased-Object getters must skip enum
+        // spoofing entirely (they fall through to not-auto-patchable).
+        val impl = MutableMethodImplementation(1).apply {
+            addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 0))
+        }
+        val method = ImmutableMethod(
+            "Ltest/Factory;",
+            "invoke",
+            emptyList(),
+            "Ljava/lang/Object;",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            "Premium"
+        )
+        assertEquals(ApkPatcher.Strategy.SKIP, strategy)
+    }
+
 }

@@ -1879,8 +1879,11 @@ object ApkPatcher {
             method.returnType == "Ljava/lang/String;" &&
             (type == AnalysisResult.Type.TAMPER_CHECK ||
                 type == AnalysisResult.Type.PROMOTED_CONTENT)
+        // Never enum-spoof erased-Object getters (DI factories, generic
+        // providers): returning a tier singleton breaks caller casts.
         val enumSpoof = enumConstant != null &&
-            method.returnType.startsWith("L")
+            method.returnType.startsWith("L") &&
+            method.returnType.toString() != "Ljava/lang/Object;"
         val suspendBool = method.returnType == "Ljava/lang/Object;" &&
             method.parameterTypes.lastOrNull()?.toString() == "Lkotlin/coroutines/Continuation;"
         val flowKind = when (method.returnType) {

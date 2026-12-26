@@ -640,6 +640,11 @@ object ApkAnalyzer {
                     continue
                 }
                 val superclass = cls.superclass ?: continue
+                // Plain Kotlin `object` singletons (superclass Object) are not
+                // sealed tiers: indexing them lets a premium-named singleton
+                // (e.g. PremiumFeaturesProvider) hijack every erased-Object
+                // getter and rewrite it to return the wrong type.
+                if (superclass == "Ljava/lang/Object;") continue
                 val singletons = cls.fields
                     .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
                 if (singletons.isEmpty()) continue
@@ -1276,6 +1281,10 @@ object ApkAnalyzer {
                     val enumFieldName = premiumSealedTier?.second
                     val enumStateGate = impl != null &&
                         enumConstantName != null &&
+                        // Erased-generic getters (Metro Factory.invoke(): Object)
+                        // must never be enum-spoofed: the erased return type
+                        // carries no tier information and the rewrite breaks casts.
+                        returnTypeName != "Ljava/lang/Object;" &&
                         paramCount == 0 &&
                         (STATE_NAME_HINT.containsMatchIn(methodName) ||
                             STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
