@@ -531,12 +531,13 @@ object ApkAnalyzer {
         fun loadDexes(): List<Pair<File, org.jf.dexlib2.iface.DexFile>> =
             dexSources.mapNotNull { (apkFile, entryName) ->
                 try {
+                    // Byte-array constructor, not fromInputStream: the
+                    // latter sizes its buffer from InputStream.available(),
+                    // which is unreliable on zip entry streams.
                     val backed = ZipFile(apkFile).use { zip ->
                         val entry = zip.getEntry(entryName) ?: return@use null
-                        zip.getInputStream(entry).use { input ->
-                            org.jf.dexlib2.dexbacked.DexBackedDexFile
-                                .fromInputStream(Opcodes.getDefault(), input)
-                        }
+                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        org.jf.dexlib2.dexbacked.DexBackedDexFile(Opcodes.getDefault(), bytes)
                     }
                     backed?.let { apkFile to it }
                 } catch (e: Exception) {
