@@ -2097,7 +2097,7 @@ class DexHardeningTest {
     @Test
     fun prefWrapperGateDetectsPremiumPrefKey() {
         // Nabaa shape: isAppPurchased(ctx) -> loadSavedPreferencesBoolean(ctx, "APP_PURCHASED_STATUS")
-        fun implFor(key: String): List<org.jf.dexlib2.iface.Instruction> {
+        fun implFor(key: String): List<org.jf.dexlib2.iface.instruction.Instruction> {
             val impl = MutableMethodImplementation(3)
             impl.addInstruction(
                 BuilderInstruction21c(
