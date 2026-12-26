@@ -1030,7 +1030,7 @@ object ApkAnalyzer {
                     }
                     var methodSignature: String? = null
                     if (fieldWrite != null) {
-                        val sig = signatureOf(classType, methodName, paramTypes, returnTypeName)
+                        val sig = signatureOf(classType, method)
                         methodSignature = sig
                         fieldWrites.getOrPut(fieldWrite.fieldRef) { ArrayList() }
                             .add(classType to sig)
