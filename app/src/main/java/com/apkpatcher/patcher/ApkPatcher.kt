@@ -3018,7 +3018,7 @@ object ApkPatcher {
             false
         }
 
-    private fun verifiedSuspendTrue(impl: MethodImplementation): Boolean {
+    internal fun verifiedSuspendTrue(impl: MethodImplementation): Boolean {
         val instructions = try {
             impl.instructions.toList()
         } catch (_: Throwable) {
@@ -3031,9 +3031,10 @@ object ApkPatcher {
                 } == true
         }
         if (resumeIndex < 0) return false
-        // The resumeWith first argument (registerC) must be the register
-        // loaded with Boolean.TRUE — guards against a truncated 35c
-        // encoding resuming with the wrong register.
+        // The resumeWith argument (registerD) must be the register loaded
+        // with Boolean.TRUE. registerC is the Continuation receiver, not the
+        // boolean argument: checking C rejected every valid wide-register
+        // state machine (where the continuation is copied into v1).
         val trueReg = instructions.take(resumeIndex).lastOrNull { ins ->
             ins.opcode == Opcode.SGET_OBJECT &&
                 (ins as? ReferenceInstruction)?.let { instr ->
@@ -3044,7 +3045,7 @@ object ApkPatcher {
         }?.let { (it as? OneRegisterInstruction)?.registerA }
         if (trueReg == null) return false
         val invoke = instructions[resumeIndex] as? FiveRegisterInstruction ?: return false
-        return invoke.registerC == trueReg
+        return invoke.registerCount >= 2 && invoke.registerD == trueReg
     }
     private fun applyStrategy(
         method: Method,

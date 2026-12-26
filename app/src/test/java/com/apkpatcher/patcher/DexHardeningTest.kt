@@ -1543,7 +1543,9 @@ class DexHardeningTest {
         val invoke = instructions.first { it.opcode == Opcode.INVOKE_INTERFACE }
         val five = invoke as org.jf.dexlib2.iface.instruction.formats.Instruction35c
         assertEquals(1, five.registerC)
+        assertEquals(0, five.registerD)
         assertNotNull(move)
+        assertTrue(ApkPatcher.verifiedSuspendTrue(built))
     }
 
     @Test
