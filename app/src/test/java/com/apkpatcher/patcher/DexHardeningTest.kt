@@ -1943,4 +1943,112 @@ class DexHardeningTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun jsonDefaultFlipOnlyTouchesOptBooleanAndOptInt() {
+        val impl = MutableMethodImplementation(4)
+        impl.addInstruction(
+            BuilderInstruction21c(
+                Opcode.CONST_STRING,
+                1,
+                ImmutableStringReference("is_premium")
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 2, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                3,
+                0, 1, 2, 0, 0,
+                ImmutableMethodReference(
+                    "Lorg/json/JSONObject;",
+                    "optFloat",
+                    listOf("Ljava/lang/String;", "F"),
+                    "F"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 3))
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 2, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                3,
+                0, 1, 2, 0, 0,
+                ImmutableMethodReference(
+                    "Lorg/json/JSONObject;",
+                    "optBoolean",
+                    listOf("Ljava/lang/String;", "Z"),
+                    "Z"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 3))
+
+        val patched = ApkPatcher.flipJsonDefaultTrue(impl, "is_premium")
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        // optFloat's 0 default is left alone; only optBoolean's default flips.
+        assertEquals(0, (instructions[1] as NarrowLiteralInstruction).narrowLiteral)
+        assertEquals(1, (instructions[4] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
+    fun reactiveFlipAtomicBooleanSetFlipsConstFalseToTrue() {
+        val impl = MutableMethodImplementation(3)
+        impl.addInstruction(
+            BuilderInstruction22c(
+                Opcode.IGET_OBJECT,
+                2,
+                0,
+                ImmutableFieldReference(
+                    "Ltest/State;",
+                    "isPremiumFlag",
+                    "Ljava/util/concurrent/atomic/AtomicBoolean;"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                2,
+                2, 1, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Ljava/util/concurrent/atomic/AtomicBoolean;",
+                    "set",
+                    listOf("Z"),
+                    "V"
+                )
+            )
+        )
+        impl.addInstruction(
+            org.jf.dexlib2.builder.instruction.BuilderInstruction10x(Opcode.RETURN_VOID)
+        )
+        val method = ImmutableMethod(
+            "Ltest/State;",
+            "refreshPremium",
+            emptyList(),
+            "V",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            null,
+            null,
+            reactiveFlip = true
+        )
+        assertEquals(ApkPatcher.Strategy.REACTIVE_FLIP_TRUE, strategy)
+
+        val patched = ApkPatcher.flipReactiveTrue(impl)
+        assertNotNull(patched)
+        val instructions = patched!!.instructions.toList()
+        assertEquals(1, (instructions[1] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
 }

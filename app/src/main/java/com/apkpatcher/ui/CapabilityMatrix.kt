@@ -38,7 +38,7 @@ private data class CapabilityRowData(
 private val CAPABILITY_MATRIX = listOf(
     CapabilityRowData(
         "Native Android (dex)",
-        "Boolean gates, flags, fields, prefs, flows and SDK gates at app-owned call sites",
+        "Boolean gates, flags, fields, prefs, flows, Compose/atomic state and SDK gates at app-owned call sites",
         "Native .so gates, encrypted assets and SDK internals with no app-owned callers"
     ),
     CapabilityRowData(

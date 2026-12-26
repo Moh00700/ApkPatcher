@@ -24,6 +24,8 @@ internal data class SessionSnapshot(
     val patchedPath: String? = null,
     val pendingInstallPaths: List<String>? = null,
     val reportJson: String? = null,
+    /** Last live scan timer reading (ms) so the displayed duration survives process death. */
+    val scanElapsedMs: Long = 0,
     val historyView: Boolean = false,
     val currentHistoryUri: String? = null,
     val generation: Int = 0

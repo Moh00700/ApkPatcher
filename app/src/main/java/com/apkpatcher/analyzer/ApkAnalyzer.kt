@@ -218,9 +218,33 @@ object ApkAnalyzer {
             "third.?party|warn|invalid|block|error|fail|bad)"
     )
 
-    /** JSONObject.optBoolean / optInt / optString / optLong default-value calls on premium keys. */
-    private val JSON_OPT_METHOD = Regex(
-        "(?i)(optBoolean|optInt|optLong|optString|optDouble|optFloat|opt\\\$default)"
+    /** JSONObject.optBoolean / optInt default-value calls on premium keys. */
+    private val JSON_OPT_METHOD = Regex("(?i)^(optBoolean|optInt)$")
+
+    /** R8/ProGuard class name tokenizer for premium package/class context. */
+    private val CLASS_TOKEN_NAME = Regex("[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+")
+
+    /** Dex entry ordering key (classes.dex, classes2.dex, ...). */
+    private val DEX_NUMBER = Regex("""classes(\d*)\.dex$""")
+
+    /** Manifest package attribute shape for app-root detection. */
+    private val MANIFEST_PACKAGE = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+
+    /** Well-known SDK/framework packages excluded as app roots. */
+    private val NON_APP_PACKAGES = listOf(
+        "android.", "androidx.", "com.android.", "com.google.", "kotlin.", "kotlinx.",
+        "java.", "javax.", "dalvik.", "sun.", "org.json.", "org.apache.", "org.jetbrains.",
+        "org.slf4j.", "okhttp3.", "okio.", "retrofit2.", "com.squareup.", "com.facebook.",
+        "com.mbridge.", "com.unity3d.", "com.unity.", "com.epicgames.", "com.cocos2dx.",
+        "com.libgdx.", "com.badlogic.", "com.applovin.", "com.ironsource.", "com.vungle.",
+        "com.chartboost.", "com.inmobi.", "com.tapjoy.", "com.adcolony.", "com.mopub.",
+        "com.fyber.", "com.startapp.", "com.smaato.", "com.mintegral.", "com.bytedance.",
+        "com.pangle.", "com.tencent.", "com.adjust.", "com.appsflyer.", "com.onesignal.",
+        "com.amplitude.", "com.mixpanel.", "com.segment.", "com.braze.", "com.clevertap.",
+        "com.sentry.", "io.sentry.", "com.bugsnag.", "com.crashlytics.", "com.flurry.",
+        "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.", "com.github.",
+        "com.iab.", "com.bykv.", "com.pgl.", "com.apm.", "org.chromium.",
+        "dagger.", "io.reactivex.", "org.reactivestreams.", "org.greenrobot."
     )
 
     /** Feature-flag / remote-config SDK packages whose String-keyed boolean getter is a premium gate. */
@@ -519,9 +543,8 @@ object ApkAnalyzer {
                         val entryName = entries.nextElement().name
                         if (entryName.endsWith(".dex")) dexNames.add(entryName)
                     }
-                    val number = Regex("""classes(\d*)\.dex$""")
                     dexSources[apkFile] = dexNames.sortedBy { name ->
-                        number.matchEntire(name.substringAfterLast('/'))
+                        DEX_NUMBER.matchEntire(name.substringAfterLast('/'))
                             ?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
                     }
                 }
@@ -856,15 +879,25 @@ object ApkAnalyzer {
                                 ) {
                                     hasPrefPutBoolean = true
                                 }
-                                if (dc == "Lorg/json/JSONObject;" && refName.startsWith("opt")) {
+                                if (dc == "Lorg/json/JSONObject;" &&
+                                    (refName == "optBoolean" || refName == "optInt")
+                                ) {
                                     hasJsonOptCall = true
                                 }
-                                if (refName == "getValue" || refName == "booleanValue") {
+                                if (refName == "getValue" || refName == "booleanValue" ||
+                                    (refName == "get" &&
+                                        (dc == "Ljava/util/concurrent/atomic/AtomicBoolean;" ||
+                                            dc.startsWith("Ljava/util/concurrent/atomic/AtomicReference;")))
+                                ) {
                                     hasReactiveGetter = true
                                 }
                                 if (refName == "setValue" || refName == "postValue" ||
                                     refName == "onNext" ||
-                                    (refName == "<init>" && dc.contains("StateFlow"))
+                                    (refName == "<init>" && dc.contains("StateFlow")) ||
+                                    ((refName == "<init>" || refName == "set" || refName == "lazySet") &&
+                                        (dc == "Ljava/util/concurrent/atomic/AtomicBoolean;" ||
+                                            dc.startsWith("Ljava/util/concurrent/atomic/AtomicReference;")) &&
+                                        ref.returnType.toString() == "V")
                                 ) {
                                     hasReactiveSite = true
                                 }
@@ -1415,9 +1448,10 @@ object ApkAnalyzer {
                 val entryClass = clsAppOwn && isEntryClass(cls.type, classSuper)
                 for (method: Method in cls.methods) {
                     val impl = method.implementation ?: continue
-                    val callerSig = "${cls.type}->${method.name}"
                     if (entryClass) entryMethods.add(signatureOf(cls.type, method))
 
+                    // Built lazily: most methods never call a candidate.
+                    var callerSig: String? = null
                     var callerNode: String? = null
                     // Iterate with one-instruction lookahead instead of
                     // materializing a list per method (millions of tiny
@@ -1458,7 +1492,9 @@ object ApkAnalyzer {
                             }
                         }
                         if (targetIsCandidate) {
-                            callers.getOrPut(target) { ArrayList() }.add(callerSig)
+                            val cs = callerSig
+                                ?: "${cls.type}->${method.name}".also { callerSig = it }
+                            callers.getOrPut(target) { ArrayList() }.add(cs)
                         }
 
                         if (refAppOwn && graphEdges < MAX_GRAPH_EDGES) {
@@ -1482,7 +1518,9 @@ object ApkAnalyzer {
                         )
                         val sameName = byMember[mk] ?: continue
                         if (sameName.size > 3) continue
-                        for (s in sameName) callers.getOrPut(s) { ArrayList() }.add(callerSig)
+                        val cs = callerSig
+                            ?: "${cls.type}->${method.name}".also { callerSig = it }
+                        for (s in sameName) callers.getOrPut(s) { ArrayList() }.add(cs)
                     }
                 }
             }
@@ -1720,9 +1758,8 @@ object ApkAnalyzer {
     internal fun detectAppRoots(apk: File, classTypes: List<String>): List<String> {
         val manifestStrings = readManifestStrings(apk)
         if (manifestStrings.isNotEmpty()) {
-            val pkgRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
             val best = manifestStrings
-                .filter { it.length in 4..100 && pkgRegex.matches(it) && !isKnownLibraryPackage(it) }
+                .filter { it.length in 4..100 && MANIFEST_PACKAGE.matches(it) && !isKnownLibraryPackage(it) }
                 .distinct()
                 // A manifest string can be a package (the package attribute)
                 // or a fully-qualified component class name. Apps whose code
@@ -1885,42 +1922,27 @@ object ApkAnalyzer {
     }
 
     private fun classHasContext(simple: String): Boolean {
-        val tokens = Regex("[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+")
-            .findAll(simple)
-            .map { it.value.lowercase() }
-            .toList()
-        return tokens.any { token ->
-            token in CONTEXT_TOKENS ||
+        for (match in CLASS_TOKEN_NAME.findAll(simple)) {
+            val token = match.value.lowercase()
+            if (token in CONTEXT_TOKENS ||
                 token.startsWith("subscri") ||
                 token.startsWith("purchas") ||
                 token.startsWith("licen") ||
                 token.startsWith("billing") ||
                 token.startsWith("premium") ||
                 token.startsWith("entitle")
+            ) {
+                return true
+            }
         }
+        return false
     }
 
     private fun isUiLikeClass(simple: String): Boolean =
         UI_CLASS_MARKERS.any { simple.contains(it) }
 
-    private fun isKnownLibraryPackage(pkg: String): Boolean {
-        val prefixes = listOf(
-            "android.", "androidx.", "com.android.", "com.google.", "kotlin.", "kotlinx.",
-            "java.", "javax.", "dalvik.", "sun.", "org.json.", "org.apache.", "org.jetbrains.",
-            "org.slf4j.", "okhttp3.", "okio.", "retrofit2.", "com.squareup.", "com.facebook.",
-            "com.mbridge.", "com.unity3d.", "com.unity.", "com.epicgames.", "com.cocos2dx.",
-            "com.libgdx.", "com.badlogic.", "com.applovin.", "com.ironsource.", "com.vungle.",
-            "com.chartboost.", "com.inmobi.", "com.tapjoy.", "com.adcolony.", "com.mopub.",
-            "com.fyber.", "com.startapp.", "com.smaato.", "com.mintegral.", "com.bytedance.",
-            "com.pangle.", "com.tencent.", "com.adjust.", "com.appsflyer.", "com.onesignal.",
-            "com.amplitude.", "com.mixpanel.", "com.segment.", "com.braze.", "com.clevertap.",
-            "com.sentry.", "io.sentry.", "com.bugsnag.", "com.crashlytics.", "com.flurry.",
-            "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.", "com.github.",
-            "com.iab.", "com.bykv.", "com.pgl.", "com.apm.", "org.chromium.",
-            "dagger.", "io.reactivex.", "org.reactivestreams.", "org.greenrobot."
-        )
-        return prefixes.any { pkg.startsWith(it, ignoreCase = true) }
-    }
+    private fun isKnownLibraryPackage(pkg: String): Boolean =
+        NON_APP_PACKAGES.any { pkg.startsWith(it, ignoreCase = true) }
 
     // ---------------------------------------------------------------------
     // Binary AndroidManifest string-pool reader (no external deps)
@@ -2226,9 +2248,10 @@ object ApkAnalyzer {
     }
 
     /**
-     * Detects `JSONObject.optBoolean(key, default)` / `optInt(key, default)` / ... where the
-     * default literal is false/0 and the key looks premium-related. Flipping that default to
-     * true/1 makes the local JSON parse start entitled even if the server field is missing.
+     * Detects `JSONObject.optBoolean(key, false)` / `optInt(key, 0)` where
+     * the default literal is false/0 and the key looks premium-related.
+     * Flipping that default to true/1 makes the local JSON parse start
+     * entitled even if the server field is missing.
      */
     private fun detectJsonDefaultFlip(instructions: List<Instruction>): String? {
         for (i in instructions.indices) {
@@ -2304,7 +2327,10 @@ object ApkAnalyzer {
         "Lio/reactivex/subjects/BehaviorSubject",
         "Lio/reactivex/subjects/ReplaySubject",
         "Lio/reactivex/rxjava3/subjects/BehaviorSubject",
-        "Lio/reactivex/rxjava3/subjects/ReplaySubject"
+        "Lio/reactivex/rxjava3/subjects/ReplaySubject",
+        // Jetpack Compose state holders: State<Boolean>/MutableState<Boolean>.
+        "Landroidx/compose/runtime/State",
+        "Landroidx/compose/runtime/MutableState"
     )
 
     /**
@@ -2339,6 +2365,14 @@ object ApkAnalyzer {
                     // MutableStateFlowImpl): generic getValue() returning
                     // Object, gated by class premium context/evidence.
                     ((classPremium || classContext) &&
+                        ref.returnType.toString() == "Ljava/lang/Object;"))
+            ) {
+                getValues++
+            }
+            if (ref.name == "get" &&
+                ((ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
+                    ref.returnType.toString() == "Z") ||
+                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
                         ref.returnType.toString() == "Ljava/lang/Object;"))
             ) {
                 getValues++
@@ -2413,6 +2447,48 @@ object ApkAnalyzer {
                     ref.definingClass.contains("subjects/ReplaySubject"))
             if (isRxOnNext && prevSgetFalseInto(instructions, i, five.registerD) &&
                 receiverFieldIsPremium(instructions, i, five.registerC)
+            ) {
+                return true
+            }
+            // Thread-safe holders: AtomicBoolean(false) / AtomicReference<Boolean>(false)
+            // and set(false) / lazySet(false) on a premium-named field.
+            val isAtomicInit = ref.name == "<init>" && (
+                (ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
+                    params == listOf("Z")) ||
+                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
+                        params == listOf("Ljava/lang/Object;"))
+                )
+            if (isAtomicInit && (classContext || stringHit)) {
+                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+                    return true
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetFalseInto(instructions, i, five.registerD)
+                ) {
+                    return true
+                }
+            }
+            val isAtomicSet = (ref.name == "set" || ref.name == "lazySet") && (
+                (ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
+                    params == listOf("Z")) ||
+                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
+                        params == listOf("Ljava/lang/Object;"))
+                )
+            if (isAtomicSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
+                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+                    return true
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetFalseInto(instructions, i, five.registerD)
+                ) {
+                    return true
+                }
+            }
+            // Jetpack Compose MutableState.value = false on a premium-named field.
+            val isComposeSet = ref.definingClass == "Landroidx/compose/runtime/MutableState;" &&
+                ref.name == "setValue" && params == listOf("Ljava/lang/Object;")
+            if (isComposeSet && receiverFieldIsPremium(instructions, i, five.registerC) &&
+                prevSgetFalseInto(instructions, i, five.registerD)
             ) {
                 return true
             }
@@ -2834,7 +2910,7 @@ object ApkAnalyzer {
                 "Obfuscated branch logic around a paid check. $callerTrace. Inspect nearby constants and exception handlers."
             AnalysisResult.Type.FLAG_TOGGLE ->
                 if (candidate.reactiveFlip) {
-                    "Reactive premium holder initialized or set to false (StateFlow constructor, LiveData setValue/postValue, or Rx onNext). $callerTrace. Flip that false to true at the call site so the holder starts entitled."
+                    "Reactive premium holder initialized or set to false (StateFlow, LiveData, Rx, Compose MutableState, or AtomicBoolean/AtomicReference). $callerTrace. Flip that false to true at the call site so the holder starts entitled."
                 } else if (candidate.longExpiryGate) {
                     "Long expiry getter `${candidate.methodName}()`. $callerTrace. It returns the stored expiry timestamp; forcing it to a far-future date keeps `now < expiry` checks on the entitled side past the stored date."
                 } else if (candidate.expiryGate) {
@@ -2864,7 +2940,7 @@ object ApkAnalyzer {
                 "Gate logic uses javax.crypto / MessageDigest, so the entitlement is likely read from an encrypted config or signed payload. $callerTrace. Force the boolean gate after decryption, or decrypt the payload offline."
             AnalysisResult.Type.PREMIUM_CHECK ->
                 if (candidate.reactiveAccessor) {
-                    "Boolean accessor over a reactive value holder (StateFlow/LiveData/Rx getValue()). $callerTrace. Force this accessor to return true; collectors of the underlying flow only see the flipped value if the holder itself is also flipped."
+                    "Boolean accessor over a reactive value holder (StateFlow/LiveData/Rx/Compose State/atomic get). $callerTrace. Force this accessor to return true; collectors of the underlying flow only see the flipped value if the holder itself is also flipped."
                 } else {
                     "Likely premium gate. $callerTrace. Force the return value and verify the call sites."
                 }

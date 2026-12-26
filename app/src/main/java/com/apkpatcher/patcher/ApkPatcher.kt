@@ -34,6 +34,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction23x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction30t
+import org.jf.dexlib2.builder.instruction.BuilderInstruction31c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
 import org.jf.dexlib2.dexbacked.DexBackedDexFile
@@ -571,6 +572,7 @@ object ApkPatcher {
         val patchedDex = HashMap<String, ByteArray>()
         val patchedAssets = HashMap<String, ByteArray>()
         val found = HashSet<String>()
+        val appliedCallerGates = HashSet<String>()
         val hasNestedAsset = { f: AnalysisResult ->
             !f.assetPath.isNullOrEmpty() || f.patchEngine != null
         }
@@ -584,7 +586,9 @@ object ApkPatcher {
 
             if (dexWanted.isNotEmpty()) {
                 eachDex(inputApk, tempDir) { dex, entryName ->
-                    val targets = inspectDex(dex, dexWanted, originalCert)
+                    val targets = inspectDex(
+                        dex, dexWanted, originalCert, installerTarget, found
+                    )
                     if (targets.isEmpty()) return@eachDex
 
                     for (t in targets) {
@@ -603,6 +607,9 @@ object ApkPatcher {
                     val bytes = patchDex(dex, applicable, applied, skipped, patchedTargets)
                         ?: return@eachDex
                     patchedDex[entryName] = bytes
+                    for (t in patchedTargets) {
+                        t.gateSignature?.let { appliedCallerGates.add(it) }
+                    }
 
                     val check = verifyDex(entryName, bytes, patchedTargets, tempDir)
                     verification.addAll(check)
@@ -611,8 +618,16 @@ object ApkPatcher {
                     }
                 }
 
-                for (sig in dexWanted.keys) {
-                    if (sig !in found) skipped.add("$sig — not found in any dex file")
+                for ((sig, f) in dexWanted) {
+                    if (sig !in found) {
+                        skipped.add("$sig — not found in any dex file")
+                    } else if (f.callerPatchable && f.thirdParty &&
+                        sig !in appliedCallerGates
+                    ) {
+                        skipped.add(
+                            "$sig — no app-owned call site with a captured boolean result in this APK"
+                        )
+                    }
                 }
             }
 
@@ -1354,14 +1369,20 @@ object ApkPatcher {
         dex: DexBackedDexFile,
         wanted: Map<String, AnalysisResult>,
         originalCert: OriginalCertificate? = null,
-        installerTarget: String = INSTALLER_PACKAGE
+        installerTarget: String = INSTALLER_PACKAGE,
+        found: MutableSet<String>? = null
     ): List<Target> {
         val out = ArrayList<Target>()
         val seen = HashSet<String>()
+        val wantedClasses = HashSet<String>(wanted.size)
+        for (sig in wanted.keys) wantedClasses.add(sig.substringBefore("->"))
         for (cls in dex.classes) {
+            if (cls.type !in wantedClasses) continue
             for (method in cls.methods) {
                 val sig = signatureOf(cls.type, method)
-                if (sig !in wanted || !seen.add(sig)) continue
+                if (sig !in wanted) continue
+                found?.add(sig)
+                if (!seen.add(sig)) continue
                 val finding = wanted[sig]
                 // Caller-side findings are patched at app-owned call sites,
                 // never inside the SDK/third-party gate body itself.
@@ -1477,19 +1498,36 @@ object ApkPatcher {
             }
         }
 
-        // Caller-side targets: for SDK/third-party gates the finding cannot
-        // be patched in place, so force the captured result to true at each
-        // app-owned call site in this dex instead.
+        // Caller-side targets: for SDK/third-party gates that cannot be
+        // patched in place, force the captured result to true at the
+        // app-owned call sites recorded by the analyzer. Only those caller
+        // methods are considered, so library/SDK internal call sites are
+        // never rewritten, and a finding is not misreported as skipped on
+        // every other dex that merely defines the gate.
         val callerFindings = wanted.values.filter { it.callerPatchable && it.thirdParty }
         if (callerFindings.isNotEmpty()) {
-            val callerSeen = HashSet<String>()
+            val gatesByCaller = LinkedHashMap<String, MutableList<String>>()
             for (finding in callerFindings) {
                 val gateSig = finding.methodSignature
-                var siteCount = 0
-                for (cls in dex.classes) {
-                    for (method in cls.methods) {
-                        val impl = method.implementation ?: continue
-                        val callerSig = signatureOf(cls.type, method)
+                for (callerSig in finding.callerSignatures) {
+                    val gates = gatesByCaller.getOrPut(callerSig) { ArrayList() }
+                    if (gateSig !in gates) gates.add(gateSig)
+                }
+            }
+            val callerSigsByClass = HashMap<String, MutableList<String>>()
+            for (callerSig in gatesByCaller.keys) {
+                callerSigsByClass.getOrPut(callerSig.substringBefore("->")) { ArrayList() }
+                    .add(callerSig)
+            }
+            val callerSeen = HashSet<String>()
+            for (cls in dex.classes) {
+                val callerSigs = callerSigsByClass[cls.type] ?: continue
+                for (method in cls.methods) {
+                    val impl = method.implementation ?: continue
+                    val callerSig = signatureOf(cls.type, method)
+                    if (callerSig !in callerSigs) continue
+                    val gates = gatesByCaller[callerSig] ?: continue
+                    for (gateSig in gates) {
                         if (!callerSeen.add(callerSig + "|" + gateSig)) continue
                         val sites = try {
                             callerSideSites(impl, gateSig)
@@ -1497,7 +1535,6 @@ object ApkPatcher {
                             0
                         }
                         if (sites == 0) continue
-                        siteCount += sites
                         out.add(
                             Target(
                                 method, callerSig, Strategy.CALLER_SIDE_TRUE,
@@ -1507,18 +1544,6 @@ object ApkPatcher {
                             )
                         )
                     }
-                }
-                if (siteCount == 0) {
-                    out.add(
-                        Target(
-                            // Placeholder target carries the gate signature for
-                            // reporting; it has no method of its own in this dex.
-                            dex.classes.firstOrNull()?.methods?.firstOrNull()
-                                ?: continue,
-                            gateSig, Strategy.SKIP,
-                            "no app-owned call site with a captured boolean result in this dex"
-                        )
-                    )
                 }
             }
         }
@@ -2033,11 +2058,11 @@ object ApkPatcher {
                 ins is ReferenceInstruction &&
                     (ins.reference as? MethodReference)?.let { ref ->
                         ref.definingClass == "Lorg/json/JSONObject;" &&
-                            ref.name.startsWith("opt")
+                            (ref.name == "optBoolean" || ref.name == "optInt")
                     } == true
             }
             if (!hasOpt) {
-                return Strategy.SKIP to "no JSONObject.opt* call to flip"
+                return Strategy.SKIP to "no JSONObject.optBoolean/optInt call to flip"
             }
             return Strategy.JSON_DEFAULT_TRUE to
                 "flip the literal false/0 JSON default to true/1"
@@ -2680,10 +2705,16 @@ object ApkPatcher {
         val branch = instructions.getOrNull(index) as? BuilderInstruction21t ?: return null
         if (branch.opcode != Opcode.IF_EQZ && branch.opcode != Opcode.IF_NEZ) return null
         if (target.stringValue == "TAKE") {
-            mutable.replaceInstruction(
-                index,
+            // goto/16 carries a signed 16-bit code-unit offset (max 32767).
+            // Large methods can exceed that even though the branch itself is
+            // legal, so switch to goto/32 (same target label, full 32-bit
+            // offset) once the body is big enough to risk overflow.
+            val replacement = if (instructions.size > 6000) {
+                BuilderInstruction30t(Opcode.GOTO_32, branch.target)
+            } else {
                 BuilderInstruction20t(Opcode.GOTO_16, branch.target)
-            )
+            }
+            mutable.replaceInstruction(index, replacement)
         } else {
             mutable.replaceInstruction(index, BuilderInstruction10x(Opcode.NOP))
         }
@@ -2694,7 +2725,7 @@ object ApkPatcher {
         val instructions = impl.instructions.toList()
         val ins = instructions.getOrNull(target.targetIndex) ?: return false
         return if (target.stringValue == "TAKE") {
-            ins.opcode == Opcode.GOTO_16
+            ins.opcode == Opcode.GOTO_16 || ins.opcode == Opcode.GOTO_32
         } else {
             ins.opcode == Opcode.NOP
         }
@@ -3199,7 +3230,9 @@ object ApkPatcher {
 
         val literal = ImmutableStringReference(value)
         for (r in registers) {
-            mutable.addInstruction(BuilderInstruction21c(Opcode.CONST_STRING, r, literal))
+            // Jumbo form carries a 32-bit string index, so large multidex
+            // APKs with >65535 strings cannot overflow the 16-bit index.
+            mutable.addInstruction(BuilderInstruction31c(Opcode.CONST_STRING_JUMBO, r, literal))
             mutable.addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, r))
         }
 
@@ -3448,7 +3481,7 @@ object ApkPatcher {
      * into the default-value slot before the `opt*` call becomes `0x1`,
      * same-size replacement.
      */
-    private fun flipJsonDefaultTrue(
+    internal fun flipJsonDefaultTrue(
         impl: MethodImplementation,
         key: String?
     ): MethodImplementation? {
@@ -3459,7 +3492,9 @@ object ApkPatcher {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
-            if (ref.definingClass != "Lorg/json/JSONObject;" || !ref.name.startsWith("opt")) {
+            if (ref.definingClass != "Lorg/json/JSONObject;" ||
+                (ref.name != "optBoolean" && ref.name != "optInt")
+            ) {
                 continue
             }
             val five = ins as? FiveRegisterInstruction ?: continue
@@ -3686,6 +3721,56 @@ object ApkPatcher {
                     ref.definingClass.contains("subjects/ReplaySubject"))
             if (isRxOnNext && prevSgetBooleanInto(instructions, i, five.registerD, sgetWanted) &&
                 receiverFieldIsPremiumPatcher(instructions, i, five.registerC)
+            ) {
+                sites.add(ReactiveFlipSite(i - 1, five.registerD, 1))
+                continue
+            }
+            // AtomicBoolean / AtomicReference<Boolean> holder constructors.
+            val atomicConstructor = ref.name == "<init>" && (
+                (ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
+                    params == listOf("Z")) ||
+                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
+                        params == listOf("Ljava/lang/Object;"))
+                )
+            if (atomicConstructor) {
+                if (params == listOf("Z") &&
+                    prevConstNarrowInto(instructions, i, five.registerD, constWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
+                    continue
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetBooleanInto(instructions, i, five.registerD, sgetWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 1))
+                    continue
+                }
+            }
+            val atomicSet = (ref.name == "set" || ref.name == "lazySet") && (
+                (ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
+                    params == listOf("Z")) ||
+                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
+                        params == listOf("Ljava/lang/Object;"))
+                )
+            if (atomicSet && receiverFieldIsPremiumPatcher(instructions, i, five.registerC)) {
+                if (params == listOf("Z") &&
+                    prevConstNarrowInto(instructions, i, five.registerD, constWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 0))
+                    continue
+                }
+                if (params == listOf("Ljava/lang/Object;") &&
+                    prevSgetBooleanInto(instructions, i, five.registerD, sgetWanted)
+                ) {
+                    sites.add(ReactiveFlipSite(i - 1, five.registerD, 1))
+                    continue
+                }
+            }
+            // Jetpack Compose MutableState.value = false on a premium field.
+            if (ref.definingClass == "Landroidx/compose/runtime/MutableState;" &&
+                ref.name == "setValue" && params == listOf("Ljava/lang/Object;") &&
+                receiverFieldIsPremiumPatcher(instructions, i, five.registerC) &&
+                prevSgetBooleanInto(instructions, i, five.registerD, sgetWanted)
             ) {
                 sites.add(ReactiveFlipSite(i - 1, five.registerD, 1))
             }
@@ -4219,7 +4304,9 @@ object ApkPatcher {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
-            if (ref.definingClass != "Lorg/json/JSONObject;" || !ref.name.startsWith("opt")) {
+            if (ref.definingClass != "Lorg/json/JSONObject;" ||
+                (ref.name != "optBoolean" && ref.name != "optInt")
+            ) {
                 continue
             }
             val five = ins as? FiveRegisterInstruction ?: continue

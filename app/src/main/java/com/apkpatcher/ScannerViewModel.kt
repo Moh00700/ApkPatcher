@@ -252,6 +252,7 @@ class ScannerViewModel @Inject constructor(
             patchedPath = patchedApk.value?.absolutePath,
             pendingInstallPaths = pendingInstall.map { it.absolutePath },
             reportJson = patchReport.value?.let { gson.toJson(it) },
+            scanElapsedMs = scanElapsedMs.value,
             historyView = historyView.value,
             currentHistoryUri = currentHistoryUri.value,
             generation = sessionGeneration.incrementAndGet()
@@ -374,6 +375,8 @@ class ScannerViewModel @Inject constructor(
                 // Partial results stay visible (hasScanned) so the user can
                 // see what was found; the banner below explains the rerun.
                 hasScanned.value = snap.hasScanned || safeFindings.isNotEmpty()
+                scanElapsedMs.longValue = snap.scanElapsedMs.coerceAtLeast(0L)
+                scanPhase.value = ""
                 historyView.value = snap.historyView && bundle == null
                 canReloadHistory.value = historyView.value && !snap.currentHistoryUri.isNullOrBlank()
                 currentHistoryUri.value = if (historyView.value) snap.currentHistoryUri else null
@@ -1059,10 +1062,14 @@ class ScannerViewModel @Inject constructor(
                     }
                 }
             } finally {
-                scanTickerJob?.cancel()
-                scanTickerJob = null
                 withContext(NonCancellable + Dispatchers.Main) {
+                    // Only the still-current scan may stop the shared ticker:
+                    // a cancelled job's finally can run after the user has
+                    // already started a new scan, and cancelling the shared
+                    // ticker then would freeze the new scan's live timer.
                     if (currentJob === thisJob) {
+                        scanTickerJob?.cancel()
+                        scanTickerJob = null
                         if (thisJob?.isActive == true) {
                             scanElapsedMs.longValue =
                                 System.currentTimeMillis() - scanStartedAtMs
