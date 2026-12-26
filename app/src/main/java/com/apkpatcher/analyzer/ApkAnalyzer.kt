@@ -5,7 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.iface.ClassDef
@@ -501,29 +500,52 @@ object ApkAnalyzer {
         onProgress: ((String) -> Unit)? = null,
         onResult: (AnalysisResult) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val dexFiles = ArrayList<Pair<File, org.jf.dexlib2.iface.DexFile>>()
+        // Lazy dex loading: DexFileFactory's immutable loader decodes every
+        // instruction of every dex up front, which on multi-dex bundles
+        // (17+ dex) thrashes GC for minutes and can get the process killed.
+        // DexBackedDexFile parses headers/tables only and decodes classes
+        // and instructions on demand from the raw bytes.
+        val dexSources = ArrayList<Pair<File, String>>()
         for (apkFile in apkFiles) {
             currentCoroutineContext().ensureActive()
-            val container = try {
-                DexFileFactory.loadDexContainer(apkFile, Opcodes.getDefault())
+            try {
+                ZipFile(apkFile).use { zip ->
+                    val dexNames = ArrayList<String>()
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entryName = entries.nextElement().name
+                        if (entryName.endsWith(".dex")) dexNames.add(entryName)
+                    }
+                    val number = Regex("""classes(\d*)\.dex$""")
+                    dexNames.sortedBy { name ->
+                        number.matchEntire(name.substringAfterLast('/'))
+                            ?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
+                    }.forEach { dexSources.add(apkFile to it) }
+                }
             } catch (e: Exception) {
-                Log.w("ApkAnalyzer", "Could not load dex container ${apkFile.name}; scan skipped", e)
-                continue
-            }
-            val entryNames = try {
-                container.dexEntryNames
-            } catch (_: Exception) {
-                listOf("classes.dex")
-            }
-            for (entryName in entryNames) {
-                val dexFile = try {
-                    container.getEntry(entryName)?.dexFile
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                dexFiles.add(apkFile to dexFile)
+                Log.w("ApkAnalyzer", "Could not list dex entries in ${apkFile.name}; scan skipped", e)
             }
         }
+        if (dexSources.isEmpty()) return@withContext
+
+        fun loadDexes(): List<Pair<File, org.jf.dexlib2.iface.DexFile>> =
+            dexSources.mapNotNull { (apkFile, entryName) ->
+                try {
+                    val backed = ZipFile(apkFile).use { zip ->
+                        val entry = zip.getEntry(entryName) ?: return@use null
+                        zip.getInputStream(entry).use { input ->
+                            org.jf.dexlib2.dexbacked.DexBackedDexFile
+                                .fromInputStream(Opcodes.getDefault(), input)
+                        }
+                    }
+                    backed?.let { apkFile to it }
+                } catch (e: Exception) {
+                    Log.w("ApkAnalyzer", "Could not load dex $entryName in ${apkFile.name}; skipped", e)
+                    null
+                }
+            }
+
+        var dexFiles = loadDexes()
         if (dexFiles.isEmpty()) return@withContext
         val sourceBySignature = HashMap<String, String>()
 
@@ -1270,6 +1292,10 @@ object ApkAnalyzer {
         }
 
         onProgress?.invoke("Tracing call graph…")
+        // Release the first load's dex buffers before reloading for pass 2,
+        // so peak memory holds one set of dexes at a time, not two.
+        dexFiles = loadDexes()
+        if (dexFiles.isEmpty()) return@withContext
         // ---- Pass 2: count callers + build the app call graph ----
         val callers = HashMap<String, MutableList<String>>()
         val incoming = HashMap<String, MutableSet<String>>()
