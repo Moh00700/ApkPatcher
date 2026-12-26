@@ -355,6 +355,7 @@ object PairIpDisabler {
             returnType = returnType,
             steps = steps,
             patchable = true,
+            autoSelect = true,
             evidence = listOf(
                 "PairIP wrapper class $dotted",
                 "check method $name",

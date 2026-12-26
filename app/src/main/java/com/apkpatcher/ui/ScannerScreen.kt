@@ -109,7 +109,10 @@ private fun isFindingSelected(
         return spoofInstallSource || selected[r.methodSignature] == true
     }
     if (r.risky) return selected[r.methodSignature] == true
-    return selected[r.methodSignature] ?: autoSelectAll
+    // Default (no explicit user choice): pre-check only analyzer-recommended
+    // gates. The master toggle gates that recommendation; collateral findings
+    // stay unchecked unless tapped, preset-selected, or Select-all is used.
+    return selected[r.methodSignature] ?: (autoSelectAll && isRecommendedGate(r))
 }
 
 /** Enum saver for rememberSaveable: persists the constant name across rotation/process recreation. */

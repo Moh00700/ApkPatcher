@@ -440,6 +440,7 @@ object EngineWorkflowScanner {
                 returnType = "bool",
                 steps = steps,
                 patchable = true,
+                autoSelect = true,
                 evidence = evidence,
                 assetPath = found.name,
                 assetToken = c.name,

@@ -68,6 +68,8 @@ class EndToEndPatchTest {
             assertTrue("AppGate must be directly patchable", appGate!!.patchable)
             assertTrue("SdkGate must be caller-patchable", sdkGate!!.callerPatchable)
             assertTrue("SdkGate must be patchable via caller side", sdkGate.patchable)
+            assertTrue("AppGate must be recommended for auto-select", appGate!!.autoSelect)
+            assertTrue("SdkGate must be recommended for auto-select", sdkGate!!.autoSelect)
 
             val plans = ApkPatcher.plan(context, bundle.base, results)
             val appPlan = plans.firstOrNull { it.signature == appGate.methodSignature }

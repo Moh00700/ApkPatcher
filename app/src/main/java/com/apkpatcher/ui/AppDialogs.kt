@@ -561,7 +561,7 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     title = "Auto-select patchable findings",
-                    subtitle = "Pre-check every gate the patcher can rewrite.",
+                    subtitle = "Pre-check only high-confidence gates; review the rest manually.",
                     checked = autoSelectAll,
                     onChange = onAutoSelectAllChange,
                     accent = greenColor()

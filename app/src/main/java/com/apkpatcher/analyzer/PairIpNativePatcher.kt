@@ -354,6 +354,7 @@ object PairIpNativePatcher {
             returnType = "",
             steps = steps,
             patchable = canPatch,
+            autoSelect = canPatch,
             evidence = evidence,
             assetPath = entryName,
             patchEngine = PATCH_ENGINE

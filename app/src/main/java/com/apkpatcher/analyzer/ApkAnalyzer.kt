@@ -65,6 +65,13 @@ data class AnalysisResult(
     val thirdParty: Boolean = false,
     /** Simple model getter whose forced value may make the app dereference missing companion data. */
     val risky: Boolean = false,
+    /**
+     * Analyzer-recommended default selection: true only for direct entitlement
+     * evidence (strong-named/prefs/suspend/billing gates, caller-side SDK fixes,
+     * verified asset rewrites). Collateral structural/entitlement-flag/tracker
+     * findings stay unchecked until the user selects them or applies a preset.
+     */
+    val autoSelect: Boolean = false,
     /** Premium enum constant for enum-state getters (for example "PREMIUM"). */
     val enumConstant: String? = null,
     /** Sealed-tier spoof: subclass declaring the singleton field (null for real enums). */
@@ -480,6 +487,7 @@ object ApkAnalyzer {
         val jsonDefaultFlip: Boolean = false,
         val featureFlagSdk: Boolean = false,
         val prefReadDefaultFlip: Boolean = false,
+        val prefWrapperGate: Boolean = false,
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
@@ -1427,6 +1435,7 @@ object ApkAnalyzer {
                         jsonDefaultFlip = jsonDefaultFlip,
                         featureFlagSdk = featureFlagSdk,
                         prefReadDefaultFlip = prefReadDefaultFlip,
+                        prefWrapperGate = prefWrapperGate,
                         longExpiryGate = longExpiryGate,
                         reactiveAccessor = reactiveAccessor,
                         reactiveFlip = reactiveFlip,
@@ -3203,6 +3212,30 @@ object ApkAnalyzer {
                 candidate.returnType == "I" ||
                 candidate.returnType == BOXED_BOOLEAN
             ))
+        // Recommended default selection: only direct entitlement evidence is
+        // pre-checked. Structural/entitlement-flag/tracker/crypto-only and
+        // install-source collateral stays unchecked (the user can still tick
+        // it, use a preset, or Select-all). Risky and server-enforced findings
+        // are never auto-selected.
+        val autoSelect = patchable && !candidate.riskyGetter && !serverEnforced &&
+            (!thirdParty || callerPatchable) &&
+            (callerPatchable || branchFlip || fieldPatch ||
+                candidate.expiryGate || candidate.adShowGate || candidate.jsonDefaultFlip ||
+                candidate.prefReadDefaultFlip || candidate.prefWrapperGate ||
+                candidate.longExpiryGate || candidate.reactiveFlip ||
+                candidate.reactiveAccessor || candidate.featureFlagSdk ||
+                candidate.setterForce || candidate.prefWrite || candidate.signatureHash ||
+                candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
+                candidate.enumStateGate ||
+                (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
+                candidate.flowReturn ||
+                candidate.returnType == "Landroidx/lifecycle/LiveData;" ||
+                candidate.returnType == "Landroidx/lifecycle/MutableLiveData;" ||
+                (candidate.nameMatch && isBooleanReturn(candidate.returnType)) ||
+                (candidate.billingTouch && isBooleanReturn(candidate.returnType)) ||
+                (candidate.licenseTouch && isBooleanReturn(candidate.returnType)) ||
+                ((candidate.revenueCatTouch || candidate.adaptyTouch) &&
+                    isBooleanReturn(candidate.returnType)))
         val scopeNote = if (callerPatchable) {
             "Third-party library/SDK class, but app-owned call sites invoke it — " +
                 "patching forces the result true at those call sites instead. "
@@ -3256,6 +3289,7 @@ object ApkAnalyzer {
             evidence = evidence,
             thirdParty = thirdParty,
             risky = candidate.riskyGetter,
+            autoSelect = autoSelect,
             enumConstant = candidate.enumConstant,
             enumDeclaringClass = candidate.enumDeclaringClass,
             enumFieldName = candidate.enumFieldName,

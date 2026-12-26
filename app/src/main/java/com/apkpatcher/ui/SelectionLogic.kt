@@ -3,6 +3,17 @@ package com.apkpatcher.ui
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppProfile
 
+/**
+ * True when this finding is pre-checked by default: the analyzer marked it
+ * [AnalysisResult.autoSelect] (direct entitlement evidence only) and it is
+ * not risky, server-enforced, or governed by the install-source switch.
+ * Collateral findings stay unchecked until the user ticks them, applies a
+ * preset, or uses Select-all.
+ */
+internal fun isRecommendedGate(r: AnalysisResult): Boolean =
+    r.autoSelect && !r.risky && !r.serverEnforced &&
+        r.type != AnalysisResult.Type.INSTALL_SOURCE
+
 /** True when this finding has an auto-patcher that can run for the detected engine. */
 internal fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
     r.patchable && (r.callerPatchable || !r.thirdParty) && (

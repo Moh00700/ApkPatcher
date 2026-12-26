@@ -2,21 +2,31 @@ package com.apkpatcher.ui
 
 import com.apkpatcher.analyzer.AnalysisResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Pure-JVM tests for the patch-group toggle target and copy-command extraction. */
 class SelectionLogicTest {
 
-    private fun finding(name: String, risky: Boolean = false): AnalysisResult =
+    private fun finding(
+        name: String,
+        risky: Boolean = false,
+        autoSelect: Boolean = false,
+        serverEnforced: Boolean = false,
+        type: AnalysisResult.Type = AnalysisResult.Type.FLAG_TOGGLE
+    ): AnalysisResult =
         AnalysisResult(
-            type = AnalysisResult.Type.FLAG_TOGGLE,
+            type = type,
             location = "Ltest/State;.$name()Z",
             method = name,
             confidence = 90,
             description = "test",
             patchHint = "test",
             methodSignature = "Ltest/State;->$name()Z",
-            risky = risky
+            risky = risky,
+            autoSelect = autoSelect,
+            serverEnforced = serverEnforced
         )
 
     @Test
@@ -59,5 +69,27 @@ class SelectionLogicTest {
     @Test
     fun emptyGroupToggleIsHarmlessOnTarget() {
         assertEquals(true, groupToggleTarget(emptyList()) { false })
+    }
+
+    @Test
+    fun recommendedGateRequiresAnalyzerAutoSelectAndCleanFlags() {
+        assertTrue(isRecommendedGate(finding("isPremium", autoSelect = true)))
+        // Collateral findings never carry the analyzer flag.
+        assertFalse(isRecommendedGate(finding("getDiscount")))
+        // Risky / server-enforced findings are never pre-checked, even if flagged.
+        assertFalse(isRecommendedGate(finding("isSubscribed", risky = true, autoSelect = true)))
+        assertFalse(
+            isRecommendedGate(finding("isPremium", autoSelect = true, serverEnforced = true))
+        )
+        // Install-source findings stay governed by their own master switch.
+        assertFalse(
+            isRecommendedGate(
+                finding(
+                    "installer",
+                    autoSelect = true,
+                    type = AnalysisResult.Type.INSTALL_SOURCE
+                )
+            )
+        )
     }
 }
