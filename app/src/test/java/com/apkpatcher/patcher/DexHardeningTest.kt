@@ -1,6 +1,7 @@
 package com.apkpatcher.patcher
 
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.ApkAnalyzer
 import com.apkpatcher.analyzer.OriginalCertificate
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.builder.MutableMethodImplementation
@@ -2091,6 +2092,49 @@ class DexHardeningTest {
         assertNotNull(patched)
         val instructions = patched!!.instructions.toList()
         assertEquals(1, (instructions[1] as NarrowLiteralInstruction).narrowLiteral)
+    }
+
+    @Test
+    fun prefWrapperGateDetectsPremiumPrefKey() {
+        // Nabaa shape: isAppPurchased(ctx) -> loadSavedPreferencesBoolean(ctx, "APP_PURCHASED_STATUS")
+        fun implFor(key: String): List<org.jf.dexlib2.iface.Instruction> {
+            val impl = MutableMethodImplementation(3)
+            impl.addInstruction(
+                BuilderInstruction21c(
+                    Opcode.CONST_STRING,
+                    0,
+                    ImmutableStringReference(key)
+                )
+            )
+            impl.addInstruction(
+                BuilderInstruction35c(
+                    Opcode.INVOKE_STATIC,
+                    2,
+                    1, 0, 0, 0, 0,
+                    ImmutableMethodReference(
+                        "Lcom/madarsoft/nabaa/controls/SharedPrefrencesMethods;",
+                        "loadSavedPreferencesBoolean",
+                        listOf("Landroid/content/Context;", "Ljava/lang/String;"),
+                        "Z"
+                    )
+                )
+            )
+            impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 1))
+            impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 1))
+            return impl.instructions.toList()
+        }
+
+        assertEquals(
+            "APP_PURCHASED_STATUS",
+            ApkAnalyzer.detectPrefWrapperGate(implFor("APP_PURCHASED_STATUS"))
+        )
+        assertEquals(
+            "APP_PURCHASED_ONCE",
+            ApkAnalyzer.detectPrefWrapperGate(implFor("APP_PURCHASED_ONCE"))
+        )
+        // UMP consent state is not an entitlement: never a premium pref gate.
+        assertNull(ApkAnalyzer.detectPrefWrapperGate(implFor("ump_can_request_ads")))
+        assertNull(ApkAnalyzer.detectPrefWrapperGate(implFor("isNightModeEnabled")))
     }
 
 }

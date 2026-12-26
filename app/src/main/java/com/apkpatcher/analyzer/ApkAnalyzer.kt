@@ -371,6 +371,16 @@ object ApkAnalyzer {
     private val NEGATIVE_EXPIRY_NAME = Regex("(?i)(expired|expir)")
     private val LONG_EXPIRY_NAME = Regex("(?i)(expir|valid.?until|valid.?to|end.?date|renewal|subscription.?end)")
 
+    /**
+     * Long getter names that return a duration/period, not an expiry timestamp
+     * (e.g. `getExpirationPeriodInseconds()` returning 60). Forcing a far-future
+     * timestamp into a duration field can overflow downstream date math.
+     */
+    private val DURATION_GETTER_NAME = Regex("(?i)(period|duration|interval|timeout|seconds|millis)")
+
+    /** Boolean preference-loader wrapper names (`loadSavedPreferencesBoolean`, `getBoolean`, ...). */
+    private val PREF_WRAPPER_NAME = Regex("(?i)(load|get|read)[a-z0-9_]*boolean")
+
     /** Config-style getter prefixes excluded from the entitlement-flag rule. */
     private val CONFIG_GETTER_NAME = Regex("(?i)^(getCheck|getShow|isCheck|getEnable)")
 
@@ -649,6 +659,13 @@ object ApkAnalyzer {
 
                 val dotted = classType.replace('/', '.').removePrefix("L").removeSuffix(";")
                 val simple = dotted.substringAfterLast('.')
+                // Generated DataBinding implementations are never premium gates:
+                // their boolean getters (hasPendingBindings, field reads) only
+                // scored as candidates when a class/field name happened to
+                // contain a premium token (e.g. ...SubscriptionBindingImpl).
+                if (classType.contains("/databinding/") && simple.endsWith("BindingImpl")) {
+                    continue
+                }
                 val obfuscatedClass = isObfuscatedClass(classType)
                 // Obfuscated classes (single-letter names) in premium-named
                 // packages (store/billing, compose/subscribe, ...) still
@@ -1042,7 +1059,12 @@ object ApkAnalyzer {
 
                     // Negative expiry gate: isExpired/isTrialExpired/hasExpired -> force the
                     // NOT-expired side (false), so the feature stays unlocked past the stored date.
-                    val expiryGate = isBoolRet && paramCount == 0 &&
+                    // Real-world shapes take a Context (install-age checks such as
+                    // Nabaa's AdsControlNabaa.isExpired(Context)), so allow that
+                    // single parameter alongside the zero-arg form.
+                    val expiryGate = isBoolRet &&
+                        (paramCount == 0 ||
+                            (paramCount == 1 && firstParam == "Landroid/content/Context;")) &&
                         NEGATIVE_EXPIRY_NAME.containsMatchIn(methodName)
                     if (expiryGate && evidence.size < 6) {
                         evidence.add("negative expiry gate $methodName")
@@ -1074,9 +1096,35 @@ object ApkAnalyzer {
                         evidence.add("prefs getBoolean default flip on key `$prefReadKey`")
                     }
 
+                    // Pure boolean getter delegating to a prefs boolean loader
+                    // under a premium key (isAppPurchased(Context) ->
+                    // loadSavedPreferencesBoolean(ctx, "APP_PURCHASED_STATUS")).
+                    // The direct-getBoolean shapes above miss this wrapper form;
+                    // the method itself is the gate, so forcing its result is
+                    // both the unlock and immune to later billing/server syncs
+                    // that rewrite the stored preference.
+                    val prefWrapperKey =
+                        if (isBoolRet && instructions.size in 1..24 &&
+                            instructions.any { it.opcode.name.startsWith("invoke") }
+                        ) {
+                            detectPrefWrapperGate(instructions)
+                        } else {
+                            null
+                        }
+                    val prefWrapperGate = prefWrapperKey != null && !writesField
+                    if (prefWrapperGate) {
+                        prefTouch = true
+                        if (evidence.size < 6) {
+                            evidence.add("loads premium pref `$prefWrapperKey` via a boolean prefs wrapper")
+                        }
+                    }
+
                     // Long-returning expiry getter (getExpiryTime() -> far-future).
+                    // Duration getters (getExpirationPeriodInseconds()) are excluded:
+                    // they return a span, not a timestamp.
                     val longExpiryGate = impl != null && returnTypeName == "J" &&
-                        paramCount == 0 && LONG_EXPIRY_NAME.containsMatchIn(methodName)
+                        paramCount == 0 && LONG_EXPIRY_NAME.containsMatchIn(methodName) &&
+                        !DURATION_GETTER_NAME.containsMatchIn(methodName)
                     if (longExpiryGate && evidence.size < 6) {
                         evidence.add("long expiry getter $methodName")
                     }
@@ -1287,7 +1335,11 @@ object ApkAnalyzer {
                         methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 2..24
 
-                    val structural = isGetter && (
+                    // Kotlin data-class componentN() destructuring getters are
+                    // generated field reads, never gates: forcing one corrupts
+                    // destructured model tuples built from the same fields.
+                    val structural = isGetter &&
+                        !methodName.startsWith("component") && (
                         stringHit || classContext || billingTouch || prefTouch ||
                             remoteConfigTouch || licenseTouch
                         )
@@ -1312,7 +1364,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
+                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
                     ) continue
 
                     // Keep every non-strong candidate set bounded on huge APKs.
@@ -2314,6 +2366,38 @@ object ApkAnalyzer {
             if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
             if (prevNarrow.narrowLiteral != 0) continue
             return key
+        }
+        return null
+    }
+
+    /**
+     * Pure boolean getter delegating to a boolean preference loader under a
+     * premium-looking key: `return loadSavedPreferencesBoolean(ctx, "APP_PURCHASED_STATUS")`.
+     * Direct `SharedPreferences.getBoolean` detection misses this wrapper form
+     * (the key literal lives in the caller, the loader in a helper class), yet
+     * the wrapper method is exactly the gate callers branch on. Returns the
+     * premium key when any operand register of a boolean-loader invoke was
+     * loaded with a premium-looking string literal just before the call.
+     */
+    internal fun detectPrefWrapperGate(instructions: List<Instruction>): String? {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            val ret = ref.returnType.toString()
+            if (ret != "Z" && ret != BOXED_BOOLEAN) continue
+            if (!PREF_WRAPPER_NAME.containsMatchIn(ref.name)) continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 1) continue
+            val regs = when (five.registerCount) {
+                1 -> intArrayOf(five.registerC)
+                2 -> intArrayOf(five.registerC, five.registerD)
+                else -> intArrayOf(five.registerC, five.registerD, five.registerE)
+            }
+            for (reg in regs) {
+                val key = stringKeyBefore(instructions, i, reg) ?: continue
+                if (PREMIUM_FIELD.containsMatchIn(key)) return key
+            }
         }
         return null
     }
