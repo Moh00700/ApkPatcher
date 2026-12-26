@@ -1650,6 +1650,7 @@ class DexHardeningTest {
             (built.instructions.toList()[3] as NarrowLiteralInstruction).narrowLiteral
         )
         assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig))
+        assertTrue(ApkPatcher.verifiedCallerSideTrue(built, gateSig, impl))
     }
 
     @Test

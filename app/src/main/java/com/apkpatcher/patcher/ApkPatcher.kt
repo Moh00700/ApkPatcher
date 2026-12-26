@@ -2782,6 +2782,35 @@ object ApkPatcher {
         return if (changed) mutable else null
     }
 
+    private fun callerResultSiteIndices(
+        instructions: List<Instruction>,
+        gateSig: String
+    ): List<Int> {
+        val sites = ArrayList<Int>()
+        for (i in instructions.indices) {
+            val ref = (instructions[i] as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
+            if (signatureOfRef(ref) != gateSig) continue
+            val next = instructions.getOrNull(i + 1)?.opcode
+            if (next == Opcode.MOVE_RESULT || next == Opcode.MOVE_RESULT_OBJECT) {
+                sites.add(i + 1)
+            }
+        }
+        return sites
+    }
+
+    private fun isForcedTrueLoad(ins: Instruction?): Boolean = when (ins?.opcode) {
+        Opcode.CONST_4, Opcode.CONST_16 ->
+            (ins as? NarrowLiteralInstruction)?.narrowLiteral == 1
+        Opcode.SGET_OBJECT ->
+            (ins as? ReferenceInstruction)?.let { instr ->
+                (instr.reference as? FieldReference)?.let { f ->
+                    f.definingClass == BOXED_BOOLEAN && f.name == "TRUE"
+                } == true
+            } == true
+        else -> false
+    }
+
     /**
      * Every result-capturing invoke of the gate in this body is followed by a
      * forced-true load instead of a move-result. Invokes whose result is
@@ -2791,31 +2820,41 @@ object ApkPatcher {
         val instructions = impl.instructions.toList()
         var invites = 0
         for (i in instructions.indices) {
-            val ins = instructions[i]
-            if (ins !is ReferenceInstruction) continue
-            val ref = ins.reference as? MethodReference ?: continue
+            val ref = (instructions[i] as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
             if (signatureOfRef(ref) != gateSig) continue
             val next = instructions.getOrNull(i + 1) ?: continue
-            if (next.opcode != Opcode.MOVE_RESULT &&
-                next.opcode != Opcode.MOVE_RESULT_OBJECT
-            ) {
-                continue
-            }
-            invites++
-            val forced = when (next.opcode) {
-                Opcode.CONST_4, Opcode.CONST_16 ->
-                    (next as? NarrowLiteralInstruction)?.narrowLiteral == 1
-                Opcode.SGET_OBJECT ->
-                    (next as? ReferenceInstruction)?.let { instr ->
-                        (instr.reference as? FieldReference)?.let { f ->
-                            f.definingClass == BOXED_BOOLEAN && f.name == "TRUE"
-                        } == true
-                    } == true
+            val captured = when (next.opcode) {
+                Opcode.MOVE_RESULT, Opcode.MOVE_RESULT_OBJECT,
+                Opcode.CONST_4, Opcode.CONST_16, Opcode.SGET_OBJECT -> true
                 else -> false
             }
-            if (!forced) return false
+            if (!captured) continue
+            invites++
+            if (!isForcedTrueLoad(next)) return false
         }
         return invites > 0
+    }
+
+    /**
+     * Verification against the unpatched body: only the result-capturing
+     * invoke sites recorded before patching are checked, so an unrelated
+     * `const/4` after an ignored invoke cannot be mistaken for a patch site.
+     */
+    internal fun verifiedCallerSideTrue(
+        impl: MethodImplementation,
+        gateSig: String,
+        original: MethodImplementation?
+    ): Boolean {
+        if (original == null) return verifiedCallerSideTrue(impl, gateSig)
+        val sites = try {
+            callerResultSiteIndices(original.instructions.toList(), gateSig)
+        } catch (_: Throwable) {
+            return false
+        }
+        if (sites.isEmpty()) return false
+        val patched = impl.instructions.toList()
+        return sites.all { index -> isForcedTrueLoad(patched.getOrNull(index)) }
     }
 
     private fun signatureOfRef(ref: MethodReference): String {
@@ -4235,7 +4274,7 @@ object ApkPatcher {
             Strategy.REACTIVE_FLIP_TRUE -> verifiedReactiveFlip(impl)
             Strategy.SUSPEND_TRUE -> verifiedSuspendTrue(impl)
             Strategy.CALLER_SIDE_TRUE -> verifiedCallerSideTrue(
-                impl, target.gateSignature ?: target.signature
+                impl, target.gateSignature ?: target.signature, target.method.implementation
             )
             Strategy.BRANCH_FLIP -> verifiedBranchFlip(impl, target)
             Strategy.SHARED_FLOW_TRUE -> hasMethodInvoke(
