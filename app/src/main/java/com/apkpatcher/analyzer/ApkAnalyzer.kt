@@ -19,7 +19,6 @@ import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
 import java.io.File
-import java.util.Locale
 import java.util.zip.ZipFile
 
 data class AnalysisResult(
@@ -351,6 +350,11 @@ object ApkAnalyzer {
     /** Config-style getter prefixes excluded from the entitlement-flag rule. */
     private val CONFIG_GETTER_NAME = Regex("(?i)^(getCheck|getShow|isCheck|getEnable)")
 
+    /** Parameter types that look like capability/feature/entitlement keys. */
+    private val PARAM_CONTEXT_NAME = Regex(
+        "(?i)(capab|feature|permission|entitle|privilege|tier|plan|gate|access|role|product|sku|subscription|premium|vip|pro\\b)"
+    )
+
     /** Class-name markers that identify UI / process entry points. */
     private val ENTRY_CLASS_MARKERS = listOf(
         "Activity", "Fragment", "Service", "Application", "Receiver", "Provider"
@@ -500,12 +504,11 @@ object ApkAnalyzer {
         onProgress: ((String) -> Unit)? = null,
         onResult: (AnalysisResult) -> Unit
     ) = withContext(Dispatchers.IO) {
-        // Lazy dex loading: DexFileFactory's immutable loader decodes every
-        // instruction of every dex up front, which on multi-dex bundles
-        // (17+ dex) thrashes GC for minutes and can get the process killed.
-        // DexBackedDexFile parses headers/tables only and decodes classes
-        // and instructions on demand from the raw bytes.
-        val dexSources = ArrayList<Pair<File, String>>()
+        // List dex entries up front, but load each dex only while it is
+        // being scanned. Keeping all 15+ dex byte buffers plus their parsed
+        // classes alive at once is what exhausted memory and got the scan
+        // killed on large bundles.
+        val dexSources = LinkedHashMap<File, List<String>>()
         for (apkFile in apkFiles) {
             currentCoroutineContext().ensureActive()
             try {
@@ -517,89 +520,109 @@ object ApkAnalyzer {
                         if (entryName.endsWith(".dex")) dexNames.add(entryName)
                     }
                     val number = Regex("""classes(\d*)\.dex$""")
-                    dexNames.sortedBy { name ->
+                    dexSources[apkFile] = dexNames.sortedBy { name ->
                         number.matchEntire(name.substringAfterLast('/'))
                             ?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
-                    }.forEach { dexSources.add(apkFile to it) }
+                    }
                 }
             } catch (e: Exception) {
                 Log.w("ApkAnalyzer", "Could not list dex entries in ${apkFile.name}; scan skipped", e)
             }
         }
         if (dexSources.isEmpty()) return@withContext
+        val dexesTotal = dexSources.values.fold(0) { acc, names -> acc + names.size }
 
-        fun loadDexes(): List<Pair<File, org.jf.dexlib2.iface.DexFile>> =
-            dexSources.mapNotNull { (apkFile, entryName) ->
-                try {
-                    // Byte-array constructor, not fromInputStream: the
-                    // latter sizes its buffer from InputStream.available(),
-                    // which is unreliable on zip entry streams.
-                    val backed = ZipFile(apkFile).use { zip ->
-                        val entry = zip.getEntry(entryName) ?: return@use null
-                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
-                        org.jf.dexlib2.dexbacked.DexBackedDexFile(Opcodes.getDefault(), bytes)
-                    }
-                    backed?.let { apkFile to it }
+        suspend fun forEachDex(block: suspend (File, org.jf.dexlib2.iface.DexFile) -> Unit) {
+            for ((apkFile, entryNames) in dexSources) {
+                currentCoroutineContext().ensureActive()
+                val zip = try {
+                    ZipFile(apkFile)
                 } catch (e: Exception) {
-                    Log.w("ApkAnalyzer", "Could not load dex $entryName in ${apkFile.name}; skipped", e)
-                    null
+                    Log.w("ApkAnalyzer", "Could not open ${apkFile.name}; scan skipped", e)
+                    continue
+                }
+                zip.use {
+                    for (entryName in entryNames) {
+                        currentCoroutineContext().ensureActive()
+                        val dexFile = try {
+                            val entry = zip.getEntry(entryName) ?: continue
+                            // Byte-array constructor, not fromInputStream: the
+                            // latter sizes its buffer from InputStream.available(),
+                            // which is unreliable on zip entry streams.
+                            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                            org.jf.dexlib2.dexbacked.DexBackedDexFile(Opcodes.getDefault(), bytes)
+                        } catch (e: Exception) {
+                            Log.w("ApkAnalyzer", "Could not load dex $entryName in ${apkFile.name}; skipped", e)
+                            null
+                        } ?: continue
+                        block(apkFile, dexFile)
+                    }
                 }
             }
+        }
 
-        var dexFiles = loadDexes()
-        if (dexFiles.isEmpty()) return@withContext
         val sourceBySignature = HashMap<String, String>()
 
-        // ---- Pre-pass: enum constants per enum class (for state getters) ----
+        // ---- Pre-pass: index classes, enum constants and sealed tiers ----
+        val allClassTypes = ArrayList<String>()
+        val classSuper = HashMap<String, String?>()
+        val dispatchTypes = HashSet<String>()
         val enumConstants = HashMap<String, List<String>>()
         // Sealed-class tiers: superclass -> (declaring subclass, INSTANCE
         // field name, tier name). E.g. MemberStatus$Patron.INSTANCE for a
         // getter returning MemberStatus (Letterboxd-style sealed tiers).
         val sealedTierConstants =
             HashMap<String, MutableList<Triple<String, String, String>>>()
-        for ((sourceApk, dexFile) in dexFiles) {
-            for (cls: ClassDef in dexFile.classes) {
-                currentCoroutineContext().ensureActive()
-                if (cls.superclass == "Ljava/lang/Enum;") {
-                    val constants = cls.fields
-                        .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
-                        .map { it.name }
-                    if (constants.isNotEmpty()) enumConstants[cls.type] = constants
-                    continue
-                }
-                val superclass = cls.superclass ?: continue
-                val singletons = cls.fields
-                    .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
-                if (singletons.isEmpty()) continue
-                val tierName = cls.type.removePrefix("L").removeSuffix(";")
-                    .substringAfterLast('$').substringAfterLast('/')
-                for (field in singletons) {
-                    sealedTierConstants.getOrPut(superclass) { ArrayList() }
-                        .add(Triple(cls.type, field.name, tierName))
-                }
-            }
-        }
 
-        // ---- Pass 1: class list + evidence-bearing candidates ----
-        val allClassTypes = ArrayList<String>()
-        val classSuper = HashMap<String, String?>()
-        val dispatchTypes = HashSet<String>()
-        val fieldWrites = HashMap<String, MutableList<Pair<String, String>>>()
-        val candidates = LinkedHashMap<String, CandidateInfo>()
-
-        for ((dexIndex, dexPair) in dexFiles.withIndex()) {
-            onProgress?.invoke(
-                "Scanning code… (dex ${dexIndex + 1}/${dexFiles.size})"
-            )
-            val dexFile = dexPair.second
-            val sourceApk = dexPair.first
-
+        onProgress?.invoke("Indexing classes…")
+        forEachDex { _, dexFile ->
             for (cls: ClassDef in dexFile.classes) {
                 currentCoroutineContext().ensureActive()
                 val classType = cls.type
                 allClassTypes.add(classType)
                 classSuper[classType] = cls.superclass
                 if ((cls.accessFlags and 0x600) != 0) dispatchTypes.add(classType)
+                if (!includeThirdParty && LIBRARY_PREFIXES.any { classType.startsWith(it) }) {
+                    continue
+                }
+                if (cls.superclass == "Ljava/lang/Enum;") {
+                    val constants = cls.fields
+                        .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
+                        .map { it.name }
+                    if (constants.isNotEmpty()) enumConstants[classType] = constants
+                    continue
+                }
+                val superclass = cls.superclass ?: continue
+                val singletons = cls.fields
+                    .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
+                if (singletons.isEmpty()) continue
+                val tierName = classType.removePrefix("L").removeSuffix(";")
+                    .substringAfterLast('$').substringAfterLast('/')
+                for (field in singletons) {
+                    sealedTierConstants.getOrPut(superclass) { ArrayList() }
+                        .add(Triple(classType, field.name, tierName))
+                }
+            }
+        }
+
+        // App roots are known before the expensive code scan, so library and
+        // unrelated third-party classes can be skipped entirely (unless the
+        // opt-in third-party scan is enabled).
+        val appRoots = detectAppRoots(apkFiles.first(), allClassTypes)
+        val appOwnSet = allClassTypes.filterTo(HashSet()) { isAppOwn(it, appRoots) }
+        fun includedClass(classType: String): Boolean = includeThirdParty || classType in appOwnSet
+
+        // ---- Pass 1: evidence-bearing candidates (app-owned code only) ----
+        val fieldWrites = HashMap<String, MutableList<Pair<String, String>>>()
+        val candidates = LinkedHashMap<String, CandidateInfo>()
+        var pass1Dex = 0
+        forEachDex { sourceApk, dexFile ->
+            pass1Dex++
+            onProgress?.invoke("Scanning code… (dex $pass1Dex/$dexesTotal)")
+            for (cls: ClassDef in dexFile.classes) {
+                currentCoroutineContext().ensureActive()
+                val classType = cls.type
+                if (!includedClass(classType)) continue
 
                 val dotted = classType.replace('/', '.').removePrefix("L").removeSuffix(";")
                 val simple = dotted.substringAfterLast('.')
@@ -622,30 +645,41 @@ object ApkAnalyzer {
                 // keys in other methods. Lazily computed to avoid a second
                 // instruction scan otherwise. Evidence counts as context for
                 // structural/medium candidacy of this class's getters.
-                val evidenceOutcome = if (namedContext ||
-                    isUiLikeClass(simple) ||
-                    LIBRARY_PREFIXES.any { classType.startsWith(it) }
-                ) {
-                    // Library/UI classes dominate huge APKs; scanning their
-                    // instructions for evidence is pure overhead (third-party
-                    // candidates are manual-only anyway).
-                    false to emptyMap()
-                } else {
-                    classPremiumEvidence(cls)
-                }
+                // Materialize the method list once per class: DexBacked
+                // class data is reparsed on every getMethods() call.
+                val methods = cls.methods.toList()
+                val evidenceOutcome: Pair<Boolean, Map<Int, List<Instruction>>> =
+                    if (namedContext ||
+                        isUiLikeClass(simple) ||
+                        LIBRARY_PREFIXES.any { classType.startsWith(it) }
+                    ) {
+                        // Library/UI classes dominate huge APKs; scanning their
+                        // instructions for evidence is pure overhead (third-party
+                        // candidates are manual-only anyway).
+                        false to emptyMap()
+                    } else {
+                        classPremiumEvidence(cls, methods)
+                    }
                 val classPremiumEvidence = evidenceOutcome.first
                 val instructionCache = evidenceOutcome.second
                 val classContext = namedContext || classPremiumEvidence
 
-                for (method: Method in cls.methods) {
-                    if (method.name.startsWith("access$")) continue
+                for ((methodIndex, method) in methods.withIndex()) {
+                    val methodName = method.name
+                    if (methodName.startsWith("access$")) continue
 
-                    val isBoolRet = isBooleanReturn(method.returnType)
-                    val strong = strongNameMatch(method.name, method.returnType)
+                    val returnTypeName = method.returnType.toString()
+                    val isBoolRet = isBooleanReturn(returnTypeName)
+                    val strong = strongNameMatch(methodName, returnTypeName)
+                    val paramTypes = method.parameterTypes
+                    val paramCount = paramTypes.size
+                    val firstParam = if (paramCount > 0) paramTypes[0].toString() else ""
+                    val couldFeatureFlagSdk =
+                        isBoolRet && firstParam == "Ljava/lang/String;"
 
                     val impl = method.implementation
                     val instructions: List<Instruction> =
-                        instructionCache[signatureOf(classType, method)]
+                        instructionCache[methodIndex]
                             ?: try {
                                 impl?.instructions?.toList().orEmpty()
                             } catch (_: Exception) {
@@ -674,19 +708,30 @@ object ApkAnalyzer {
                     var trackerCall = false
                     var digestGetInstanceCall = false
                     var base64EncodeCall = false
-                    var trimCall = false
-                    var sha1Literal = false
-                    var sha256Literal = false
                     var delegateStrongCall = false
                     var setContainsCall = false
                     var foreignCall = false
+                    var hasBoolOrIntPut = false
+                    var hasPrefPutBoolean = false
+                    var hasPrefGetBoolean = false
+                    var hasJsonOptCall = false
+                    var hasReactiveGetter = false
+                    var hasReactiveSite = false
+                    var hasFeatureFlagCall = false
                     val evidence = ArrayList<String>()
 
                     for (instr in instructions) {
-                        // Opcode.name is the smali name ("invoke-virtual",
-                        // "iput-boolean", ...), so compare lowercase here.
-                        val op = instr.opcode.name.lowercase(Locale.US)
+                        // Opcode.name already carries the lowercase smali
+                        // spelling ("invoke-virtual", "iput-boolean", ...);
+                        // no per-instruction string allocation is needed.
+                        val opcode = instr.opcode
+                        val op = opcode.name
                         if (op.startsWith("iput") || op.startsWith("sput")) writesField = true
+                        if (opcode == Opcode.IPUT_BOOLEAN || opcode == Opcode.SPUT_BOOLEAN ||
+                            opcode == Opcode.IPUT || opcode == Opcode.SPUT
+                        ) {
+                            hasBoolOrIntPut = true
+                        }
                         if (instr !is ReferenceInstruction) continue
 
                         when (val ref = instr.reference) {
@@ -704,24 +749,23 @@ object ApkAnalyzer {
                                         evidence.add("string \"${s.take(60)}\"")
                                     }
                                 }
-                                when (s.uppercase()) {
-                                    "SHA", "SHA-1", "SHA1" -> sha1Literal = true
-                                    "SHA-256", "SHA256" -> sha256Literal = true
-                                }
                             }
                             is MethodReference -> {
-                                if (op.startsWith("invoke")) invokesAnything = true
                                 val dc = ref.definingClass
-                                if (op.startsWith("invoke")) {
-                                    if (isBooleanReturn(ref.returnType.toString()) &&
-                                        strongNameMatch(ref.name, ref.returnType.toString())
+                                val refName = ref.name
+                                val refRet = ref.returnType.toString()
+                                val isInvoke = op.startsWith("invoke")
+                                if (isInvoke) invokesAnything = true
+                                if (isInvoke) {
+                                    if (isBooleanReturn(refRet) &&
+                                        strongNameMatch(refName, refRet)
                                     ) {
                                         delegateStrongCall = true
                                         if (evidence.size < 6) {
                                             evidence.add(
                                                 "delegates to " +
                                                     dc.substringAfterLast('/').removeSuffix(";") +
-                                                    "." + ref.name
+                                                    "." + refName
                                             )
                                         }
                                     }
@@ -729,7 +773,7 @@ object ApkAnalyzer {
                                         trackerCall = true
                                         if (evidence.size < 6) {
                                             evidence.add(
-                                                "tracker ${dc.substringAfterLast('/').removeSuffix(";")}.${ref.name}"
+                                                "tracker ${dc.substringAfterLast('/').removeSuffix(";")}.$refName"
                                             )
                                         }
                                     } else if (!dc.startsWith("Ljava/") &&
@@ -740,50 +784,50 @@ object ApkAnalyzer {
                                     }
                                 }
                                 if (dc == "Landroid/content/pm/PackageManager;" &&
-                                    (ref.name == "getPackageInfo" ||
-                                        ref.name == "getPackageArchiveInfo" ||
-                                        ref.name == "checkSignatures")
+                                    (refName == "getPackageInfo" ||
+                                        refName == "getPackageArchiveInfo" ||
+                                        refName == "checkSignatures")
                                 ) {
-                                    if (ref.name == "checkSignatures") {
+                                    if (refName == "checkSignatures") {
                                         checkSignaturesCall = true
                                     } else {
                                         packageInfoCall = true
                                     }
-                                    if (evidence.size < 6) evidence.add("PackageManager.${ref.name}")
+                                    if (evidence.size < 6) evidence.add("PackageManager.$refName")
                                 }
                                 if (dc == "Landroid/content/pm/Signature;") {
                                     signatureClassRef = true
-                                    if (evidence.size < 6) evidence.add("Signature.${ref.name}")
+                                    if (evidence.size < 6) evidence.add("Signature.$refName")
                                 }
                                 if (dc == "Landroid/content/pm/PackageManager;" &&
-                                    (ref.name == "getInstallerPackageName" ||
-                                        ref.name == "getInstallSourceInfo")
+                                    (refName == "getInstallerPackageName" ||
+                                        refName == "getInstallSourceInfo")
                                 ) {
                                     installerCall = true
-                                    if (evidence.size < 6) evidence.add("PackageManager.${ref.name}")
+                                    if (evidence.size < 6) evidence.add("PackageManager.$refName")
                                 }
                                 if (dc == "Landroid/content/pm/InstallSourceInfo;" &&
-                                    ref.name in INSTALL_SOURCE_INFO_GETTERS
+                                    refName in INSTALL_SOURCE_INFO_GETTERS
                                 ) {
                                     installerCall = true
-                                    if (evidence.size < 6) evidence.add("InstallSourceInfo.${ref.name}")
+                                    if (evidence.size < 6) evidence.add("InstallSourceInfo.$refName")
                                 }
                                 if (dc.startsWith("Lcom/android/billingclient/")) {
                                     billingTouch = true
-                                    if (evidence.size < 6) evidence.add("billing ${ref.name}")
-                                    if ((ref.name == "queryPurchasesAsync" || ref.name == "queryProductDetailsAsync") &&
+                                    if (evidence.size < 6) evidence.add("billing $refName")
+                                    if ((refName == "queryPurchasesAsync" || refName == "queryProductDetailsAsync") &&
                                         evidence.size < 6
                                     ) {
-                                        evidence.add("billing v6+ async API ${ref.name}")
+                                        evidence.add("billing v6+ async API $refName")
                                     }
                                 }
                                 if (dc.startsWith("Lcom/revenuecat/purchases")) {
                                     revenueCatTouch = true
-                                    if (evidence.size < 6) evidence.add("RevenueCat ${ref.name}")
+                                    if (evidence.size < 6) evidence.add("RevenueCat $refName")
                                 }
                                 if (dc.startsWith("Lcom/adapty/")) {
                                     adaptyTouch = true
-                                    if (evidence.size < 6) evidence.add("Adapty ${ref.name}")
+                                    if (evidence.size < 6) evidence.add("Adapty $refName")
                                 }
                                 val paywallSdkLabel = when {
                                     dc.startsWith("Lcom/superwall/") -> "Superwall"
@@ -800,20 +844,43 @@ object ApkAnalyzer {
                                 }
                                 if (paywallSdkLabel != null) {
                                     billingTouch = true
-                                    if (evidence.size < 6) evidence.add("$paywallSdkLabel ${ref.name}")
+                                    if (evidence.size < 6) evidence.add("$paywallSdkLabel $refName")
                                 }
-                                if (dc == "Landroid/content/SharedPreferences;" && ref.name == "getBoolean") {
+                                if (dc == "Landroid/content/SharedPreferences;" && refName == "getBoolean") {
                                     prefTouch = true
+                                    hasPrefGetBoolean = true
                                     if (evidence.size < 6) evidence.add("prefs getBoolean")
                                 }
+                                if (dc == "Landroid/content/SharedPreferences\$Editor;" &&
+                                    refName == "putBoolean"
+                                ) {
+                                    hasPrefPutBoolean = true
+                                }
+                                if (dc == "Lorg/json/JSONObject;" && refName.startsWith("opt")) {
+                                    hasJsonOptCall = true
+                                }
+                                if (refName == "getValue" || refName == "booleanValue") {
+                                    hasReactiveGetter = true
+                                }
+                                if (refName == "setValue" || refName == "postValue" ||
+                                    refName == "onNext" ||
+                                    (refName == "<init>" && dc.contains("StateFlow"))
+                                ) {
+                                    hasReactiveSite = true
+                                }
+                                if (couldFeatureFlagSdk && refName in FEATURE_FLAG_METHODS &&
+                                    FEATURE_FLAG_SDK.any { dc.startsWith(it) }
+                                ) {
+                                    hasFeatureFlagCall = true
+                                }
                                 if (dc.startsWith("Landroidx/datastore/") ||
-                                    ref.name.contains("booleanPreferencesKey") ||
+                                    refName.contains("booleanPreferencesKey") ||
                                     dc.contains("DataStore")
                                 ) {
                                     dataStoreTouch = true
-                                    if (evidence.size < 6) evidence.add("DataStore ${ref.name}")
+                                    if (evidence.size < 6) evidence.add("DataStore $refName")
                                 }
-                                if (dc.startsWith("Lcom/google/firebase/remoteconfig/") && ref.name == "getBoolean") {
+                                if (dc.startsWith("Lcom/google/firebase/remoteconfig/") && refName == "getBoolean") {
                                     remoteConfigTouch = true
                                     if (evidence.size < 6) evidence.add("remote config getBoolean")
                                 }
@@ -821,7 +888,7 @@ object ApkAnalyzer {
                                     dc.startsWith("Lcom/google/android/vending/licensing/")
                                 ) {
                                     licenseTouch = true
-                                    if (evidence.size < 6) evidence.add("license SDK ${ref.name}")
+                                    if (evidence.size < 6) evidence.add("license SDK $refName")
                                 }
                                 if (dc.startsWith("Ljavax/crypto/") ||
                                     dc.startsWith("Landroidx/security/crypto/") ||
@@ -829,27 +896,22 @@ object ApkAnalyzer {
                                     dc == "Ljava/security/Signature;"
                                 ) {
                                     cryptoTouch = true
-                                    if (evidence.size < 6) evidence.add("crypto ${ref.name}")
+                                    if (evidence.size < 6) evidence.add("crypto $refName")
                                 }
                                 if (dc == "Ljava/security/MessageDigest;" &&
-                                    ref.name == "getInstance"
+                                    refName == "getInstance"
                                 ) {
                                     digestGetInstanceCall = true
                                 }
                                 if (dc == "Landroid/util/Base64;" &&
-                                    ref.name == "encodeToString"
+                                    refName == "encodeToString"
                                 ) {
                                     base64EncodeCall = true
                                 }
-                                if ((dc == "Ljava/lang/String;" || dc == "Lkotlin/text/StringsKt;") &&
-                                    ref.name == "trim"
-                                ) {
-                                    trimCall = true
-                                }
-                                if ((dc == "Ljava/util/Set;" && ref.name == "contains") ||
-                                    (dc == "Ljava/util/List;" && ref.name == "contains") ||
-                                    (dc == "Ljava/util/Collection;" && ref.name == "contains") ||
-                                    (dc == "Ljava/util/Map;" && ref.name == "containsKey")
+                                if ((dc == "Ljava/util/Set;" && refName == "contains") ||
+                                    (dc == "Ljava/util/List;" && refName == "contains") ||
+                                    (dc == "Ljava/util/Collection;" && refName == "contains") ||
+                                    (dc == "Ljava/util/Map;" && refName == "containsKey")
                                 ) {
                                     setContainsCall = true
                                 }
@@ -857,55 +919,58 @@ object ApkAnalyzer {
                                     dc == "Lkotlin/coroutines/Continuation;"
                                 ) {
                                     coroutineTouch = true
-                                    if (evidence.size < 6) evidence.add("coroutines ${ref.name}")
+                                    if (evidence.size < 6) evidence.add("coroutines $refName")
                                 }
                             }
                             is FieldReference -> {
-                                if (ref.definingClass == "Landroid/content/pm/PackageInfo;" &&
-                                    ref.name == "installerPackageName"
+                                val fdc = ref.definingClass
+                                val fname = ref.name
+                                if (fdc == "Landroid/content/pm/PackageInfo;" &&
+                                    fname == "installerPackageName"
                                 ) {
                                     installerCall = true
                                     if (evidence.size < 6) evidence.add("PackageInfo.installerPackageName")
                                 }
-                                if (ref.definingClass == "Landroid/content/pm/PackageInfo;" &&
-                                    (ref.name == "signatures" || ref.name == "signingInfo")
+                                if (fdc == "Landroid/content/pm/PackageInfo;" &&
+                                    (fname == "signatures" || fname == "signingInfo")
                                 ) {
                                     signatureFieldRef = true
-                                    if (evidence.size < 6) evidence.add("PackageInfo.${ref.name}")
+                                    if (evidence.size < 6) evidence.add("PackageInfo.$fname")
                                 }
-                                if (ref.definingClass == "Landroid/content/pm/PackageManager;" &&
-                                    (ref.name == "GET_SIGNATURES" || ref.name == "GET_SIGNING_CERTIFICATES")
+                                if (fdc == "Landroid/content/pm/PackageManager;" &&
+                                    (fname == "GET_SIGNATURES" || fname == "GET_SIGNING_CERTIFICATES")
                                 ) {
                                     signatureFlagRef = true
-                                    if (evidence.size < 6) evidence.add("PackageManager.${ref.name}")
+                                    if (evidence.size < 6) evidence.add("PackageManager.$fname")
                                 }
                             }
                             else -> {}
                         }
                     }
 
-                    val suspendMethod = method.parameterTypes.any {
+                    val suspendMethod = paramTypes.any {
                         it.toString() == "Lkotlin/coroutines/Continuation;"
                     }
-                    val flowReturn = method.returnType.toString().let {
-                        it.startsWith("Lkotlinx/coroutines/flow/") && it.endsWith("Flow;")
-                    }
+                    val flowReturn = returnTypeName.startsWith("Lkotlinx/coroutines/flow/") &&
+                        returnTypeName.endsWith("Flow;")
                     if (suspendMethod || flowReturn) {
                         coroutineTouch = true
                         if (evidence.size < 6) {
                             evidence.add(
                                 when {
-                                    flowReturn -> "returns ${method.returnType}"
+                                    flowReturn -> "returns $returnTypeName"
                                     else -> "suspend method"
                                 }
                             )
                         }
                     }
-                    var fieldWrite = detectBooleanFieldWrite(instructions)
+                    var fieldWrite =
+                        if (hasBoolOrIntPut) detectBooleanFieldWrite(instructions) else null
                     // SharedPreferences write of a literal false under a
                     // premium-looking key: flipping that write survives even
                     // when the reading gate lives in another class.
-                    val prefWriteInfo = detectPrefWrite(instructions)
+                    val prefWriteInfo =
+                        if (hasPrefPutBoolean) detectPrefWrite(instructions) else null
                     val prefWrite = prefWriteInfo != null
                     if (prefWrite && fieldWrite == null) {
                         fieldWrite = prefWriteInfo
@@ -913,9 +978,14 @@ object ApkAnalyzer {
                     // Boolean setter storing its parameter into a premium
                     // field (or prefs): forcing the stored value to true
                     // survives refreshes that call the setter with false.
-                    val setterInfo = detectSetterForce(
-                        method, classType, classContext, instructions, impl
-                    )
+                    val setterEligible = impl != null &&
+                        (returnTypeName == "V" || returnTypeName == classType) &&
+                        paramCount > 0 && (hasBoolOrIntPut || hasPrefPutBoolean)
+                    val setterInfo = if (setterEligible) {
+                        detectSetterForce(method, classType, classContext, instructions, impl)
+                    } else {
+                        null
+                    }
                     val setterForce = setterInfo != null
                     if (setterForce && fieldWrite == null) {
                         fieldWrite = BooleanFieldWrite(
@@ -925,11 +995,12 @@ object ApkAnalyzer {
                             fieldRef = setterInfo.fieldRef
                         )
                     }
+                    var methodSignature: String? = null
                     if (fieldWrite != null) {
+                        val sig = signatureOf(classType, methodName, paramTypes, returnTypeName)
+                        methodSignature = sig
                         fieldWrites.getOrPut(fieldWrite.fieldRef) { ArrayList() }
-                            .add(classType to signatureOf(classType, method))
-                    }
-                    if (fieldWrite != null) {
+                            .add(classType to sig)
                         writesField = true
                         if (evidence.size < 6) {
                             evidence.add("writes ${fieldWrite.fieldRef} = false")
@@ -938,63 +1009,77 @@ object ApkAnalyzer {
 
                     // Negative expiry gate: isExpired/isTrialExpired/hasExpired -> force the
                     // NOT-expired side (false), so the feature stays unlocked past the stored date.
-                    val expiryGate = detectExpiryGate(method)
+                    val expiryGate = isBoolRet && paramCount == 0 &&
+                        NEGATIVE_EXPIRY_NAME.containsMatchIn(methodName)
                     if (expiryGate && evidence.size < 6) {
-                        evidence.add("negative expiry gate ${method.name}")
+                        evidence.add("negative expiry gate $methodName")
                     }
 
                     // Ad-visibility gate: showAds/shouldShowAds/getShowAds ->
                     // force false (no ads), the opposite side from premium gates.
                     val adShowGate = impl != null &&
                         isBoolRet &&
-                        AD_SHOW_NAME.containsMatchIn(method.name) &&
-                        method.name !in LIFECYCLE_NAMES
+                        AD_SHOW_NAME.containsMatchIn(methodName) &&
+                        methodName !in LIFECYCLE_NAMES
                     if (adShowGate && evidence.size < 6) {
-                        evidence.add("ad-visibility gate ${method.name}")
+                        evidence.add("ad-visibility gate $methodName")
                     }
 
                     // JSONObject.optBoolean/optInt default flip on a premium key.
-                    val jsonDefaultKey = detectJsonDefaultFlip(instructions)
+                    val jsonDefaultKey =
+                        if (hasJsonOptCall) detectJsonDefaultFlip(instructions) else null
                     val jsonDefaultFlip = jsonDefaultKey != null
                     if (jsonDefaultFlip && evidence.size < 6) {
                         evidence.add("JSON default flip on key `$jsonDefaultKey`")
                     }
 
                     // SharedPreferences.getBoolean(key, false) default flip on a premium key.
-                    val prefReadKey = detectPrefReadDefaultFlip(instructions)
+                    val prefReadKey =
+                        if (hasPrefGetBoolean) detectPrefReadDefaultFlip(instructions) else null
                     val prefReadDefaultFlip = prefReadKey != null
                     if (prefReadDefaultFlip && evidence.size < 6) {
                         evidence.add("prefs getBoolean default flip on key `$prefReadKey`")
                     }
 
                     // Long-returning expiry getter (getExpiryTime() -> far-future).
-                    val longExpiryGate = detectLongExpiryGate(method) && impl != null
+                    val longExpiryGate = impl != null && returnTypeName == "J" &&
+                        paramCount == 0 && LONG_EXPIRY_NAME.containsMatchIn(methodName)
                     if (longExpiryGate && evidence.size < 6) {
-                        evidence.add("long expiry getter ${method.name}")
+                        evidence.add("long expiry getter $methodName")
                     }
 
                     // Boolean accessor delegating to a reactive value holder.
-                    val reactiveAccessor = detectReactiveBooleanAccessor(
-                        method, instructions, strong, classContext, classPremiumEvidence
-                    )
+                    val reactiveAccessor = if (isBoolRet && hasReactiveGetter) {
+                        detectReactiveBooleanAccessor(
+                            method, instructions, strong, classContext, classPremiumEvidence
+                        )
+                    } else {
+                        false
+                    }
                     if (reactiveAccessor && evidence.size < 6) {
-                        evidence.add("reactive value accessor ${method.name}")
+                        evidence.add("reactive value accessor $methodName")
                     }
 
                     // Reactive premium holder initialized/set to false.
-                    val reactiveFlip = detectReactiveFlip(instructions, classContext, stringHit)
+                    val reactiveFlip = if (hasReactiveSite) {
+                        detectReactiveFlip(instructions, classContext, stringHit)
+                    } else {
+                        false
+                    }
                     if (reactiveFlip && evidence.size < 6) {
                         evidence.add("reactive premium holder forced false")
                     }
 
                     // Feature-flag / remote-config SDK boolean wrapper over a premium key.
-                    val featureFlagKey = detectFeatureFlagSdkWrapper(method, instructions)
+                    val featureFlagKey = if (couldFeatureFlagSdk && hasFeatureFlagCall) {
+                        detectFeatureFlagSdkWrapper(method, instructions)
+                    } else {
+                        null
+                    }
                     val featureFlagSdk = featureFlagKey != null
                     if (featureFlagSdk && evidence.size < 6) {
                         evidence.add("feature-flag SDK wrapper on key `$featureFlagKey`")
                     }
-
-                    val body = analyzeBody(instructions)
 
                     // Signature / integrity check in app code: after re-signing it
                     // fails, so it is the most common reason a patched APK refuses
@@ -1007,9 +1092,9 @@ object ApkAnalyzer {
                         signatureClassRef || checkSignaturesCall
                     val weakSignatureRef = packageInfoCall &&
                         (signatureLiteralHit ||
-                            SIGNATURE_CHECK_NAME.containsMatchIn(method.name))
+                            SIGNATURE_CHECK_NAME.containsMatchIn(methodName))
                     val tamperCheck = isBoolRet && impl != null &&
-                        !NEGATIVE_CHECK_NAME.containsMatchIn(method.name) &&
+                        !NEGATIVE_CHECK_NAME.containsMatchIn(methodName) &&
                         (strongSignatureRef || weakSignatureRef)
 
                     // Installer check: String wrappers around
@@ -1019,11 +1104,11 @@ object ApkAnalyzer {
                     // on "installed from Play Store".
                     val installerSpoof = impl != null &&
                         installerCall &&
-                        method.parameterTypes.size <= 2 &&
-                        when (method.returnType.toString()) {
+                        paramCount <= 2 &&
+                        when (returnTypeName) {
                             "Ljava/lang/String;", "I" -> true
                             "Z", BOXED_BOOLEAN ->
-                                !NEGATIVE_INSTALLER_NAME.containsMatchIn(method.name)
+                                !NEGATIVE_INSTALLER_NAME.containsMatchIn(methodName)
                             else -> false
                         }
 
@@ -1035,10 +1120,10 @@ object ApkAnalyzer {
                     // keeps the request identity intact without touching the real
                     // signature.
                     val signatureHash = impl != null &&
-                        method.returnType.toString() == "Ljava/lang/String;" &&
+                        returnTypeName == "Ljava/lang/String;" &&
                         (signatureFieldRef || signatureClassRef || signatureFlagRef) &&
                         digestGetInstanceCall && base64EncodeCall &&
-                        method.name !in LIFECYCLE_NAMES &&
+                        methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 6..220
 
                     // Delegate wrapper: a tiny boolean method whose whole job is
@@ -1052,8 +1137,8 @@ object ApkAnalyzer {
                         isBoolRet &&
                         delegateStrongCall &&
                         !writesField &&
-                        method.name !in LIFECYCLE_NAMES &&
-                        method.name != "<init>" && method.name != "<clinit>" &&
+                        methodName !in LIFECYCLE_NAMES &&
+                        methodName != "<init>" && methodName != "<clinit>" &&
                         instructions.size in 2..16
 
                     // Promoted-content marker: a simple String getter such as
@@ -1062,10 +1147,10 @@ object ApkAnalyzer {
                     // patcher additionally filters promoted items out of
                     // adapter lists that carry this model type.
                     val promotedGetter = impl != null &&
-                        method.returnType.toString() == "Ljava/lang/String;" &&
-                        method.parameterTypes.isEmpty() &&
-                        PROMOTED_GETTER_NAME.containsMatchIn(method.name) &&
-                        method.name !in LIFECYCLE_NAMES &&
+                        returnTypeName == "Ljava/lang/String;" &&
+                        paramCount == 0 &&
+                        PROMOTED_GETTER_NAME.containsMatchIn(methodName) &&
+                        methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 1..24
 
                     // Enum state gate: a zero-arg getter returning an enum whose
@@ -1074,7 +1159,6 @@ object ApkAnalyzer {
                     // bypass boolean helpers such as isPremium(), so forcing the
                     // boolean alone does not unlock the feature; returning the
                     // premium constant from this getter does.
-                    val returnTypeName = method.returnType.toString()
                     val premiumEnumConstant = enumConstants[returnTypeName]
                         ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it) }
                         ?: enumConstants[returnTypeName]
@@ -1094,25 +1178,25 @@ object ApkAnalyzer {
                     val enumFieldName = premiumSealedTier?.second
                     val enumStateGate = impl != null &&
                         enumConstantName != null &&
-                        method.parameterTypes.isEmpty() &&
-                        (STATE_NAME_HINT.containsMatchIn(method.name) ||
+                        paramCount == 0 &&
+                        (STATE_NAME_HINT.containsMatchIn(methodName) ||
                             STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
                             classContext) &&
-                        method.name !in LIFECYCLE_NAMES &&
+                        methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 1..40
 
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
                     // deactivates Firebase Analytics / Performance, ads, etc.
                     val trackerInit = impl != null &&
-                        method.returnType.toString() == "V" &&
+                        returnTypeName == "V" &&
                         trackerCall && !foreignCall && !writesField &&
-                        method.name != "<init>" && method.name != "<clinit>" &&
-                        method.name !in LIFECYCLE_NAMES &&
+                        methodName != "<init>" && methodName != "<clinit>" &&
+                        methodName !in LIFECYCLE_NAMES &&
                         instructions.size <= 40
 
                     val isGetter = isBoolRet &&
-                        method.parameterTypes.isEmpty() &&
+                        paramCount == 0 &&
                         impl != null &&
                         instructions.size in 1..40 &&
                         !invokesAnything &&
@@ -1126,10 +1210,10 @@ object ApkAnalyzer {
                     // are marked risky and excluded by default.
                     val isSimpleGetter = (
                         isBoolRet ||
-                            method.returnType.toString() == "I" ||
-                            method.returnType.toString() == BOXED_BOOLEAN
+                            returnTypeName == "I" ||
+                            returnTypeName == BOXED_BOOLEAN
                         ) &&
-                        method.parameterTypes.isEmpty() &&
+                        paramCount == 0 &&
                         impl != null &&
                         instructions.size in 1..40 &&
                         !invokesAnything &&
@@ -1144,20 +1228,30 @@ object ApkAnalyzer {
                     // filter them out entirely. Config-style getters are excluded.
                     val entitlementFlag = isGetter &&
                         ENTITLEMENT_CLASS.containsMatchIn(simple) &&
-                        !CONFIG_GETTER_NAME.containsMatchIn(method.name) &&
-                        !method.name.startsWith("component")
+                        !CONFIG_GETTER_NAME.containsMatchIn(methodName) &&
+                        !methodName.startsWith("component")
 
                     // Feature-set gate: hasFeature(String) backed by a Set/Map
                     // lookup (for example rawFeatures.contains(feature)).
                     // Forcing it true unlocks every feature checked through it.
+                    // Only String feature keys, or an enum/capability value
+                    // in a gate-named/context class. Widening this to every
+                    // List.contains(Any) wrapper creates thousands of false
+                    // candidates on large apps and bypasses the scan budget.
+                    val capabilityParam =
+                        firstParam in enumConstants ||
+                            PARAM_CONTEXT_NAME.containsMatchIn(firstParam) ||
+                            simple.contains("Capabilit", ignoreCase = true)
                     val featureGate = impl != null &&
                         isBoolRet &&
-                        method.parameterTypes.size == 1 &&
-                        // String feature keys, or enum/object capability
-                        // values (e.g. Capabilities.get(Capability)).
-                        method.parameterTypes[0].toString().startsWith("L") &&
+                        paramCount == 1 &&
+                        firstParam.startsWith("L") &&
+                        (firstParam == "Ljava/lang/String;" || capabilityParam) &&
                         setContainsCall &&
-                        method.name !in LIFECYCLE_NAMES &&
+                        (firstParam == "Ljava/lang/String;" ||
+                            classContext || capabilityParam ||
+                            GATE_NAME_HINT.containsMatchIn(methodName)) &&
+                        methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 2..24
 
                     val structural = isGetter && (
@@ -1174,10 +1268,10 @@ object ApkAnalyzer {
                         (strong || stringHit || classContext)
                     val coroutineNamed = coroutineTouch &&
                         (suspendMethod || flowReturn) &&
-                        isCoroutineGateName(method.name)
+                        isCoroutineGateName(methodName)
                     val coroutineGate = coroutineTouch && impl != null &&
                         (strong || coroutineNamed ||
-                            ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(method.name)))
+                            ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(methodName)))
 
                     if (!strong && !structural &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
@@ -1188,27 +1282,27 @@ object ApkAnalyzer {
                         !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
                     ) continue
 
-                    // Keep the candidate set bounded on huge APKs.
-                    if (!strong && !tamperCheck && !installerSpoof && !trackerInit &&
-                        !signatureHash && !delegateGate && !promotedGetter &&
-                        !enumStateGate && !entitlementFlag && !featureGate &&
-                        !setterForce && !prefWrite &&
-                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch &&
-                        candidates.size >= MAX_CANDIDATES
-                    ) continue
+                    // Keep every non-strong candidate set bounded on huge APKs.
+                    if (!strong && candidates.size >= MAX_CANDIDATES) continue
 
-                    val signature = signatureOf(classType, method)
+                    // Body analysis is only needed for actual candidates; running
+                    // it on every method (including tiny helpers) dominated scan
+                    // time on large dex bundles.
+                    val body = analyzeBody(instructions)
+                    val paramsString = paramTypes.joinToString("") { it.toString() }
+                    val signature = methodSignature
+                        ?: "$classType->$methodName($paramsString)$returnTypeName"
                     if (candidates.containsKey(signature)) continue
 
                     sourceBySignature[signature] = sourceApk.name
                     candidates[signature] = CandidateInfo(
                         classType = classType,
                         dottedClass = dotted,
-                        methodName = method.name,
-                        returnType = method.returnType,
-                        params = method.parameterTypes.joinToString("") { it.toString() },
+                        methodName = methodName,
+                        returnType = returnTypeName,
+                        params = paramsString,
                         signature = signature,
-                        paramCount = method.parameterTypes.size,
+                        paramCount = paramCount,
                         nameMatch = strong,
                         classContext = classContext,
                         hasImplementation = impl != null,
@@ -1270,7 +1364,6 @@ object ApkAnalyzer {
         if (candidates.isEmpty()) return@withContext
 
         // ---- App-own filtering ----
-        val appRoots = detectAppRoots(apkFiles.first(), allClassTypes)
         val appCandidates = candidates.values.filter {
             includeThirdParty || isAppOwn(it.classType, appRoots)
         }
@@ -1293,10 +1386,6 @@ object ApkAnalyzer {
         }
 
         onProgress?.invoke("Tracing call graph…")
-        // Release the first load's dex buffers before reloading for pass 2,
-        // so peak memory holds one set of dexes at a time, not two.
-        dexFiles = loadDexes()
-        if (dexFiles.isEmpty()) return@withContext
         // ---- Pass 2: count callers + build the app call graph ----
         val callers = HashMap<String, MutableList<String>>()
         val incoming = HashMap<String, MutableSet<String>>()
@@ -1307,11 +1396,23 @@ object ApkAnalyzer {
         // targets for caller-side patching of SDK/third-party gates.
         val callerPatchSites = HashMap<String, MutableList<String>>()
         val candidateReturns = candidates.values.associate { it.signature to it.returnType }
+        val candidateNames = appCandidates.mapTo(HashSet()) { it.methodName }
+        val appOwnCache = HashMap<String, Boolean>()
+        fun refIsAppOwn(type: String): Boolean =
+            appOwnCache.getOrPut(type) { isAppOwn(type, appRoots) }
 
-        for ((sourceApk, dexFile) in dexFiles) {
-
+        var pass2Dex = 0
+        forEachDex { _, dexFile ->
+            pass2Dex++
+            onProgress?.invoke("Tracing callers… (dex $pass2Dex/$dexesTotal)")
             for (cls: ClassDef in dexFile.classes) {
-                val entryClass = isAppOwn(cls.type, appRoots) && isEntryClass(cls.type, classSuper)
+                currentCoroutineContext().ensureActive()
+                val clsAppOwn = refIsAppOwn(cls.type)
+                // When the opt-in third-party scan is off, only app-owned
+                // classes can be callers or graph nodes; skip library/SDK
+                // methods without decoding their instructions.
+                if (!includeThirdParty && !clsAppOwn) continue
+                val entryClass = clsAppOwn && isEntryClass(cls.type, classSuper)
                 for (method: Method in cls.methods) {
                     val impl = method.implementation ?: continue
                     val callerSig = "${cls.type}->${method.name}"
@@ -1332,9 +1433,19 @@ object ApkAnalyzer {
                         if (currentInstr !is ReferenceInstruction) continue
                         val ref = currentInstr.reference as? MethodReference ?: continue
 
+                        // Resolve ownership before building the full
+                        // signature: framework/SDK invokes dominate real
+                        // apps and cannot be candidates unless the opt-in
+                        // third-party scan is on.
+                        val refName = ref.name
+                        val refAppOwn = refIsAppOwn(ref.definingClass)
+                        val maybeCandidate = refName in candidateNames
+                        if (!refAppOwn && !maybeCandidate) continue
+                        if (!maybeCandidate && graphEdges >= MAX_GRAPH_EDGES) continue
+
                         val target = signatureOfRef(ref)
                         val targetIsCandidate = target in appSignatures
-                        if (targetIsCandidate && isAppOwn(cls.type, appRoots)) {
+                        if (targetIsCandidate && clsAppOwn) {
                             val ret = candidateReturns[target]
                             val nextOpcode = nextInstr?.opcode
                             val capturesResult =
@@ -1350,7 +1461,6 @@ object ApkAnalyzer {
                             callers.getOrPut(target) { ArrayList() }.add(callerSig)
                         }
 
-                        val refAppOwn = isAppOwn(ref.definingClass, appRoots)
                         if (refAppOwn && graphEdges < MAX_GRAPH_EDGES) {
                             val node = callerNode
                                 ?: signatureOf(cls.type, method).also { callerNode = it }
@@ -1359,15 +1469,14 @@ object ApkAnalyzer {
                         }
 
                         if (targetIsCandidate) continue
-                        if (!refAppOwn && !includeThirdParty) continue
                         // Interface/abstract dispatch fallback only for app-owned,
                         // readable method names called from app code. Tiny obfuscated
                         // names like a0() collide with Room/SQLite/UI methods.
                         if (!refAppOwn || ref.definingClass !in dispatchTypes) continue
-                        if (!isAppOwn(cls.type, appRoots)) continue
-                        if (ref.name.length < 3) continue
+                        if (!clsAppOwn) continue
+                        if (refName.length < 3) continue
                         val mk = memberKey(
-                            ref.name,
+                            refName,
                             ref.parameterTypes.joinToString("") { it.toString() },
                             ref.returnType
                         )
@@ -1707,18 +1816,20 @@ object ApkAnalyzer {
      * still expose its derived-state getters as candidates.
      */
     private fun classPremiumEvidence(
-        cls: ClassDef
-    ): Pair<Boolean, Map<String, List<Instruction>>> {
+        cls: ClassDef,
+        methods: List<Method>
+    ): Pair<Boolean, Map<Int, List<Instruction>>> {
         var simpleBoolGetters = 0
         var gateNamedGetter = false
         var scannedInstructions = 0
-        // Decoded instructions per method signature, reused by the main
-        // pass so each method's bytecode is decoded only once.
-        val cache = HashMap<String, List<Instruction>>()
+        // Decoded instructions per method index, reused by the main pass so
+        // each method's bytecode is decoded only once. Using the index avoids
+        // constructing full method signatures during this prepass.
+        val cache = HashMap<Int, List<Instruction>>()
         // Bound the extra scan: evidence is a hint, not worth minutes on
         // huge classes. Repository/model classes are small; cap both the
         // method count and total instructions examined.
-        for ((methodIndex, method) in cls.methods.withIndex()) {
+        for ((methodIndex, method) in methods.withIndex()) {
             if (methodIndex >= 48 || scannedInstructions > 6000) break
             val impl = method.implementation ?: continue
             val instructions = try {
@@ -1726,12 +1837,13 @@ object ApkAnalyzer {
             } catch (_: Exception) {
                 continue
             }
-            cache[signatureOf(cls.type, method)] = instructions
+            cache[methodIndex] = instructions
             scannedInstructions += instructions.size
             var methodInvokes = false
             var methodFieldRead = false
             for (instr in instructions) {
-                val opName = instr.opcode.name.lowercase(Locale.US)
+                // opcode.name is already the lowercase smali spelling.
+                val opName = instr.opcode.name
                 if (opName.startsWith("invoke")) methodInvokes = true
                 if (opName.startsWith("iget") || opName.startsWith("sget")) {
                     methodFieldRead = true
@@ -2114,18 +2226,6 @@ object ApkAnalyzer {
     }
 
     /**
-     * Detects an `isExpired` / `isTrialExpired` / `hasExpired`-style gate whose boolean means
-     * "the entitlement has ended". Forcing it to the NOT-expired side (false) keeps the feature
-     * unlocked even when the stored expiry date passes.
-     */
-    private fun detectExpiryGate(method: Method): Boolean {
-        val ret = method.returnType.toString()
-        if (ret != "Z" && ret != BOXED_BOOLEAN) return false
-        if (!method.parameterTypes.isEmpty()) return false
-        return NEGATIVE_EXPIRY_NAME.containsMatchIn(method.name)
-    }
-
-    /**
      * Detects `JSONObject.optBoolean(key, default)` / `optInt(key, default)` / ... where the
      * default literal is false/0 and the key looks premium-related. Flipping that default to
      * true/1 makes the local JSON parse start entitled even if the server field is missing.
@@ -2193,17 +2293,6 @@ object ApkAnalyzer {
             return key
         }
         return null
-    }
-
-    /**
-     * Detects a no-arg long-returning expiry getter (`getExpiryTime()`,
-     * `validUntil()`, ...). Forcing it to a far-future timestamp keeps
-     * `now < expiry` caller checks on the entitled side.
-     */
-    private fun detectLongExpiryGate(method: Method): Boolean {
-        if (method.returnType.toString() != "J") return false
-        if (!method.parameterTypes.isEmpty()) return false
-        return LONG_EXPIRY_NAME.containsMatchIn(method.name)
     }
 
     /** Reactive value-holder types whose getValue() exposes a boolean state. */
@@ -2433,17 +2522,25 @@ object ApkAnalyzer {
             for (j in from until end) {
                 val ins = instructions[j]
                 if (ins !is ReferenceInstruction) continue
-                val text = when (val ref = ins.reference) {
-                    is MethodReference ->
-                        (ref.definingClass + "->" + ref.name).lowercase()
-                    is StringReference -> ref.string.lowercase()
-                    else -> continue
+                val ref = ins.reference
+                val hit = when (ref) {
+                    is MethodReference -> {
+                        val dc = ref.definingClass
+                        val name = ref.name
+                        dc.contains("paywall", true) || name.contains("paywall", true) ||
+                            dc.contains("subscription", true) ||
+                            name.contains("subscription", true) ||
+                            dc.contains("upgrade", true) ||
+                            name.contains("upgrade", true) ||
+                            name.contains("startactivity", true)
+                    }
+                    is StringReference -> ref.string.contains("paywall", true) ||
+                        ref.string.contains("subscription", true) ||
+                        ref.string.contains("upgrade", true) ||
+                        ref.string.contains("startactivity", true)
+                    else -> false
                 }
-                if (text.contains("paywall") || text.contains("subscription") ||
-                    text.contains("upgrade") || text.contains("startactivity")
-                ) {
-                    return true
-                }
+                if (hit) return true
             }
             return false
         }
@@ -2452,11 +2549,11 @@ object ApkAnalyzer {
         var boolRegAt = -99
         // Instruction code offsets computed from code-unit widths (the
         // Instruction interface has no codeOffset accessor).
-        val offsets = ArrayList<Int>(instructions.size)
+        val offsets = IntArray(instructions.size)
         var runningOffset = 0
-        for (ins in instructions) {
-            offsets.add(runningOffset)
-            runningOffset += ins.codeUnits
+        for (i in instructions.indices) {
+            offsets[i] = runningOffset
+            runningOffset += instructions[i].codeUnits
         }
         for ((index, instr) in instructions.withIndex()) {
             when (instr.opcode) {
@@ -2483,7 +2580,7 @@ object ApkAnalyzer {
                 val branchOffset = offsets[index]
                 val delta = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: continue
                 val targetOffset = branchOffset + delta
-                val targetIndex = offsets.indexOf(targetOffset)
+                val targetIndex = offsets.binarySearch(targetOffset)
                 if (targetIndex < 0) continue
                 val targetPaywall = blockIsPaywallish(targetIndex)
                 val fallPaywall = blockIsPaywallish(index + 1)
@@ -2501,7 +2598,10 @@ object ApkAnalyzer {
         val body = Body(instrCount = instructions.size)
 
         instructions.forEachIndexed { index, instr ->
-            val code = instr.opcode.name.lowercase()
+            // Opcode.name is already the lowercase smali spelling
+            // ("move-exception", hyphen), not the enum constant name.
+            val opcode = instr.opcode
+            val code = opcode.name
 
             if (instr is NarrowLiteralInstruction && code.startsWith("const")) {
                 when (instr.narrowLiteral) {
@@ -2520,12 +2620,10 @@ object ApkAnalyzer {
 
             if (code.startsWith("return")) body.hasReturn = true
             if (code.startsWith("if")) body.hasBranch = true
-            // Opcode.name is the smali spelling ("move-exception", hyphen),
-            // not the enum constant name, so compare against the hyphen form.
             if (code == "move-exception" || code.startsWith("goto")) body.hasObfuscation = true
 
             if (body.boolFieldRead == null &&
-                (instr.opcode == Opcode.IGET_BOOLEAN || instr.opcode == Opcode.SGET_BOOLEAN) &&
+                (opcode == Opcode.IGET_BOOLEAN || opcode == Opcode.SGET_BOOLEAN) &&
                 instr is ReferenceInstruction
             ) {
                 val ref = instr.reference as? FieldReference
@@ -2535,14 +2633,24 @@ object ApkAnalyzer {
                 }
             }
 
-            if (instr is ReferenceInstruction && code.startsWith("invoke")) {
-                val ref = runCatching { instr.reference.toString().lowercase() }.getOrDefault("")
-                if (ref.contains("http") || ref.contains("socket") ||
-                    ref.contains("okhttp") || ref.contains("retrofit") ||
-                    ref.contains("landroid/net/") || ref.contains("ljava/net/")
-                ) {
-                    body.hasNetworkCall = true
+            if (!body.hasNetworkCall && code.startsWith("invoke") &&
+                instr is ReferenceInstruction
+            ) {
+                val ref = instr.reference
+                val hit = if (ref is MethodReference) {
+                    val dc = ref.definingClass
+                    val name = ref.name
+                    dc.contains("http", true) || name.contains("http", true) ||
+                        dc.contains("socket", true) || name.contains("socket", true) ||
+                        dc.contains("okhttp", true) || dc.contains("retrofit", true) ||
+                        dc.contains("landroid/net/", true) || dc.contains("ljava/net/", true)
+                } else {
+                    val text = runCatching { ref.toString() }.getOrDefault("")
+                    text.contains("http", true) || text.contains("socket", true) ||
+                        text.contains("okhttp", true) || text.contains("retrofit", true) ||
+                        text.contains("landroid/net/", true) || text.contains("ljava/net/", true)
                 }
+                if (hit) body.hasNetworkCall = true
             }
         }
 
