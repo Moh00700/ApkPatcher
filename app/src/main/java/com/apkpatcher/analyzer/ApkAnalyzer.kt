@@ -162,7 +162,7 @@ data class AnalysisResult(
  * implemented behind an interface still looks "used". Only app-own classes are reported.
  */
 object ApkAnalyzer {
-    private const val MAX_RESULTS = 40
+    private const val MAX_RESULTS = 60
     private const val MAX_SCORED_CANDIDATES = 240
     private const val MAX_CANDIDATES = 4000
     private const val MIN_CONFIDENCE = 45
@@ -1384,8 +1384,20 @@ object ApkAnalyzer {
                         !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
                     ) continue
 
-                    // Keep every non-strong candidate set bounded on huge APKs.
-                    if (!strong && candidates.size >= MAX_CANDIDATES) continue
+                    // Keep weak structural-only candidate sets bounded on huge APKs.
+                    // Direct-evidence gates (prefs-wrapper/expiry/billing/suspend/...)
+                    // must never be dropped by the cap: on multi-dex bundles they
+                    // can sit in later dex files (e.g. AdsControl in classes4 of
+                    // Nabaa 21.9) after thousands of weak SDK candidates.
+                    val directEvidence = strong || fieldGate || licenseGate ||
+                        cryptoGate || coroutineGate || tamperCheck || installerSpoof ||
+                        trackerInit || signatureHash || delegateGate || promotedGetter ||
+                        enumStateGate || entitlementFlag || featureGate || setterForce ||
+                        prefWrite || expiryGate || adShowGate || jsonDefaultFlip ||
+                        featureFlagSdk || prefReadDefaultFlip || prefWrapperGate ||
+                        longExpiryGate || reactiveAccessor || reactiveFlip ||
+                        revenueCatTouch || adaptyTouch
+                    if (!directEvidence && candidates.size >= MAX_CANDIDATES) continue
 
                     // Body analysis is only needed for actual candidates; running
                     // it on every method (including tiny helpers) dominated scan
