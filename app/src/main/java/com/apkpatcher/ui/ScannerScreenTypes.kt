@@ -23,12 +23,16 @@ internal fun SortMode.label(): String = when (this) {
 /**
  * Quick filter chip applied to the findings list.
  */
-internal enum class QuickFilter { ALL, PATCHABLE, MANUAL, ROOT }
+internal enum class QuickFilter { ALL, PATCHABLE, MANUAL, HIGH, ROOT }
+
+/** Confidence at or above this value counts as high confidence. */
+internal const val HIGH_CONFIDENCE = 80
 
 internal fun QuickFilter.label(): String = when (this) {
     QuickFilter.ALL -> "ALL"
     QuickFilter.PATCHABLE -> "PATCHABLE"
     QuickFilter.MANUAL -> "MANUAL"
+    QuickFilter.HIGH -> "HIGH 80%+"
     QuickFilter.ROOT -> "ROOT"
 }
 

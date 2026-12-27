@@ -97,6 +97,10 @@ class EndToEndPatchTest {
                     "Caller not in applied: ${report.applied}",
                     report.applied.any { it.contains("Caller") && it.contains("CALLER_SIDE_TRUE") }
                 )
+                assertTrue(
+                    "post-patch alignment check missing: ${report.verification}",
+                    report.verification.any { it.startsWith("alignment ok") }
+                )
 
                 // Re-parse the patched dex and inspect both rewrites.
                 val dexBytes = ZipFile(out).use { zip ->

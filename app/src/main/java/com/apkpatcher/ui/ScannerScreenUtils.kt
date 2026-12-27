@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.EngineWorkflow
 
 /** Scan duration label: "45s", "1m 05s", … */
 internal fun formatScanDuration(elapsedMs: Long): String {
@@ -24,6 +25,24 @@ internal fun formatScanDuration(elapsedMs: Long): String {
     } else {
         "${seconds}s"
     }
+}
+
+/** Short confidence tier shown on result cards. */
+internal fun confidenceLabel(confidence: Int): String = when {
+    confidence >= HIGH_CONFIDENCE -> "HIGH"
+    confidence >= 60 -> "MEDIUM"
+    else -> "LOW"
+}
+
+/** One short line that explains why this finding matters. */
+internal fun findingWhy(r: AnalysisResult): String = when {
+    r.thirdParty -> "Third-party SDK class. Manual patch only."
+    r.serverEnforced -> "Value can come from the server and may be checked again."
+    r.risky -> "Model getter. Forcing it can break companion data."
+    r.callerPatchable -> "SDK gate. Patched in the app callers that use it."
+    r.patchable -> "Auto-patch can rewrite this gate."
+    r.type == AnalysisResult.Type.TAMPER_CHECK -> "Tamper check. Re-signing the APK can trip it."
+    else -> "Manual patch steps are included."
 }
 
 /**
@@ -39,6 +58,15 @@ internal fun copyText(r: AnalysisResult): String = buildString {
     if (r.patchHint.isNotBlank()) {
         appendLine("Hint: ${r.patchHint}")
     }
+}
+
+/** Plain-text copy of an engine workflow: commands and numbered steps. */
+internal fun workflowCopyText(workflow: EngineWorkflow): String = buildString {
+    if (workflow.commands.isNotEmpty()) {
+        workflow.commands.forEach { appendLine("$ $it") }
+        appendLine()
+    }
+    workflow.steps.forEachIndexed { index, step -> appendLine("${index + 1}. $step") }
 }
 
 /**

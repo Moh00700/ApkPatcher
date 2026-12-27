@@ -70,7 +70,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
@@ -551,6 +553,7 @@ fun ScannerScreen(
                         profile = profile,
                         plan = plan,
                         appInfo = appInfo,
+                        tamperRisks = tamperRisks,
                         autoSelectAll = autoSelectAll,
                         spoofInstallSource = spoofInstallSource,
                         selected = selected,
@@ -1482,6 +1485,7 @@ private fun ResultsContent(
     profile: AppProfile?,
     plan: Map<String, ApkPatcher.PlannedPatch>,
     appInfo: AppInfo?,
+    tamperRisks: List<TamperRisk> = emptyList(),
     autoSelectAll: Boolean,
     spoofInstallSource: Boolean,
     selected: Map<String, Boolean>,
@@ -1521,6 +1525,7 @@ private fun ResultsContent(
         QuickFilter.ALL -> true
         QuickFilter.PATCHABLE -> isAutoPatchable(r, profile)
         QuickFilter.MANUAL -> !isAutoPatchable(r, profile)
+        QuickFilter.HIGH -> r.confidence >= HIGH_CONFIDENCE
         QuickFilter.ROOT -> r.type == AnalysisResult.Type.ROOT_GATE
     }
     val quickMatched = results.filter { matchesQuickFilter(quickFilter, it) }
@@ -1531,6 +1536,8 @@ private fun ResultsContent(
         (typeFilter == null || r.type == typeFilter) &&
             (query.isBlank() ||
                 r.location.contains(query, ignoreCase = true) ||
+                r.method.contains(query, ignoreCase = true) ||
+                typeLabel(r.type).contains(query, ignoreCase = true) ||
                 r.description.contains(query, ignoreCase = true) ||
                 r.evidence.any { it.contains(query, ignoreCase = true) })
     }.let { list ->
@@ -1550,6 +1557,7 @@ private fun ResultsContent(
         (if (isImporting || hasApp) 1 else 0) +
         (if (errorMessage != null) 1 else 0) +
         (if (isHistoryView) 1 else 0) +
+        (if (tamperRisks.isNotEmpty()) 1 else 0) +
         (if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             1 + if (profile.workflow != null) 1 else 0
         } else {
@@ -1633,6 +1641,9 @@ private fun ResultsContent(
         if (isHistoryView) {
             item { HistoryNotice(canReloadHistory, onReloadHistory) }
         }
+        if (tamperRisks.isNotEmpty()) {
+            item { TamperCard(tamperRisks) }
+        }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             item { ProfileBanner(profile) }
             val workflow = profile.workflow
@@ -1684,7 +1695,7 @@ private fun ResultsContent(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Search class, method, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
+                    placeholder = { Text("Search class, method, type, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
@@ -2755,7 +2766,20 @@ private fun ResultCard(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Text("${r.confidence}%", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(color.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        "${confidenceLabel(r.confidence)} · ${r.confidence}%",
+                        color = color,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.5.sp,
+                        letterSpacing = 0.3.sp
+                    )
+                }
             }
 
             if (autoPatchable && onToggleSelect != null) {
@@ -2765,6 +2789,7 @@ private fun ResultCard(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
+                        .semantics { role = Role.Checkbox }
                         .clickable { onToggleSelect() },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2810,6 +2835,13 @@ private fun ResultCard(
                 maxLines = if (expanded) Int.MAX_VALUE else 3,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Why: ${findingWhy(r)}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
 
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
@@ -2822,7 +2854,10 @@ private fun ResultCard(
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .semantics {
+                        role = Role.Button
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    }
                     .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {

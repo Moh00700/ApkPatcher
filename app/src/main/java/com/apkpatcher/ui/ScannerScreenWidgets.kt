@@ -41,6 +41,8 @@ import android.content.ClipData
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
 
@@ -54,8 +56,9 @@ internal fun searchClearIcon(query: String, onClear: () -> Unit): (@Composable (
     return {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(40.dp)
                 .clip(RoundedCornerShape(50.dp))
+                .semantics { contentDescription = "Clear search" }
                 .clickable(onClick = onClear),
             contentAlignment = Alignment.Center
         ) {
@@ -334,13 +337,31 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
 
             if (workflow.steps.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "Steps",
-                    color = accent,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.sp
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Steps",
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            clipboardScope.launch {
+                                clipboard.setClipEntry(
+                                    ClipData.newPlainText(
+                                        "ApkPatcher steps",
+                                        workflowCopyText(workflow)
+                                    ).toClipEntry()
+                                )
+                            }
+                            Toast.makeText(context, "Copied steps", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Copy steps", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                    }
+                }
                 workflow.steps.forEachIndexed { index, step ->
                     Spacer(Modifier.height(5.dp))
                     Row {

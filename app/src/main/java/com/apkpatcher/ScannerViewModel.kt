@@ -1373,12 +1373,26 @@ class ScannerViewModel @Inject constructor(
     private fun enrichReport(report: ApkPatcher.PatchReport): ApkPatcher.PatchReport {
         val info = appInfoState.value
         val profile = profileState.value
+        // Post-patch warning: re-signing changes the signature, so any
+        // signature/tamper check found during the scan can now fail.
+        val sigChecks = tamperRisks.value.count {
+            it.kind == TamperRisk.Kind.SIGNATURE_CHECK
+        }
+        val extra = if (sigChecks > 0) {
+            listOf(
+                "warning: $sigChecks signature/tamper check(s) detected — the patched APK is " +
+                    "re-signed, so these checks may fail at runtime"
+            )
+        } else {
+            emptyList()
+        }
         return report.copy(
             appLabel = info?.label.orEmpty(),
             packageName = info?.packageName.orEmpty(),
             versionName = info?.versionName.orEmpty(),
             engine = profile?.label.orEmpty(),
             sourceName = targetName.value.orEmpty(),
+            verification = report.verification + extra,
             createdAt = System.currentTimeMillis()
         )
     }

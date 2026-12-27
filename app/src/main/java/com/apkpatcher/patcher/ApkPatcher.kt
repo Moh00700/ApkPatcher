@@ -4618,6 +4618,75 @@ object ApkPatcher {
                     ""
                 }
         )
+        verification.add(alignmentCheck(apk))
+    }
+
+    /**
+     * Post-patch zip alignment check: uncompressed (STORED) entries must start
+     * on a 4-byte boundary; uncompressed native libraries on a 4 KB boundary
+     * so the loader can map them directly. Returns one summary line.
+     */
+    internal fun alignmentCheck(apk: File): String {
+        val data = try {
+            apk.readBytes()
+        } catch (_: Throwable) {
+            return "alignment check skipped: could not read the APK"
+        }
+        fun u16(o: Int): Int =
+            (data[o].toInt() and 0xFF) or ((data[o + 1].toInt() and 0xFF) shl 8)
+        fun u32(o: Int): Long =
+            (data[o].toLong() and 0xFF) or
+                ((data[o + 1].toLong() and 0xFF) shl 8) or
+                ((data[o + 2].toLong() and 0xFF) shl 16) or
+                ((data[o + 3].toLong() and 0xFF) shl 24)
+        var eocd = -1
+        var i = data.size - 22
+        val lowest = maxOf(0, data.size - 65557)
+        while (i >= lowest) {
+            if (u32(i) == 0x06054b50L) {
+                eocd = i
+                break
+            }
+            i--
+        }
+        if (eocd < 0) return "alignment check skipped: zip directory not found"
+        val count = u16(eocd + 10)
+        var off = u32(eocd + 16).toInt()
+        var stored = 0
+        var checkedNative = 0
+        val bad = ArrayList<String>()
+        var index = 0
+        while (index < count && off + 46 <= data.size && u32(off) == 0x02014b50L) {
+            val method = u16(off + 10)
+            val nameLen = u16(off + 28)
+            val extraLen = u16(off + 30)
+            val commentLen = u16(off + 32)
+            val localOff = u32(off + 42).toInt()
+            val name = if (off + 46 + nameLen <= data.size) {
+                String(data, off + 46, nameLen, Charsets.UTF_8)
+            } else {
+                ""
+            }
+            if (method == 0 && localOff >= 0 && localOff + 30 <= data.size &&
+                u32(localOff) == 0x04034b50L
+            ) {
+                stored++
+                val dataOff = localOff + 30 + u16(localOff + 26) + u16(localOff + 28)
+                if (name.endsWith(".so")) checkedNative++
+                val align = if (name.endsWith(".so")) 4096 else 4
+                if (dataOff % align != 0 && bad.size < 4) {
+                    bad.add("$name (offset $dataOff is not $align-byte aligned)")
+                }
+            }
+            off += 46 + nameLen + extraLen + commentLen
+            index++
+        }
+        return if (bad.isEmpty()) {
+            "alignment ok: $stored stored entries ($checkedNative native libs) are aligned"
+        } else {
+            "alignment warning: ${bad.joinToString("; ")} — the APK may still install, " +
+                "but zipalign is recommended"
+        }
     }
 
     /**
