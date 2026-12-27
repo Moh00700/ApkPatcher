@@ -2658,7 +2658,7 @@ object ApkAnalyzer {
                     (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
                         params == listOf("Ljava/lang/Object;"))
                 )
-            if (isAtomicInit && (classContext || stringHit)) {
+            if (isAtomicInit && storedIntoPremiumField(instructions, i, five.registerC)) {
                 if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
                     return true
                 }
@@ -2713,6 +2713,28 @@ object ApkAnalyzer {
         if (one.registerA != register || prev.opcode != Opcode.SGET_OBJECT) return false
         val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
         return ref.definingClass == BOXED_BOOLEAN && ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
+    }
+
+    /**
+     * True when the holder constructed at [invokeIndex] (receiver register
+     * [register]) is stored into a premium-named field within the next few
+     * instructions. Atomic constructors in SDK internals (Firebase/Okio
+     * guards) store into obfuscated fields and must never be flipped.
+     */
+    private fun storedIntoPremiumField(
+        instructions: List<Instruction>,
+        invokeIndex: Int,
+        register: Int
+    ): Boolean {
+        for (j in (invokeIndex + 1)..minOf(instructions.lastIndex, invokeIndex + 6)) {
+            val ins = instructions[j]
+            if (ins.opcode != Opcode.IPUT_OBJECT && ins.opcode != Opcode.SPUT_OBJECT) continue
+            val one = ins as? OneRegisterInstruction ?: continue
+            if (one.registerA != register) continue
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+            if (PREMIUM_FIELD.containsMatchIn(ref.name)) return true
+        }
+        return false
     }
 
     private fun receiverFieldIsPremium(instructions: List<Instruction>, invokeIndex: Int, register: Int): Boolean {

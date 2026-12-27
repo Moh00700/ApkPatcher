@@ -3843,7 +3843,9 @@ object ApkPatcher {
                     (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
                         params == listOf("Ljava/lang/Object;"))
                 )
-            if (atomicConstructor) {
+            if (atomicConstructor &&
+                storedIntoPremiumFieldPatcher(instructions, i, five.registerC)
+            ) {
                 if (params == listOf("Z") &&
                     prevConstNarrowInto(instructions, i, five.registerD, constWanted)
                 ) {
@@ -3906,6 +3908,23 @@ object ApkPatcher {
         if (one.registerA != register || prev.opcode != Opcode.SGET_OBJECT) return false
         val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
         return ref.definingClass == BOXED_BOOLEAN && ref.name == fieldName && ref.type == BOXED_BOOLEAN
+    }
+
+    /** Atomic holders only flip when stored into a premium-named field (see analyzer). */
+    private fun storedIntoPremiumFieldPatcher(
+        instructions: List<Instruction>,
+        invokeIndex: Int,
+        register: Int
+    ): Boolean {
+        for (j in (invokeIndex + 1)..minOf(instructions.lastIndex, invokeIndex + 6)) {
+            val ins = instructions[j]
+            if (ins.opcode != Opcode.IPUT_OBJECT && ins.opcode != Opcode.SPUT_OBJECT) continue
+            val one = ins as? OneRegisterInstruction ?: continue
+            if (one.registerA != register) continue
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+            if (ApkAnalyzer.PREMIUM_FIELD.containsMatchIn(ref.name)) return true
+        }
+        return false
     }
 
     private fun receiverFieldIsPremiumPatcher(instructions: List<Instruction>, invokeIndex: Int, register: Int): Boolean {
