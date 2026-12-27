@@ -2167,6 +2167,59 @@ class DexHardeningTest {
     }
 
     @Test
+    fun enumParamPremiumOverwritesTierParameterAtEntry() {
+        // WallsPy shape: static limits factory a(Lva/O;)Lva/P; switching on
+        // ordinal. Forcing the param to the PREMIUM constant (field L) at
+        // entry must win over RETURN_ENUM_VALUE (which would return the
+        // constant itself and break caller casts).
+        val impl = MutableMethodImplementation(3).apply {
+            addInstruction(BuilderInstruction11x(Opcode.RETURN_OBJECT, 2))
+        }
+        val method = ImmutableMethod(
+            "Lva/Q;",
+            "a",
+            listOf(
+                org.jf.dexlib2.immutable.ImmutableMethodParameter(
+                    "Lva/O;",
+                    emptySet<org.jf.dexlib2.iface.Annotation>(),
+                    null
+                )
+            ),
+            "Lva/P;",
+            0x8,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            "L",
+            enumDeclaringClass = "Lva/O;",
+            enumFieldName = "L"
+        )
+        assertEquals(ApkPatcher.Strategy.ENUM_PARAM_PREMIUM, strategy)
+
+        val target = ApkPatcher.Target(
+            method = method,
+            signature = "Lva/Q;->a(Lva/O;)Lva/P;",
+            strategy = ApkPatcher.Strategy.ENUM_PARAM_PREMIUM,
+            detail = "test",
+            fieldName = "L",
+            enumDeclaringClass = "Lva/O;",
+            enumFieldName = "L"
+        )
+        val built = ApkPatcher.buildEnumParamPremium(method, target)
+        assertNotNull(built)
+        val first = built!!.instructions.first()
+        assertEquals(Opcode.SGET_OBJECT, first.opcode)
+        val one = first as org.jf.dexlib2.iface.instruction.OneRegisterInstruction
+        assertEquals(2, one.registerA)
+    }
+
+    @Test
     fun patchReportJsonEscapesStringsAndKeepsSections() {
         val report = ApkPatcher.PatchReport(
             applied = listOf("com.example.\"Gate\"() -> true"),

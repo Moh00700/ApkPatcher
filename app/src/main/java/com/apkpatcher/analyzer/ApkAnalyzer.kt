@@ -496,6 +496,7 @@ object ApkAnalyzer {
         val prefReadDefaultFlip: Boolean = false,
         val prefWrapperGate: Boolean = false,
         val flowGate: Boolean = false,
+        val tierSwitchGate: Boolean = false,
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
@@ -817,6 +818,7 @@ object ApkAnalyzer {
                     var hasJsonOptCall = false
                     var hasReactiveGetter = false
                     var hasReactiveSite = false
+                    var hasOrdinalSwitch = false
                     var hasFeatureFlagCall = false
                     val evidence = ArrayList<String>()
 
@@ -827,6 +829,9 @@ object ApkAnalyzer {
                         val opcode = instr.opcode
                         val op = opcode.name
                         if (op.startsWith("iput") || op.startsWith("sput")) writesField = true
+                        if (op.startsWith("packed-switch") || op.startsWith("sparse-switch")) {
+                            hasOrdinalSwitch = true
+                        }
                         if (opcode == Opcode.IPUT_BOOLEAN || opcode == Opcode.SPUT_BOOLEAN ||
                             opcode == Opcode.IPUT || opcode == Opcode.SPUT
                         ) {
@@ -1017,6 +1022,9 @@ object ApkAnalyzer {
                                     refName == "encodeToString"
                                 ) {
                                     base64EncodeCall = true
+                                }
+                                if (dc == "Ljava/lang/Enum;" && refName == "ordinal") {
+                                    hasOrdinalSwitch = true
                                 }
                                 if ((dc == "Ljava/util/Set;" && refName == "contains") ||
                                     (dc == "Ljava/util/List;" && refName == "contains") ||
@@ -1303,6 +1311,15 @@ object ApkAnalyzer {
                     // bypass boolean helpers such as isPremium(), so forcing the
                     // boolean alone does not unlock the feature; returning the
                     // premium constant from this getter does.
+                    // Ordinal-switch limits factory keyed by an enum tier
+                    // (Q.a(tier) -> per-tier limits): forcing the tier helpers
+                    // is not enough while limits still branch on the raw tier.
+                    val tierSwitchGate = impl != null && paramCount == 1 &&
+                        firstParam in enumConstants && hasOrdinalSwitch &&
+                        !isBoolRet && returnTypeName != "V" &&
+                        methodName !in LIFECYCLE_NAMES &&
+                        instructions.size in 3..160
+
                     // Match on the real constant name (second), patch by field
                     // name (first) — R8 obfuscates the field names.
                     val premiumEnumByReturn = enumConstants[returnTypeName]
@@ -1319,7 +1336,16 @@ object ApkAnalyzer {
                     } else {
                         null
                     }
-                    val premiumEnumConstant = premiumEnumByReturn ?: premiumEnumOwn
+                    val premiumEnumByParam = if (tierSwitchGate) {
+                        enumConstants[firstParam]
+                            ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
+                            ?: enumConstants[firstParam]
+                                ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
+                    } else {
+                        null
+                    }
+                    val premiumEnumConstant =
+                        premiumEnumByReturn ?: premiumEnumOwn ?: premiumEnumByParam
                     // Sealed-class tiers (e.g. MemberStatus$Patron.INSTANCE):
                     // the premium tier is a subclass singleton, not an enum
                     // constant on the return type itself.
@@ -1332,18 +1358,22 @@ object ApkAnalyzer {
                     }
                     val enumConstantName = premiumEnumConstant ?: premiumSealedTier?.third
                     val enumDeclaringClass = premiumSealedTier?.first
+                        ?: if (tierSwitchGate) firstParam else null
                     val enumFieldName = premiumSealedTier?.second
+                        ?: if (tierSwitchGate) premiumEnumByParam else null
                     val enumStateGate = impl != null &&
                         enumConstantName != null &&
                         // Erased-generic getters (Metro Factory.invoke(): Object)
                         // must never be enum-spoofed: the erased return type
                         // carries no tier information and the rewrite breaks casts.
                         returnTypeName != "Ljava/lang/Object;" &&
-                        // Zero-arg tier getters, plus the enum's own single-arg
-                        // comparison helper (tier.atLeast(PREMIUM) shapes).
+                        // Zero-arg tier getters, the enum's own single-arg
+                        // comparison helper (tier.atLeast(PREMIUM) shapes), and
+                        // ordinal-switch limits factories keyed by a tier param.
                         (paramCount == 0 ||
                             (paramCount == 1 && firstParam == classType &&
-                                cls.superclass == "Ljava/lang/Enum;")) &&
+                                cls.superclass == "Ljava/lang/Enum;") ||
+                            tierSwitchGate) &&
                         (STATE_NAME_HINT.containsMatchIn(methodName) ||
                             STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
                             classContext) &&
@@ -1463,7 +1493,7 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !flowGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
+                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !flowGate && !tierSwitchGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
                     ) continue
 
                     // Keep weak structural-only candidate sets bounded on huge APKs.
@@ -1477,7 +1507,7 @@ object ApkAnalyzer {
                         enumStateGate || entitlementFlag || featureGate || setterForce ||
                         prefWrite || expiryGate || adShowGate || jsonDefaultFlip ||
                         featureFlagSdk || prefReadDefaultFlip || prefWrapperGate ||
-                        flowGate ||
+                        flowGate || tierSwitchGate ||
                         longExpiryGate || reactiveAccessor || reactiveFlip ||
                         revenueCatTouch || adaptyTouch
                     if (!directEvidence && candidates.size >= MAX_CANDIDATES) continue
@@ -1541,6 +1571,7 @@ object ApkAnalyzer {
                         prefReadDefaultFlip = prefReadDefaultFlip,
                         prefWrapperGate = prefWrapperGate,
                         flowGate = flowGate,
+                        tierSwitchGate = tierSwitchGate,
                         longExpiryGate = longExpiryGate,
                         reactiveAccessor = reactiveAccessor,
                         reactiveFlip = reactiveFlip,
@@ -1723,6 +1754,7 @@ object ApkAnalyzer {
                 c.featureFlagSdk ||
                 c.prefReadDefaultFlip ||
                 c.flowGate ||
+                c.tierSwitchGate ||
                 c.longExpiryGate ||
                 c.reactiveAccessor ||
                 c.reactiveFlip ||
@@ -1793,6 +1825,7 @@ object ApkAnalyzer {
             if (c.featureFlagSdk) score += 18
             if (c.prefReadDefaultFlip) score += 18
             if (c.flowGate) score += 18
+            if (c.tierSwitchGate) score += 18
             if (c.longExpiryGate) score += 18
             if (c.reactiveAccessor) score += 14
             if (c.reactiveFlip) score += 18
@@ -3359,7 +3392,7 @@ object ApkAnalyzer {
                 candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
                 candidate.enumStateGate ||
                 (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
-                candidate.flowGate ||
+                candidate.flowGate || candidate.tierSwitchGate ||
                 (candidate.flowReturn &&
                     candidate.returnType == "Lkotlinx/coroutines/flow/Flow;") ||
                 candidate.returnType == "Landroidx/lifecycle/LiveData;" ||

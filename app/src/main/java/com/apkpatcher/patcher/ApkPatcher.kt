@@ -118,7 +118,7 @@ object ApkPatcher {
     enum class Strategy {
         CONST_FLIP, RETURN_OVERRIDE, BOXED_TRUE, RETURN_STRING, FIELD_TRUE,
         NEUTRALIZE, EARLY_TRUE, EARLY_BOXED_TRUE, FINISH_ACTIVITY,
-        FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE,
+        FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE, ENUM_PARAM_PREMIUM,
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
@@ -1470,7 +1470,9 @@ object ApkPatcher {
                     featureFlagKey = if (finding?.featureFlagSdk == true) finding.setterFieldName else null,
                     branchFlip = finding?.branchFlip == true,
                     branchIndex = finding?.branchIndex ?: -1,
-                    branchTakeTarget = finding?.branchTakeTarget == true
+                    branchTakeTarget = finding?.branchTakeTarget == true,
+                    enumDeclaringClass = finding?.enumDeclaringClass,
+                    enumFieldName = finding?.enumFieldName
                 )
                 val fieldName = when (strategy) {
                     Strategy.FIELD_TRUE -> {
@@ -1482,6 +1484,8 @@ object ApkPatcher {
                         }
                     }
                     Strategy.RETURN_ENUM_VALUE -> finding?.enumConstant
+                    Strategy.ENUM_PARAM_PREMIUM ->
+                        finding?.enumFieldName ?: finding?.enumConstant
                     Strategy.SETTER_FORCE_TRUE, Strategy.PREF_WRITE_TRUE,
                     Strategy.JSON_DEFAULT_TRUE, Strategy.FEATURE_FLAG_KEY_TRUE,
                     Strategy.PREF_READ_DEFAULT_TRUE -> finding?.setterFieldName
@@ -1924,7 +1928,9 @@ object ApkPatcher {
     ,
         branchFlip: Boolean = false,
         branchIndex: Int = -1,
-        branchTakeTarget: Boolean = false
+        branchTakeTarget: Boolean = false,
+        enumDeclaringClass: String? = null,
+        enumFieldName: String? = null
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -1989,6 +1995,19 @@ object ApkPatcher {
                 } else {
                     "redirect $returns return-object site(s) to the original APK signature hash"
                 }
+        }
+
+        // Tier-switch limits factory: overwrite the enum parameter with the
+        // premium constant up front so the ordinal switch takes the premium
+        // branch (returning the constant itself would break caller casts).
+        if (enumConstant != null && enumDeclaringClass != null && enumFieldName != null &&
+            method.parameterTypes.size == 1 &&
+            method.parameterTypes[0].toString() == enumDeclaringClass &&
+            method.returnType.toString() != enumDeclaringClass
+        ) {
+            return Strategy.ENUM_PARAM_PREMIUM to
+                "force the $enumDeclaringClass parameter to premium tier " +
+                    "$enumDeclaringClass.$enumFieldName before the ordinal switch"
         }
 
         if (enumSpoof) {
@@ -3105,6 +3124,62 @@ object ApkPatcher {
         val invoke = instructions[resumeIndex] as? FiveRegisterInstruction ?: return false
         return invoke.registerCount >= 2 && invoke.registerD == trueReg
     }
+
+    /** Register holding the first parameter (mirrors the analyzer's setter math). */
+    private fun firstParamRegister(method: Method): Int? {
+        val impl = method.implementation ?: return null
+        val isStatic = (method.accessFlags and 0x8) != 0
+        var totalWidth = if (isStatic) 0 else 1
+        for (p in method.parameterTypes) {
+            val t = p.toString()
+            totalWidth += if (t == "J" || t == "D") 2 else 1
+        }
+        var reg = impl.registerCount - totalWidth
+        if (reg < 0) return null
+        if (!isStatic) reg++
+        return reg
+    }
+
+    /**
+     * Tier-switch limits factory: overwrite the enum parameter with the
+     * premium constant at entry so the ordinal switch takes the premium branch.
+     */
+    internal fun buildEnumParamPremium(
+        method: Method,
+        target: Target
+    ): MethodImplementation? {
+        val declaring = target.enumDeclaringClass ?: return null
+        val field = target.enumFieldName ?: target.fieldName ?: return null
+        if (method.parameterTypes.size != 1) return null
+        val reg = firstParamRegister(method) ?: return null
+        val mutable = MutableMethodImplementation(method.implementation ?: return null)
+        mutable.addInstruction(
+            0,
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT,
+                reg,
+                ImmutableFieldReference(declaring, field, declaring)
+            )
+        )
+        return mutable
+    }
+
+    private fun verifiedEnumParamPremium(method: Method, target: Target): Boolean {
+        val impl = method.implementation ?: return false
+        val first = try {
+            impl.instructions.firstOrNull()
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        if (first.opcode != Opcode.SGET_OBJECT) return false
+        val one = first as? OneRegisterInstruction ?: return false
+        if (one.registerA != (firstParamRegister(method) ?: return false)) return false
+        val ref = (first as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+        return ref.definingClass == target.enumDeclaringClass &&
+            ref.name == (target.enumFieldName ?: target.fieldName) &&
+            ref.type == target.enumDeclaringClass
+    }
+
     private fun applyStrategy(
         method: Method,
         target: Target
@@ -3133,6 +3208,7 @@ object ApkPatcher {
                     target.enumDeclaringClass, target.enumFieldName
                 )
             }
+            Strategy.ENUM_PARAM_PREMIUM -> buildEnumParamPremium(method, target)
             Strategy.SETTER_FORCE_TRUE -> forceSetterValueTrue(method, target)
             Strategy.PREF_WRITE_TRUE ->
                 flipPrefWriteTrue(impl, target.fieldName)
@@ -4330,6 +4406,7 @@ object ApkPatcher {
                     target.enumDeclaringClass, target.enumFieldName
                 )
             }
+            Strategy.ENUM_PARAM_PREMIUM -> verifiedEnumParamPremium(method, target)
             Strategy.SETTER_FORCE_TRUE -> verifiedSetterForce(impl, target)
             Strategy.PREF_WRITE_TRUE -> {
                 val key = target.fieldName ?: return false
