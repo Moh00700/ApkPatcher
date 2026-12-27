@@ -1329,9 +1329,44 @@ object ApkAnalyzer {
                             ?: enumConstants[ep]
                                 ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
                     }
+                    // Enum param propagated into an invoke (StateFlow setters,
+                    // downstream factories). Continuation types are often
+                    // obfuscated, so name-based suspend detection misses
+                    // setters like LH9/r;.a(tier, cont) — operand use does not.
+                    val enumParamPassed = if (enumParamType != null && impl != null) {
+                        val enumIdx = paramTypes.indexOfFirst { it.toString() == enumParamType }
+                        val isStaticM = (method.accessFlags and 0x8) != 0
+                        var totalW = if (isStaticM) 0 else 1
+                        for (pt in paramTypes) {
+                            val t = pt.toString()
+                            totalW += if (t == "J" || t == "D") 2 else 1
+                        }
+                        var preg = impl.registerCount - totalW
+                        if (preg >= 0 && !isStaticM) preg++
+                        if (preg < 0 || enumIdx < 0) {
+                            false
+                        } else {
+                            for (pi in 0 until enumIdx) {
+                                val t = paramTypes[pi].toString()
+                                preg += if (t == "J" || t == "D") 2 else 1
+                            }
+                            val targetReg = preg
+                            instructions.any { ins ->
+                                (ins as? FiveRegisterInstruction)?.let { five ->
+                                    val regs = intArrayOf(
+                                        five.registerC, five.registerD, five.registerE,
+                                        five.registerF, five.registerG
+                                    )
+                                    regs.take(five.registerCount).contains(targetReg)
+                                } == true
+                            }
+                        }
+                    } else {
+                        false
+                    }
                     val tierSwitchGate = impl != null && enumParamType != null &&
                         premiumEnumByParam != null &&
-                        (hasOrdinalSwitch || suspendMethod) &&
+                        (hasOrdinalSwitch || suspendMethod || enumParamPassed) &&
                         !isBoolRet && returnTypeName != "V" &&
                         methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 3..2000
