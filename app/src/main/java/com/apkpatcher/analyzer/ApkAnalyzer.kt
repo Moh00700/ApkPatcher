@@ -1409,7 +1409,9 @@ object ApkAnalyzer {
                         // Erased-generic getters (Metro Factory.invoke(): Object)
                         // must never be enum-spoofed: the erased return type
                         // carries no tier information and the rewrite breaks casts.
-                        returnTypeName != "Ljava/lang/Object;" &&
+                        // Tier-switch methods (suspend setters returning Object)
+                        // are exempt: their enum parameter carries the tier.
+                        (returnTypeName != "Ljava/lang/Object;" || tierSwitchGate) &&
                         // Zero-arg tier getters, the enum's own single-arg
                         // comparison helper (tier.atLeast(PREMIUM) shapes), and
                         // ordinal-switch limits factories keyed by a tier param.
