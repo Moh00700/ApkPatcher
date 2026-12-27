@@ -723,6 +723,11 @@ object ApkAnalyzer {
                 val classPremiumEvidence = evidenceOutcome.first
                 val instructionCache = evidenceOutcome.second
                 val classContext = namedContext || classPremiumEvidence
+                // Business-logic "Service" classes (PremiumService, BillingService)
+                // are UI-marker matches by name, which forces classContext off.
+                // Their premium package segment still carries context, and the
+                // reactive/Flow detectors below should be allowed to use it.
+                val effectiveContext = classContext || packageContext
 
                 for ((methodIndex, method) in methods.withIndex()) {
                     val methodName = method.name
@@ -1155,7 +1160,7 @@ object ApkAnalyzer {
                     // Boolean accessor delegating to a reactive value holder.
                     val reactiveAccessor = if (isBoolRet && hasReactiveGetter) {
                         detectReactiveBooleanAccessor(
-                            method, instructions, strong, classContext, classPremiumEvidence
+                            method, instructions, strong, effectiveContext, classPremiumEvidence
                         )
                     } else {
                         false
@@ -1393,7 +1398,7 @@ object ApkAnalyzer {
                     // forcing Boolean into them breaks collector casts.
                     val flowGate = impl != null && flowReturn &&
                         returnTypeName == "Lkotlinx/coroutines/flow/Flow;" &&
-                        classContext && invokesAnything &&
+                        effectiveContext && invokesAnything &&
                         methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 3..40
                     if (flowGate && evidence.size < 6) {
