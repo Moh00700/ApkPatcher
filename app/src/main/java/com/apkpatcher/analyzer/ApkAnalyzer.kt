@@ -1320,7 +1320,17 @@ object ApkAnalyzer {
                         .map { it.toString() }
                         .filter { it in enumConstants }
                     val enumParamType = enumParamTypes.singleOrNull()
+                    // Premium constant (by field name) of the enum parameter
+                    // type, if that enum has one (tier enums do; effect
+                    // category enums like Lva/h; must never be claimed).
+                    val premiumEnumByParam = enumParamType?.let { ep ->
+                        enumConstants[ep]
+                            ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
+                            ?: enumConstants[ep]
+                                ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
+                    }
                     val tierSwitchGate = impl != null && enumParamType != null &&
+                        premiumEnumByParam != null &&
                         (hasOrdinalSwitch || suspendMethod) &&
                         !isBoolRet && returnTypeName != "V" &&
                         methodName !in LIFECYCLE_NAMES &&
@@ -1339,16 +1349,6 @@ object ApkAnalyzer {
                             ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
                             ?: enumConstants[classType]
                                 ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
-                    } else {
-                        null
-                    }
-                    val premiumEnumByParam = if (tierSwitchGate) {
-                        enumParamType?.let { ep ->
-                            enumConstants[ep]
-                                ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
-                                ?: enumConstants[ep]
-                                    ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
-                        }
                     } else {
                         null
                     }
