@@ -1342,11 +1342,13 @@ object ApkAnalyzer {
                     } else {
                         null
                     }
-                    val premiumEnumByParam = if (tierSwitchGate && enumParamType != null) {
-                        enumConstants[enumParamType]
-                            ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
-                            ?: enumConstants[enumParamType]
-                                ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
+                    val premiumEnumByParam = if (tierSwitchGate) {
+                        enumParamType?.let { ep ->
+                            enumConstants[ep]
+                                ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
+                                ?: enumConstants[ep]
+                                    ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
+                        }
                     } else {
                         null
                     }
