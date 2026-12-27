@@ -178,8 +178,8 @@ internal fun SideNavRail(
     onPatch: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
-    patchCount: Int = 0,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    patchCount: Int = 0
 ) {
     val scheme = MaterialTheme.colorScheme
     NavigationRail(

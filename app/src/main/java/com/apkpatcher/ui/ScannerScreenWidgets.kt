@@ -49,7 +49,7 @@ import com.apkpatcher.analyzer.EngineWorkflow
  * is empty, so OutlinedTextField shows no trailing icon until text is typed.
  */
 @Composable
-internal fun SearchClearIcon(query: String, onClear: () -> Unit): (@Composable () -> Unit)? {
+internal fun searchClearIcon(query: String, onClear: () -> Unit): (@Composable () -> Unit)? {
     if (query.isEmpty()) return null
     return {
         Box(

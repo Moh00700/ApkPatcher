@@ -66,7 +66,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.content.ClipData
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -347,7 +348,10 @@ fun ScannerScreen(
     val onSettingsTab: () -> Unit = {
         showSettings = true
     }
-    val isExpanded = LocalConfiguration.current.screenWidthDp >= 600
+    val windowWidth = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.width.toDp()
+    }
+    val isExpanded = windowWidth >= 600.dp
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -975,7 +979,7 @@ private fun InstalledAppPickerDialog(
                     placeholder = { Text("Search label or package…", fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    trailingIcon = SearchClearIcon(query) { query = "" }
+                    trailingIcon = searchClearIcon(query) { query = "" }
                 )
                 Spacer(Modifier.height(10.dp))
                 if (loading) {
@@ -1684,7 +1688,7 @@ private fun ResultsContent(
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
-                    trailingIcon = SearchClearIcon(query) { query = "" },
+                    trailingIcon = searchClearIcon(query) { query = "" },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
