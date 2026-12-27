@@ -40,6 +40,7 @@ import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
+import com.apkpatcher.ui.BackgroundEffect
 import com.apkpatcher.ui.ThemeMode
 import com.apkpatcher.ui.ThemeStyle
 import com.apkpatcher.ui.isAutoPatchable
@@ -78,6 +79,7 @@ private const val KEY_THEME = "theme_mode"
 private const val KEY_THEME_STYLE = "theme_style"
 private const val KEY_DYNAMIC_COLOR = "dynamic_color"
 private const val KEY_CONFETTI = "confetti_enabled"
+private const val KEY_BACKGROUND_EFFECT = "background_effect"
 private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
 private const val KEY_INSTALLER_TARGET = "installer_target_package"
 private const val KEY_KEYSTORE_LABEL = "keystore_file_label"
@@ -141,6 +143,7 @@ class ScannerViewModel @Inject constructor(
     val dynamicColorState = mutableStateOf(false)
     val saveHistory = mutableStateOf(true)
     val confettiEnabled = mutableStateOf(true)
+    val backgroundEffectState = mutableStateOf(BackgroundEffect.CONFETTI)
     val includeThirdParty = mutableStateOf(false)
     val historyView = mutableStateOf(false)
     val canReloadHistory = mutableStateOf(false)
@@ -180,6 +183,16 @@ class ScannerViewModel @Inject constructor(
             ?.trim()?.takeIf { it.isNotEmpty() } ?: "com.android.vending"
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
         confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
+        backgroundEffectState.value = try {
+            BackgroundEffect.valueOf(
+                prefs.getString(
+                    KEY_BACKGROUND_EFFECT,
+                    BackgroundEffect.CONFETTI.name
+                ) ?: BackgroundEffect.CONFETTI.name
+            )
+        } catch (_: Throwable) {
+            BackgroundEffect.CONFETTI
+        }
         includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
         themeModeState.value = try {
             ThemeMode.valueOf(
@@ -593,6 +606,11 @@ class ScannerViewModel @Inject constructor(
     fun onConfettiChange(enabled: Boolean) {
         confettiEnabled.value = enabled
         prefs.edit { putBoolean(KEY_CONFETTI, enabled) }
+    }
+
+    fun onBackgroundEffectChange(effect: BackgroundEffect) {
+        backgroundEffectState.value = effect
+        prefs.edit { putString(KEY_BACKGROUND_EFFECT, effect.name) }
     }
 
     fun onIncludeThirdPartyChange(enabled: Boolean) {

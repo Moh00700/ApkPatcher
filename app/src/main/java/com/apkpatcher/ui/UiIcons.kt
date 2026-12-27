@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import java.util.Calendar
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.cos
@@ -246,7 +247,7 @@ fun WrenchIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-private data class ConfettiPiece(
+private data class AmbientParticle(
     val x: Float,
     val y: Float,
     val size: Float,
@@ -255,43 +256,225 @@ private data class ConfettiPiece(
     val spin: Float,
     val shape: Int,
     val phase: Float,
-    val drift: Float,
-    val sway: Float
+    /** Cycles travelled per animation loop (fall/rise speed); for confetti,
+     *  the oscillation amplitude kept from the original design. */
+    val speed: Float,
+    val sway: Float,
+    val seed: Float
 )
 
-/**
- * Slow drifting confetti (squares, 4-point stars, dots) drawn behind the
- * content in the style of the source design. Particles and shapes are built
- * once and only translated/rotated per frame, so the animation stays cheap.
- */
-@Composable
-fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
-    if (!enabled) return
-    val confettiAccent = accentColor()
-    val confettiTeal = tealColor()
-    val confettiPurple = purpleColor()
-    val confettiGold = goldColor()
-    val palette = remember(confettiAccent, confettiTeal, confettiPurple, confettiGold) {
-        listOf(confettiTeal, confettiPurple, confettiAccent, confettiGold)
-    }
-    val pieces = remember {
-        val rnd = Random(20241219)
-        List(72) {
-            ConfettiPiece(
-                x = rnd.nextFloat(),
-                y = rnd.nextFloat(),
+private fun fract01(value: Float): Float {
+    val r = value % 1f
+    return if (r < 0f) r + 1f else r
+}
+
+private fun buildAmbientParticles(
+    effect: BackgroundEffect,
+    palette: List<Color>
+): List<AmbientParticle> {
+    val rnd = Random(20241219L + effect.ordinal * 7919L)
+
+    fun make(
+        size: Float,
+        color: Color,
+        speed: Float = 0f,
+        sway: Float = 0.01f,
+        x: Float = rnd.nextFloat(),
+        y: Float = rnd.nextFloat(),
+        shape: Int = 0,
+        baseAngle: Float = rnd.nextFloat() * 360f,
+        phase: Float = rnd.nextFloat(),
+        seed: Float = rnd.nextFloat()
+    ): AmbientParticle = AmbientParticle(
+        x = x,
+        y = y,
+        size = size,
+        color = color,
+        baseAngle = baseAngle,
+        spin = if (rnd.nextBoolean()) 1f else -1f,
+        shape = shape,
+        phase = phase,
+        speed = speed,
+        sway = sway,
+        seed = seed
+    )
+
+    fun pick(colors: List<Color>): Color = colors[rnd.nextInt(colors.size)]
+
+    val sakuraColors = listOf(
+        Color(0xFFFFBCD9), Color(0xFFFF9EC7), Color(0xFFFFD1E8)
+    )
+    val leafColors = listOf(
+        Color(0xFFFF8C42), Color(0xFFE4572E), Color(0xFFF2B134), Color(0xFFC0392B)
+    )
+    val heartColors = listOf(
+        Color(0xFFFF6B9D), Color(0xFFFF4757), Color(0xFFFF8FA3)
+    )
+    val emberColors = listOf(
+        Color(0xFFFF9F43), Color(0xFFFF6B35), Color(0xFFFECA57), Color(0xFFFF4757)
+    )
+
+    return when (effect) {
+        BackgroundEffect.CONFETTI, BackgroundEffect.SEASONAL -> List(72) {
+            make(
                 size = 0.010f + rnd.nextFloat() * 0.016f,
-                color = palette[rnd.nextInt(palette.size)]
-                    .copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
-                baseAngle = rnd.nextFloat() * 360f,
-                spin = if (rnd.nextBoolean()) 1f else -1f,
-                shape = rnd.nextInt(3),
-                phase = rnd.nextFloat(),
-                drift = 0.025f + rnd.nextFloat() * 0.035f,
-                sway = 0.008f + rnd.nextFloat() * 0.014f
+                color = pick(palette).copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
+                speed = 0.025f + rnd.nextFloat() * 0.035f,
+                sway = 0.008f + rnd.nextFloat() * 0.014f,
+                shape = rnd.nextInt(3)
+            )
+        }
+        BackgroundEffect.SNOW -> List(90) {
+            make(
+                size = 0.004f + rnd.nextFloat() * 0.009f,
+                color = Color.White.copy(alpha = 0.35f + rnd.nextFloat() * 0.55f),
+                speed = 0.35f + rnd.nextFloat() * 0.65f,
+                sway = 0.006f + rnd.nextFloat() * 0.016f
+            )
+        }
+        BackgroundEffect.RAIN -> List(110) {
+            make(
+                size = 0.006f + rnd.nextFloat() * 0.008f,
+                color = Color(0xFFAFD8FF).copy(alpha = 0.18f + rnd.nextFloat() * 0.30f),
+                speed = 2.2f + rnd.nextFloat() * 2.8f,
+                sway = 0f
+            )
+        }
+        BackgroundEffect.SAKURA -> List(40) {
+            make(
+                size = 0.011f + rnd.nextFloat() * 0.011f,
+                color = pick(sakuraColors).copy(alpha = 0.55f + rnd.nextFloat() * 0.35f),
+                speed = 0.30f + rnd.nextFloat() * 0.40f,
+                sway = 0.018f + rnd.nextFloat() * 0.035f
+            )
+        }
+        BackgroundEffect.LEAVES -> List(36) {
+            make(
+                size = 0.013f + rnd.nextFloat() * 0.012f,
+                color = pick(leafColors).copy(alpha = 0.60f + rnd.nextFloat() * 0.30f),
+                speed = 0.35f + rnd.nextFloat() * 0.45f,
+                sway = 0.014f + rnd.nextFloat() * 0.028f
+            )
+        }
+        BackgroundEffect.FIREFLIES -> List(48) {
+            make(
+                size = 0.004f + rnd.nextFloat() * 0.005f,
+                color = Color(0xFFFFF59D),
+                speed = 0f,
+                sway = 0.020f + rnd.nextFloat() * 0.050f
+            )
+        }
+        BackgroundEffect.BUBBLES -> List(40) {
+            make(
+                size = 0.008f + rnd.nextFloat() * 0.014f,
+                color = Color.White.copy(alpha = 0.30f + rnd.nextFloat() * 0.35f),
+                speed = 0.35f + rnd.nextFloat() * 0.55f,
+                sway = 0.010f + rnd.nextFloat() * 0.022f
+            )
+        }
+        BackgroundEffect.EMBERS -> List(55) {
+            make(
+                size = 0.003f + rnd.nextFloat() * 0.005f,
+                color = pick(emberColors).copy(alpha = 0.45f + rnd.nextFloat() * 0.45f),
+                speed = 0.70f + rnd.nextFloat() * 1.10f,
+                sway = 0.006f + rnd.nextFloat() * 0.014f
+            )
+        }
+        BackgroundEffect.TWINKLE -> List(70) {
+            make(
+                size = 0.006f + rnd.nextFloat() * 0.010f,
+                color = pick(palette + Color.White)
+                    .copy(alpha = 0.35f + rnd.nextFloat() * 0.50f),
+                speed = 0f,
+                sway = 0f
+            )
+        }
+        BackgroundEffect.HEARTS -> List(30) {
+            make(
+                size = 0.012f + rnd.nextFloat() * 0.009f,
+                color = pick(heartColors).copy(alpha = 0.50f + rnd.nextFloat() * 0.35f),
+                speed = 0.25f + rnd.nextFloat() * 0.30f,
+                sway = 0.010f + rnd.nextFloat() * 0.018f
+            )
+        }
+        BackgroundEffect.BOKEH -> List(14) {
+            make(
+                size = 0.070f + rnd.nextFloat() * 0.090f,
+                color = pick(palette).copy(alpha = 0.05f + rnd.nextFloat() * 0.08f),
+                speed = 0f,
+                sway = 0.020f + rnd.nextFloat() * 0.035f
+            )
+        }
+        BackgroundEffect.SHOOTING_STARS -> List(5) {
+            make(
+                size = 0.010f,
+                color = Color.White,
+                speed = 0f,
+                sway = 0f,
+                x = 0.35f + rnd.nextFloat() * 0.60f,
+                y = 0.03f + rnd.nextFloat() * 0.32f
+            )
+        }
+        BackgroundEffect.FIREWORKS -> {
+            val bursts = 6
+            val sparksPerBurst = 14
+            val centersX = List(bursts) { 0.15f + rnd.nextFloat() * 0.70f }
+            val centersY = List(bursts) { 0.15f + rnd.nextFloat() * 0.45f }
+            val burstColors = List(bursts) { pick(palette) }
+            List(bursts * sparksPerBurst) { index ->
+                val burst = index / sparksPerBurst
+                val spark = index % sparksPerBurst
+                make(
+                    size = 0.005f + rnd.nextFloat() * 0.004f,
+                    color = burstColors[burst],
+                    speed = 0f,
+                    sway = 0f,
+                    x = centersX[burst],
+                    y = centersY[burst],
+                    baseAngle = spark * 360f / sparksPerBurst +
+                        (rnd.nextFloat() - 0.5f) * 24f,
+                    phase = burst.toFloat() / bursts,
+                    seed = 0.35f + rnd.nextFloat() * 0.85f
+                )
+            }
+        }
+        BackgroundEffect.FEATHERS -> List(28) {
+            make(
+                size = 0.014f + rnd.nextFloat() * 0.011f,
+                color = Color.White.copy(alpha = 0.40f + rnd.nextFloat() * 0.28f),
+                speed = 0.18f + rnd.nextFloat() * 0.24f,
+                sway = 0.030f + rnd.nextFloat() * 0.040f
             )
         }
     }
+}
+
+/**
+ * Draws the selected ambient particle effect behind the content. The
+ * animation loop is shared; each effect interprets the particle motion
+ * (falling, rising, wandering, pulsing, bursts) in its own way.
+ */
+@Composable
+fun AmbientBackground(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    effect: BackgroundEffect = BackgroundEffect.CONFETTI
+) {
+    if (!enabled) return
+    val accent = accentColor()
+    val teal = tealColor()
+    val purple = purpleColor()
+    val gold = goldColor()
+    val palette = remember(accent, teal, purple, gold) {
+        listOf(teal, purple, accent, gold)
+    }
+    val calendar = remember { Calendar.getInstance() }
+    val resolved = resolvedBackgroundEffect(
+        effect,
+        calendar.get(Calendar.MONTH),
+        calendar.get(Calendar.DAY_OF_MONTH)
+    )
+    val particles = remember(resolved, palette) { buildAmbientParticles(resolved, palette) }
     val unitStar = remember {
         Path().apply {
             moveTo(0f, -1f)
@@ -305,8 +488,32 @@ fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
             close()
         }
     }
+    val petalPath = remember {
+        Path().apply {
+            moveTo(0f, -1f)
+            quadraticBezierTo(0.85f, -0.25f, 0f, 1f)
+            quadraticBezierTo(-0.85f, -0.25f, 0f, -1f)
+            close()
+        }
+    }
+    val heartPath = remember {
+        Path().apply {
+            moveTo(0f, 0.85f)
+            cubicTo(-1.05f, 0.10f, -0.65f, -0.85f, 0f, -0.35f)
+            cubicTo(0.65f, -0.85f, 1.05f, 0.10f, 0f, 0.85f)
+            close()
+        }
+    }
+    val featherPath = remember {
+        Path().apply {
+            moveTo(0f, -1f)
+            quadraticBezierTo(0.45f, -0.30f, 0f, 1f)
+            quadraticBezierTo(-0.45f, -0.30f, 0f, -1f)
+            close()
+        }
+    }
     // Honor the system "Remove animations" setting: when the animator duration
-    // scale is 0, hold the confetti still instead of looping it.
+    // scale is 0, hold the particles still instead of looping them.
     val context = LocalContext.current
     val animationsEnabled = remember(context) {
         runCatching {
@@ -317,18 +524,17 @@ fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
             ) > 0f
         }.getOrDefault(true)
     }
-    val transition = rememberInfiniteTransition(label = "confetti")
+    val transition = rememberInfiniteTransition(label = "ambient")
     val animatedPhase by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 16000, easing = LinearEasing)
         ),
-        label = "confetti-phase"
+        label = "ambient-phase"
     )
-    // When "Remove animations" is on, hold the confetti at its start pose
-    // instead of following the loop. The drift/spin are periodic, so 0f is a
-    // valid static frame identical to the end of a cycle.
+    // When "Remove animations" is on, hold the particles at their start pose
+    // instead of following the loop.
     val phase = if (animationsEnabled) animatedPhase else 0f
     Canvas(modifier) {
         val w = size.width
@@ -336,23 +542,233 @@ fun ConfettiBackground(modifier: Modifier = Modifier, enabled: Boolean = true) {
         if (w <= 0f || h <= 0f) return@Canvas
         val minSide = size.minDimension
         val cycle = phase.toDouble() * 2.0 * PI
-        for (p in pieces) {
+        for (p in particles) {
             val t = cycle + p.phase * 2.0 * PI
-            val cx = (p.x + sin(t).toFloat() * p.sway) * w
-            val yy = p.y * (1f - 2f * p.drift) + p.drift + cos(t).toFloat() * p.drift
             val s = p.size * minSide
-            val angle = p.baseAngle + phase * 360f * p.spin
-            withTransform({
-                translate(cx, yy * h)
-                rotate(angle, pivot = Offset.Zero)
-                scale(s, s, pivot = Offset.Zero)
-            }) {
-                when (p.shape) {
-                    0 -> drawRect(p.color, topLeft = Offset(-0.5f, -0.5f), size = Size(1f, 1f))
-                    1 -> drawPath(unitStar, p.color)
-                    else -> drawCircle(p.color, radius = 0.45f)
+            when (resolved) {
+                BackgroundEffect.CONFETTI, BackgroundEffect.SEASONAL -> {
+                    val cx = (p.x + sin(t).toFloat() * p.sway) * w
+                    val yy = p.y * (1f - 2f * p.speed) + p.speed +
+                        cos(t).toFloat() * p.speed
+                    val angle = p.baseAngle + phase * 360f * p.spin
+                    withTransform({
+                        translate(cx, yy * h)
+                        rotate(angle, pivot = Offset.Zero)
+                        scale(s, s, pivot = Offset.Zero)
+                    }) {
+                        when (p.shape) {
+                            0 -> drawRect(
+                                p.color,
+                                topLeft = Offset(-0.5f, -0.5f),
+                                size = Size(1f, 1f)
+                            )
+                            1 -> drawPath(unitStar, p.color)
+                            else -> drawCircle(p.color, radius = 0.45f)
+                        }
+                    }
+                }
+                BackgroundEffect.SNOW -> {
+                    val yy = fract01(p.y + phase * p.speed)
+                    val cx = (p.x + sin(t).toFloat() * p.sway) * w
+                    val twinkle = 0.75f + 0.25f * sin(t * 3.0).toFloat()
+                    drawCircle(
+                        p.color.copy(alpha = p.color.alpha * twinkle),
+                        radius = s * 0.5f,
+                        center = Offset(cx, yy * h)
+                    )
+                }
+                BackgroundEffect.RAIN -> {
+                    val yy = fract01(p.y + phase * p.speed)
+                    val cx = fract01(p.x - yy * 0.12f) * w
+                    val len = (0.035f + p.seed * 0.030f) * h
+                    val dx = len * 0.38f
+                    val cy = yy * h
+                    drawLine(
+                        p.color,
+                        start = Offset(cx - dx / 2f, cy - len / 2f),
+                        end = Offset(cx + dx / 2f, cy + len / 2f),
+                        strokeWidth = 1f + p.seed * 1.4f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                BackgroundEffect.SAKURA, BackgroundEffect.LEAVES -> {
+                    val yy = fract01(p.y + phase * p.speed)
+                    val flutter = if (resolved == BackgroundEffect.SAKURA) 1.7 else 1.3
+                    val cx = (p.x + sin(t * flutter).toFloat() * p.sway * 1.6f) * w
+                    val spinFactor = if (resolved == BackgroundEffect.SAKURA) 0.5f else 1.2f
+                    val angle = p.baseAngle + phase * 360f * p.spin * spinFactor +
+                        sin(t * 2.0).toFloat() * 35f
+                    withTransform({
+                        translate(cx, yy * h)
+                        rotate(angle, pivot = Offset.Zero)
+                        scale(s, s, pivot = Offset.Zero)
+                    }) {
+                        drawPath(petalPath, p.color)
+                    }
+                }
+                BackgroundEffect.HEARTS -> {
+                    val yy = fract01(p.y + phase * p.speed)
+                    val cx = (p.x + sin(t * 1.5).toFloat() * p.sway) * w
+                    val angle = sin(t * 1.5).toFloat() * 18f
+                    withTransform({
+                        translate(cx, yy * h)
+                        rotate(angle, pivot = Offset.Zero)
+                        scale(s, s, pivot = Offset.Zero)
+                    }) {
+                        drawPath(heartPath, p.color)
+                    }
+                }
+                BackgroundEffect.FEATHERS -> {
+                    val yy = fract01(p.y + phase * p.speed)
+                    val cx = (p.x + sin(t * 0.9).toFloat() * p.sway) * w
+                    val angle = sin(t * 1.2).toFloat() * 30f
+                    withTransform({
+                        translate(cx, yy * h)
+                        rotate(angle, pivot = Offset.Zero)
+                        scale(s, s, pivot = Offset.Zero)
+                    }) {
+                        drawPath(featherPath, p.color)
+                        drawLine(
+                            p.color.copy(alpha = p.color.alpha * 0.8f),
+                            start = Offset(0f, -0.9f),
+                            end = Offset(0f, 1f),
+                            strokeWidth = 0.07f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                BackgroundEffect.FIREFLIES -> {
+                    val wander = p.seed * 2.0 * PI
+                    val cx = (p.x + sin(t * 0.6 + wander).toFloat() * p.sway) * w
+                    val cy = (p.y + cos(t * 0.45 + wander).toFloat() * p.sway * 0.7f) * h
+                    val pulse = (sin(t * 2.2 + p.phase * 6.28318).toFloat() + 1f) / 2f
+                    val center = Offset(cx, cy)
+                    drawCircle(
+                        p.color.copy(alpha = pulse * 0.28f),
+                        radius = s * 2.4f,
+                        center = center
+                    )
+                    drawCircle(
+                        p.color.copy(alpha = 0.25f + 0.75f * pulse),
+                        radius = s * (0.7f + 0.4f * pulse),
+                        center = center
+                    )
+                }
+                BackgroundEffect.BUBBLES -> {
+                    val yy = 1f - fract01(p.y + phase * p.speed)
+                    val cx = (p.x + sin(t).toFloat() * p.sway) * w
+                    val cy = yy * h
+                    drawCircle(
+                        p.color.copy(alpha = p.color.alpha * 0.22f),
+                        radius = s,
+                        center = Offset(cx, cy)
+                    )
+                    drawCircle(
+                        p.color,
+                        radius = s,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = (s * 0.10f).coerceAtLeast(1f))
+                    )
+                    drawCircle(
+                        Color.White.copy(alpha = 0.45f),
+                        radius = s * 0.16f,
+                        center = Offset(cx - s * 0.32f, cy - s * 0.32f)
+                    )
+                }
+                BackgroundEffect.EMBERS -> {
+                    val yy = 1f - fract01(p.y + phase * p.speed)
+                    val cx = (p.x + sin(t * 3.0 + p.seed * 10.0).toFloat() * p.sway) * w
+                    val flicker = (0.55f + 0.45f *
+                        sin(t * 7.0 + p.phase * 20.0).toFloat() *
+                        sin(t * 3.1).toFloat()).coerceIn(0.15f, 1f)
+                    drawCircle(
+                        p.color.copy(alpha = p.color.alpha * flicker),
+                        radius = s * (0.7f + 0.3f * flicker),
+                        center = Offset(cx, yy * h)
+                    )
+                }
+                BackgroundEffect.TWINKLE -> {
+                    val pulse = (sin(t * 2.5 + p.phase * 6.28318).toFloat() + 1f) / 2f
+                    val scale = s * (0.5f + 0.5f * pulse)
+                    withTransform({
+                        translate(p.x * w, p.y * h)
+                        rotate(p.baseAngle, pivot = Offset.Zero)
+                        scale(scale, scale, pivot = Offset.Zero)
+                    }) {
+                        drawPath(
+                            unitStar,
+                            p.color.copy(alpha = p.color.alpha * (0.25f + 0.75f * pulse))
+                        )
+                    }
+                }
+                BackgroundEffect.BOKEH -> {
+                    val cx = (p.x + sin(t * 0.5).toFloat() * p.sway) * w
+                    val cy = (p.y + cos(t * 0.4).toFloat() * p.sway) * h
+                    val pulse = 0.8f + 0.2f * sin(t + p.phase * 6.28318).toFloat()
+                    drawCircle(
+                        p.color.copy(alpha = p.color.alpha * pulse),
+                        radius = s,
+                        center = Offset(cx, cy)
+                    )
+                }
+                BackgroundEffect.SHOOTING_STARS -> {
+                    val local = fract01(phase + p.phase)
+                    if (local < 0.16f) {
+                        val prog = local / 0.16f
+                        val fade = sin(PI * prog.toDouble()).toFloat().coerceIn(0f, 1f)
+                        val headX = (p.x - prog * 0.38f) * w
+                        val headY = (p.y + prog * 0.20f) * h
+                        val tailLen = 0.16f * w * (0.4f + 0.6f * fade)
+                        val head = Offset(headX, headY)
+                        drawLine(
+                            Color.White.copy(alpha = 0.85f * fade),
+                            start = Offset(headX + tailLen * 0.88f, headY - tailLen * 0.47f),
+                            end = head,
+                            strokeWidth = 2.5f,
+                            cap = StrokeCap.Round
+                        )
+                        drawCircle(
+                            Color.White.copy(alpha = fade),
+                            radius = 2.5f + 2f * fade,
+                            center = head
+                        )
+                    }
+                }
+                BackgroundEffect.FIREWORKS -> {
+                    val local = fract01(phase * 3f + p.phase)
+                    val radians = p.baseAngle * PI / 180.0
+                    val maxDist = (0.10f + p.seed * 0.14f) * minSide
+                    val dist = local * maxDist
+                    val droop = local * local * 0.06f * h
+                    val cx = p.x * w + cos(radians).toFloat() * dist
+                    val cy = p.y * h + sin(radians).toFloat() * dist + droop
+                    val fade = (1f - local).coerceIn(0f, 1f)
+                    val prevCx = p.x * w + cos(radians).toFloat() * dist * 0.92f
+                    val prevCy = p.y * h + sin(radians).toFloat() * dist * 0.92f + droop
+                    drawLine(
+                        p.color.copy(alpha = p.color.alpha * fade),
+                        start = Offset(prevCx, prevCy),
+                        end = Offset(cx, cy),
+                        strokeWidth = 1.6f,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(
+                        p.color.copy(alpha = p.color.alpha * fade),
+                        radius = s * 0.4f,
+                        center = Offset(cx, cy)
+                    )
                 }
             }
         }
     }
+}
+
+/** Backwards-compatible name for the original falling-confetti background. */
+@Composable
+fun ConfettiBackground(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    effect: BackgroundEffect = BackgroundEffect.CONFETTI
+) {
+    AmbientBackground(modifier = modifier, enabled = enabled, effect = effect)
 }

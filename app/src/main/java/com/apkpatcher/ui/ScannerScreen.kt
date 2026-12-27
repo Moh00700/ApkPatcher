@@ -152,6 +152,7 @@ fun ScannerScreen(
     isLoadingInstalledApps: Boolean = false,
     saveHistory: Boolean = true,
     confettiEnabled: Boolean = true,
+    backgroundEffect: BackgroundEffect = BackgroundEffect.CONFETTI,
     appVersion: String = "",
     scanKey: Long = 0,
     scanElapsedMs: Long = 0,
@@ -189,6 +190,7 @@ fun ScannerScreen(
     onInstallerTargetChange: (String) -> Unit = {},
     onSaveHistoryChange: (Boolean) -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
+    onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit = {},
     onClearCache: () -> Unit = {},
@@ -393,7 +395,11 @@ fun ScannerScreen(
                     .weight(1f)
                     .fillMaxHeight()
             ) {
-            ConfettiBackground(Modifier.fillMaxSize(), enabled = confettiEnabled)
+            AmbientBackground(
+                Modifier.fillMaxSize(),
+                enabled = confettiEnabled,
+                effect = backgroundEffect
+            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -417,6 +423,7 @@ fun ScannerScreen(
                         autoSelectAll = autoSelectAll,
                         saveHistory = saveHistory,
                         confettiEnabled = confettiEnabled,
+                        backgroundEffect = backgroundEffect,
                         includeThirdParty = includeThirdParty,
                         appVersion = appVersion,
                         themeMode = themeMode,
@@ -428,6 +435,7 @@ fun ScannerScreen(
                         onAutoSelectAllChange = onAutoSelectAllChange,
                         onSaveHistoryChange = onSaveHistoryChange,
                         onConfettiChange = onConfettiChange,
+                        onBackgroundEffectChange = onBackgroundEffectChange,
                         onIncludeThirdPartyChange = onIncludeThirdPartyChange,
                         onOpenInstallSettings = onOpenInstallSettings,
                         cacheSizeLabel = if (cacheSizeBytes <= 0) "0 B" else workflowSizeLabel(cacheSizeBytes),

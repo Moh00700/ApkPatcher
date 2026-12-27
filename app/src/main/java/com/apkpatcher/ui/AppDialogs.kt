@@ -455,9 +455,11 @@ fun SettingsContent(
     themeMode: ThemeMode = ThemeMode.CLASSIC,
     themeStyle: ThemeStyle = ThemeStyle.DARK,
     dynamicColor: Boolean = false,
+    backgroundEffect: BackgroundEffect = BackgroundEffect.CONFETTI,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onThemeStyleChange: (ThemeStyle) -> Unit = {},
     onDynamicColorChange: (Boolean) -> Unit = {},
+    onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
     onConfettiChange: (Boolean) -> Unit = {},
@@ -575,12 +577,55 @@ fun SettingsContent(
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
-                    title = "Falling confetti",
+                    title = "Ambient background",
                     subtitle = "Animated particles drifting behind the app screens.",
                     checked = confettiEnabled,
                     onChange = onConfettiChange,
                     accent = accentColor()
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                if (confettiEnabled) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Effect",
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        BackgroundEffect.entries.chunked(3).forEach { rowEffects ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowEffects.forEach { option ->
+                                    EffectChoice(
+                                        option = option,
+                                        current = backgroundEffect,
+                                        onSelect = onBackgroundEffectChange,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                // Keep a partial last row aligned to the grid.
+                                repeat(3 - rowEffects.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        if (backgroundEffect == BackgroundEffect.SEASONAL) {
+                            Text(
+                                "Seasonal auto picks snow, sakura, leaves, fireworks " +
+                                    "and more by the date.",
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
                 PreferenceDivider()
                 PreferenceRow(
                     title = "Include third-party classes",
@@ -837,6 +882,41 @@ private fun PreferenceActionRow(
         TextButton(onClick = onClick) {
             Text(actionLabel, color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
         }
+    }
+}
+
+@Composable
+private fun EffectChoice(
+    option: BackgroundEffect,
+    current: BackgroundEffect,
+    onSelect: (BackgroundEffect) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val selected = option == current
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) scheme.primary else scheme.surfaceVariant)
+            .border(
+                1.dp,
+                if (selected) scheme.primary else scheme.outlineVariant,
+                RoundedCornerShape(12.dp)
+            )
+            .clickable { onSelect(option) },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            option.label,
+            color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            maxLines = 2,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
     }
 }
 

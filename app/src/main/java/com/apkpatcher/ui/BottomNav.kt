@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -24,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -45,19 +45,21 @@ internal fun BottomNav(
     patchCount: Int = 0
 ) {
     val scheme = MaterialTheme.colorScheme
+    val barShape = RoundedCornerShape(36.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 18.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(scheme.surfaceVariant)
-                .border(1.dp, scheme.outline, RoundedCornerShape(28.dp))
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .shadow(14.dp, barShape)
+                .clip(barShape)
+                .background(scheme.surfaceVariant.copy(alpha = 0.94f))
+                .border(1.dp, scheme.outline.copy(alpha = 0.55f), barShape)
+                .padding(horizontal = 6.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomNavItem(
@@ -114,7 +116,7 @@ private fun BottomNavItem(
     val selected = tab == selectedTab
     val haptics = LocalHapticFeedback.current
     val pillColor by animateColorAsState(
-        if (selected) scheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+        if (selected) scheme.onSurface.copy(alpha = 0.12f) else Color.Transparent,
         label = "navPill"
     )
     val iconColor by animateColorAsState(
@@ -127,17 +129,12 @@ private fun BottomNavItem(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(vertical = 4.dp),
+            .clip(RoundedCornerShape(50.dp))
+            .background(pillColor)
+            .padding(horizontal = 6.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            Modifier
-                .width(48.dp)
-                .height(32.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(pillColor),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             icon(iconColor)
             if (badgeCount > 0) {
                 Box(
@@ -158,10 +155,10 @@ private fun BottomNavItem(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             label,
-            color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+            color = if (selected) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.85f),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 11.sp,
             maxLines = 1
