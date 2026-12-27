@@ -256,6 +256,30 @@ class EngineFixtureTest {
             val gate = findings.firstOrNull { it.assetToken == "isPremium" }
             assertNotNull("expected isPremium finding, got $findings", gate)
             assertTrue("plain Lua gate must be auto-patchable", gate!!.patchable)
+            assertEquals("lua", gate.patchEngine)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun vlcLuaHelpersDoNotMarkAppAsLuaEngine() = runBlocking {
+        val dir = tempDir("fixture-vlc-lua")
+        try {
+            val apk = buildApk(
+                dir, "vlc-app.apk",
+                mapOf(
+                    "AndroidManifest.xml" to byteArrayOf(0),
+                    "assets/lua/playlist/bbc_co_uk.lua" to "-- playlist\nlocal isPremium = false\n".toByteArray(Charsets.UTF_8),
+                    "assets/lua/meta/art/00_musicbrainz.lua" to "-- meta\n".toByteArray(Charsets.UTF_8)
+                )
+            )
+            assertEquals(AppProfile.Engine.ANDROID, AppProfiler.profile(apk).engine)
+            val findings = AssetGateScanner.scan(apk)
+            assertTrue(
+                "stock VLC Lua helpers must not produce Lua findings: $findings",
+                findings.none { it.assetPath.orEmpty().lowercase().startsWith("assets/lua/") }
+            )
         } finally {
             dir.deleteRecursively()
         }

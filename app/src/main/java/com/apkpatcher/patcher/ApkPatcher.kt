@@ -1041,7 +1041,8 @@ object ApkPatcher {
                 continue
             }
             val tokens = findings.map { it.assetToken.orEmpty() }
-            val lua = path.lowercase(Locale.US).endsWith(".lua")
+            val lua = path.lowercase(Locale.US).endsWith(".lua") ||
+                findings.any { it.patchEngine == LuaGatePatcher.PATCH_ENGINE }
             val appliedMap: Map<String, List<String>> = if (lua) {
                 LuaGatePatcher.rewrite(text, tokens).applied
             } else {
@@ -1073,7 +1074,8 @@ object ApkPatcher {
         val pairIpElf = f.patchEngine == PairIpNativePatcher.PATCH_ENGINE
         val hermes = f.patchEngine == HermesBytecode.PATCH_ENGINE
         val lua = !dotnet && !pairIpElf && !hermes &&
-            f.assetPath.orEmpty().lowercase(Locale.US).endsWith(".lua")
+            (f.patchEngine == LuaGatePatcher.PATCH_ENGINE ||
+                f.assetPath.orEmpty().lowercase(Locale.US).endsWith(".lua"))
         return PlannedPatch(
             signature = f.methodSignature,
             className = when {
@@ -1251,7 +1253,8 @@ object ApkPatcher {
                     }
                     continue
                 }
-                val lua = path.lowercase(Locale.US).endsWith(".lua")
+                val lua = path.lowercase(Locale.US).endsWith(".lua") ||
+                    findings.any { it.patchEngine == LuaGatePatcher.PATCH_ENGINE }
                 val tokens = findings.map { it.assetToken.orEmpty() }
                 val rewrittenText: String
                 val rewrittenApplied: Map<String, List<String>>

@@ -20,6 +20,9 @@ import java.util.Locale
  * inside them is never rewritten. Nothing else is modified.
  */
 object LuaGatePatcher {
+    /** Marker set on plain Lua asset findings so the UI and planner allow auto-patch. */
+    const val PATCH_ENGINE = "lua"
+
     data class TextResult(
         val text: String,
         val applied: Map<String, List<String>>,

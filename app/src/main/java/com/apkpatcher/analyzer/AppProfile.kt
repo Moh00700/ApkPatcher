@@ -107,6 +107,24 @@ object AppProfiler {
         return lower.endsWith(".lua") || lower.endsWith(".luac")
     }
 
+    /**
+     * Stock VLC playlist/meta helper scripts (assets/lua/playlist, meta, modules,
+     * intf, extensions). Many Android apps bundle libvlc with these Lua helpers;
+     * they are not app logic, so they must not mark the app as a Lua game engine.
+     */
+    internal fun isVlcLuaHelper(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        return VLC_LUA_DIRS.any { lower.startsWith(it) }
+    }
+
+    private val VLC_LUA_DIRS = listOf(
+        "assets/lua/playlist/",
+        "assets/lua/meta/",
+        "assets/lua/modules/",
+        "assets/lua/intf/",
+        "assets/lua/extensions/"
+    )
+
     private fun isUnrealDataName(name: String): Boolean {
         if (!name.startsWith("assets/")) return false
         val lower = name.lowercase(Locale.US)
@@ -221,7 +239,7 @@ object AppProfiler {
                 )
             hasLib("/liblove.so") || hasLib("/libcocos2dlua.so") ||
                 hasLib("/libsolar2d.so") || hasLib("/libcorona.so") ||
-                (entries.any { isLuaScriptName(it.name) } &&
+                (entries.any { isLuaScriptName(it.name) && !isVlcLuaHelper(it.name) } &&
                     !hasLib("/libreactnativejni.so") &&
                     !hasLib("/libflutter.so") &&
                     !hasLib("/libil2cpp.so") &&
@@ -232,9 +250,10 @@ object AppProfiler {
                     "Game logic and premium checks ship as Lua scripts under assets/ (plain .lua or compiled .luac).",
                     listOf(
                         "Plain .lua scripts are scanned like JS assets: local boolean premium gates are auto-rewritten.",
-                        "Compiled .luac bytecode and encrypted/XXTEA packs (Cocos2d-x) must be decompiled or patched manually."
+                        "Compiled .luac bytecode and encrypted/XXTEA packs (Cocos2d-x) must be decompiled or patched manually.",
+                        "Dex findings can still be auto-patched."
                     ),
-                    dexPatchable = false,
+                    dexPatchable = true,
                     workflow = luaWorkflow(entries)
                 )
             hasLib("/libmonodroid.so") || hasLib("/libmonosgen-2.0.so") ||
@@ -739,8 +758,9 @@ object AppProfiler {
     }
 
     private fun luaWorkflow(entries: List<EntryInfo>): EngineWorkflow {
-        val luaFiles = entries
-            .filter { isLuaScriptName(it.name) }
+        val allLua = entries.filter { isLuaScriptName(it.name) }
+        val gameLua = allLua.filter { !isVlcLuaHelper(it.name) }
+        val luaFiles = (if (gameLua.isNotEmpty()) gameLua else allLua)
             .sortedWith(
                 compareBy<EntryInfo> {
                     when {

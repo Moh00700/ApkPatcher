@@ -1,7 +1,9 @@
 package com.apkpatcher.ui
 
 import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
+import com.apkpatcher.analyzer.LuaGatePatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -57,6 +59,31 @@ class UiHelpersTest {
             findingWhy(finding(patchable = false, type = AnalysisResult.Type.TAMPER_CHECK))
                 .contains("Tamper check")
         )
+    }
+
+    @Test
+    fun luaAssetFindingIsAutoPatchableEvenWhenDexPatchingIsOff() {
+        val luaProfile = AppProfile(
+            engine = AppProfile.Engine.LUA,
+            label = "Lua",
+            summary = "",
+            notes = emptyList(),
+            dexPatchable = false
+        )
+        val lua = AnalysisResult(
+            type = AnalysisResult.Type.LUA_GATE,
+            location = "assets/game.lua:1",
+            method = "isPremium",
+            confidence = 70,
+            description = "test",
+            patchHint = "test",
+            patchable = true,
+            assetPath = "assets/game.lua",
+            assetToken = "isPremium",
+            patchEngine = LuaGatePatcher.PATCH_ENGINE
+        )
+        assertTrue(isAutoPatchable(lua, luaProfile))
+        assertTrue(isAutoPatchable(lua, null))
     }
 
     @Test

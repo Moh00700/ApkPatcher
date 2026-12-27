@@ -690,6 +690,7 @@ object AssetGateScanner {
     private fun isCandidate(path: String): Boolean {
         if (!path.startsWith("assets/")) return false
         val lower = path.lowercase(Locale.US)
+        if (lower.endsWith(".lua") && AppProfiler.isVlcLuaHelper(lower)) return false
         if (lower.contains("/vendor/") || lower.contains("/node_modules/")) return false
         val base = lower.substringAfterLast('/')
         if (VENDOR_FILE.containsMatchIn(base)) return false
@@ -938,7 +939,8 @@ object AssetGateScanner {
             callerCount = 0,
             evidence = evidence,
             assetPath = hit.path,
-            assetToken = hit.token
+            assetToken = hit.token,
+            patchEngine = if (auto && hit.lua) LuaGatePatcher.PATCH_ENGINE else null
         )
     }
 
