@@ -6,11 +6,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -325,6 +328,7 @@ private val AppTypography: Typography = Typography().let { base ->
 fun ApkPatcherTheme(
     mode: ThemeMode = ThemeMode.CLASSIC,
     style: ThemeStyle = ThemeStyle.DARK,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val resolvedStyle = if (style == ThemeStyle.SYSTEM) {
@@ -332,9 +336,20 @@ fun ApkPatcherTheme(
     } else {
         style
     }
-    // Palette themes keep their own dark/light look (as in Il2Patch);
+    // Dynamic color (Android 12+ wallpaper palette) overrides the brand
+    // palettes when enabled; otherwise palettes keep their own look and
     // only Classic follows the Dark/Light/System style choice.
-    val scheme = when (mode) {
+    val context = LocalContext.current
+    val dynamicScheme = if (dynamicColor && android.os.Build.VERSION.SDK_INT >= 31) {
+        if (resolvedStyle == ThemeStyle.DARK) {
+            dynamicDarkColorScheme(context)
+        } else {
+            dynamicLightColorScheme(context)
+        }
+    } else {
+        null
+    }
+    val scheme = dynamicScheme ?: when (mode) {
         ThemeMode.CLASSIC -> if (resolvedStyle == ThemeStyle.DARK) ClassicDark else ClassicLight
         ThemeMode.GLASS -> GlassDark
         ThemeMode.FROST -> FrostLight

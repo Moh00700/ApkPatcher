@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -165,4 +167,91 @@ private fun BottomNavItem(
             maxLines = 1
         )
     }
+}
+
+/** Expanded-width counterpart of [BottomNav]: same tabs/icons/badge, rail layout. */
+@Composable
+internal fun SideNavRail(
+    selected: BottomTab,
+    onStart: () -> Unit,
+    onScanTab: () -> Unit,
+    onPatch: () -> Unit,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit,
+    patchCount: Int = 0,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    NavigationRail(
+        modifier = modifier,
+        containerColor = scheme.surfaceVariant
+    ) {
+        SideNavRailItem(BottomTab.START, selected, "Start", onStart) { color ->
+            HomeIcon(color = color, modifier = Modifier.size(23.dp))
+        }
+        SideNavRailItem(BottomTab.SCAN, selected, "Scan", onScanTab) { color ->
+            SearchIcon(color = color, modifier = Modifier.size(23.dp))
+        }
+        SideNavRailItem(BottomTab.PATCH, selected, "Patch", onPatch, patchCount) { color ->
+            WrenchIcon(color = color, modifier = Modifier.size(23.dp))
+        }
+        SideNavRailItem(BottomTab.HISTORY, selected, "History", onHistory) { color ->
+            ClockIcon(color = color, modifier = Modifier.size(23.dp))
+        }
+        Spacer(Modifier.weight(1f))
+        SideNavRailItem(BottomTab.SETTINGS, selected, "Settings", onSettings) { color ->
+            GearIcon(color = color, modifier = Modifier.size(23.dp))
+        }
+    }
+}
+
+@Composable
+private fun SideNavRailItem(
+    tab: BottomTab,
+    selectedTab: BottomTab,
+    label: String,
+    onClick: () -> Unit,
+    badgeCount: Int = 0,
+    icon: @Composable (Color) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val selected = tab == selectedTab
+    val iconColor by animateColorAsState(
+        if (selected) scheme.primary else scheme.onSurfaceVariant,
+        label = "railIcon"
+    )
+    NavigationRailItem(
+        selected = selected,
+        onClick = onClick,
+        icon = {
+            Box(contentAlignment = Alignment.Center) {
+                icon(iconColor)
+                if (badgeCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(scheme.error)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            if (badgeCount > 99) "99+" else badgeCount.toString(),
+                            color = scheme.onError,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        },
+        label = {
+            Text(
+                label,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    )
 }

@@ -50,7 +50,8 @@ import com.apkpatcher.patcher.ApkPatcher
 fun PatchReportCard(
     report: ApkPatcher.PatchReport,
     onShare: () -> Unit = {},
-    onExport: () -> Unit = {}
+    onExport: () -> Unit = {},
+    onExportJson: () -> Unit = {}
 ) {
     var expanded by remember(report.output) { mutableStateOf(true) }
     val clipboard = LocalClipboard.current
@@ -120,6 +121,14 @@ fun PatchReportCard(
                     TextButton(onClick = onExport) {
                         Text(
                             "Export",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    TextButton(onClick = onExportJson) {
+                        Text(
+                            "JSON",
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp

@@ -2166,4 +2166,28 @@ class DexHardeningTest {
         assertEquals(ApkPatcher.Strategy.SKIP, strategy)
     }
 
+    @Test
+    fun patchReportJsonEscapesStringsAndKeepsSections() {
+        val report = ApkPatcher.PatchReport(
+            applied = listOf("com.example.\"Gate\"() -> true"),
+            skipped = listOf("a\\b"),
+            verification = listOf("classes.dex ok"),
+            output = "/tmp/out.apk",
+            appLabel = "My \"App\"",
+            packageName = "com.example.app",
+            engine = "ANDROID",
+            createdAt = 42L
+        )
+
+        val json = report.toJson()
+        assertTrue(json.startsWith("{"))
+        assertTrue(json.endsWith("}"))
+        assertTrue(json.contains("\"appLabel\":\"My \\\"App\\\"\""))
+        assertTrue(json.contains("\"packageName\":\"com.example.app\""))
+        assertTrue(json.contains("\"createdAt\":42"))
+        assertTrue(json.contains("\"applied\":[\"com.example.\\\"Gate\\\"() -> true\"]"))
+        assertTrue(json.contains("\"skipped\":[\"a\\\\b\"]"))
+        assertTrue(json.contains("\"verification\":[\"classes.dex ok\"]"))
+    }
+
 }

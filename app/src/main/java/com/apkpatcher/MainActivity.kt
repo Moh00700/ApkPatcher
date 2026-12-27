@@ -84,7 +84,11 @@ class MainActivity : ComponentActivity() {
         val selfVersion = viewModel.selfVersionString()
 
         setContent {
-            ApkPatcherTheme(mode = viewModel.themeModeState.value, style = viewModel.themeStyleState.value) {
+            ApkPatcherTheme(
+                mode = viewModel.themeModeState.value,
+                style = viewModel.themeStyleState.value,
+                dynamicColor = viewModel.dynamicColorState.value
+            ) {
                 ScannerScreen(
                     targetName = viewModel.targetName.value,
                     isImporting = viewModel.isImporting.value,
@@ -118,8 +122,10 @@ class MainActivity : ComponentActivity() {
                     canReloadHistory = viewModel.canReloadHistory.value,
                     themeMode = viewModel.themeModeState.value,
                     themeStyle = viewModel.themeStyleState.value,
+                    dynamicColor = viewModel.dynamicColorState.value,
                     onThemeModeChange = viewModel::onThemeModeChange,
                     onThemeStyleChange = viewModel::onThemeStyleChange,
+                    onDynamicColorChange = viewModel::onDynamicColorChange,
                     onPickApk = { pickApk.launch(arrayOf("*/*")) },
                     onScan = viewModel::startScan,
                     onCancelScan = viewModel::cancelScan,
@@ -129,6 +135,7 @@ class MainActivity : ComponentActivity() {
                     onInstall = viewModel::installPatched,
                     onShareReport = viewModel::sharePatchReport,
                     onExportReport = viewModel::exportPatchReport,
+                    onExportReportJson = viewModel::exportPatchReportJson,
                     onShareApk = viewModel::sharePatchedApk,
                     onExportApk = viewModel::exportPatchedApk,
                     onReset = viewModel::reset,

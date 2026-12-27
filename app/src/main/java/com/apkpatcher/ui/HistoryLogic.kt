@@ -19,6 +19,19 @@ internal fun historyRecordMatches(record: ScanRecord, query: String): Boolean {
         .any { it.lowercase().contains(q) }
 }
 
+/** Outcome filters for the history list. */
+internal enum class HistoryOutcomeFilter { ALL, PATCHABLE, ROOT_GATES }
+
+/** True when [record]'s scan outcome matches [filter]. */
+internal fun historyRecordMatchesOutcome(
+    record: ScanRecord,
+    filter: HistoryOutcomeFilter
+): Boolean = when (filter) {
+    HistoryOutcomeFilter.ALL -> true
+    HistoryOutcomeFilter.PATCHABLE -> record.patchableCount > 0
+    HistoryOutcomeFilter.ROOT_GATES -> record.rootCount > 0
+}
+
 private fun diffKey(r: AnalysisResult): String =
     r.methodSignature.ifBlank { r.location }
 

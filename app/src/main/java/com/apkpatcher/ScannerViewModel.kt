@@ -76,6 +76,7 @@ private const val KEY_SPOOF_INSTALL_SOURCE = "spoof_install_source"
 private const val KEY_SAVE_HISTORY = "save_history"
 private const val KEY_THEME = "theme_mode"
 private const val KEY_THEME_STYLE = "theme_style"
+private const val KEY_DYNAMIC_COLOR = "dynamic_color"
 private const val KEY_CONFETTI = "confetti_enabled"
 private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
 private const val KEY_INSTALLER_TARGET = "installer_target_package"
@@ -137,6 +138,7 @@ class ScannerViewModel @Inject constructor(
     val isLoadingInstalledApps = mutableStateOf(false)
     val themeModeState = mutableStateOf(ThemeMode.CLASSIC)
     val themeStyleState = mutableStateOf(ThemeStyle.DARK)
+    val dynamicColorState = mutableStateOf(false)
     val saveHistory = mutableStateOf(true)
     val confettiEnabled = mutableStateOf(true)
     val includeThirdParty = mutableStateOf(false)
@@ -193,6 +195,7 @@ class ScannerViewModel @Inject constructor(
         } catch (_: Throwable) {
             ThemeStyle.DARK
         }
+        dynamicColorState.value = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
 
         viewModelScope.launch(Dispatchers.IO) {
             cacheSizeBytes.longValue = FileUtil.directorySizeBytes(appContext.cacheDir)
@@ -558,6 +561,11 @@ class ScannerViewModel @Inject constructor(
     fun onThemeStyleChange(style: ThemeStyle) {
         themeStyleState.value = style
         prefs.edit { putString(KEY_THEME_STYLE, style.name) }
+    }
+
+    fun onDynamicColorChange(enabled: Boolean) {
+        dynamicColorState.value = enabled
+        prefs.edit { putBoolean(KEY_DYNAMIC_COLOR, enabled) }
     }
 
     fun onAutoSelectAllChange(enabled: Boolean) {
@@ -1399,9 +1407,9 @@ class ScannerViewModel @Inject constructor(
         return raw.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-', '.', '_').ifBlank { "app" }
     }
 
-    private fun reportFileName(): String {
+    private fun reportFileName(extension: String = "txt"): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        return "patch-report-${safeFileStem()}-$stamp.txt"
+        return "patch-report-${safeFileStem()}-$stamp.$extension"
     }
 
     fun exportPatchReport() {
@@ -1412,6 +1420,20 @@ class ScannerViewModel @Inject constructor(
         }
         pendingReportExport = report.toText()
         runCatching { exportReportLauncher?.invoke(reportFileName()) }
+            .onFailure {
+                pendingReportExport = null
+                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+            }
+    }
+
+    fun exportPatchReportJson() {
+        val report = patchReport.value
+        if (report == null) {
+            errorMessage.value = "Patch the app first to create a report."
+            return
+        }
+        pendingReportExport = report.toJson()
+        runCatching { exportReportLauncher?.invoke(reportFileName("json")) }
             .onFailure {
                 pendingReportExport = null
                 errorMessage.value = "Export failed: ${it.message ?: it.toString()}"

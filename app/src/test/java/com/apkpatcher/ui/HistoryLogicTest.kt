@@ -29,12 +29,16 @@ class HistoryLogicTest {
     private fun record(
         fileName: String,
         appLabel: String? = null,
-        packageName: String? = null
+        packageName: String? = null,
+        patchableCount: Int = 0,
+        rootCount: Int = 0
     ): ScanRecord =
         ScanRecord(
             fileName = fileName,
             appLabel = appLabel,
             packageName = packageName,
+            patchableCount = patchableCount,
+            rootCount = rootCount,
             appInfoJson = "{}",
             findingsJson = "[]"
         )
@@ -70,6 +74,19 @@ class HistoryLogicTest {
         assertEquals("isPremium", diff.changed[0].first.method)
         assertEquals(80, diff.changed[0].first.confidence)
         assertEquals(95, diff.changed[0].second.confidence)
+    }
+
+    @Test
+    fun outcomeFilterMatchesPatchableAndRootCounts() {
+        val plain = record("plain.apk")
+        val patchable = record("patchable.apk", patchableCount = 3)
+        val rooted = record("rooted.apk", patchableCount = 1, rootCount = 2)
+        assertTrue(historyRecordMatchesOutcome(plain, HistoryOutcomeFilter.ALL))
+        assertTrue(historyRecordMatchesOutcome(patchable, HistoryOutcomeFilter.ALL))
+        assertFalse(historyRecordMatchesOutcome(plain, HistoryOutcomeFilter.PATCHABLE))
+        assertTrue(historyRecordMatchesOutcome(patchable, HistoryOutcomeFilter.PATCHABLE))
+        assertFalse(historyRecordMatchesOutcome(patchable, HistoryOutcomeFilter.ROOT_GATES))
+        assertTrue(historyRecordMatchesOutcome(rooted, HistoryOutcomeFilter.ROOT_GATES))
     }
 
     @Test

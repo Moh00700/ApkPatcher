@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.content.ClipData
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -156,8 +158,10 @@ fun ScannerScreen(
     canReloadHistory: Boolean = false,
     themeMode: ThemeMode = ThemeMode.CLASSIC,
     themeStyle: ThemeStyle = ThemeStyle.DARK,
+    dynamicColor: Boolean = false,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onThemeStyleChange: (ThemeStyle) -> Unit = {},
+    onDynamicColorChange: (Boolean) -> Unit = {},
     onPickApk: () -> Unit,
     onScan: () -> Unit = {},
     onCancelScan: () -> Unit,
@@ -167,6 +171,7 @@ fun ScannerScreen(
     onInstall: () -> Unit,
     onShareReport: () -> Unit = {},
     onExportReport: () -> Unit = {},
+    onExportReportJson: () -> Unit = {},
     onShareApk: () -> Unit = {},
     onExportApk: () -> Unit = {},
     onReset: () -> Unit,
@@ -321,40 +326,67 @@ fun ScannerScreen(
 
     val selectedTab = if (showSettings) BottomTab.SETTINGS else currentTab
 
+    // Shared tab actions for the bottom bar (phones) and side rail (expanded).
+    val onStartTab: () -> Unit = {
+        showSettings = false
+        currentTab = BottomTab.START
+    }
+    val onScanTabAction: () -> Unit = {
+        showSettings = false
+        currentTab = BottomTab.SCAN
+        findSignal++
+    }
+    val onPatchTab: () -> Unit = {
+        showSettings = false
+        currentTab = BottomTab.PATCH
+    }
+    val onHistoryTab: () -> Unit = {
+        showSettings = false
+        currentTab = BottomTab.HISTORY
+    }
+    val onSettingsTab: () -> Unit = {
+        showSettings = true
+    }
+    val isExpanded = LocalConfiguration.current.screenWidthDp >= 600
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            BottomNav(
-                selected = selectedTab,
-                onStart = {
-                    showSettings = false
-                    currentTab = BottomTab.START
-                },
-                onScanTab = {
-                    showSettings = false
-                    currentTab = BottomTab.SCAN
-                    findSignal++
-                },
-                onPatch = {
-                    showSettings = false
-                    currentTab = BottomTab.PATCH
-                },
-                onHistory = {
-                    showSettings = false
-                    currentTab = BottomTab.HISTORY
-                },
-                onSettings = {
-                    showSettings = true
-                },
-                patchCount = results.count { isChosen(it) }
-            )
+            if (!isExpanded) {
+                BottomNav(
+                    selected = selectedTab,
+                    onStart = onStartTab,
+                    onScanTab = onScanTabAction,
+                    onPatch = onPatchTab,
+                    onHistory = onHistoryTab,
+                    onSettings = onSettingsTab,
+                    patchCount = results.count { isChosen(it) }
+                )
+            }
         }
     ) { padding ->
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (isExpanded) {
+                SideNavRail(
+                    selected = selectedTab,
+                    onStart = onStartTab,
+                    onScanTab = onScanTabAction,
+                    onPatch = onPatchTab,
+                    onHistory = onHistoryTab,
+                    onSettings = onSettingsTab,
+                    patchCount = results.count { isChosen(it) },
+                    modifier = Modifier.fillMaxHeight()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
             ConfettiBackground(Modifier.fillMaxSize(), enabled = confettiEnabled)
             Column(
                 modifier = Modifier
@@ -383,8 +415,10 @@ fun ScannerScreen(
                         appVersion = appVersion,
                         themeMode = themeMode,
                         themeStyle = themeStyle,
+                        dynamicColor = dynamicColor,
                         onThemeModeChange = onThemeModeChange,
                         onThemeStyleChange = onThemeStyleChange,
+                        onDynamicColorChange = onDynamicColorChange,
                         onAutoSelectAllChange = onAutoSelectAllChange,
                         onSaveHistoryChange = onSaveHistoryChange,
                         onConfettiChange = onConfettiChange,
@@ -469,6 +503,7 @@ fun ScannerScreen(
                             onInstall = onInstall,
                             onShareReport = onShareReport,
                             onExportReport = onExportReport,
+                            onExportReportJson = onExportReportJson,
                             onShareApk = onShareApk,
                             onExportApk = onExportApk,
                             onCancelScan = onCancelScan,
@@ -536,6 +571,7 @@ fun ScannerScreen(
                         onDismissError = onDismissError
                     )
                 }
+            }
             }
         }
     }
@@ -2005,6 +2041,7 @@ private fun PatchContent(
     onInstall: () -> Unit,
     onShareReport: () -> Unit,
     onExportReport: () -> Unit,
+    onExportReportJson: () -> Unit = {},
     onShareApk: () -> Unit,
     onExportApk: () -> Unit,
     onCancelScan: () -> Unit,
@@ -2065,14 +2102,16 @@ private fun PatchContent(
                 PatchReportCard(
                     report = patchReport,
                     onShare = onShareReport,
-                    onExport = onExportReport
+                    onExport = onExportReport,
+                    onExportJson = onExportReportJson
                 )
             }
         } else if (patchReport != null) {
             PatchReportCard(
                 report = patchReport,
                 onShare = onShareReport,
-                onExport = onExportReport
+                onExport = onExportReport,
+                onExportJson = onExportReportJson
             )
         } else {
             OutlinedCard(

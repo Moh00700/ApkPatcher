@@ -80,8 +80,11 @@ fun HistoryContent(
     var query by rememberSaveable { mutableStateOf("") }
     var compareBaselineId by remember { mutableStateOf<Long?>(null) }
     var diffPair by remember { mutableStateOf<Pair<ScanRecord, ScanRecord>?>(null) }
+    var outcomeFilter by remember { mutableStateOf(HistoryOutcomeFilter.ALL) }
     val gson = remember { Gson() }
-    val visibleRecords = records.filter { historyRecordMatches(it, query) }
+    val visibleRecords = records.filter {
+        historyRecordMatches(it, query) && historyRecordMatchesOutcome(it, outcomeFilter)
+    }
 
     fun parsedFindings(rec: ScanRecord): List<AnalysisResult> = try {
         gson.fromJson(rec.findingsJson, object : TypeToken<List<AnalysisResult>>() {}.type)
@@ -135,6 +138,24 @@ fun HistoryContent(
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp)
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for ((filter, label) in listOf(
+                            HistoryOutcomeFilter.ALL to "All",
+                            HistoryOutcomeFilter.PATCHABLE to "Patchable",
+                            HistoryOutcomeFilter.ROOT_GATES to "Root gates"
+                        )) {
+                            val selectedFilter = outcomeFilter == filter
+                            TextButton(onClick = { outcomeFilter = filter }) {
+                                Text(
+                                    label,
+                                    color = if (selectedFilter) scheme.primary else scheme.onSurfaceVariant,
+                                    fontWeight = if (selectedFilter) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
 
@@ -433,8 +454,10 @@ fun SettingsContent(
     appVersion: String,
     themeMode: ThemeMode = ThemeMode.CLASSIC,
     themeStyle: ThemeStyle = ThemeStyle.DARK,
+    dynamicColor: Boolean = false,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onThemeStyleChange: (ThemeStyle) -> Unit = {},
+    onDynamicColorChange: (Boolean) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
     onConfettiChange: (Boolean) -> Unit = {},
@@ -543,6 +566,14 @@ fun SettingsContent(
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                PreferenceRow(
+                    title = "Dynamic color",
+                    subtitle = "Use wallpaper colors (Android 12+); overrides the palette themes above.",
+                    checked = dynamicColor,
+                    onChange = onDynamicColorChange,
+                    accent = purpleColor()
+                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
                 PreferenceRow(
                     title = "Falling confetti",
                     subtitle = "Animated particles drifting behind the app screens.",
