@@ -1318,7 +1318,7 @@ object ApkAnalyzer {
                         firstParam in enumConstants && hasOrdinalSwitch &&
                         !isBoolRet && returnTypeName != "V" &&
                         methodName !in LIFECYCLE_NAMES &&
-                        instructions.size in 3..160
+                        instructions.size in 3..2000
 
                     // Match on the real constant name (second), patch by field
                     // name (first) — R8 obfuscates the field names.
@@ -1374,11 +1374,12 @@ object ApkAnalyzer {
                             (paramCount == 1 && firstParam == classType &&
                                 cls.superclass == "Ljava/lang/Enum;") ||
                             tierSwitchGate) &&
-                        (STATE_NAME_HINT.containsMatchIn(methodName) ||
+                        (tierSwitchGate ||
+                            STATE_NAME_HINT.containsMatchIn(methodName) ||
                             STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
                             classContext) &&
                         methodName !in LIFECYCLE_NAMES &&
-                        instructions.size in 1..40
+                        (instructions.size in 1..40 || tierSwitchGate)
 
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
