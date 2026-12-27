@@ -2001,8 +2001,7 @@ object ApkPatcher {
         // premium constant up front so the ordinal switch takes the premium
         // branch (returning the constant itself would break caller casts).
         if (enumConstant != null && enumDeclaringClass != null && enumFieldName != null &&
-            method.parameterTypes.size == 1 &&
-            method.parameterTypes[0].toString() == enumDeclaringClass &&
+            method.parameterTypes.count { it.toString() == enumDeclaringClass } == 1 &&
             method.returnType.toString() != enumDeclaringClass
         ) {
             return Strategy.ENUM_PARAM_PREMIUM to
@@ -3125,9 +3124,11 @@ object ApkPatcher {
         return invoke.registerCount >= 2 && invoke.registerD == trueReg
     }
 
-    /** Register holding the first parameter (mirrors the analyzer's setter math). */
-    private fun firstParamRegister(method: Method): Int? {
+    /** Register holding the [declaring]-typed parameter (setter-math walk). */
+    private fun enumParamRegister(method: Method, declaring: String): Int? {
         val impl = method.implementation ?: return null
+        val targetIndex = method.parameterTypes.indexOfFirst { it.toString() == declaring }
+        if (targetIndex < 0) return null
         val isStatic = (method.accessFlags and 0x8) != 0
         var totalWidth = if (isStatic) 0 else 1
         for (p in method.parameterTypes) {
@@ -3137,6 +3138,10 @@ object ApkPatcher {
         var reg = impl.registerCount - totalWidth
         if (reg < 0) return null
         if (!isStatic) reg++
+        for (i in 0 until targetIndex) {
+            val t = method.parameterTypes[i].toString()
+            reg += if (t == "J" || t == "D") 2 else 1
+        }
         return reg
     }
 
@@ -3150,8 +3155,8 @@ object ApkPatcher {
     ): MethodImplementation? {
         val declaring = target.enumDeclaringClass ?: return null
         val field = target.enumFieldName ?: target.fieldName ?: return null
-        if (method.parameterTypes.size != 1) return null
-        val reg = firstParamRegister(method) ?: return null
+        if (method.parameterTypes.count { it.toString() == declaring } != 1) return null
+        val reg = enumParamRegister(method, declaring) ?: return null
         val mutable = MutableMethodImplementation(method.implementation ?: return null)
         mutable.addInstruction(
             0,
@@ -3173,7 +3178,8 @@ object ApkPatcher {
         } ?: return false
         if (first.opcode != Opcode.SGET_OBJECT) return false
         val one = first as? OneRegisterInstruction ?: return false
-        if (one.registerA != (firstParamRegister(method) ?: return false)) return false
+        val declaring = target.enumDeclaringClass ?: return false
+        if (one.registerA != (enumParamRegister(method, declaring) ?: return false)) return false
         val ref = (first as? ReferenceInstruction)?.reference as? FieldReference ?: return false
         return ref.definingClass == target.enumDeclaringClass &&
             ref.name == (target.enumFieldName ?: target.fieldName) &&

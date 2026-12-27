@@ -1314,8 +1314,14 @@ object ApkAnalyzer {
                     // Ordinal-switch limits factory keyed by an enum tier
                     // (Q.a(tier) -> per-tier limits): forcing the tier helpers
                     // is not enough while limits still branch on the raw tier.
-                    val tierSwitchGate = impl != null && paramCount == 1 &&
-                        firstParam in enumConstants && hasOrdinalSwitch &&
+                    // Also covers suspend tier setters (setTier(tier, cont)
+                    // into a StateFlow) that feed downstream collectors.
+                    val enumParamTypes = paramTypes
+                        .map { it.toString() }
+                        .filter { it in enumConstants }
+                    val enumParamType = enumParamTypes.singleOrNull()
+                    val tierSwitchGate = impl != null && enumParamType != null &&
+                        (hasOrdinalSwitch || suspendMethod) &&
                         !isBoolRet && returnTypeName != "V" &&
                         methodName !in LIFECYCLE_NAMES &&
                         instructions.size in 3..2000
@@ -1336,10 +1342,10 @@ object ApkAnalyzer {
                     } else {
                         null
                     }
-                    val premiumEnumByParam = if (tierSwitchGate) {
-                        enumConstants[firstParam]
+                    val premiumEnumByParam = if (tierSwitchGate && enumParamType != null) {
+                        enumConstants[enumParamType]
                             ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
-                            ?: enumConstants[firstParam]
+                            ?: enumConstants[enumParamType]
                                 ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
                     } else {
                         null
@@ -1358,7 +1364,7 @@ object ApkAnalyzer {
                     }
                     val enumConstantName = premiumEnumConstant ?: premiumSealedTier?.third
                     val enumDeclaringClass = premiumSealedTier?.first
-                        ?: if (tierSwitchGate) firstParam else null
+                        ?: if (tierSwitchGate) enumParamType else null
                     val enumFieldName = premiumSealedTier?.second
                         ?: if (tierSwitchGate) premiumEnumByParam else null
                     val enumStateGate = impl != null &&
