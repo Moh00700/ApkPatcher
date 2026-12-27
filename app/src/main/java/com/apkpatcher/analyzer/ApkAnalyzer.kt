@@ -1889,12 +1889,17 @@ object ApkAnalyzer {
         // huge apps with thousands of candidates, ancestors() per
         // candidate dominated scan time (minutes); the top 240 by
         // (tier, cheap score) is far more than the 40 findings shown.
-        val phaseB = cheapScored
+        val phaseBBase = cheapScored
             .sortedWith(
                 compareBy<Triple<CandidateInfo, Int, Int>> { it.second }
                     .thenByDescending { it.third }
             )
             .take(MAX_SCORED_CANDIDATES)
+        // Tier-switch setters/factories are direct unlock levers with modest
+        // cheap scores; never let them be crowded out of the graph walk.
+        val phaseB = phaseBBase + cheapScored.filter { (c, _, _) ->
+            c.tierSwitchGate && phaseBBase.none { it.first.signature == c.signature }
+        }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
             var score = cheapScore
             val callerList = callers[c.signature].orEmpty().distinct()
@@ -1942,9 +1947,16 @@ object ApkAnalyzer {
         }
 
         val top = ArrayList<Scored>()
+        val topSigs = HashSet<String>()
+        // Tier-switch gates always survive the display cap.
         for (s in unique) {
-            top.add(s)
+            if (s.candidate.tierSwitchGate && topSigs.add(s.candidate.signature)) {
+                top.add(s)
+            }
+        }
+        for (s in unique) {
             if (top.size >= MAX_RESULTS) break
+            if (topSigs.add(s.candidate.signature)) top.add(s)
         }
 
         // Root gate: among boolean, patchable, app-owned gates, prefer the one
