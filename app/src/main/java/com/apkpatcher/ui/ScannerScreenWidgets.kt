@@ -45,6 +45,31 @@ import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
 
 /**
+ * Trailing clear (✕) control for search fields. Returns null when the field
+ * is empty, so OutlinedTextField shows no trailing icon until text is typed.
+ */
+@Composable
+internal fun SearchClearIcon(query: String, onClear: () -> Unit): (@Composable () -> Unit)? {
+    if (query.isEmpty()) return null
+    return {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(50.dp))
+                .clickable(onClick = onClear),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "✕",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+/**
  * A tappable filter chip with optional active state styling.
  */
 @Composable

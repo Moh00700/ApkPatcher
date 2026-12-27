@@ -8,6 +8,7 @@ import com.apkpatcher.analyzer.CertificateReader
 import com.apkpatcher.analyzer.DotNetAssemblyPatcher
 import com.apkpatcher.analyzer.HermesBytecode
 import com.apkpatcher.analyzer.JsGatePatcher
+import com.apkpatcher.analyzer.LuaGatePatcher
 import com.apkpatcher.analyzer.PairIpManifestRedirect
 import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.OriginalCertificate
@@ -1039,13 +1040,16 @@ object ApkPatcher {
                 }
                 continue
             }
-            val result = JsGatePatcher.rewrite(
-                text,
-                findings.map { it.assetToken.orEmpty() }
-            )
+            val tokens = findings.map { it.assetToken.orEmpty() }
+            val lua = path.lowercase(Locale.US).endsWith(".lua")
+            val appliedMap: Map<String, List<String>> = if (lua) {
+                LuaGatePatcher.rewrite(text, tokens).applied
+            } else {
+                JsGatePatcher.rewrite(text, tokens).applied
+            }
             for (f in findings) {
                 val token = f.assetToken.orEmpty()
-                val details = result.applied[token.lowercase(Locale.US)]
+                val details = appliedMap[token.lowercase(Locale.US)]
                 if (details == null) {
                     out.add(
                         assetPlan(
@@ -1068,12 +1072,15 @@ object ApkPatcher {
         val dotnet = f.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE
         val pairIpElf = f.patchEngine == PairIpNativePatcher.PATCH_ENGINE
         val hermes = f.patchEngine == HermesBytecode.PATCH_ENGINE
+        val lua = !dotnet && !pairIpElf && !hermes &&
+            f.assetPath.orEmpty().lowercase(Locale.US).endsWith(".lua")
         return PlannedPatch(
             signature = f.methodSignature,
             className = when {
                 dotnet -> ".NET IL"
                 pairIpElf -> "Native ELF"
                 hermes -> "Hermes Bytecode"
+                lua -> "Lua"
                 else -> "JavaScript"
             },
             methodName = if (pairIpElf) {
@@ -1087,6 +1094,7 @@ object ApkPatcher {
                 pairIpElf -> "ELF"
                 dotnet -> "bool"
                 hermes -> "HBC"
+                lua -> "LUA"
                 else -> "JS"
             },
             strategy = strategy,
@@ -1243,14 +1251,26 @@ object ApkPatcher {
                     }
                     continue
                 }
-                val result = JsGatePatcher.rewrite(
-                    text,
-                    findings.map { it.assetToken.orEmpty() }
-                )
+                val lua = path.lowercase(Locale.US).endsWith(".lua")
+                val tokens = findings.map { it.assetToken.orEmpty() }
+                val rewrittenText: String
+                val rewrittenApplied: Map<String, List<String>>
+                val rewrittenEdits: Int
+                if (lua) {
+                    val result = LuaGatePatcher.rewrite(text, tokens)
+                    rewrittenText = result.text
+                    rewrittenApplied = result.applied
+                    rewrittenEdits = result.edits
+                } else {
+                    val result = JsGatePatcher.rewrite(text, tokens)
+                    rewrittenText = result.text
+                    rewrittenApplied = result.applied
+                    rewrittenEdits = result.edits
+                }
                 var changed = false
                 for (f in findings) {
                     val token = f.assetToken.orEmpty()
-                    val details = result.applied[token.lowercase(Locale.US)]
+                    val details = rewrittenApplied[token.lowercase(Locale.US)]
                     if (details == null) {
                         skipped.add(
                             "${f.methodSignature} — no safe boolean rewrite for \"$token\" (manual edit needed)"
@@ -1261,9 +1281,9 @@ object ApkPatcher {
                     }
                 }
                 if (changed) {
-                    out[path] = result.text.toByteArray(Charsets.UTF_8)
+                    out[path] = rewrittenText.toByteArray(Charsets.UTF_8)
                     verification.add(
-                        "$path ok: ${result.edits} JavaScript gate rewrite(s) applied"
+                        "$path ok: $rewrittenEdits ${if (lua) "Lua" else "JavaScript"} gate rewrite(s) applied"
                     )
                 }
             }

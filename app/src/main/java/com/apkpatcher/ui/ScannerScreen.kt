@@ -974,7 +974,8 @@ private fun InstalledAppPickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("Search label or package…", fontSize = 12.sp) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    trailingIcon = SearchClearIcon(query) { query = "" }
                 )
                 Spacer(Modifier.height(10.dp))
                 if (loading) {
@@ -1683,6 +1684,7 @@ private fun ResultsContent(
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
+                    trailingIcon = SearchClearIcon(query) { query = "" },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),

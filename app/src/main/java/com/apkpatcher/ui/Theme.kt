@@ -104,7 +104,7 @@ internal val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold)
 )
 
-enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT }
+enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT, NORD, AURORA }
 
 fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.CLASSIC -> "Classic"
@@ -117,6 +117,8 @@ fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.CYBER -> "Cyber"
     ThemeMode.SAND -> "Sand"
     ThemeMode.MINT -> "Mint"
+    ThemeMode.NORD -> "Nord"
+    ThemeMode.AURORA -> "Aurora"
 }
 
 enum class ThemeStyle { DARK, LIGHT, SYSTEM }
@@ -253,6 +255,20 @@ private val MintLight = paletteScheme(
     onSurface = Color(0xFF10261E), onVariant = Color(0xFF456458), dark = false
 )
 
+/** Nord — cool arctic blue-gray surfaces with an icy blue accent. */
+private val NordDark = paletteScheme(
+    bg = Color(0xFF0F1419), card = Color(0xFF1A2129), card2 = Color(0xFF24303C),
+    border = Color(0xFF3B4A5A), accent = Color(0xFF88C0D0), onAccent = Color(0xFF0B1B20),
+    onSurface = Color(0xFFECEFF4), onVariant = Color(0xFFA7B4C2), dark = true
+)
+
+/** Aurora — deep night sky surfaces with a violet accent. */
+private val AuroraDark = paletteScheme(
+    bg = Color(0xFF0B0F1A), card = Color(0xFF131A2B), card2 = Color(0xFF1C2540),
+    border = Color(0xFF33406A), accent = Color(0xFFB18CFF), onAccent = Color(0xFF160B2E),
+    onSurface = Color(0xFFEEF0FF), onVariant = Color(0xFFA8B0D0), dark = true
+)
+
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(12.dp),
@@ -360,6 +376,8 @@ fun ApkPatcherTheme(
         ThemeMode.CYBER -> CyberDark2
         ThemeMode.SAND -> SandLight
         ThemeMode.MINT -> MintLight
+        ThemeMode.NORD -> NordDark
+        ThemeMode.AURORA -> AuroraDark
     }
     val view = LocalView.current
     val activity = view.context as? android.app.Activity

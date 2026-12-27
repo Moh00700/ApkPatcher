@@ -55,20 +55,49 @@ object AssetGateScanner {
             "com\\.android\\.billingclient)"
     )
 
+    /**
+     * Lua-specific gate identifiers: game scripts in LÖVE / Cocos2d-x / Solar2D
+     * commonly use snake_case flags (is_premium, has_pro) in addition to the
+     * camelCase forms already matched by [GATE_TOKEN].
+     */
+    private val LUA_GATE_TOKEN = Regex(
+        "(?i)\\b(is_?premium|is_?pro|is_?vip|is_?subscribed|is_?purchased|" +
+            "is_?paid|is_?licensed|is_?entitled|is_?adfree|is_?ad_?free|" +
+            "is_?full_?version|is_?trial|is_?trial_?active|" +
+            "is_?pro_?user|is_?premium_?user|is_?vip_?user|is_?pro_?member|" +
+            "is_?premium_?member|is_?subscriber|has_?premium|has_?pro|" +
+            "has_?vip|has_?subscription|has_?entitlement|has_?purchased|" +
+            "premium_?user|pro_?user|vip_?user|premium_?unlocked|pro_?unlocked|" +
+            "is_?premium_?unlocked|is_?pro_?unlocked|subscription_?active|" +
+            "entitlement_?active|premium_?active|is_?premium_?active|" +
+            "is_?subscription_?active|user_?is_?premium|user_?is_?pro|" +
+            "remove_?ads|remove_?adverts|no_?ads|ad_?free|premium_?enabled|" +
+            "premium_?purchased|has_?no_?ads|vip_?enabled|pro_?enabled)\\b"
+    )
+
+    /** In-app purchase SDK markers used by Lua game engines. */
+    private val LUA_SDK_TOKEN = Regex(
+        "(?i)(sdkbox|plugin\\.iap|plugin\\.purchases|require\\s*\\(?\\s*[\"']iap[\"']|" +
+            "require\\s*\\(?\\s*[\"']store[\"']|iap\\.init|iap\\.purchase|" +
+            "IAP\\.|StoreKit|InAppPurchase|lua_iap|billingclient)"
+    )
+
     private val BILLING_HINT = Regex(
         "(?i)(Purchases\\.|react-native-iap|react-native-purchases|cordova-plugin-purchase|" +
             "InAppPurchase|getProducts|getSubscriptions|purchasePackage|purchaseProduct|" +
             "buyProduct|restorePurchases|StoreKit|billingclient|requestPurchase|" +
-            "getOfferings|purchaseUpdatedListener)"
+            "getOfferings|purchaseUpdatedListener|sdkbox|plugin\\.iap|iap\\.purchase|" +
+            "iap\\.restore|purchase_?callback|store_?purchase)"
     )
     private val PREF_HINT = Regex(
         "(?i)(localStorage|sessionStorage|AsyncStorage|CapacitorStorage|" +
             "@capacitor/preferences|Preferences\\.|getItem\\(|getBoolean\\(|" +
-            "SharedPreferences|UserDefaults)"
+            "SharedPreferences|UserDefaults|cc\\.UserDefault|UserDefault:get|love\\.filesystem)"
     )
     private val NETWORK_HINT = Regex(
         "(?i)(fetch\\(|axios|XMLHttpRequest|https?://|/verify|/validate|" +
-            "verifyReceipt|validateReceipt|receipt|entitlements?|/api/)"
+            "verifyReceipt|validateReceipt|receipt|entitlements?|/api/|" +
+            "http\\.request|network\\.request|socket\\.http)"
     )
     private val UNLOCK_HINT = Regex(
         "(?i)(unlock|paywall|upgrade|trial|premium|\\bpro\\b|\\bvip\\b|" +
@@ -166,7 +195,8 @@ object AssetGateScanner {
                     } else {
                         val text = String(asset.bytes, Charsets.UTF_8)
                         if (!looksTextual(text)) continue
-                        for (hit in fileHits(name, text, false)) {
+                        val lua = isLuaScriptName(name)
+                        for (hit in fileHits(name, text, false, lua)) {
                             findings.add(toResult(hit))
                         }
                     }
@@ -650,8 +680,12 @@ object AssetGateScanner {
         val confidence: Int,
         val hermes: Boolean,
         val sdk: Boolean,
-        val hermesInfo: HermesInfo? = null
+        val hermesInfo: HermesInfo? = null,
+        val lua: Boolean = false
     )
+
+    private fun isLuaScriptName(path: String): Boolean =
+        path.lowercase(Locale.US).endsWith(".lua")
 
     private fun isCandidate(path: String): Boolean {
         if (!path.startsWith("assets/")) return false
@@ -665,7 +699,8 @@ object AssetGateScanner {
             lower.endsWith(".hbc") ||
             lower.endsWith(".js") ||
             lower.endsWith(".mjs") ||
-            lower.endsWith(".cjs")
+            lower.endsWith(".cjs") ||
+            lower.endsWith(".lua")
     }
 
     private fun priority(path: String): Int {
@@ -674,7 +709,8 @@ object AssetGateScanner {
             lower == "assets/index.android.bundle" -> 0
             lower.endsWith(".bundle") || lower.endsWith(".jsbundle") -> 1
             lower.startsWith("assets/www/") -> 2
-            else -> 3
+            lower.endsWith(".lua") -> 3
+            else -> 4
         }
     }
 
@@ -689,11 +725,17 @@ object AssetGateScanner {
         return bad * 10 <= sample
     }
 
-    private fun fileHits(path: String, text: String, hermes: Boolean): List<Hit> {
+    private fun fileHits(
+        path: String,
+        text: String,
+        hermes: Boolean,
+        lua: Boolean = false
+    ): List<Hit> {
         val best = LinkedHashMap<String, Hit>()
         var seen = 0
+        val gateRegex = if (lua) LUA_GATE_TOKEN else GATE_TOKEN
 
-        for (match in GATE_TOKEN.findAll(text)) {
+        for (match in gateRegex.findAll(text)) {
             if (++seen > MAX_TOKEN_MATCHES) break
             val token = match.value
             val key = token.lowercase(Locale.US)
@@ -716,13 +758,14 @@ object AssetGateScanner {
                     type = type,
                     confidence = confidence,
                     hermes = hermes,
-                    sdk = false
+                    sdk = false,
+                    lua = lua
                 )
             }
         }
 
         if (best.size < MAX_PER_FILE) {
-            val sdk = SDK_TOKEN.find(text)
+            val sdk = (if (lua) LUA_SDK_TOKEN else SDK_TOKEN).find(text)
             if (sdk != null) {
                 val start = sdk.range.first
                 val end = sdk.range.last + 1
@@ -747,7 +790,8 @@ object AssetGateScanner {
                         type = type,
                         confidence = 55,
                         hermes = hermes,
-                        sdk = true
+                        sdk = true,
+                        lua = lua
                     )
                 )
             }
@@ -843,20 +887,21 @@ object AssetGateScanner {
         } else {
             "${hit.path} line ${hit.line ?: 1}"
         }
+        val lang = if (hit.lua) "Lua script" else "JavaScript"
 
         val description = when {
             hit.sdk ->
-                "JavaScript includes an in-app purchase SDK (${hit.token}). The SDK entitlement flow is manual-only; force the premium flag it sets to true."
+                "$lang includes an in-app purchase SDK (${hit.token}). The SDK entitlement flow is manual-only; force the premium flag it sets to true."
             hit.type == AnalysisResult.Type.BILLING_GATE ->
-                "JavaScript bundle reads a Play/App Store purchase state near \"${hit.token}\". The gate lives in the JS asset: local boolean guards/assignments can be auto-rewritten, otherwise edit manually."
+                "$lang reads a Play/App Store purchase state near \"${hit.token}\". The gate lives in the script asset: local boolean guards/assignments can be auto-rewritten, otherwise edit manually."
             hit.type == AnalysisResult.Type.PREF_GATE ->
-                "JavaScript reads a stored premium flag (\"${hit.token}\") from local storage or preferences. Editing the asset can force the gate open."
+                "$lang reads a stored premium flag (\"${hit.token}\") from local storage or preferences. Editing the asset can force the gate open."
             hit.type == AnalysisResult.Type.NETWORK_VERIFY ->
-                "JavaScript verifies entitlement against a server near \"${hit.token}\". A server-side check may re-lock the feature after patching."
+                "$lang verifies entitlement against a server near \"${hit.token}\". A server-side check may re-lock the feature after patching."
             hit.hermes ->
                 "Hermes bytecode references \"${hit.token}\". This is a JS gate compiled to Hermes; patch the bytecode manually (or rebuild from JS source)."
             else ->
-                "JavaScript gate \"${hit.token}\" controls premium/VIP/Pro access. Local boolean guards/assignments can be auto-rewritten; complex logic needs a manual edit."
+                "$lang gate \"${hit.token}\" controls premium/VIP/Pro access. Local boolean guards/assignments can be auto-rewritten; complex logic needs a manual edit."
         }
 
         val hint = when {
@@ -883,7 +928,7 @@ object AssetGateScanner {
             confidence = hit.confidence,
             description = description,
             patchHint = hint,
-            className = "JavaScript",
+            className = if (hit.lua) "Lua" else "JavaScript",
             classType = "",
             methodSignature = signature,
             returnType = "",
@@ -1198,7 +1243,9 @@ object AssetGateScanner {
 
         steps += "Extract the APK: apktool d app.apk (or unzip app.apk)."
         steps += "Open $where and search for \"${hit.token}\" (the snippet in Evidence shows the exact context)."
-        if (!hit.sdk) {
+        if (hit.lua) {
+            steps += "This is a plain Lua script (LÖVE / Cocos2d-x / Solar2D). AUTO-PATCH rewrites simple Lua boolean guards/assignments for \"${hit.token}\" in place; keep a copy for manual edits if the gate is more complex (for example derived from a store receipt)."
+        } else if (!hit.sdk) {
             steps += "AUTO-PATCH can rewrite simple local boolean guards/assignments for \"${hit.token}\" in place; use the manual steps below only when the gate is more complex."
         }
         when {

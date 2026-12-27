@@ -28,7 +28,9 @@ data class AppProfile(
     /** Nullable so history JSON saved before workflows were added still loads. */
     val workflow: EngineWorkflow? = null
 ) {
-    enum class Engine { ANDROID, UNITY_IL2CPP, UNITY_MONO, FLUTTER, REACT_NATIVE, CORDOVA, XAMARIN, GODOT, UNREAL }
+    enum class Engine {
+        ANDROID, UNITY_IL2CPP, UNITY_MONO, FLUTTER, REACT_NATIVE, CORDOVA, XAMARIN, GODOT, UNREAL, LUA
+    }
 }
 
 /**
@@ -91,11 +93,19 @@ object AppProfiler {
                 (name.endsWith(".bundle") || name.endsWith(".jsbundle") || name.endsWith(".hbc"))) ||
             name == "assets/project.binary" ||
             isGodotPackName(name) ||
-            isUnrealDataName(name)
+            isUnrealDataName(name) ||
+            isLuaScriptName(name)
 
     private fun isGodotPackName(name: String): Boolean =
         name.endsWith(".pck", ignoreCase = true) &&
             (name.startsWith("assets/") || !name.contains('/'))
+
+    /** Plain or compiled Lua scripts shipped under assets/ (LÖVE, Cocos2d-x, Solar2D). */
+    private fun isLuaScriptName(name: String): Boolean {
+        if (!name.startsWith("assets/")) return false
+        val lower = name.lowercase(Locale.US)
+        return lower.endsWith(".lua") || lower.endsWith(".luac")
+    }
 
     private fun isUnrealDataName(name: String): Boolean {
         if (!name.startsWith("assets/")) return false
@@ -208,6 +218,24 @@ object AppProfiler {
                     ),
                     dexPatchable = false,
                     workflow = godotWorkflow(entries)
+                )
+            hasLib("/liblove.so") || hasLib("/libcocos2dlua.so") ||
+                hasLib("/libsolar2d.so") || hasLib("/libcorona.so") ||
+                (entries.any { isLuaScriptName(it.name) } &&
+                    !hasLib("/libreactnativejni.so") &&
+                    !hasLib("/libflutter.so") &&
+                    !hasLib("/libil2cpp.so") &&
+                    !hasLib("/libmonodroid.so")) ->
+                AppProfile(
+                    AppProfile.Engine.LUA,
+                    "Lua engine (LÖVE / Cocos2d-x / Solar2D)",
+                    "Game logic and premium checks ship as Lua scripts under assets/ (plain .lua or compiled .luac).",
+                    listOf(
+                        "Plain .lua scripts are scanned like JS assets: local boolean premium gates are auto-rewritten.",
+                        "Compiled .luac bytecode and encrypted/XXTEA packs (Cocos2d-x) must be decompiled or patched manually."
+                    ),
+                    dexPatchable = false,
+                    workflow = luaWorkflow(entries)
                 )
             hasLib("/libmonodroid.so") || hasLib("/libmonosgen-2.0.so") ||
                 hasLib("/libmono-android.debug.so") || hasLib("/libmono-android.release.so") ||
@@ -708,6 +736,73 @@ object AppProfiler {
             steps.add("No assemblies were found in this APK (debug/fast-deployment builds can keep DLLs outside the APK). Use a release build or deploy the assemblies first.")
         }
         return EngineWorkflow(files = files.take(6), commands = commands, steps = steps)
+    }
+
+    private fun luaWorkflow(entries: List<EntryInfo>): EngineWorkflow {
+        val luaFiles = entries
+            .filter { isLuaScriptName(it.name) }
+            .sortedWith(
+                compareBy<EntryInfo> {
+                    when {
+                        it.name.substringAfterLast('/').equals("main.lua", ignoreCase = true) -> 0
+                        it.name.lowercase(Locale.US).endsWith(".luac") -> 2
+                        else -> 1
+                    }
+                }.thenByDescending { it.size }
+            )
+        val plain = luaFiles.filter { it.name.lowercase(Locale.US).endsWith(".lua") }
+        val compiled = luaFiles.filter { it.name.lowercase(Locale.US).endsWith(".luac") }
+        val engines = entries.filter {
+            it.name.startsWith("lib/") &&
+                it.name.substringAfterLast('/') in setOf(
+                    "liblove.so", "libcocos2dlua.so", "libsolar2d.so", "libcorona.so", "libluajit.so"
+                )
+        }
+
+        val files = ArrayList<EngineWorkflow.EngineFile>()
+        for (file in luaFiles.take(4)) {
+            val compiledFile = file.name.lowercase(Locale.US).endsWith(".luac")
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = if (compiledFile) "Compiled Lua bytecode" else "Lua script",
+                    path = file.name,
+                    sizeBytes = file.size,
+                    detail = if (compiledFile) "luac (needs decompiler)" else "plain Lua · auto-patchable gates"
+                )
+            )
+        }
+        engines.firstOrNull()?.let { lib ->
+            files.add(
+                EngineWorkflow.EngineFile(
+                    role = "Lua runtime",
+                    path = lib.name,
+                    sizeBytes = lib.size,
+                    detail = abiName(lib.name)
+                )
+            )
+        }
+
+        val firstPlain = plain.firstOrNull()?.name
+        val commands = ArrayList<String>()
+        commands.add("unzip app.apk 'assets/*.lua' -d extracted")
+        if (compiled.isNotEmpty()) {
+            commands.add("unluac 'extracted/${compiled.first().name}' > decompiled.lua")
+        }
+        if (firstPlain != null) {
+            commands.add("unzip app.apk '$firstPlain' -d extracted")
+        }
+
+        val steps = ArrayList<String>()
+        steps.add("Plain .lua scripts are scanned like JS assets: local boolean premium gates are auto-patched in place (the asset scanner lists them).")
+        if (compiled.isNotEmpty()) {
+            steps.add("Compiled .luac entries (${compiled.take(3).joinToString(", ") { it.name.substringAfterLast('/') }}) are Lua bytecode. Decompile with unluac or luadec (match the Lua version: 5.1/LuaJIT, 5.2-5.4), patch the decoded gate, then recompile with luac or replace the .luac with the plain .lua (the engine loads .lua when .luac is absent).")
+        }
+        steps.add("Cocos2d-x packs may be XXTEA-encrypted (signature -xxtea or a custom loader). Decrypt first or hook the loader; then edit the script and repack.")
+        steps.add("LÖVE games store scripts in the APK assets or inside a .love archive: extract with unzip (a .love is a zip), patch the .lua gate, and repackage with the same layout.")
+        steps.add("Solar2D/Corona keeps Lua under assets/ and compiled .luac under assets/; patch the script and re-sign the APK.")
+        steps.add("If premium state is validated by a server or a signed store receipt, local script edits may be re-checked.")
+        steps.add("Keep the same entry path, zipalign and re-sign the APK, uninstall the original app and install the patched copy.")
+        return EngineWorkflow(files = files, commands = commands, steps = steps)
     }
 
     private fun godotWorkflow(entries: List<EntryInfo>): EngineWorkflow {

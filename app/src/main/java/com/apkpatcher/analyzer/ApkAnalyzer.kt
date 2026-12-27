@@ -138,6 +138,7 @@ data class AnalysisResult(
         XAMARIN_ASSEMBLY,
         GODOT_SCRIPT,
         UNREAL_PAK,
+        LUA_GATE,
         TAMPER_CHECK,
         INSTALL_SOURCE,
         PROMOTED_CONTENT,
@@ -3110,6 +3111,8 @@ object ApkAnalyzer {
                 "Godot PCK clue (reported by the engine scanner). $callerTrace. Recover the GDScript with GDRE Tools and patch the purchase gate."
             AnalysisResult.Type.UNREAL_PAK ->
                 "Unreal Engine cooked-data clue (reported by the engine scanner). $callerTrace. Browse the pak with FModel/UnrealPak and patch the gate asset or native library."
+            AnalysisResult.Type.LUA_GATE ->
+                "Lua script clue (reported by the asset/engine scanner). $callerTrace. Patch the Lua boolean gate in the .lua/.luac script and re-sign."
         }
 
         val hint = when (type) {
@@ -3561,6 +3564,8 @@ object ApkAnalyzer {
                 steps += "Recover the project with GDRE Tools, patch the purchase gate in the recovered GDScript, repack the PCK and re-sign the APK."
             AnalysisResult.Type.UNREAL_PAK ->
                 steps += "Extract the pak, list it with UnrealPak -List (or open it in FModel), patch the premium gate in the Blueprint/uasset or libUE4.so/libUnreal.so, repack the pak (rebuild or disable pak signing if enabled), replace it at the same APK path and re-sign."
+            AnalysisResult.Type.LUA_GATE ->
+                steps += "Plain .lua gates are rewritten in place by AUTO-PATCH. For compiled .luac bytecode, decompile with unluac/luadec, force the boolean guard to true, recompile (or drop the .luac to let the engine load the .lua), replace the script at the same APK path and re-sign."
             AnalysisResult.Type.HERMES_GATE ->
                 steps += "Disassemble the Hermes bundle with hermes-dec/hbctool/hermes-decomp, force the gate branch or return true in HASM, reassemble, replace the bundle and re-sign. Asset-scanner findings include the exact HBC version and string id."
         }

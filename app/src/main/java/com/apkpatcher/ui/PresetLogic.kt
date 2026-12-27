@@ -38,6 +38,7 @@ internal enum class PatchPreset(
             AnalysisResult.Type.XAMARIN_ASSEMBLY,
             AnalysisResult.Type.GODOT_SCRIPT,
             AnalysisResult.Type.UNREAL_PAK,
+            AnalysisResult.Type.LUA_GATE,
             AnalysisResult.Type.PAIRIP_GUARD,
             AnalysisResult.Type.PAIRIP_NATIVE
         )

@@ -43,6 +43,8 @@ object EngineWorkflowScanner {
     private const val MAX_XAMARIN_TARGETS = 3
     private const val MAX_GODOT_PACKS = 2
     private const val MAX_UNREAL_PACKS = 2
+    private const val MAX_LUA_TARGETS = 4
+    private const val MAX_LUA_FILE_BYTES = 16L * 1024 * 1024
     private const val MAX_FINDINGS = 4
 
     private const val UNITY_METADATA_PATH = "assets/bin/Data/Managed/Metadata/global-metadata.dat"
@@ -54,6 +56,16 @@ object EngineWorkflowScanner {
             "paywall|purchase|purchas|\\btrial\\b|billing|in-?app|\\biap\\b|" +
             "unlock|removeads|remove_ads|ad-?free|ispro|proversion|pro_?unlock|" +
             "pro_?user|prouser|subscriber)"
+    )
+
+    /** Lua scripts (LÖVE / Cocos2d-x / Solar2D): camelCase and snake_case gate names. */
+    private val LUA_TOKEN = Regex(
+        "(?i)(is_?premium|is_?pro\\b|is_?vip\\b|is_?subscribed|is_?purchased|" +
+            "is_?licensed|is_?entitled|is_?trial|has_?premium|has_?pro\\b|has_?vip\\b|" +
+            "has_?subscription|has_?entitlement|premium_?user|pro_?user|vip_?user|" +
+            "premium_?unlocked|pro_?unlocked|remove_?ads|ad_?free|no_?ads|" +
+            "paywall|subscri|entitlement|purchase|in[-_]?app|iap_?init|iap_?purchase|" +
+            "sdkbox|plugin\\.iap|storekit|inapppurchase)"
     )
 
     /** Managed .NET assemblies: avoid bare "license" (System.ComponentModel.LicenseManager etc.). */
@@ -100,6 +112,7 @@ object EngineWorkflowScanner {
                 AppProfile.Engine.XAMARIN -> findings.addAll(scanXamarinAssemblies(apks))
                 AppProfile.Engine.GODOT -> findings.addAll(scanGodotPacks(apks))
                 AppProfile.Engine.UNREAL -> findings.addAll(scanUnrealPaks(apks))
+                AppProfile.Engine.LUA -> findings.addAll(scanLuaBytecode(apks))
                 else -> Unit
             }
         } catch (t: CancellationException) {
@@ -188,6 +201,30 @@ object EngineWorkflowScanner {
                 evidence = evidence
             )
         )
+    }
+
+    /** True when the entry starts with Lua (ESC 'L' 'u' 'a') or LuaJIT (ESC 'L' 'J') bytecode magic. */
+    private fun hasLuaBytecodeMagic(found: FoundEntry): Boolean {
+        return try {
+            ZipFile(found.apk).use { zip ->
+                val entry = zip.getEntry(found.name) ?: return false
+                if (entry.isDirectory || entry.size < 2) return false
+                zip.getInputStream(entry).use { input ->
+                    val head = ByteArray(2)
+                    var total = 0
+                    while (total < head.size) {
+                        val n = input.read(head, total, head.size - total)
+                        if (n < 0) break
+                        total += n
+                    }
+                    total == head.size &&
+                        (head[0].toInt() and 0xFF) == 0x1B &&
+                        (head[1].toInt() and 0xFF) == 0x4C
+                }
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun readMetadataHeader(found: FoundEntry): MetadataHeader {
@@ -610,6 +647,75 @@ object EngineWorkflowScanner {
                     className = "Unreal Engine",
                     classType = "",
                     methodSignature = "unreal:${pak.name}",
+                    returnType = "",
+                    steps = steps,
+                    patchable = false,
+                    evidence = evidence
+                )
+            )
+        }
+        return findings
+    }
+
+    // ---------------------------------------------------------------------
+    // Compiled Lua bytecode (.luac)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Compiled Lua bytecode cannot be text-rewritten safely, so `.luac` files
+     * with premium identifiers are reported as manual findings. Plain `.lua`
+     * scripts are scanned (and auto-patched) by [AssetGateScanner].
+     */
+    private suspend fun scanLuaBytecode(apks: List<File>): List<AnalysisResult> {
+        val entries = collectEntries(apks, MAX_LUA_TARGETS + 8) { name ->
+            val lower = name.lowercase(Locale.US)
+            lower.startsWith("assets/") && (lower.endsWith(".luac") || lower.endsWith(".lua"))
+        }
+        if (entries.isEmpty()) return emptyList()
+        // .luac is always bytecode; some engines keep compiled chunks in .lua
+        // files, so include those only when the bytecode magic is present.
+        val targets = entries
+            .filter {
+                it.name.lowercase(Locale.US).endsWith(".luac") || hasLuaBytecodeMagic(it)
+            }
+            .sortedByDescending { it.size }
+            .take(MAX_LUA_TARGETS)
+
+        val findings = ArrayList<AnalysisResult>()
+        for (target in targets) {
+            currentCoroutineContext().ensureActive()
+            if (target.size <= 0 || target.size > MAX_LUA_FILE_BYTES) continue
+            val tokens = readTokens(target, target.size, LUA_TOKEN) ?: continue
+            if (tokens.isEmpty()) continue
+            val selected = selectTokens(tokens)
+            if (selected.isEmpty()) continue
+            val quoted = selected.joinToString(", ") { "\"${it.take(60)}\"" }
+            val confidence = minOf(78, 54 + selected.size * 4)
+
+            val evidence = ArrayList<String>()
+            evidence.add("file: ${target.name} (${target.size} bytes)")
+            evidence.add("kind: compiled Lua bytecode (.luac)")
+            for (token in selected) evidence.add("identifier: \"${token.take(100)}\"")
+
+            val steps = listOf(
+                "Extract the compiled script: unzip app.apk '${target.name}' -d extracted",
+                "Check the Lua version in the header (byte 4: 0x51 = Lua 5.1, 0x52-0x54 = Lua 5.2-5.4; LuaJIT starts with ESC L J). Decompile with unluac (5.1/5.2/LuaJIT forks) or luadec: unluac 'extracted/${target.name}' > decompiled.lua",
+                "Search decompiled.lua for the identifiers in Evidence ($quoted) and locate the boolean premium/entitlement gate.",
+                "Force the gate to return true (or set the flag to true), then either recompile with a matching luac (luac -s -o '${target.name}' decompiled.lua) or replace the .luac with the plain .lua at the same path with the .luac removed (most Lua engines prefer .lua when both are absent). For Cocos2d-x XXTEA-encrypted packs, encrypt the modified script again or patch the loader.",
+                "Repack, zipalign and re-sign the APK, uninstall the original app (signatures differ), install the patched copy and verify the premium feature."
+            )
+
+            findings.add(
+                AnalysisResult(
+                    type = AnalysisResult.Type.LUA_GATE,
+                    location = target.name,
+                    method = target.name.substringAfterLast('/'),
+                    confidence = confidence,
+                    description = "Compiled Lua bytecode ${target.name.substringAfterLast('/')} contains premium/license identifiers ($quoted). Decompile the .luac, patch the boolean gate, then repack and re-sign.",
+                    patchHint = "Decompile ${target.name.substringAfterLast('/')} with unluac/luadec, force the premium/entitlement gate to true, replace the script at the same path (or swap it for .lua) and re-sign the APK.",
+                    className = "Lua",
+                    classType = "",
+                    methodSignature = "engine:lua:luac:${target.name}",
                     returnType = "",
                     steps = steps,
                     patchable = false,

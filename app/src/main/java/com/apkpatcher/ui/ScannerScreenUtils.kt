@@ -108,6 +108,7 @@ internal fun typeLabel(type: AnalysisResult.Type): String = when (type) {
     AnalysisResult.Type.XAMARIN_ASSEMBLY -> "XAMARIN .NET"
     AnalysisResult.Type.GODOT_SCRIPT -> "GODOT PCK"
     AnalysisResult.Type.UNREAL_PAK -> "UNREAL PAK"
+    AnalysisResult.Type.LUA_GATE -> "LUA SCRIPT"
 }
 
 /**
@@ -141,4 +142,5 @@ internal fun typeColor(type: AnalysisResult.Type): Color = when (type) {
     AnalysisResult.Type.XAMARIN_ASSEMBLY -> tealColor()
     AnalysisResult.Type.GODOT_SCRIPT -> orangeColor()
     AnalysisResult.Type.UNREAL_PAK -> limeColor()
+    AnalysisResult.Type.LUA_GATE -> indigoColor()
 }

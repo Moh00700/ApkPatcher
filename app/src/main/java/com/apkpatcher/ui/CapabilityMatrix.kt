@@ -52,6 +52,11 @@ private val CAPABILITY_MATRIX = listOf(
         "Native plugins, encrypted payloads and remote config"
     ),
     CapabilityRowData(
+        "Lua (LÖVE / Cocos2d-x / Solar2D)",
+        "Plain .lua boolean gates (isPremium, has_pro, …) rewritten in place",
+        "Compiled .luac bytecode, XXTEA-encrypted Cocos packs and server receipts"
+    ),
+    CapabilityRowData(
         "Unity",
         "Mono: simple boolean gates in plain app DLLs (Assembly-CSharp.dll)",
         "IL2CPP libil2cpp.so, encrypted global-metadata.dat, server entitlement bypass"

@@ -504,7 +504,7 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ThemeMode.entries.chunked(5).forEach { rowModes ->
+                    ThemeMode.entries.chunked(4).forEach { rowModes ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly
@@ -926,6 +926,12 @@ private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
         )
         ThemeMode.MINT -> listOf(
             Color(0xFFF2FBF6), Color(0xFFF2FBF6), Color(0xFFCDE9D9), Color(0xFF0F766E)
+        )
+        ThemeMode.NORD -> listOf(
+            Color(0xFF0F1419), Color(0xFF1A2129), Color(0xFF24303C), Color(0xFF88C0D0)
+        )
+        ThemeMode.AURORA -> listOf(
+            Color(0xFF0B0F1A), Color(0xFF131A2B), Color(0xFF1C2540), Color(0xFFB18CFF)
         )
     }
     val scheme = MaterialTheme.colorScheme

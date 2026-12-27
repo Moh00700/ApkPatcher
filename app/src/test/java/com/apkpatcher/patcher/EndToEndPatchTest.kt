@@ -345,6 +345,62 @@ class EndToEndPatchTest {
     }
 
     @Test
+    fun plainLuaAssetIsDetectedAndRewrittenEndToEnd() = runBlocking {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = Files.createTempDirectory("e2e-lua").toFile()
+        try {
+            val apk = File(dir, "lua.apk")
+            val lua = """
+                local isPremium = false
+                function checkPremium()
+                  if not isPremium then
+                    showPaywall()
+                  end
+                end
+            """.trimIndent()
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(minimalBinaryManifest("test.app")); zip.closeEntry()
+                zip.putNextEntry(ZipEntry("assets/src/game.lua"))
+                zip.write(lua.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+            }
+            val profile = com.apkpatcher.analyzer.AppProfiler.profile(apk)
+            assertEquals(com.apkpatcher.analyzer.AppProfile.Engine.LUA, profile.engine)
+
+            val findings = com.apkpatcher.analyzer.AssetGateScanner.scan(apk)
+            val finding = findings.firstOrNull { it.assetToken == "isPremium" }
+            assertNotNull("Lua finding missing: $findings", finding)
+            assertTrue("Lua finding must be auto-patchable", finding!!.patchable)
+            assertEquals("Lua", finding.className)
+            assertEquals("assets/src/game.lua", finding.assetPath)
+
+            val plans = ApkPatcher.plan(context, apk, listOf(finding))
+            val plan = plans.firstOrNull { it.signature == finding.methodSignature }
+            assertNotNull("no Lua plan: $plans", plan)
+            assertEquals("Lua", plan!!.className)
+            assertEquals("LUA", plan.returnType)
+            assertTrue("Lua plan must be applicable: $plan", plan.applicable)
+
+            val p12 = javaClass.getResourceAsStream("/test-signing.pkcs12")!!.readBytes()
+            DeviceApkSigner.importPkcs12(p12, "testpass")
+            try {
+                val out = File(dir, "patched.apk")
+                ApkPatcher.patch(context, apk, out, listOf(finding), null, null) { }
+                val patchedLua = ZipFile(out).use { zip ->
+                    val entry = zip.getEntry("assets/src/game.lua")!!
+                    String(zip.getInputStream(entry).readBytes(), Charsets.UTF_8)
+                }
+                assertTrue(patchedLua.contains("local isPremium = true"))
+                assertTrue(patchedLua.contains("if false then"))
+            } finally {
+                DeviceApkSigner.clearImported()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun hermesAssetGetterIsFlippedEndToEnd() = runBlocking {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val dir = Files.createTempDirectory("e2e-hermes").toFile()
