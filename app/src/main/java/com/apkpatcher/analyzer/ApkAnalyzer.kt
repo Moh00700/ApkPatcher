@@ -616,7 +616,11 @@ object ApkAnalyzer {
         val allClassTypes = ArrayList<String>()
         val classSuper = HashMap<String, String?>()
         val dispatchTypes = HashSet<String>()
-        val enumConstants = HashMap<String, List<String>>()
+        // Enum class -> (field name -> real constant name). R8 obfuscates
+        // field names (I, J, K...); real names survive only as <clinit>
+        // constructor string arguments, so matching uses real names while
+        // patching still needs the field name.
+        val enumConstants = HashMap<String, List<Pair<String, String>>>()
         // Sealed-class tiers: superclass -> (declaring subclass, INSTANCE
         // field name, tier name). E.g. MemberStatus$Patron.INSTANCE for a
         // getter returning MemberStatus (Letterboxd-style sealed tiers).
@@ -635,10 +639,40 @@ object ApkAnalyzer {
                     continue
                 }
                 if (cls.superclass == "Ljava/lang/Enum;") {
-                    val constants = cls.fields
+                    val enumFields = cls.fields
                         .filter { it.type == cls.type && (it.accessFlags and 0x19) == 0x19 }
-                        .map { it.name }
-                    if (constants.isNotEmpty()) enumConstants[classType] = constants
+                    if (enumFields.isNotEmpty()) {
+                        // Recover real constant names: <clinit> passes each
+                        // name string to the enum constructor right before
+                        // sput-object-ing the constant into its field.
+                        val realNames = HashMap<String, String>()
+                        val clinitImpl = cls.methods
+                            .firstOrNull { it.name == "<clinit>" }
+                            ?.implementation
+                        if (clinitImpl != null) {
+                            var pending: String? = null
+                            for (ins in clinitImpl.instructions) {
+                                val ref = (ins as? ReferenceInstruction)?.reference ?: continue
+                                when (ref) {
+                                    is StringReference -> pending = ref.string
+                                    is FieldReference -> {
+                                        val p = pending
+                                        if (p != null &&
+                                            ref.definingClass == classType &&
+                                            ref.type == classType
+                                        ) {
+                                            realNames[ref.name] = p
+                                            pending = null
+                                        }
+                                    }
+                                    else -> {}
+                                }
+                            }
+                        }
+                        enumConstants[classType] = enumFields.map { field ->
+                            field.name to (realNames[field.name] ?: field.name)
+                        }
+                    }
                     continue
                 }
                 val superclass = cls.superclass ?: continue
@@ -1269,10 +1303,23 @@ object ApkAnalyzer {
                     // bypass boolean helpers such as isPremium(), so forcing the
                     // boolean alone does not unlock the feature; returning the
                     // premium constant from this getter does.
-                    val premiumEnumConstant = enumConstants[returnTypeName]
-                        ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it) }
+                    // Match on the real constant name (second), patch by field
+                    // name (first) — R8 obfuscates the field names.
+                    val premiumEnumByReturn = enumConstants[returnTypeName]
+                        ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
                         ?: enumConstants[returnTypeName]
-                            ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it) }
+                            ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
+                    // Methods on the enum class itself (tier comparison helpers
+                    // returning boolean) key off their own class's constants.
+                    val premiumEnumOwn = if (cls.superclass == "Ljava/lang/Enum;") {
+                        enumConstants[classType]
+                            ?.firstOrNull { PREMIUM_ENUM_CONSTANT.matches(it.second) }?.first
+                            ?: enumConstants[classType]
+                                ?.firstOrNull { PREMIUM_ENUM_HINT.containsMatchIn(it.second) }?.first
+                    } else {
+                        null
+                    }
+                    val premiumEnumConstant = premiumEnumByReturn ?: premiumEnumOwn
                     // Sealed-class tiers (e.g. MemberStatus$Patron.INSTANCE):
                     // the premium tier is a subclass singleton, not an enum
                     // constant on the return type itself.
@@ -1292,7 +1339,11 @@ object ApkAnalyzer {
                         // must never be enum-spoofed: the erased return type
                         // carries no tier information and the rewrite breaks casts.
                         returnTypeName != "Ljava/lang/Object;" &&
-                        paramCount == 0 &&
+                        // Zero-arg tier getters, plus the enum's own single-arg
+                        // comparison helper (tier.atLeast(PREMIUM) shapes).
+                        (paramCount == 0 ||
+                            (paramCount == 1 && firstParam == classType &&
+                                cls.superclass == "Ljava/lang/Enum;")) &&
                         (STATE_NAME_HINT.containsMatchIn(methodName) ||
                             STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
                             classContext) &&
