@@ -491,8 +491,8 @@ fun AmbientBackground(
     val petalPath = remember {
         Path().apply {
             moveTo(0f, -1f)
-            quadraticBezierTo(0.85f, -0.25f, 0f, 1f)
-            quadraticBezierTo(-0.85f, -0.25f, 0f, -1f)
+            quadraticTo(0.85f, -0.25f, 0f, 1f)
+            quadraticTo(-0.85f, -0.25f, 0f, -1f)
             close()
         }
     }
@@ -507,8 +507,8 @@ fun AmbientBackground(
     val featherPath = remember {
         Path().apply {
             moveTo(0f, -1f)
-            quadraticBezierTo(0.45f, -0.30f, 0f, 1f)
-            quadraticBezierTo(-0.45f, -0.30f, 0f, -1f)
+            quadraticTo(0.45f, -0.30f, 0f, 1f)
+            quadraticTo(-0.45f, -0.30f, 0f, -1f)
             close()
         }
     }
