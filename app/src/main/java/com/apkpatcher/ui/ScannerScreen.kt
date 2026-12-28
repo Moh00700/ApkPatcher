@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -404,10 +403,9 @@ fun ScannerScreen(
                     .background(Color.Transparent)
                     // Reserve space for the overlaid navbar (phones only) so
                     // scrollable content is not hidden behind the pill. The
-                    // navbar also sits above the system navigation bar, so
-                    // include that inset instead of a fixed dp guess.
-                    .navigationBarsPadding()
-                    .padding(bottom = if (!isExpanded) 84.dp else 0.dp)
+                    // Scaffold padding already insets for the system bars,
+                    // so a fixed reserve above the pill height is enough.
+                    .padding(bottom = if (!isExpanded) 100.dp else 0.dp)
             ) {
                 if (currentTab == BottomTab.START && !showSettings) {
                     BrandingHeader()

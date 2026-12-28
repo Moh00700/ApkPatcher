@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,8 +49,11 @@ internal fun BottomNav(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 0.dp)
+            // No navigationBarsPadding here: the Scaffold content padding
+            // already insets the whole screen by the system-bar height, so
+            // adding it again floated the pill a full bar-height too high
+            // with an empty strip underneath.
+            .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp)
     ) {
         Row(
             modifier = Modifier
