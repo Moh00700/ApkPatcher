@@ -3600,13 +3600,47 @@ object ApkPatcher {
         else -> false
     }
 
+    /**
+     * True when some invoke between [from] and [to] (exclusive) takes
+     * [register] as an argument. Used to spot register reuse: a const load
+     * that fed an earlier invoke (e.g. the getSharedPreferences mode
+     * argument, later reused as the boolean value) must never be flipped
+     * in place — that would corrupt the earlier call.
+     */
+    private fun registerConsumedByInvoke(
+        instructions: List<Instruction>,
+        from: Int,
+        to: Int,
+        register: Int
+    ): Boolean {
+        for (j in from until to) {
+            val ins = instructions[j]
+            val five = ins as? FiveRegisterInstruction
+            if (five != null && five.registerCount > 0) {
+                val regs = intArrayOf(
+                    five.registerC, five.registerD, five.registerE,
+                    five.registerF, five.registerG
+                )
+                if (regs.take(five.registerCount).contains(register)) return true
+            }
+            val range = ins as? RegisterRangeInstruction
+            if (range != null && register >= range.registerF &&
+                register < range.registerF + range.registerCount
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     internal fun flipPrefWriteTrue(
         impl: MethodImplementation,
         key: String?
     ): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
-        var changed = false
+        data class Action(val index: Int, val register: Int, val opcode: Opcode, val insert: Boolean)
+        val actions = ArrayList<Action>()
         for (i in instructions.indices) {
             isPutBooleanInvoke(instructions[i]) ?: continue
             val five = instructions[i] as? FiveRegisterInstruction ?: continue
@@ -3619,22 +3653,39 @@ object ApkPatcher {
             if (i == 0) continue
             val constIndex = findZeroConstBefore(instructions, i, five.registerE)
             if (constIndex < 0) continue
-            val prev = instructions[constIndex]
-            val prevOne = prev as? OneRegisterInstruction ?: continue
-            if (prev.opcode == Opcode.CONST_4) {
+            val consumed = registerConsumedByInvoke(
+                instructions, constIndex + 1, i, five.registerE
+            )
+            actions += if (consumed) {
+                // The zero load fed an earlier invoke (e.g. prefs mode):
+                // flipping it would break that call. Insert a fresh true
+                // load immediately before the putBoolean instead.
+                Action(i, five.registerE, Opcode.CONST_4, insert = true)
+            } else {
+                Action(constIndex, five.registerE, instructions[constIndex].opcode, insert = false)
+            }
+        }
+        if (actions.isEmpty()) return null
+        // Apply right-to-left so insertions do not shift pending indices.
+        for (action in actions.sortedByDescending { it.index }) {
+            if (action.insert) {
+                mutable.addInstruction(
+                    action.index,
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
+                )
+            } else if (action.opcode == Opcode.CONST_4) {
                 mutable.replaceInstruction(
-                    constIndex,
-                    BuilderInstruction11n(Opcode.CONST_4, prevOne.registerA, 1)
+                    action.index,
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
                 )
             } else {
                 mutable.replaceInstruction(
-                    constIndex,
-                    BuilderInstruction21s(Opcode.CONST_16, prevOne.registerA, 1)
+                    action.index,
+                    BuilderInstruction21s(Opcode.CONST_16, action.register, 1)
                 )
             }
-            changed = true
         }
-        return if (changed) mutable else null
+        return mutable
     }
 
     /**
@@ -3772,7 +3823,8 @@ object ApkPatcher {
     ): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
-        var changed = false
+        data class Action(val index: Int, val register: Int, val opcode: Opcode, val insert: Boolean)
+        val actions = ArrayList<Action>()
         for (i in instructions.indices) {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
@@ -3792,22 +3844,40 @@ object ApkPatcher {
             if (i == 0) continue
             val constIndex = findZeroConstBefore(instructions, i, five.registerE)
             if (constIndex < 0) continue
-            val prev = instructions[constIndex]
-            val prevOne = prev as? OneRegisterInstruction ?: continue
-            if (prev.opcode == Opcode.CONST_4) {
+            val consumed = registerConsumedByInvoke(
+                instructions, constIndex + 1, i, five.registerE
+            )
+            actions += if (consumed) {
+                // The zero load fed an earlier invoke (the prefs mode
+                // argument, reused as the default register): flipping it
+                // would break that call. Insert a fresh true load
+                // immediately before the getBoolean instead.
+                Action(i, five.registerE, Opcode.CONST_4, insert = true)
+            } else {
+                Action(constIndex, five.registerE, instructions[constIndex].opcode, insert = false)
+            }
+        }
+        if (actions.isEmpty()) return null
+        // Apply right-to-left so insertions do not shift pending indices.
+        for (action in actions.sortedByDescending { it.index }) {
+            if (action.insert) {
+                mutable.addInstruction(
+                    action.index,
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
+                )
+            } else if (action.opcode == Opcode.CONST_4) {
                 mutable.replaceInstruction(
-                    constIndex,
-                    BuilderInstruction11n(Opcode.CONST_4, prevOne.registerA, 1)
+                    action.index,
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
                 )
             } else {
                 mutable.replaceInstruction(
-                    constIndex,
-                    BuilderInstruction21s(Opcode.CONST_16, prevOne.registerA, 1)
+                    action.index,
+                    BuilderInstruction21s(Opcode.CONST_16, action.register, 1)
                 )
             }
-            changed = true
         }
-        return if (changed) mutable else null
+        return mutable
     }
 
     /** A getBoolean for [key] whose nearest preceding default load is const 1. */
