@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -812,6 +813,302 @@ fun AmbientBackground(
                         p.color.copy(alpha = p.color.alpha * fade),
                         radius = s * 0.4f,
                         center = Offset(cx, cy)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Line icon for a [BackgroundEffect], drawn in the app's stroke style. */
+@Composable
+fun ParticleEffectIcon(
+    effect: BackgroundEffect,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val petal = remember {
+        Path().apply {
+            moveTo(0f, -1f)
+            quadraticTo(0.85f, -0.25f, 0f, 1f)
+            quadraticTo(-0.85f, -0.25f, 0f, -1f)
+            close()
+        }
+    }
+    val heart = remember {
+        Path().apply {
+            moveTo(0f, 0.85f)
+            cubicTo(-1.05f, 0.10f, -0.65f, -0.85f, 0f, -0.35f)
+            cubicTo(0.65f, -0.85f, 1.05f, 0.10f, 0f, 0.85f)
+            close()
+        }
+    }
+    val star = remember {
+        Path().apply {
+            moveTo(0f, -1f)
+            lineTo(0.22f, -0.22f)
+            lineTo(1f, 0f)
+            lineTo(0.22f, 0.22f)
+            lineTo(0f, 1f)
+            lineTo(-0.22f, 0.22f)
+            lineTo(-1f, 0f)
+            lineTo(-0.22f, -0.22f)
+            close()
+        }
+    }
+    val flame = remember {
+        Path().apply {
+            moveTo(0f, -1f)
+            cubicTo(0.55f, -0.20f, 0.78f, 0.35f, 0f, 1f)
+            cubicTo(-0.78f, 0.35f, -0.55f, -0.20f, 0f, -1f)
+            close()
+        }
+    }
+    Canvas(modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val u = size.minDimension
+        val stroke = Stroke(
+            width = u * 0.09f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+
+        fun unitPath(
+            path: Path,
+            scaleX: Float,
+            scaleY: Float,
+            angle: Float = 0f,
+            filled: Boolean,
+            centerX: Float = cx,
+            centerY: Float = cy
+        ) {
+            withTransform({
+                translate(centerX, centerY)
+                rotate(angle, pivot = Offset.Zero)
+                scale(scaleX, scaleY, pivot = Offset.Zero)
+            }) {
+                if (filled) drawPath(path, color) else drawPath(path, color, style = stroke)
+            }
+        }
+
+        fun spoke(angleDeg: Double, r0: Float, r1: Float) {
+            val rad = angleDeg * PI / 180.0
+            drawLine(
+                color,
+                start = Offset(
+                    cx + cos(rad).toFloat() * r0,
+                    cy + sin(rad).toFloat() * r0
+                ),
+                end = Offset(
+                    cx + cos(rad).toFloat() * r1,
+                    cy + sin(rad).toFloat() * r1
+                ),
+                strokeWidth = u * 0.09f,
+                cap = StrokeCap.Round
+            )
+        }
+
+        when (effect) {
+            BackgroundEffect.CONFETTI -> {
+                withTransform({
+                    translate(cx - 0.16f * u, cy - 0.04f * u)
+                    rotate(-18f, pivot = Offset.Zero)
+                }) {
+                    drawRect(
+                        color,
+                        topLeft = Offset(-0.16f * u, -0.13f * u),
+                        size = Size(0.32f * u, 0.26f * u),
+                        style = stroke
+                    )
+                }
+                drawCircle(
+                    color,
+                    radius = 0.08f * u,
+                    center = Offset(cx + 0.24f * u, cy - 0.22f * u)
+                )
+                unitPath(
+                    path = star, scaleX = 0.13f * u, scaleY = 0.13f * u,
+                    filled = true, centerX = cx + 0.22f * u, centerY = cy + 0.24f * u
+                )
+            }
+            BackgroundEffect.SNOW -> {
+                spoke(90.0, 0f, 0.40f * u)
+                spoke(30.0, 0f, 0.40f * u)
+                spoke(150.0, 0f, 0.40f * u)
+                drawCircle(color, radius = 0.06f * u, center = Offset(cx, cy))
+            }
+            BackgroundEffect.RAIN -> {
+                drawArc(
+                    color, startAngle = 180f, sweepAngle = 180f, useCenter = false,
+                    topLeft = Offset(cx - 0.34f * u, cy - 0.38f * u),
+                    size = Size(0.68f * u, 0.52f * u), style = stroke
+                )
+                drawLine(
+                    color,
+                    start = Offset(cx - 0.36f * u, cy - 0.12f * u),
+                    end = Offset(cx + 0.36f * u, cy - 0.12f * u),
+                    strokeWidth = u * 0.09f, cap = StrokeCap.Round
+                )
+                for (dx in listOf(-0.22f, 0f, 0.22f)) {
+                    drawLine(
+                        color,
+                        start = Offset(cx + dx * u, cy + 0.02f * u),
+                        end = Offset(cx + dx * u - 0.05f * u, cy + 0.22f * u),
+                        strokeWidth = u * 0.08f, cap = StrokeCap.Round
+                    )
+                }
+            }
+            BackgroundEffect.SAKURA -> {
+                unitPath(
+                    path = petal, scaleX = 0.30f * u, scaleY = 0.40f * u,
+                    angle = -20f, filled = false
+                )
+                drawLine(
+                    color,
+                    start = Offset(cx, cy - 0.30f * u),
+                    end = Offset(cx, cy + 0.30f * u),
+                    strokeWidth = u * 0.07f, cap = StrokeCap.Round
+                )
+            }
+            BackgroundEffect.LEAVES -> {
+                unitPath(
+                    path = petal, scaleX = 0.32f * u, scaleY = 0.42f * u,
+                    angle = 35f, filled = false
+                )
+                drawLine(
+                    color,
+                    start = Offset(cx - 0.18f * u, cy + 0.24f * u),
+                    end = Offset(cx + 0.18f * u, cy - 0.24f * u),
+                    strokeWidth = u * 0.07f, cap = StrokeCap.Round
+                )
+            }
+            BackgroundEffect.FIREFLIES -> {
+                val halo = color.copy(alpha = color.alpha * 0.45f)
+                drawCircle(
+                    halo, radius = 0.17f * u,
+                    center = Offset(cx - 0.18f * u, cy + 0.08f * u), style = stroke
+                )
+                drawCircle(
+                    color, radius = 0.07f * u,
+                    center = Offset(cx - 0.18f * u, cy + 0.08f * u)
+                )
+                drawCircle(
+                    halo, radius = 0.12f * u,
+                    center = Offset(cx + 0.24f * u, cy - 0.20f * u), style = stroke
+                )
+                drawCircle(
+                    color, radius = 0.05f * u,
+                    center = Offset(cx + 0.24f * u, cy - 0.20f * u)
+                )
+            }
+            BackgroundEffect.BUBBLES -> {
+                drawCircle(
+                    color, radius = 0.28f * u,
+                    center = Offset(cx - 0.10f * u, cy + 0.08f * u), style = stroke
+                )
+                drawCircle(
+                    color, radius = 0.15f * u,
+                    center = Offset(cx + 0.22f * u, cy - 0.24f * u), style = stroke
+                )
+                drawCircle(
+                    color, radius = 0.10f * u,
+                    center = Offset(cx - 0.30f * u, cy - 0.26f * u), style = stroke
+                )
+            }
+            BackgroundEffect.EMBERS -> {
+                unitPath(
+                    path = flame, scaleX = 0.32f * u, scaleY = 0.42f * u, filled = false
+                )
+                unitPath(
+                    path = flame, scaleX = 0.14f * u, scaleY = 0.18f * u,
+                    filled = true, centerY = cy + 0.16f * u
+                )
+            }
+            BackgroundEffect.TWINKLE -> {
+                unitPath(
+                    path = star, scaleX = 0.34f * u, scaleY = 0.34f * u,
+                    filled = true, centerX = cx - 0.08f * u, centerY = cy - 0.06f * u
+                )
+                unitPath(
+                    path = star, scaleX = 0.15f * u, scaleY = 0.15f * u,
+                    filled = true, centerX = cx + 0.26f * u, centerY = cy + 0.22f * u
+                )
+            }
+            BackgroundEffect.HEARTS ->
+                unitPath(path = heart, scaleX = 0.38f * u, scaleY = 0.38f * u, filled = false)
+            BackgroundEffect.BOKEH -> {
+                drawCircle(
+                    color, radius = 0.34f * u, center = Offset(cx, cy), style = stroke
+                )
+                drawCircle(
+                    color, radius = 0.08f * u,
+                    center = Offset(cx + 0.16f * u, cy - 0.18f * u)
+                )
+            }
+            BackgroundEffect.SHOOTING_STARS -> {
+                drawLine(
+                    color,
+                    start = Offset(cx + 0.34f * u, cy - 0.32f * u),
+                    end = Offset(cx - 0.12f * u, cy + 0.14f * u),
+                    strokeWidth = u * 0.10f, cap = StrokeCap.Round
+                )
+                unitPath(
+                    path = star, scaleX = 0.14f * u, scaleY = 0.14f * u,
+                    filled = true, centerX = cx + 0.34f * u, centerY = cy - 0.32f * u
+                )
+            }
+            BackgroundEffect.FIREWORKS -> {
+                for (angle in listOf(0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)) {
+                    spoke(angle, 0.13f * u, 0.38f * u)
+                }
+                drawCircle(color, radius = 0.07f * u, center = Offset(cx, cy))
+            }
+            BackgroundEffect.FEATHERS -> {
+                unitPath(
+                    path = petal, scaleX = 0.20f * u, scaleY = 0.42f * u,
+                    angle = -25f, filled = false
+                )
+                drawLine(
+                    color,
+                    start = Offset(cx - 0.13f * u, cy + 0.30f * u),
+                    end = Offset(cx + 0.13f * u, cy - 0.30f * u),
+                    strokeWidth = u * 0.07f, cap = StrokeCap.Round
+                )
+            }
+            BackgroundEffect.SEASONAL -> {
+                drawRect(
+                    color,
+                    topLeft = Offset(cx - 0.34f * u, cy - 0.28f * u),
+                    size = Size(0.68f * u, 0.58f * u),
+                    cornerRadius = CornerRadius(0.08f * u, 0.08f * u),
+                    style = stroke
+                )
+                drawLine(
+                    color,
+                    start = Offset(cx - 0.34f * u, cy - 0.10f * u),
+                    end = Offset(cx + 0.34f * u, cy - 0.10f * u),
+                    strokeWidth = u * 0.08f, cap = StrokeCap.Round
+                )
+                drawLine(
+                    color,
+                    start = Offset(cx - 0.18f * u, cy - 0.42f * u),
+                    end = Offset(cx - 0.18f * u, cy - 0.28f * u),
+                    strokeWidth = u * 0.08f, cap = StrokeCap.Round
+                )
+                drawLine(
+                    color,
+                    start = Offset(cx + 0.18f * u, cy - 0.42f * u),
+                    end = Offset(cx + 0.18f * u, cy - 0.28f * u),
+                    strokeWidth = u * 0.08f, cap = StrokeCap.Round
+                )
+                for ((dx, dy) in listOf(
+                    -0.18f to 0.08f, 0f to 0.08f, 0.18f to 0.08f,
+                    -0.09f to 0.22f, 0.09f to 0.22f
+                )) {
+                    drawCircle(
+                        color, radius = 0.05f * u,
+                        center = Offset(cx + dx * u, cy + dy * u)
                     )
                 }
             }

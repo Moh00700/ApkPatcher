@@ -510,15 +510,23 @@ fun SettingsContent(
                 Spacer(Modifier.height(14.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThemeMode.entries.chunked(4).forEach { rowModes ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             rowModes.forEach { mode ->
-                                ThemeChoice(mode, themeMode) { onThemeModeChange(it) }
+                                ThemeChoice(
+                                    option = mode,
+                                    current = themeMode,
+                                    onSelect = onThemeModeChange,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(4 - rowModes.size) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
@@ -594,7 +602,7 @@ fun SettingsContent(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
-                        BackgroundEffect.entries.chunked(3).forEach { rowEffects ->
+                        BackgroundEffect.entries.chunked(4).forEach { rowEffects ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -608,7 +616,7 @@ fun SettingsContent(
                                     )
                                 }
                                 // Keep a partial last row aligned to the grid.
-                                repeat(3 - rowEffects.size) {
+                                repeat(4 - rowEffects.size) {
                                     Spacer(Modifier.weight(1f))
                                 }
                             }
@@ -971,29 +979,50 @@ private fun EffectChoice(
 ) {
     val scheme = MaterialTheme.colorScheme
     val selected = option == current
+    val shape = RoundedCornerShape(24.dp)
     Box(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) scheme.primary else scheme.surfaceVariant)
+            .height(94.dp)
+            .clip(shape)
+            .background(scheme.surfaceVariant.copy(alpha = 0.55f))
             .border(
-                1.dp,
-                if (selected) scheme.primary else scheme.outlineVariant,
-                RoundedCornerShape(12.dp)
+                if (selected) 2.dp else 1.dp,
+                if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f),
+                shape
             )
-            .clickable { onSelect(option) },
-        contentAlignment = Alignment.Center
+            .clickable { onSelect(option) }
     ) {
-        Text(
-            option.label,
-            color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
-            lineHeight = 13.sp,
-            maxLines = 2,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 14.dp, bottom = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ParticleEffectIcon(
+                effect = option,
+                color = if (selected) scheme.primary
+                else scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                modifier = Modifier.size(30.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                option.label,
+                color = scheme.primary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.5.sp,
+                lineHeight = 13.sp,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+        if (selected) {
+            ChoiceCheckBadge(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+            )
+        }
     }
 }
 
@@ -1029,23 +1058,68 @@ private fun ThemeStyleChoice(
 }
 
 @Composable
-private fun ThemeChoice(option: ThemeMode, current: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+private fun ThemeChoice(
+    option: ThemeMode,
+    current: ThemeMode,
+    onSelect: (ThemeMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val scheme = MaterialTheme.colorScheme
     val selected = option == current
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(62.dp)
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        modifier = modifier
+            .height(92.dp)
+            .clip(shape)
+            .background(scheme.surfaceVariant.copy(alpha = 0.55f))
+            .border(
+                if (selected) 2.dp else 1.dp,
+                if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f),
+                shape
+            )
             .clickable { onSelect(option) }
-            .padding(vertical = 2.dp)
     ) {
-        ThemePreviewCircle(option, selected)
-        Spacer(Modifier.height(4.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 13.dp, bottom = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ThemePreviewCircle(option, selected)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                option.displayName(),
+                color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
+        }
+        if (selected) {
+            ChoiceCheckBadge(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChoiceCheckBadge(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .size(20.dp)
+            .clip(RoundedCornerShape(50.dp))
+            .background(scheme.primary),
+        contentAlignment = Alignment.Center
+    ) {
         Text(
-            option.displayName(),
-            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            fontSize = 11.5.sp,
+            "✓",
+            color = scheme.onPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
             maxLines = 1
         )
     }

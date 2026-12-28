@@ -700,12 +700,6 @@ private fun BrandingHeader() {
                 Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Patch premium gates in apps you own.",
-            color = scheme.onSurfaceVariant,
-            fontSize = 13.5.sp
-        )
     }
 }
 
