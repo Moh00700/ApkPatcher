@@ -3601,6 +3601,23 @@ object ApkPatcher {
     }
 
     /**
+     * True when [ins] is an invoke taking [register] as an argument.
+     */
+    private fun invokeUsesRegister(ins: Instruction, register: Int): Boolean {
+        val five = ins as? FiveRegisterInstruction
+        if (five != null && five.registerCount > 0) {
+            val regs = intArrayOf(
+                five.registerC, five.registerD, five.registerE,
+                five.registerF, five.registerG
+            )
+            if (regs.take(five.registerCount).contains(register)) return true
+        }
+        val range = ins as? RegisterRangeInstruction
+        return range != null && register >= range.startRegister &&
+            register < range.startRegister + range.registerCount
+    }
+
+    /**
      * True when some invoke between [from] and [to] (exclusive) takes
      * [register] as an argument. Used to spot register reuse: a const load
      * that fed an earlier invoke (e.g. the getSharedPreferences mode
@@ -3614,21 +3631,30 @@ object ApkPatcher {
         register: Int
     ): Boolean {
         for (j in from until to) {
+            if (invokeUsesRegister(instructions[j], register)) return true
+        }
+        return false
+    }
+
+    /**
+     * True when [register] is consumed by an invoke at or after [from]
+     * before any instruction rewrites it. Used to spot registers that are
+     * reused after a prefs call (typically as the next call's mode
+     * argument): a forced-true load must be undone right after the call
+     * result is captured so the later reuse still sees the original value.
+     */
+    private fun consumedBeforeRewrite(
+        instructions: List<Instruction>,
+        from: Int,
+        register: Int
+    ): Boolean {
+        var j = from
+        val limit = minOf(instructions.size, from + 32)
+        while (j < limit) {
             val ins = instructions[j]
-            val five = ins as? FiveRegisterInstruction
-            if (five != null && five.registerCount > 0) {
-                val regs = intArrayOf(
-                    five.registerC, five.registerD, five.registerE,
-                    five.registerF, five.registerG
-                )
-                if (regs.take(five.registerCount).contains(register)) return true
-            }
-            val range = ins as? RegisterRangeInstruction
-            if (range != null && register >= range.startRegister &&
-                register < range.startRegister + range.registerCount
-            ) {
-                return true
-            }
+            if (invokeUsesRegister(ins, register)) return true
+            if (writesRegister(ins, register)) return false
+            j++
         }
         return false
     }
@@ -3639,7 +3665,13 @@ object ApkPatcher {
     ): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
-        data class Action(val index: Int, val register: Int, val opcode: Opcode, val insert: Boolean)
+        data class Action(
+            val index: Int,
+            val register: Int,
+            val opcode: Opcode,
+            val insert: Boolean,
+            val literal: Int = 1
+        )
         val actions = ArrayList<Action>()
         for (i in instructions.indices) {
             isPutBooleanInvoke(instructions[i]) ?: continue
@@ -3664,6 +3696,21 @@ object ApkPatcher {
             } else {
                 Action(constIndex, five.registerE, instructions[constIndex].opcode, insert = false)
             }
+            // If the register is reused later (typically as the next
+            // getSharedPreferences mode), restore its zero right after this
+            // call's result has been captured.
+            val moveResultIndex = i + 1
+            val moveResult = instructions.getOrNull(moveResultIndex)
+            val destReg = (moveResult as? OneRegisterInstruction)?.registerA
+            if (moveResult != null && moveResult.opcode.name.startsWith("move-result") &&
+                destReg != null && destReg != five.registerE &&
+                consumedBeforeRewrite(instructions, moveResultIndex + 1, five.registerE)
+            ) {
+                actions += Action(
+                    moveResultIndex + 1, five.registerE,
+                    Opcode.CONST_4, insert = true, literal = 0
+                )
+            }
         }
         if (actions.isEmpty()) return null
         // Apply right-to-left so insertions do not shift pending indices.
@@ -3671,17 +3718,17 @@ object ApkPatcher {
             if (action.insert) {
                 mutable.addInstruction(
                     action.index,
-                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, action.literal)
                 )
             } else if (action.opcode == Opcode.CONST_4) {
                 mutable.replaceInstruction(
                     action.index,
-                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, action.literal)
                 )
             } else {
                 mutable.replaceInstruction(
                     action.index,
-                    BuilderInstruction21s(Opcode.CONST_16, action.register, 1)
+                    BuilderInstruction21s(Opcode.CONST_16, action.register, action.literal)
                 )
             }
         }
@@ -3823,7 +3870,13 @@ object ApkPatcher {
     ): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
         val instructions = mutable.instructions.toList()
-        data class Action(val index: Int, val register: Int, val opcode: Opcode, val insert: Boolean)
+        data class Action(
+            val index: Int,
+            val register: Int,
+            val opcode: Opcode,
+            val insert: Boolean,
+            val literal: Int = 1
+        )
         val actions = ArrayList<Action>()
         for (i in instructions.indices) {
             val ins = instructions[i]
@@ -3856,6 +3909,21 @@ object ApkPatcher {
             } else {
                 Action(constIndex, five.registerE, instructions[constIndex].opcode, insert = false)
             }
+            // If the register is reused later (typically as the next
+            // getSharedPreferences mode), restore its zero right after this
+            // call's result has been captured.
+            val moveResultIndex = i + 1
+            val moveResult = instructions.getOrNull(moveResultIndex)
+            val destReg = (moveResult as? OneRegisterInstruction)?.registerA
+            if (moveResult != null && moveResult.opcode.name.startsWith("move-result") &&
+                destReg != null && destReg != five.registerE &&
+                consumedBeforeRewrite(instructions, moveResultIndex + 1, five.registerE)
+            ) {
+                actions += Action(
+                    moveResultIndex + 1, five.registerE,
+                    Opcode.CONST_4, insert = true, literal = 0
+                )
+            }
         }
         if (actions.isEmpty()) return null
         // Apply right-to-left so insertions do not shift pending indices.
@@ -3863,17 +3931,17 @@ object ApkPatcher {
             if (action.insert) {
                 mutable.addInstruction(
                     action.index,
-                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, action.literal)
                 )
             } else if (action.opcode == Opcode.CONST_4) {
                 mutable.replaceInstruction(
                     action.index,
-                    BuilderInstruction11n(Opcode.CONST_4, action.register, 1)
+                    BuilderInstruction11n(Opcode.CONST_4, action.register, action.literal)
                 )
             } else {
                 mutable.replaceInstruction(
                     action.index,
-                    BuilderInstruction21s(Opcode.CONST_16, action.register, 1)
+                    BuilderInstruction21s(Opcode.CONST_16, action.register, action.literal)
                 )
             }
         }
