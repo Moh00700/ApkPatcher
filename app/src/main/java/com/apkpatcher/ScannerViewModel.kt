@@ -199,9 +199,9 @@ class ScannerViewModel @Inject constructor(
         } catch (_: Throwable) {
             BackgroundEffect.CONFETTI
         }
-        particleSizeScale.value =
+        particleSizeScale.floatValue =
             prefs.getFloat(KEY_PARTICLE_SIZE, 1f).coerceIn(0.5f, 2f)
-        particleGlowScale.value =
+        particleGlowScale.floatValue =
             prefs.getFloat(KEY_PARTICLE_GLOW, 1f).coerceIn(0f, 2f)
         includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
         themeModeState.value = try {
@@ -626,13 +626,13 @@ class ScannerViewModel @Inject constructor(
 
     fun onParticleSizeChange(scale: Float) {
         val clean = scale.coerceIn(0.5f, 2f)
-        particleSizeScale.value = clean
+        particleSizeScale.floatValue = clean
         prefs.edit { putFloat(KEY_PARTICLE_SIZE, clean) }
     }
 
     fun onParticleGlowChange(scale: Float) {
         val clean = scale.coerceIn(0f, 2f)
-        particleGlowScale.value = clean
+        particleGlowScale.floatValue = clean
         prefs.edit { putFloat(KEY_PARTICLE_GLOW, clean) }
     }
 
