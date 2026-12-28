@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import java.util.Random
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -327,10 +329,12 @@ private fun buildAmbientParticles(
             )
         }
         BackgroundEffect.SNOW -> List(90) {
+            // Depth: far flakes are smaller, dimmer, and slower.
+            val depth = rnd.nextFloat()
             make(
-                size = 0.004f + rnd.nextFloat() * 0.009f,
-                color = Color.White.copy(alpha = 0.35f + rnd.nextFloat() * 0.55f),
-                speed = 0.35f + rnd.nextFloat() * 0.65f,
+                size = 0.0035f + depth * 0.0095f,
+                color = Color.White.copy(alpha = 0.25f + depth * 0.65f),
+                speed = 0.30f + depth * 0.70f,
                 sway = 0.006f + rnd.nextFloat() * 0.016f
             )
         }
@@ -343,18 +347,20 @@ private fun buildAmbientParticles(
             )
         }
         BackgroundEffect.SAKURA -> List(40) {
+            val depth = rnd.nextFloat()
             make(
-                size = 0.011f + rnd.nextFloat() * 0.011f,
-                color = pick(sakuraColors).copy(alpha = 0.55f + rnd.nextFloat() * 0.35f),
-                speed = 0.30f + rnd.nextFloat() * 0.40f,
+                size = 0.009f + depth * 0.013f,
+                color = pick(sakuraColors).copy(alpha = 0.45f + depth * 0.45f),
+                speed = 0.26f + depth * 0.44f,
                 sway = 0.018f + rnd.nextFloat() * 0.035f
             )
         }
         BackgroundEffect.LEAVES -> List(36) {
+            val depth = rnd.nextFloat()
             make(
-                size = 0.013f + rnd.nextFloat() * 0.012f,
-                color = pick(leafColors).copy(alpha = 0.60f + rnd.nextFloat() * 0.30f),
-                speed = 0.35f + rnd.nextFloat() * 0.45f,
+                size = 0.010f + depth * 0.015f,
+                color = pick(leafColors).copy(alpha = 0.50f + depth * 0.40f),
+                speed = 0.30f + depth * 0.50f,
                 sway = 0.014f + rnd.nextFloat() * 0.028f
             )
         }
@@ -367,10 +373,11 @@ private fun buildAmbientParticles(
             )
         }
         BackgroundEffect.BUBBLES -> List(40) {
+            val depth = rnd.nextFloat()
             make(
-                size = 0.008f + rnd.nextFloat() * 0.014f,
-                color = Color.White.copy(alpha = 0.30f + rnd.nextFloat() * 0.35f),
-                speed = 0.35f + rnd.nextFloat() * 0.55f,
+                size = 0.007f + depth * 0.015f,
+                color = Color.White.copy(alpha = 0.22f + depth * 0.40f),
+                speed = 0.30f + depth * 0.60f,
                 sway = 0.010f + rnd.nextFloat() * 0.022f
             )
         }
@@ -383,13 +390,14 @@ private fun buildAmbientParticles(
                 val clusteredX = (center +
                     (rnd.nextFloat() + rnd.nextFloat() + rnd.nextFloat() - 1.5f) * 0.22f)
                     .coerceIn(0f, 1f)
+                val depth = rnd.nextFloat()
                 make(
-                    size = 0.004f + rnd.nextFloat() * 0.007f,
-                    color = pick(emberColors)
-                        .copy(alpha = 0.50f + rnd.nextFloat() * 0.50f),
-                    speed = 0.70f + rnd.nextFloat() * 1.30f,
+                    size = 0.003f + depth * 0.008f,
+                    color = pick(emberColors).copy(alpha = 0.45f + depth * 0.55f),
+                    speed = 0.60f + depth * 1.40f,
                     sway = 0.010f + rnd.nextFloat() * 0.022f,
-                    x = clusteredX
+                    x = clusteredX,
+                    seed = depth
                 )
             }
         }
@@ -403,10 +411,11 @@ private fun buildAmbientParticles(
             )
         }
         BackgroundEffect.HEARTS -> List(30) {
+            val depth = rnd.nextFloat()
             make(
-                size = 0.012f + rnd.nextFloat() * 0.009f,
-                color = pick(heartColors).copy(alpha = 0.50f + rnd.nextFloat() * 0.35f),
-                speed = 0.25f + rnd.nextFloat() * 0.30f,
+                size = 0.010f + depth * 0.011f,
+                color = pick(heartColors).copy(alpha = 0.45f + depth * 0.40f),
+                speed = 0.22f + depth * 0.33f,
                 sway = 0.010f + rnd.nextFloat() * 0.018f
             )
         }
@@ -452,10 +461,11 @@ private fun buildAmbientParticles(
             }
         }
         BackgroundEffect.FEATHERS -> List(28) {
+            val depth = rnd.nextFloat()
             make(
-                size = 0.014f + rnd.nextFloat() * 0.011f,
-                color = Color.White.copy(alpha = 0.40f + rnd.nextFloat() * 0.28f),
-                speed = 0.18f + rnd.nextFloat() * 0.24f,
+                size = 0.012f + depth * 0.013f,
+                color = Color.White.copy(alpha = 0.35f + depth * 0.33f),
+                speed = 0.16f + depth * 0.26f,
                 sway = 0.030f + rnd.nextFloat() * 0.040f
             )
         }
@@ -513,6 +523,16 @@ fun AmbientBackground(
             close()
         }
     }
+    val sakuraPath = remember {
+        // Petal with the characteristic notch split at the tip.
+        Path().apply {
+            moveTo(0f, -0.78f)
+            lineTo(0.20f, -1f)
+            quadraticTo(0.88f, -0.30f, 0f, 1f)
+            quadraticTo(-0.88f, -0.30f, -0.20f, -1f)
+            close()
+        }
+    }
     val heartPath = remember {
         Path().apply {
             moveTo(0f, 0.85f)
@@ -559,6 +579,36 @@ fun AmbientBackground(
         if (w <= 0f || h <= 0f) return@Canvas
         val minSide = size.minDimension
         val cycle = phase.toDouble() * 2.0 * PI
+        // Slow global wind gust shared by the falling effects.
+        val wind = sin(cycle * 0.5).toFloat()
+
+        // RGB lerp keeping the first colour's alpha (shading/tinting helper).
+        fun mix(a: Color, b: Color, t: Float): Color {
+            val c = t.coerceIn(0f, 1f)
+            return Color(
+                a.red + (b.red - a.red) * c,
+                a.green + (b.green - a.green) * c,
+                a.blue + (b.blue - a.blue) * c,
+                a.alpha
+            )
+        }
+
+        // Soft gaussian-style disc: layered falloff instead of a hard edge.
+        fun softCircle(center: Offset, radius: Float, color: Color) {
+            val peak = color.alpha
+            if (peak <= 0f || radius <= 0f) return
+            drawCircle(color.copy(alpha = peak * 0.16f), radius = radius, center = center)
+            drawCircle(
+                color.copy(alpha = peak * 0.36f),
+                radius = radius * 0.68f, center = center
+            )
+            drawCircle(
+                color.copy(alpha = peak * 0.64f),
+                radius = radius * 0.42f, center = center
+            )
+            drawCircle(color, radius = radius * 0.20f, center = center)
+        }
+
         for (p in particles) {
             val t = cycle + p.phase * 2.0 * PI
             val s = p.size * minSide * safeSizeScale
@@ -568,6 +618,15 @@ fun AmbientBackground(
                     val yy = p.y * (1f - 2f * p.speed) + p.speed +
                         cos(t).toFloat() * p.speed
                     val angle = p.baseAngle + phase * 360f * p.spin
+                    // Foil glint: brightness swings as the piece turns.
+                    val glint = sin(t * 2.2 + p.phase * 20.0).toFloat()
+                    val lit = mix(p.color, Color.White, glint.coerceAtLeast(0f) * 0.55f)
+                    val shaded = mix(p.color, Color.Black, (-glint).coerceAtLeast(0f) * 0.30f)
+                    val brush = Brush.linearGradient(
+                        colors = listOf(lit, p.color, shaded),
+                        start = Offset(0f, -0.6f),
+                        end = Offset(0f, 0.6f)
+                    )
                     withTransform({
                         translate(cx, yy * h)
                         rotate(angle, pivot = Offset.Zero)
@@ -575,78 +634,181 @@ fun AmbientBackground(
                     }) {
                         when (p.shape) {
                             0 -> drawRect(
-                                p.color,
+                                brush,
                                 topLeft = Offset(-0.5f, -0.5f),
                                 size = Size(1f, 1f)
                             )
-                            1 -> drawPath(unitStar, p.color)
-                            else -> drawCircle(p.color, radius = 0.45f)
+                            1 -> drawPath(unitStar, brush)
+                            else -> drawCircle(brush, radius = 0.45f, center = Offset.Zero)
                         }
                     }
                 }
                 BackgroundEffect.SNOW -> {
                     val yy = fract01(p.y + phase * p.speed)
-                    val cx = (p.x + sin(t).toFloat() * p.sway) * w
-                    val twinkle = 0.75f + 0.25f * sin(t * 3.0).toFloat()
-                    drawCircle(
-                        p.color.copy(alpha = p.color.alpha * twinkle),
-                        radius = s * 0.5f,
-                        center = Offset(cx, yy * h)
+                    val cx = (p.x + sin(t).toFloat() * p.sway +
+                        wind * 0.012f * p.seed) * w
+                    val center = Offset(cx, yy * h)
+                    val twinkle = 0.80f + 0.20f * sin(t * 3.0).toFloat()
+                    softCircle(
+                        center,
+                        s * 0.95f,
+                        Color.White.copy(alpha = p.color.alpha * twinkle * 0.8f)
                     )
+                    // Near flakes catch a sparkle glint.
+                    if (p.seed > 0.72f) {
+                        val ga = (p.color.alpha *
+                            (0.5f + 0.5f * sin(t * 5.0).toFloat().coerceAtLeast(0f)) * 0.7f)
+                            .coerceIn(0f, 1f)
+                        val gl = s * 1.6f
+                        drawLine(
+                            Color.White.copy(alpha = ga),
+                            start = Offset(center.x - gl, center.y),
+                            end = Offset(center.x + gl, center.y),
+                            strokeWidth = 1.1f, cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            Color.White.copy(alpha = ga),
+                            start = Offset(center.x, center.y - gl),
+                            end = Offset(center.x, center.y + gl),
+                            strokeWidth = 1.1f, cap = StrokeCap.Round
+                        )
+                    }
                 }
                 BackgroundEffect.RAIN -> {
+                    val slant = 0.34f + wind * 0.10f
                     val yy = fract01(p.y + phase * p.speed)
-                    val cx = fract01(p.x - yy * 0.12f) * w
-                    val len = (0.035f + p.seed * 0.030f) * h
-                    val dx = len * 0.38f
+                    val cx = fract01(p.x - yy * slant) * w
+                    val depth = 0.45f + 0.55f * p.seed
+                    val len = (0.030f + p.seed * 0.038f) * h * safeSizeScale
+                    val dx = len * slant
                     val cy = yy * h
+                    val top = Offset(cx - dx / 2f, cy - len / 2f)
+                    val bot = Offset(cx + dx / 2f, cy + len / 2f)
+                    val mid = Offset((top.x + bot.x) / 2f, (top.y + bot.y) / 2f)
+                    val width = (1.1f * depth * safeSizeScale).coerceAtLeast(0.7f)
+                    // Wide faint pass, core pass, bright head segment: a fake
+                    // gradient streak without per-drop shaders.
                     drawLine(
-                        p.color,
-                        start = Offset(cx - dx / 2f, cy - len / 2f),
-                        end = Offset(cx + dx / 2f, cy + len / 2f),
-                        strokeWidth = 1f + p.seed * 1.4f,
-                        cap = StrokeCap.Round
+                        p.color.copy(alpha = p.color.alpha * 0.35f * depth),
+                        start = top, end = bot,
+                        strokeWidth = width * 2.4f, cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        p.color.copy(alpha = p.color.alpha * 0.75f * depth),
+                        start = top, end = bot,
+                        strokeWidth = width, cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        mix(p.color, Color.White, 0.5f)
+                            .copy(alpha = (p.color.alpha * depth).coerceAtMost(1f)),
+                        start = mid, end = bot,
+                        strokeWidth = width, cap = StrokeCap.Round
                     )
                 }
                 BackgroundEffect.SAKURA, BackgroundEffect.LEAVES -> {
+                    val isSakura = resolved == BackgroundEffect.SAKURA
                     val yy = fract01(p.y + phase * p.speed)
-                    val flutter = if (resolved == BackgroundEffect.SAKURA) 1.7 else 1.3
-                    val cx = (p.x + sin(t * flutter).toFloat() * p.sway * 1.6f) * w
-                    val spinFactor = if (resolved == BackgroundEffect.SAKURA) 0.5f else 1.2f
+                    val flutter = if (isSakura) 1.7 else 1.3
+                    val cx = (p.x + sin(t * flutter).toFloat() * p.sway * 1.6f +
+                        wind * 0.010f) * w
+                    val spinFactor = if (isSakura) 0.5f else 1.2f
                     val angle = p.baseAngle + phase * 360f * p.spin * spinFactor +
                         sin(t * 2.0).toFloat() * 35f
+                    // Tumble foreshortening: the piece flips edge-on as it falls.
+                    val flip = abs(cos(t * flutter + p.phase * 6.28318)).toFloat()
+                        .coerceAtLeast(0.18f)
+                    val deep = if (isSakura) {
+                        mix(p.color, Color(0xFFFF6FA5), 0.45f)
+                    } else {
+                        mix(p.color, Color(0xFF7C2D12), 0.40f)
+                    }
+                    val brush = Brush.linearGradient(
+                        colors = listOf(mix(p.color, Color.White, 0.38f), p.color, deep),
+                        start = Offset(0f, -1f),
+                        end = Offset(0f, 1f)
+                    )
                     withTransform({
                         translate(cx, yy * h)
                         rotate(angle, pivot = Offset.Zero)
-                        scale(s, s, pivot = Offset.Zero)
+                        scale(s * flip, s, pivot = Offset.Zero)
                     }) {
-                        drawPath(petalPath, p.color)
+                        drawPath(if (isSakura) sakuraPath else petalPath, brush)
+                        drawLine(
+                            deep.copy(alpha = p.color.alpha * 0.65f),
+                            start = Offset(0f, -0.85f),
+                            end = Offset(0f, 0.95f),
+                            strokeWidth = 0.07f,
+                            cap = StrokeCap.Round
+                        )
                     }
                 }
                 BackgroundEffect.HEARTS -> {
                     val yy = fract01(p.y + phase * p.speed)
                     val cx = (p.x + sin(t * 1.5).toFloat() * p.sway) * w
                     val angle = sin(t * 1.5).toFloat() * 18f
+                    val brush = Brush.linearGradient(
+                        colors = listOf(
+                            mix(p.color, Color.White, 0.30f),
+                            p.color,
+                            mix(p.color, Color(0xFF9F1239), 0.35f)
+                        ),
+                        start = Offset(0f, -0.8f),
+                        end = Offset(0f, 0.9f)
+                    )
                     withTransform({
                         translate(cx, yy * h)
                         rotate(angle, pivot = Offset.Zero)
                         scale(s, s, pivot = Offset.Zero)
                     }) {
-                        drawPath(heartPath, p.color)
+                        withTransform({ translate(0f, 0.10f) }) {
+                            drawPath(
+                                heartPath,
+                                Color.Black.copy(alpha = p.color.alpha * 0.18f)
+                            )
+                        }
+                        drawPath(heartPath, brush)
+                        drawOval(
+                            Color.White.copy(alpha = p.color.alpha * 0.35f),
+                            topLeft = Offset(-0.52f, -0.52f),
+                            size = Size(0.34f, 0.22f)
+                        )
                     }
                 }
                 BackgroundEffect.FEATHERS -> {
                     val yy = fract01(p.y + phase * p.speed)
-                    val cx = (p.x + sin(t * 0.9).toFloat() * p.sway) * w
+                    val cx = (p.x + sin(t * 0.9).toFloat() * p.sway +
+                        wind * 0.014f) * w
                     val angle = sin(t * 1.2).toFloat() * 30f
+                    val flip = abs(cos(t * 0.9 + p.phase * 6.28318)).toFloat()
+                        .coerceAtLeast(0.25f)
+                    val brush = Brush.linearGradient(
+                        colors = listOf(
+                            mix(p.color, Color.White, 0.25f),
+                            p.color,
+                            p.color.copy(alpha = p.color.alpha * 0.5f)
+                        ),
+                        start = Offset(0f, -1f),
+                        end = Offset(0f, 1f)
+                    )
                     withTransform({
                         translate(cx, yy * h)
                         rotate(angle, pivot = Offset.Zero)
-                        scale(s, s, pivot = Offset.Zero)
+                        scale(s * flip, s, pivot = Offset.Zero)
                     }) {
-                        drawPath(featherPath, p.color)
+                        drawPath(featherPath, brush)
+                        // Barbs fanning from the stem.
+                        for (by in listOf(-0.55f, -0.25f, 0.05f, 0.35f, 0.62f)) {
+                            drawLine(
+                                p.color.copy(alpha = p.color.alpha * 0.35f),
+                                start = Offset(0f, by),
+                                end = Offset(0.34f * (1f - abs(by) * 0.5f), by - 0.17f),
+                                strokeWidth = 0.045f,
+                                cap = StrokeCap.Round
+                            )
+                        }
                         drawLine(
-                            p.color.copy(alpha = p.color.alpha * 0.8f),
+                            mix(p.color, Color(0xFF8D8D8D), 0.55f)
+                                .copy(alpha = p.color.alpha * 0.8f),
                             start = Offset(0f, -0.9f),
                             end = Offset(0f, 1f),
                             strokeWidth = 0.07f,
@@ -658,40 +820,68 @@ fun AmbientBackground(
                     val wander = p.seed * 2.0 * PI
                     val cx = (p.x + sin(t * 0.6 + wander).toFloat() * p.sway) * w
                     val cy = (p.y + cos(t * 0.45 + wander).toFloat() * p.sway * 0.7f) * h
-                    val pulse = (sin(t * 2.2 + p.phase * 6.28318).toFloat() + 1f) / 2f
                     val center = Offset(cx, cy)
-                    drawCircle(
-                        p.color.copy(
-                            alpha = (pulse * 0.28f * safeGlowScale).coerceIn(0f, 1f)
-                        ),
-                        radius = s * 2.4f,
-                        center = center
+                    val pulse = ((sin(t * 2.2 + p.phase * 6.28318).toFloat() + 1f) / 2f) *
+                        (0.65f + 0.35f * sin(t * 5.1 + p.phase * 31.0).toFloat()
+                            .coerceAtLeast(0f))
+                    val halo = mix(p.color, Color(0xFFB2FF59), 0.45f)
+                    softCircle(
+                        center,
+                        s * 3.2f * (0.7f + 0.3f * pulse),
+                        halo.copy(
+                            alpha = (pulse * 0.40f * safeGlowScale).coerceIn(0f, 1f)
+                        )
                     )
+                    // Tiny dark body speck above the glowing abdomen.
                     drawCircle(
-                        p.color.copy(alpha = 0.25f + 0.75f * pulse),
-                        radius = s * (0.7f + 0.4f * pulse),
-                        center = center
+                        Color(0xFF263238).copy(alpha = 0.35f),
+                        radius = s * 0.38f,
+                        center = Offset(cx - s * 0.3f, cy - s * 0.35f)
+                    )
+                    softCircle(
+                        center,
+                        s * 1.1f,
+                        Color(0xFFFFFDE7).copy(
+                            alpha = (0.25f + 0.75f * pulse).coerceIn(0f, 1f)
+                        )
                     )
                 }
                 BackgroundEffect.BUBBLES -> {
                     val yy = 1f - fract01(p.y + phase * p.speed)
                     val cx = (p.x + sin(t).toFloat() * p.sway) * w
                     val cy = yy * h
-                    drawCircle(
-                        p.color.copy(alpha = p.color.alpha * 0.22f),
-                        radius = s,
-                        center = Offset(cx, cy)
+                    val center = Offset(cx, cy)
+                    val depth = 0.4f + 0.6f * p.seed
+                    softCircle(
+                        center, s,
+                        p.color.copy(alpha = p.color.alpha * 0.30f * depth)
                     )
                     drawCircle(
-                        p.color,
+                        mix(p.color, Color(0xFFA5F3FC), 0.35f)
+                            .copy(alpha = p.color.alpha * (0.35f + 0.45f * depth)),
                         radius = s,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = (s * 0.10f).coerceAtLeast(1f))
+                        center = center,
+                        style = Stroke(width = (s * 0.055f).coerceAtLeast(1f))
                     )
-                    drawCircle(
-                        Color.White.copy(alpha = 0.45f),
-                        radius = s * 0.16f,
-                        center = Offset(cx - s * 0.32f, cy - s * 0.32f)
+                    // Specular highlight (layered soft disc) + bounce arc.
+                    val spec = Offset(cx - s * 0.34f, cy - s * 0.36f)
+                    softCircle(
+                        spec, s * 0.30f,
+                        Color.White.copy(alpha = 0.28f + 0.40f * depth)
+                    )
+                    softCircle(
+                        spec, s * 0.15f,
+                        Color.White.copy(alpha = 0.35f + 0.45f * depth)
+                    )
+                    drawArc(
+                        Color.White.copy(alpha = 0.14f * depth),
+                        startAngle = 25f, sweepAngle = 70f, useCenter = false,
+                        topLeft = Offset(cx - s * 0.72f, cy - s * 0.72f),
+                        size = Size(s * 1.44f, s * 1.44f),
+                        style = Stroke(
+                            width = (s * 0.07f).coerceAtLeast(1f),
+                            cap = StrokeCap.Round
+                        )
                     )
                 }
                 BackgroundEffect.EMBERS -> {
@@ -702,53 +892,70 @@ fun AmbientBackground(
                     val cy = yy * h
                     val flicker = (0.55f + 0.45f *
                         sin(t * 7.0 + p.phase * 20.0).toFloat() *
-                        sin(t * 3.1).toFloat()).coerceIn(0.15f, 1f)
+                        sin(t * 3.1).toFloat() +
+                        0.12f * sin(t * 13.0 + p.seed * 40.0).toFloat())
+                        .coerceIn(0.15f, 1f)
                     val head = Offset(cx, cy)
                     val trailLen = (0.018f + p.seed * 0.030f) * h *
                         safeSizeScale * (0.7f + 0.3f * flicker)
-                    val trail = Offset(cx + trailLen * 0.24f, cy + trailLen)
+                    val dirx = if (p.seed > 0.5f) 0.22f else -0.16f
+                    val trail = Offset(cx + trailLen * dirx, cy + trailLen)
+                    val mid = Offset((trail.x + head.x) / 2f, (trail.y + head.y) / 2f)
                     val core = if (p.seed > 0.55f) Color(0xFFFFE082) else p.color
-                    drawCircle(
+                    softCircle(
+                        head, s * 3.1f,
                         p.color.copy(
-                            alpha = (p.color.alpha * flicker * 0.16f * safeGlowScale)
+                            alpha = (p.color.alpha * flicker * 0.30f * safeGlowScale)
                                 .coerceIn(0f, 1f)
-                        ),
-                        radius = s * 3.4f,
-                        center = head
+                        )
                     )
-                    drawCircle(
+                    softCircle(
+                        head, s * 1.6f,
                         p.color.copy(
-                            alpha = (p.color.alpha * flicker * 0.32f * safeGlowScale)
+                            alpha = (p.color.alpha * flicker * 0.45f * safeGlowScale)
                                 .coerceIn(0f, 1f)
-                        ),
-                        radius = s * 1.9f,
-                        center = head
+                        )
+                    )
+                    // Tapered trail: faint tail to bright head segment.
+                    drawLine(
+                        p.color.copy(alpha = p.color.alpha * flicker * 0.22f),
+                        start = trail, end = mid,
+                        strokeWidth = (s * 0.30f).coerceAtLeast(1f),
+                        cap = StrokeCap.Round
                     )
                     drawLine(
                         p.color.copy(alpha = p.color.alpha * flicker * 0.55f),
-                        start = trail,
-                        end = head,
-                        strokeWidth = (s * 0.55f).coerceAtLeast(1.4f),
+                        start = mid, end = head,
+                        strokeWidth = (s * 0.42f).coerceAtLeast(1.2f),
                         cap = StrokeCap.Round
                     )
                     drawLine(
                         core.copy(alpha = flicker * 0.95f),
-                        start = trail,
+                        start = Offset((mid.x + head.x) / 2f, (mid.y + head.y) / 2f),
                         end = head,
-                        strokeWidth = (s * 0.22f).coerceAtLeast(0.8f),
+                        strokeWidth = (s * 0.20f).coerceAtLeast(0.8f),
                         cap = StrokeCap.Round
                     )
-                    drawCircle(
-                        core.copy(alpha = flicker),
-                        radius = s * 0.5f,
-                        center = head
+                    softCircle(
+                        head, s * 0.85f,
+                        core.copy(alpha = flicker * 0.9f)
                     )
                 }
                 BackgroundEffect.TWINKLE -> {
-                    val pulse = (sin(t * 2.5 + p.phase * 6.28318).toFloat() + 1f) / 2f
-                    val scale = s * (0.5f + 0.5f * pulse)
+                    val px = p.x * w
+                    val py = p.y * h
+                    val raw = (sin(t * 2.5 + p.phase * 6.28318).toFloat() + 1f) / 2f
+                    val pulse = raw * raw * (3f - 2f * raw)
+                    softCircle(
+                        Offset(px, py), s * 1.7f,
+                        p.color.copy(
+                            alpha = (p.color.alpha * pulse * 0.35f * safeGlowScale)
+                                .coerceIn(0f, 1f)
+                        )
+                    )
+                    val scale = s * (0.45f + 0.55f * pulse)
                     withTransform({
-                        translate(p.x * w, p.y * h)
+                        translate(px, py)
                         rotate(p.baseAngle, pivot = Offset.Zero)
                         scale(scale, scale, pivot = Offset.Zero)
                     }) {
@@ -757,15 +964,46 @@ fun AmbientBackground(
                             p.color.copy(alpha = p.color.alpha * (0.25f + 0.75f * pulse))
                         )
                     }
+                    val fl = s * 2.1f * (0.4f + 0.6f * pulse) * safeSizeScale
+                    val fa = (p.color.alpha * pulse * 0.55f).coerceIn(0f, 1f)
+                    drawLine(
+                        p.color.copy(alpha = fa),
+                        start = Offset(px - fl, py), end = Offset(px + fl, py),
+                        strokeWidth = 1.1f, cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        p.color.copy(alpha = fa),
+                        start = Offset(px, py - fl), end = Offset(px, py + fl),
+                        strokeWidth = 1.1f, cap = StrokeCap.Round
+                    )
+                    softCircle(
+                        Offset(px, py), s * 0.4f,
+                        Color.White.copy(alpha = pulse * 0.9f)
+                    )
                 }
                 BackgroundEffect.BOKEH -> {
                     val cx = (p.x + sin(t * 0.5).toFloat() * p.sway) * w
                     val cy = (p.y + cos(t * 0.4).toFloat() * p.sway) * h
+                    val center = Offset(cx, cy)
                     val pulse = 0.8f + 0.2f * sin(t + p.phase * 6.28318).toFloat()
-                    drawCircle(
-                        p.color.copy(alpha = p.color.alpha * pulse),
-                        radius = s,
-                        center = Offset(cx, cy)
+                    val brush = Brush.radialGradient(
+                        colorStops = listOf(
+                            0f to p.color.copy(alpha = p.color.alpha * 0.35f * pulse),
+                            0.62f to p.color.copy(alpha = p.color.alpha * 0.85f * pulse),
+                            0.88f to mix(p.color, Color.White, 0.30f).copy(
+                                alpha = (p.color.alpha * 1.1f * pulse).coerceAtMost(1f)
+                            ),
+                            1f to p.color.copy(alpha = 0f)
+                        ),
+                        center = center,
+                        radius = s
+                    )
+                    drawCircle(brush, radius = s, center = center)
+                    softCircle(
+                        center, s * 0.35f,
+                        mix(p.color, Color.White, 0.4f).copy(
+                            alpha = p.color.alpha * 0.5f * pulse
+                        )
                     )
                 }
                 BackgroundEffect.SHOOTING_STARS -> {
@@ -777,18 +1015,43 @@ fun AmbientBackground(
                         val headY = (p.y + prog * 0.20f) * h
                         val tailLen = 0.16f * w * (0.4f + 0.6f * fade)
                         val head = Offset(headX, headY)
+                        val tail = Offset(
+                            headX + tailLen * 0.88f,
+                            headY - tailLen * 0.47f
+                        )
+                        val brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0f),
+                                Color.White.copy(alpha = 0.45f * fade),
+                                Color.White.copy(alpha = 0.95f * fade)
+                            ),
+                            start = tail,
+                            end = head
+                        )
                         drawLine(
-                            Color.White.copy(alpha = 0.85f * fade),
-                            start = Offset(headX + tailLen * 0.88f, headY - tailLen * 0.47f),
-                            end = head,
-                            strokeWidth = 2.5f,
+                            brush, start = tail, end = head,
+                            strokeWidth = 6f * safeSizeScale,
+                            cap = StrokeCap.Round, alpha = 0.35f
+                        )
+                        drawLine(
+                            brush, start = tail, end = head,
+                            strokeWidth = 2.2f * safeSizeScale,
                             cap = StrokeCap.Round
                         )
-                        drawCircle(
-                            Color.White.copy(alpha = fade),
-                            radius = 2.5f + 2f * fade,
-                            center = head
+                        softCircle(
+                            head, (3f + 3f * fade) * safeSizeScale,
+                            Color.White.copy(alpha = fade)
                         )
+                        val starScale = (4f + 4f * fade) * safeSizeScale
+                        withTransform({
+                            translate(headX, headY)
+                            scale(starScale, starScale, pivot = Offset.Zero)
+                        }) {
+                            drawPath(
+                                unitStar,
+                                Color.White.copy(alpha = fade * 0.9f)
+                            )
+                        }
                     }
                 }
                 BackgroundEffect.FIREWORKS -> {
@@ -797,29 +1060,56 @@ fun AmbientBackground(
                     val maxDist = (0.10f + p.seed * 0.14f) * minSide
                     val dist = local * maxDist
                     val droop = local * local * 0.06f * h
+                    val burstCenter = Offset(p.x * w, p.y * h)
                     val cx = p.x * w + cos(radians).toFloat() * dist
                     val cy = p.y * h + sin(radians).toFloat() * dist + droop
-                    val fade = (1f - local).coerceIn(0f, 1f)
-                    val prevCx = p.x * w + cos(radians).toFloat() * dist * 0.92f
-                    val prevCy = p.y * h + sin(radians).toFloat() * dist * 0.92f + droop
+                    val headPos = Offset(cx, cy)
+                    val prevPos = Offset(
+                        p.x * w + cos(radians).toFloat() * dist * 0.92f,
+                        p.y * h + sin(radians).toFloat() * dist * 0.92f + droop
+                    )
+                    val midPos = Offset(
+                        (prevPos.x + headPos.x) / 2f,
+                        (prevPos.y + headPos.y) / 2f
+                    )
+                    var fade = (1f - local).coerceIn(0f, 1f)
+                    if (local > 0.78f) {
+                        fade *= 0.6f + 0.4f * sin(t * 28.0 + p.phase * 40.0).toFloat()
+                    }
+                    if (local < 0.10f) {
+                        softCircle(
+                            burstCenter, maxDist * 0.4f,
+                            p.color.copy(
+                                alpha = ((0.10f - local) * 1.5f * safeGlowScale)
+                                    .coerceIn(0f, 1f)
+                            )
+                        )
+                    }
+                    val headCol = mix(p.color, Color.White, (1f - local) * 0.35f)
                     drawLine(
-                        p.color.copy(alpha = p.color.alpha * fade),
-                        start = Offset(prevCx, prevCy),
-                        end = Offset(cx, cy),
-                        strokeWidth = 1.6f,
+                        p.color.copy(alpha = p.color.alpha * fade * 0.35f),
+                        start = prevPos, end = midPos,
+                        strokeWidth = 2.4f * safeSizeScale,
                         cap = StrokeCap.Round
                     )
-                    drawCircle(
-                        p.color.copy(alpha = p.color.alpha * fade),
-                        radius = s * 0.4f,
-                        center = Offset(cx, cy)
+                    drawLine(
+                        headCol.copy(alpha = p.color.alpha * fade),
+                        start = midPos, end = headPos,
+                        strokeWidth = 1.5f * safeSizeScale,
+                        cap = StrokeCap.Round
+                    )
+                    softCircle(
+                        headPos, s * 1.8f,
+                        headCol.copy(
+                            alpha = (p.color.alpha * fade * 0.5f * safeGlowScale)
+                                .coerceIn(0f, 1f)
+                        )
                     )
                 }
             }
         }
     }
 }
-
 /** Line icon for a [BackgroundEffect], drawn in the app's stroke style. */
 @Composable
 fun ParticleEffectIcon(
