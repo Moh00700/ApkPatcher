@@ -1120,7 +1120,7 @@ object ApkAnalyzer {
                         (returnTypeName == "V" || returnTypeName == classType) &&
                         paramCount > 0 && (hasBoolOrIntPut || hasPrefPutBoolean)
                     val setterInfo = if (setterEligible) {
-                        detectSetterForce(method, classType, classContext, instructions, impl)
+                        detectSetterForce(method, classType, effectiveContext, instructions, impl)
                     } else {
                         null
                     }
@@ -2003,7 +2003,7 @@ object ApkAnalyzer {
         // out of the graph walk.
         val phaseB = phaseBBase + cheapScored.filter { (c, _, _) ->
             (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate ||
-                c.purchaseMapGate) &&
+                c.purchaseMapGate || c.delegateGate) &&
                 phaseBBase.none { it.first.signature == c.signature }
         }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
@@ -2057,7 +2057,8 @@ object ApkAnalyzer {
         // Tier-switch and enum-source gates always survive the display cap.
         for (s in unique) {
             if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate ||
-                    s.candidate.mapPremiumGate || s.candidate.purchaseMapGate) &&
+                    s.candidate.mapPremiumGate || s.candidate.purchaseMapGate ||
+                    s.candidate.delegateGate) &&
                 topSigs.add(s.candidate.signature)
             ) {
                 top.add(s)
@@ -2598,6 +2599,17 @@ object ApkAnalyzer {
             val floor = maxOf(0, i - 6)
             while (j >= floor) {
                 val prev = instructions[j]
+                // Loose fallback: the key register was just produced by any
+                // invoke's move-result (the product-id call pattern above
+                // with an obfuscated/renamed billing API surface).
+                val prevOne = prev as? OneRegisterInstruction
+                if (prevOne != null && prevOne.registerA == five.registerD &&
+                    prev.opcode.name.startsWith("move-result") &&
+                    j - 1 >= floor &&
+                    instructions[j - 1].opcode.name.startsWith("invoke")
+                ) {
+                    return true
+                }
                 val prevRef = (prev as? ReferenceInstruction)?.reference as? MethodReference
                 if (prevRef != null &&
                     prevRef.returnType.toString() == "Ljava/lang/String;" &&
@@ -3626,6 +3638,7 @@ object ApkAnalyzer {
                 candidate.featureFlagSdk ||
                 candidate.prefReadDefaultFlip ||
                 candidate.purchaseMapGate ||
+                candidate.setterForce ||
                 candidate.longExpiryGate ||
                 candidate.reactiveAccessor ||
                 candidate.reactiveFlip ||
