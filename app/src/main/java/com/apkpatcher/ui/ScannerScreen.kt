@@ -204,6 +204,7 @@ fun ScannerScreen(
     onPickInstalledApp: (String) -> Unit = {},
     keystoreFileName: String? = null,
     keystoreActive: Boolean = false,
+    keystoreFingerprint: String? = null,
     onPickKeystoreFile: () -> Unit = {},
     onUnlockKeystore: (String) -> Unit = {},
     onClearKeystore: () -> Unit = {}
@@ -449,6 +450,7 @@ fun ScannerScreen(
                         onClearCache = onClearCache,
                         keystoreFileName = keystoreFileName,
                         keystoreActive = keystoreActive,
+                        keystoreFingerprint = keystoreFingerprint,
                         onPickKeystoreFile = onPickKeystoreFile,
                         onUnlockKeystore = onUnlockKeystore,
                         onClearKeystore = onClearKeystore
@@ -2184,6 +2186,10 @@ private fun PatchContent(
                 }
             }
         }
+        }
+        val serverCount = results.count { it.serverEnforced }
+        if (serverCount > 0) {
+            item { ServerGateCard(serverCount) }
         }
         item {
         Spacer(Modifier.height(18.dp))

@@ -1358,7 +1358,10 @@ object ApkPatcher {
         ZipFile(apk).use { zip ->
             val entries = zip.entries().asSequence().filter { isRootDexEntry(it.name) }.toList()
             for (entry in entries) {
-                val tmp = File(tempDir, "src_${entry.name.replace('/', '_')}")
+                val tmp = File(
+                    tempDir,
+                    "src_${entry.name.replace('/', '_').replace('\\', '_')}"
+                )
                 zip.getInputStream(entry).use { input ->
                     FileOutputStream(tmp).use { output -> input.copyTo(output) }
                 }
@@ -4342,7 +4345,10 @@ object ApkPatcher {
         targets: List<Target>,
         tempDir: File
     ): List<String> {
-        val tmp = File(tempDir, "verify_${entryName.replace('/', '_')}")
+        val tmp = File(
+            tempDir,
+            "verify_${entryName.replace('/', '_').replace('\\', '_')}"
+        )
         val results = ArrayList<String>()
         try {
             tmp.writeBytes(bytes)

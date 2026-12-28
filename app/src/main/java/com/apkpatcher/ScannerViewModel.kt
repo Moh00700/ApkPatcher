@@ -137,6 +137,7 @@ class ScannerViewModel @Inject constructor(
     val cacheSizeBytes = mutableLongStateOf(0L)
     val keystoreFileName = mutableStateOf<String?>(null)
     val keystoreActive = mutableStateOf(false)
+    val keystoreFingerprint = mutableStateOf<String?>(null)
     private var pendingKeystoreFile: File? = null
     val installedApps = mutableStateListOf<InstalledAppItem>()
     val isLoadingInstalledApps = mutableStateOf(false)
@@ -228,6 +229,7 @@ class ScannerViewModel @Inject constructor(
                 prefs.getString(KEY_KEYSTORE_LABEL, null) ?: storedKeystore.name
         }
         keystoreActive.value = DeviceApkSigner.isImportedActive
+        refreshKeystoreFingerprint()
 
         viewModelScope.launch {
             historyDao.observeRecent().collect { records ->
@@ -640,6 +642,7 @@ class ScannerViewModel @Inject constructor(
 
     fun refreshCacheSize() {
         viewModelScope.launch(Dispatchers.IO) {
+            refreshKeystoreFingerprint()
             cacheSizeBytes.longValue = FileUtil.directorySizeBytes(appContext.cacheDir)
         }
     }
@@ -727,6 +730,7 @@ class ScannerViewModel @Inject constructor(
                 DeviceApkSigner.importPkcs12(file.readBytes(), password)
                 withContext(Dispatchers.Main) {
                     keystoreActive.value = true
+                    refreshKeystoreFingerprint()
                     errorMessage.value = null
                 }
             } catch (t: Throwable) {
@@ -741,6 +745,11 @@ class ScannerViewModel @Inject constructor(
     fun clearImportedKeystore() {
         DeviceApkSigner.clearImported()
         keystoreActive.value = false
+        refreshKeystoreFingerprint()
+    }
+
+    private fun refreshKeystoreFingerprint() {
+        keystoreFingerprint.value = DeviceApkSigner.activeCertificateFingerprintSha256()
     }
 
     private fun displayNameOf(uri: Uri): String? = try {

@@ -497,6 +497,7 @@ object ApkAnalyzer {
         val prefWrapperGate: Boolean = false,
         val flowGate: Boolean = false,
         val tierSwitchGate: Boolean = false,
+        val enumSourceGate: Boolean = false,
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
@@ -1404,6 +1405,38 @@ object ApkAnalyzer {
                         ?: if (tierSwitchGate) enumParamType else null
                     val enumFieldName = premiumSealedTier?.second
                         ?: if (tierSwitchGate) premiumEnumByParam else null
+                    // Entitlement source mapping: a String -> tier-enum
+                    // converter (server tier strings mapped via name()/
+                    // hashCode switches). Forcing its return to the premium
+                    // constant overrides the server value at the source,
+                    // before every downstream gate reads the tier.
+                    val hasEnumNameSwitch = instructions.any { ins ->
+                        val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                        ref != null && (
+                            (ref.definingClass == "Ljava/lang/Enum;" && ref.name == "name") ||
+                                (ref.definingClass == "Ljava/lang/String;" &&
+                                    (ref.name == "hashCode" || ref.name == "equals"))
+                            )
+                    }
+                    val enumSourceGate = impl != null &&
+                        paramCount == 1 && firstParam == "Ljava/lang/String;" &&
+                        premiumEnumConstant != null &&
+                        returnTypeName != "Ljava/lang/Object;" &&
+                        cls.superclass != "Ljava/lang/Enum;" &&
+                        methodName != "valueOf" &&
+                        methodName !in LIFECYCLE_NAMES &&
+                        instructions.size in 3..400 &&
+                        hasEnumNameSwitch &&
+                        (STATE_NAME_HINT.containsMatchIn(methodName) ||
+                            STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
+                            classContext ||
+                            classType.contains("/network/", ignoreCase = true) ||
+                            classType.contains("Mapper", ignoreCase = true))
+                    if (enumSourceGate && evidence.size < 6) {
+                        evidence.add(
+                            "converts a string value to the premium tier enum (server/source mapping)"
+                        )
+                    }
                     val enumStateGate = impl != null &&
                         enumConstantName != null &&
                         // Erased-generic getters (Metro Factory.invoke(): Object)
@@ -1418,13 +1451,13 @@ object ApkAnalyzer {
                         (paramCount == 0 ||
                             (paramCount == 1 && firstParam == classType &&
                                 cls.superclass == "Ljava/lang/Enum;") ||
-                            tierSwitchGate) &&
-                        (tierSwitchGate ||
+                            tierSwitchGate || enumSourceGate) &&
+                        (tierSwitchGate || enumSourceGate ||
                             STATE_NAME_HINT.containsMatchIn(methodName) ||
                             STATE_NAME_HINT.containsMatchIn(returnTypeName) ||
                             classContext) &&
                         methodName !in LIFECYCLE_NAMES &&
-                        (instructions.size in 1..40 || tierSwitchGate)
+                        (instructions.size in 1..40 || tierSwitchGate || enumSourceGate)
 
                     // Ad / analytics wrapper: a small void method whose only
                     // non-framework calls go to known tracker SDKs. Skipping it
@@ -1618,6 +1651,7 @@ object ApkAnalyzer {
                         prefWrapperGate = prefWrapperGate,
                         flowGate = flowGate,
                         tierSwitchGate = tierSwitchGate,
+                        enumSourceGate = enumSourceGate,
                         longExpiryGate = longExpiryGate,
                         reactiveAccessor = reactiveAccessor,
                         reactiveFlip = reactiveFlip,
@@ -1872,6 +1906,7 @@ object ApkAnalyzer {
             if (c.prefReadDefaultFlip) score += 18
             if (c.flowGate) score += 18
             if (c.tierSwitchGate) score += 18
+            if (c.enumSourceGate) score += 18
             if (c.longExpiryGate) score += 18
             if (c.reactiveAccessor) score += 14
             if (c.reactiveFlip) score += 18
@@ -1897,10 +1932,12 @@ object ApkAnalyzer {
                     .thenByDescending { it.third }
             )
             .take(MAX_SCORED_CANDIDATES)
-        // Tier-switch setters/factories are direct unlock levers with modest
-        // cheap scores; never let them be crowded out of the graph walk.
+        // Tier-switch setters/factories and enum-source mappers are direct
+        // unlock levers with modest cheap scores; never let them be crowded
+        // out of the graph walk.
         val phaseB = phaseBBase + cheapScored.filter { (c, _, _) ->
-            c.tierSwitchGate && phaseBBase.none { it.first.signature == c.signature }
+            (c.tierSwitchGate || c.enumSourceGate) &&
+                phaseBBase.none { it.first.signature == c.signature }
         }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
             var score = cheapScore
@@ -1950,9 +1987,11 @@ object ApkAnalyzer {
 
         val top = ArrayList<Scored>()
         val topSigs = HashSet<String>()
-        // Tier-switch gates always survive the display cap.
+        // Tier-switch and enum-source gates always survive the display cap.
         for (s in unique) {
-            if (s.candidate.tierSwitchGate && topSigs.add(s.candidate.signature)) {
+            if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate) &&
+                topSigs.add(s.candidate.signature)
+            ) {
                 top.add(s)
             }
         }

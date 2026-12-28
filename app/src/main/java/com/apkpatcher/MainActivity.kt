@@ -174,6 +174,7 @@ class MainActivity : ComponentActivity() {
                     onPickInstalledApp = viewModel::importInstalledApp,
                     keystoreFileName = viewModel.keystoreFileName.value,
                     keystoreActive = viewModel.keystoreActive.value,
+                    keystoreFingerprint = viewModel.keystoreFingerprint.value,
                     onPickKeystoreFile = {
                         pickKeystore.launch(arrayOf("application/x-pkcs12", "application/octet-stream", "*/*"))
                     },

@@ -81,6 +81,12 @@ object ApkContainer {
                     }
 
                     val output = uniqueFile(workDir, safeApkName(entry.name))
+                    // Defence in depth: flattened names already prevent
+                    // traversal, but assert the canonical destination stays
+                    // inside the bundle work directory regardless.
+                    require(output.canonicalFile.parentFile == workDir.canonicalFile) {
+                        "Unsafe bundle entry path."
+                    }
                     var written = 0L
                     try {
                         zip.getInputStream(entry).use { input ->

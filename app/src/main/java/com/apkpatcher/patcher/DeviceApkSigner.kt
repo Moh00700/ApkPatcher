@@ -68,6 +68,29 @@ internal object DeviceApkSigner {
         importedSigner = null
     }
 
+    /**
+     * SHA-256 fingerprint (colon-separated hex) of the active signing
+     * certificate, or null when unavailable. Shown in Settings so users can
+     * verify which key signed their patched APKs (and back the .p12 up).
+     */
+    fun activeCertificateFingerprintSha256(): String? = try {
+        val cert = importedSigner?.certificates?.firstOrNull() ?: deviceCertificate()
+        cert?.let { fingerprintOf(it.encoded) }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun deviceCertificate(): X509Certificate? {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (!keyStore.containsAlias(KEY_ALIAS)) return null
+        return keyStore.getCertificate(KEY_ALIAS) as? X509Certificate
+    }
+
+    private fun fingerprintOf(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString(":") { "%02X".format(it) }
+    }
+
     private fun importedSignerConfig(): ApkSigner.SignerConfig? {
         val imported = importedSigner ?: return null
         return ApkSigner.SignerConfig.Builder(

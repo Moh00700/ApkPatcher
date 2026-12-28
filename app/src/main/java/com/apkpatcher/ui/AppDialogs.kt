@@ -476,6 +476,7 @@ fun SettingsContent(
     onClearCache: () -> Unit = {},
     keystoreFileName: String? = null,
     keystoreActive: Boolean = false,
+    keystoreFingerprint: String? = null,
     onPickKeystoreFile: () -> Unit = {},
     onUnlockKeystore: (String) -> Unit = {},
     onClearKeystore: () -> Unit = {}
@@ -765,6 +766,27 @@ fun SettingsContent(
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp
                 )
+                if (keystoreFingerprint != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Signing certificate SHA-256: $keystoreFingerprint",
+                        color = scheme.onSurfaceVariant,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                if (keystoreFileName != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Back up this .p12 file somewhere safe: losing it means you can " +
+                            "never update apps signed with this key again.",
+                        color = orangeColor(),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 var keystorePassword by remember { mutableStateOf("") }
                 OutlinedTextField(

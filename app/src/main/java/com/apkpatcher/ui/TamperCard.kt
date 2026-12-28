@@ -167,6 +167,54 @@ private fun RiskRow(risk: TamperRisk) {
     }
 }
 
+/**
+ * Explains, before patching, that some findings likely come from the app's
+ * server rather than on-device code — so local patches unlock on-device
+ * features while server-metered ones (subscription label, AI credits,
+ * quotas) may stay locked no matter what is patched.
+ */
+@Composable
+fun ServerGateCard(serverCount: Int) {
+    val color = orangeColor()
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.10f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(
+                "SERVER-CHECKED ENTITLEMENT",
+                color = color,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                letterSpacing = 0.5.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (serverCount == 1) {
+                    "1 finding appears to come from the app's servers (account tier, credits or quotas)."
+                } else {
+                    "$serverCount findings appear to come from the app's servers (account tier, credits or quotas)."
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Local patches unlock on-device features — effects, limits and paywall UI. " +
+                    "Anything the server meters (subscription label, AI credits, download quotas) " +
+                    "may stay Free no matter what is patched here. Guest mode still gets every " +
+                    "on-device unlock.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
+    }
+}
+
 private fun severityRank(severity: TamperRisk.Severity): Int = when (severity) {
     TamperRisk.Severity.HIGH -> 0
     TamperRisk.Severity.MEDIUM -> 1

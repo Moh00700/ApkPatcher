@@ -29,7 +29,8 @@ data class TamperRisk(
         EMULATOR_CHECK,
         DEBUGGER_CHECK,
         HOOK_CHECK,
-        PACKER
+        PACKER,
+        GOOGLE_SIGNIN
     }
 
     enum class Severity { HIGH, MEDIUM, LOW }
@@ -218,6 +219,7 @@ object TamperDetector {
         var integrityRef = false
         var licenseRef = false
         var packerRef = false
+        var googleAuthRef = false
 
         val stringHits = LinkedHashSet<String>()
         val methodRefs = LinkedHashSet<String>()
@@ -317,6 +319,11 @@ object TamperDetector {
                                 packerRef = true
                                 methodRefs.add("pairip")
                             }
+                            dc.startsWith("Lcom/google/android/gms/auth/") ||
+                                dc.startsWith("Lcom/google/firebase/auth/") -> {
+                                googleAuthRef = true
+                                methodRefs.add(dc.substringAfterLast('/').removeSuffix(";"))
+                            }
                         }
                     }
 
@@ -384,6 +391,10 @@ object TamperDetector {
             add(risks, makeRisk(TamperRisk.Kind.PACKER, dotted, evidence))
         }
 
+        if (googleAuthRef) {
+            add(risks, makeRisk(TamperRisk.Kind.GOOGLE_SIGNIN, dotted, evidence))
+        }
+
         val rootCheck = rootString || rootName ||
             (execCall && rootString) ||
             (buildField && stringHits.any { it.contains("test-keys", ignoreCase = true) })
@@ -412,6 +423,10 @@ object TamperDetector {
         classType.startsWith("Lcom/google/android/vending/licensing/") ->
             TamperRisk.Kind.LICENSE_CHECK
         classType.startsWith("Lcom/pairip/") -> TamperRisk.Kind.PACKER
+        classType.startsWith("Lcom/google/android/gms/auth/api/signin/") ->
+            TamperRisk.Kind.GOOGLE_SIGNIN
+        classType.startsWith("Lcom/google/firebase/auth/") ->
+            TamperRisk.Kind.GOOGLE_SIGNIN
         classType.startsWith("Lcom/scottyab/rootbeer/") -> TamperRisk.Kind.ROOT_CHECK
         else -> null
     }
@@ -485,6 +500,7 @@ object TamperDetector {
             TamperRisk.Kind.PACKER -> TamperRisk.Severity.HIGH
             TamperRisk.Kind.ROOT_CHECK,
             TamperRisk.Kind.DEBUGGER_CHECK,
+            TamperRisk.Kind.GOOGLE_SIGNIN,
             TamperRisk.Kind.HOOK_CHECK -> TamperRisk.Severity.MEDIUM
             TamperRisk.Kind.EMULATOR_CHECK -> TamperRisk.Severity.LOW
         }
@@ -497,6 +513,7 @@ object TamperDetector {
             TamperRisk.Kind.DEBUGGER_CHECK -> "Debugger detection"
             TamperRisk.Kind.HOOK_CHECK -> "Hook / Frida detection"
             TamperRisk.Kind.PACKER -> "Native packer / anti-tamper"
+            TamperRisk.Kind.GOOGLE_SIGNIN -> "Google sign-in (breaks after re-signing)"
         }
         val description = when (kind) {
             TamperRisk.Kind.SIGNATURE_CHECK ->
@@ -515,6 +532,8 @@ object TamperDetector {
                 "Looks for Frida, Xposed/LSPosed, Substrate or suspicious memory maps. Hooking tools may make the app refuse to run."
             TamperRisk.Kind.PACKER ->
                 "A native hardening library protects the dex and may verify integrity at startup. Surgical dex patching often produces an APK that will not launch."
+            TamperRisk.Kind.GOOGLE_SIGNIN ->
+                "This app offers Google sign-in. Google issues sign-in tokens only for the developer's original signing certificate, so after ApkPatcher re-signs the APK, Google login will fail (usually DEVELOPER_ERROR) even though the patch itself is fine."
         }
         val recommendation = when (kind) {
             TamperRisk.Kind.SIGNATURE_CHECK ->
@@ -533,6 +552,8 @@ object TamperDetector {
                 "Remove hooking tools during verification; the app may also detect the patched environment."
             TamperRisk.Kind.PACKER ->
                 "Unpack or patch the native protection first. The dex auto-patcher may not be sufficient for this app."
+            TamperRisk.Kind.GOOGLE_SIGNIN ->
+                "Continue as guest or use email/another login in the patched app. Local premium patches still work in guest mode; account and server features need the original, unmodified app."
         }
         return TamperRisk(kind, severity, title, location, evidence.take(6), description, recommendation)
     }
