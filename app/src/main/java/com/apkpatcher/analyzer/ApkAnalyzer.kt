@@ -98,6 +98,8 @@ data class AnalysisResult(
     val jsonDefaultFlip: Boolean = false,
     /** This finding flips a SharedPreferences.getBoolean(key, false) default to true. */
     val prefReadDefaultFlip: Boolean = false,
+    /** This finding forces Map.containsKey(productId) purchase lookups true (owned state). */
+    val purchaseMapGate: Boolean = false,
     /** This finding is a long-returning expiry getter forced to a far-future timestamp. */
     val longExpiryGate: Boolean = false,
     /** Boolean accessor delegating to a reactive value holder (StateFlow/LiveData/Rx getValue). */
@@ -506,6 +508,7 @@ object ApkAnalyzer {
         val tierSwitchGate: Boolean = false,
         val enumSourceGate: Boolean = false,
         val mapPremiumGate: Boolean = false,
+        val purchaseMapGate: Boolean = false,
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
@@ -1547,6 +1550,20 @@ object ApkAnalyzer {
                         evidence.add("premium key \"$mapPremiumKey\" present in storage map")
                     }
 
+                    // Purchase-map gate: billing UI decides owned vs
+                    // subscribe with Map.containsKey(productId) against the
+                    // Play purchases map. Forcing those lookups true makes
+                    // the purchase page render the owned state.
+                    val purchaseMapGate = impl != null &&
+                        instructions.size in 3..400 &&
+                        classType.contains("/billing/", ignoreCase = true) &&
+                        detectPurchaseMapKey(instructions)
+                    if (purchaseMapGate && evidence.size < 6) {
+                        evidence.add(
+                            "purchase map lookup by product id decides owned vs subscribe UI"
+                        )
+                    }
+
                     // Feature-set gate: hasFeature(String) backed by a Set/Map
                     // lookup (for example rawFeatures.contains(feature)).
                     // Forcing it true unlocks every feature checked through it.
@@ -1609,6 +1626,7 @@ object ApkAnalyzer {
                     }
 
                     if (!strong && !structural && !taskStateGetter && !mapPremiumGate &&
+                        !purchaseMapGate &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
@@ -1625,7 +1643,7 @@ object ApkAnalyzer {
                     val directEvidence = strong || fieldGate || licenseGate ||
                         cryptoGate || coroutineGate || tamperCheck || installerSpoof ||
                         trackerInit || signatureHash || delegateGate || promotedGetter ||
-                        mapPremiumGate || enumStateGate || entitlementFlag || featureGate || setterForce ||
+                        purchaseMapGate || mapPremiumGate || enumStateGate || entitlementFlag || featureGate || setterForce ||
                         prefWrite || expiryGate || adShowGate || jsonDefaultFlip ||
                         featureFlagSdk || prefReadDefaultFlip || prefWrapperGate ||
                         flowGate || tierSwitchGate ||
@@ -1695,6 +1713,7 @@ object ApkAnalyzer {
                         tierSwitchGate = tierSwitchGate,
                         enumSourceGate = enumSourceGate,
                         mapPremiumGate = mapPremiumGate,
+                        purchaseMapGate = purchaseMapGate,
                         longExpiryGate = longExpiryGate,
                         reactiveAccessor = reactiveAccessor,
                         reactiveFlip = reactiveFlip,
@@ -1868,6 +1887,7 @@ object ApkAnalyzer {
                 c.promotedGetter ||
                 c.enumStateGate ||
                 c.mapPremiumGate ||
+                c.purchaseMapGate ||
                 c.entitlementFlag ||
                 c.featureGate ||
                 c.setterForce ||
@@ -1942,6 +1962,7 @@ object ApkAnalyzer {
             if (c.promotedGetter) score += 18
             if (c.enumStateGate) score += 18
             if (c.mapPremiumGate) score += 18
+            if (c.purchaseMapGate) score += 18
             if (c.entitlementFlag) score += 18
             if (c.featureGate) score += 18
             if (c.expiryGate) score += 18
@@ -1981,7 +2002,8 @@ object ApkAnalyzer {
         // unlock levers with modest cheap scores; never let them be crowded
         // out of the graph walk.
         val phaseB = phaseBBase + cheapScored.filter { (c, _, _) ->
-            (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate) &&
+            (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate ||
+                c.purchaseMapGate) &&
                 phaseBBase.none { it.first.signature == c.signature }
         }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
@@ -2035,7 +2057,7 @@ object ApkAnalyzer {
         // Tier-switch and enum-source gates always survive the display cap.
         for (s in unique) {
             if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate ||
-                    s.candidate.mapPremiumGate) &&
+                    s.candidate.mapPremiumGate || s.candidate.purchaseMapGate) &&
                 topSigs.add(s.candidate.signature)
             ) {
                 top.add(s)
@@ -2555,6 +2577,42 @@ object ApkAnalyzer {
             if (PREMIUM_FIELD.containsMatchIn(key)) return key
         }
         return null
+    }
+
+    /**
+     * Map.containsKey(productId) where the key register was loaded from a
+     * billing ProductDetails string getter just before the lookup — the
+     * purchase-page owned-vs-subscribe decision (DynamicBilling pattern).
+     */
+    private fun detectPurchaseMapKey(instructions: List<Instruction>): Boolean {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
+            val isContainsKey = (ref.definingClass == "Ljava/util/Map;" ||
+                ref.definingClass == "Ljava/util/HashMap;") && ref.name == "containsKey"
+            if (!isContainsKey) continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 2) continue
+            var j = i - 1
+            val floor = maxOf(0, i - 6)
+            while (j >= floor) {
+                val prev = instructions[j]
+                val prevRef = (prev as? ReferenceInstruction)?.reference as? MethodReference
+                if (prevRef != null &&
+                    prevRef.returnType.toString() == "Ljava/lang/String;" &&
+                    prevRef.definingClass.contains("billingclient", ignoreCase = true) &&
+                    prev.opcode.name.startsWith("invoke")
+                ) {
+                    val result = instructions.getOrNull(j + 1) as? OneRegisterInstruction
+                    if (result != null && result.registerA == five.registerD) {
+                        return true
+                    }
+                }
+                j--
+            }
+        }
+        return false
     }
 
     private fun detectPrefWrite(instructions: List<Instruction>): BooleanFieldWrite? {
@@ -3267,6 +3325,7 @@ object ApkAnalyzer {
             candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
             candidate.enumStateGate -> AnalysisResult.Type.BILLING_GATE
             candidate.mapPremiumGate -> AnalysisResult.Type.BILLING_GATE
+            candidate.purchaseMapGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.entitlementFlag -> AnalysisResult.Type.BILLING_GATE
             candidate.featureGate -> AnalysisResult.Type.BILLING_GATE
             candidate.setterForce -> AnalysisResult.Type.FLAG_TOGGLE
@@ -3533,6 +3592,7 @@ object ApkAnalyzer {
             setterForce = candidate.setterForce,
             jsonDefaultFlip = candidate.jsonDefaultFlip,
             prefReadDefaultFlip = candidate.prefReadDefaultFlip,
+            purchaseMapGate = candidate.purchaseMapGate,
             reactiveFlip = candidate.reactiveFlip,
             hasWrittenField = writtenField != null
         )
@@ -3566,6 +3626,7 @@ object ApkAnalyzer {
                 candidate.jsonDefaultFlip ||
                 candidate.featureFlagSdk ||
                 candidate.prefReadDefaultFlip ||
+                candidate.purchaseMapGate ||
                 candidate.longExpiryGate ||
                 candidate.reactiveAccessor ||
                 candidate.reactiveFlip ||
@@ -3593,6 +3654,7 @@ object ApkAnalyzer {
                 candidate.setterForce || candidate.prefWrite || candidate.signatureHash ||
                 candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
                 candidate.enumStateGate || candidate.mapPremiumGate ||
+                candidate.purchaseMapGate ||
                 (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
                 candidate.flowGate || candidate.tierSwitchGate ||
                 (candidate.flowReturn &&
@@ -3671,6 +3733,7 @@ object ApkAnalyzer {
             jsonDefaultFlip = candidate.jsonDefaultFlip,
             featureFlagSdk = candidate.featureFlagSdk,
             prefReadDefaultFlip = candidate.prefReadDefaultFlip,
+            purchaseMapGate = candidate.purchaseMapGate,
             longExpiryGate = candidate.longExpiryGate,
             reactiveAccessor = candidate.reactiveAccessor,
             reactiveFlip = candidate.reactiveFlip,

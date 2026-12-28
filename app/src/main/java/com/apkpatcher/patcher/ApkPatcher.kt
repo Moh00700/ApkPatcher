@@ -123,7 +123,7 @@ object ApkPatcher {
         FILTER_PROMOTED_LIST, RETURN_ENUM_VALUE, ENUM_PARAM_PREMIUM,
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
-        PREF_READ_DEFAULT_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
+        PREF_READ_DEFAULT_TRUE, FORCE_CONTAINS_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
         SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE, CALLER_SIDE_TRUE, BRANCH_FLIP,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
@@ -1470,6 +1470,7 @@ object ApkPatcher {
                     adShowGate = finding?.adShowGate == true,
                     jsonDefaultFlip = finding?.jsonDefaultFlip == true,
                     prefReadDefaultFlip = finding?.prefReadDefaultFlip == true,
+                    purchaseMapGate = finding?.purchaseMapGate == true,
                     longExpiryGate = finding?.longExpiryGate == true,
                     reactiveFlip = finding?.reactiveFlip == true,
                     featureFlagKey = if (finding?.featureFlagSdk == true) finding.setterFieldName else null,
@@ -1927,6 +1928,7 @@ object ApkPatcher {
         adShowGate: Boolean = false,
         jsonDefaultFlip: Boolean = false,
         prefReadDefaultFlip: Boolean = false,
+        purchaseMapGate: Boolean = false,
         longExpiryGate: Boolean = false,
         reactiveFlip: Boolean = false,
         featureFlagKey: String? = null
@@ -2082,6 +2084,22 @@ object ApkPatcher {
             }
             return Strategy.PREF_WRITE_TRUE to
                 "flip the literal false putBoolean write to true"
+        }
+
+        if (purchaseMapGate) {
+            val hasContains = instructions.any { ins ->
+                ins is ReferenceInstruction &&
+                    (ins.reference as? MethodReference)?.let { ref ->
+                        (ref.definingClass == "Ljava/util/Map;" ||
+                            ref.definingClass == "Ljava/util/HashMap;") &&
+                            ref.name == "containsKey"
+                    } == true
+            }
+            if (!hasContains) {
+                return Strategy.SKIP to "no Map.containsKey lookup to force"
+            }
+            return Strategy.FORCE_CONTAINS_TRUE to
+                "force Map.containsKey(productId) purchase lookups to true (owned state)"
         }
 
         if (prefReadDefaultFlip && !suspendBool && flowKind == null) {
@@ -3227,6 +3245,7 @@ object ApkPatcher {
             Strategy.JSON_DEFAULT_TRUE -> flipJsonDefaultTrue(impl, target.fieldName)
             Strategy.FEATURE_FLAG_KEY_TRUE -> forceFeatureFlagKeyTrue(impl, target.fieldName)
             Strategy.PREF_READ_DEFAULT_TRUE -> flipPrefReadDefaultTrue(impl, target.fieldName)
+            Strategy.FORCE_CONTAINS_TRUE -> buildForceContainsTrue(impl)
             Strategy.LONG_EXPIRY_FUTURE -> overrideReturnsWide(impl, SAFE_EXPIRY_MILLIS)
             Strategy.REACTIVE_FLIP_TRUE -> flipReactiveTrue(impl)
             Strategy.SUSPEND_TRUE -> buildSuspendTrue(method)
@@ -3948,6 +3967,66 @@ object ApkPatcher {
         return mutable
     }
 
+    /**
+     * Forces every Map.containsKey lookup in the method to report present:
+     * inserts `const/4 resultReg, 1` right after each containsKey
+     * move-result. Billing purchase pages decide owned-vs-subscribe from
+     * exactly this lookup against the Play purchases map.
+     */
+    private fun buildForceContainsTrue(impl: MethodImplementation): MethodImplementation? {
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        data class Insert(val index: Int, val register: Int)
+        val inserts = ArrayList<Insert>()
+        for (i in instructions.indices) {
+            val ref = (instructions[i] as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
+            val isContains = (ref.definingClass == "Ljava/util/Map;" ||
+                ref.definingClass == "Ljava/util/HashMap;") && ref.name == "containsKey"
+            if (!isContains) continue
+            val result = instructions.getOrNull(i + 1) as? OneRegisterInstruction ?: continue
+            if (instructions[i + 1].opcode.name.startsWith("move-result")) {
+                inserts += Insert(i + 2, result.registerA)
+            }
+        }
+        if (inserts.isEmpty()) return null
+        // Apply right-to-left so insertions do not shift pending indices.
+        for (insert in inserts.sortedByDescending { it.index }) {
+            mutable.addInstruction(
+                insert.index,
+                BuilderInstruction11n(Opcode.CONST_4, insert.register, 1)
+            )
+        }
+        return mutable
+    }
+
+    private fun verifiedForceContainsTrue(impl: MethodImplementation): Boolean {
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return false
+        }
+        for (i in instructions.indices) {
+            val ref = (instructions[i] as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
+            val isContains = (ref.definingClass == "Ljava/util/Map;" ||
+                ref.definingClass == "Ljava/util/HashMap;") && ref.name == "containsKey"
+            if (!isContains) continue
+            val result = instructions.getOrNull(i + 1) as? OneRegisterInstruction
+                ?: continue
+            if (!instructions[i + 1].opcode.name.startsWith("move-result")) continue
+            val forced = instructions.getOrNull(i + 2) as? OneRegisterInstruction
+                ?: continue
+            val narrow = instructions[i + 2] as? NarrowLiteralInstruction ?: continue
+            if (forced.registerA == result.registerA && narrow.narrowLiteral == 1 &&
+                instructions[i + 2].opcode == Opcode.CONST_4
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     /** A getBoolean for [key] whose nearest preceding default load is const 1. */
     private fun verifiedPrefReadDefault(impl: MethodImplementation, key: String): Boolean {
         val instructions = try {
@@ -4627,6 +4706,7 @@ object ApkPatcher {
                 val key = target.fieldName ?: return false
                 verifiedPrefReadDefault(impl, key)
             }
+            Strategy.FORCE_CONTAINS_TRUE -> verifiedForceContainsTrue(impl)
             Strategy.LONG_EXPIRY_FUTURE -> allReturnsWideConst(impl, SAFE_EXPIRY_MILLIS)
             Strategy.REACTIVE_FLIP_TRUE -> verifiedReactiveFlip(impl)
             Strategy.SUSPEND_TRUE -> verifiedSuspendTrue(impl)
