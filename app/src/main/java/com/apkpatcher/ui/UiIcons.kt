@@ -1077,7 +1077,7 @@ fun ParticleEffectIcon(
                 )
             }
             BackgroundEffect.SEASONAL -> {
-                drawRect(
+                drawRoundRect(
                     color,
                     topLeft = Offset(cx - 0.34f * u, cy - 0.28f * u),
                     size = Size(0.68f * u, 0.58f * u),
