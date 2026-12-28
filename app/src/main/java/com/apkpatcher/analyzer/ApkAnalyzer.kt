@@ -879,7 +879,8 @@ object ApkAnalyzer {
                                 if (isInvoke) invokesAnything = true
                                 if (isInvoke) {
                                     if (isBooleanReturn(refRet) &&
-                                        strongNameMatch(refName, refRet)
+                                        (strongNameMatch(refName, refRet) ||
+                                            dc.contains("/billing/", ignoreCase = true))
                                     ) {
                                         delegateStrongCall = true
                                         if (evidence.size < 6) {
@@ -1305,6 +1306,9 @@ object ApkAnalyzer {
                         isBoolRet &&
                         delegateStrongCall &&
                         !writesField &&
+                        // Inverted delegates (xor with 1, e.g. shouldShowAds =
+                        // !purchased) must not be force-true patched.
+                        instructions.none { it.opcode.name.startsWith("xor") } &&
                         methodName !in LIFECYCLE_NAMES &&
                         methodName != "<init>" && methodName != "<clinit>" &&
                         instructions.size in 2..16
@@ -2621,7 +2625,11 @@ object ApkAnalyzer {
                 val ref = ins.reference as? FieldReference ?: continue
                 if (ref.type != "Z") continue
                 if (!PREMIUM_FIELD.containsMatchIn(ref.name) &&
-                    !(classContext && GENERIC_GATE_FIELD.matches(ref.name))
+                    !(classContext && GENERIC_GATE_FIELD.matches(ref.name)) &&
+                    // Billing-model purchase flags (e.g. DynamicFeature's
+                    // obfuscated boolean field): the setter's only job is
+                    // recording purchase state from the billing sync.
+                    !(classContext && classType.contains("/billing/", ignoreCase = true))
                 ) {
                     continue
                 }
