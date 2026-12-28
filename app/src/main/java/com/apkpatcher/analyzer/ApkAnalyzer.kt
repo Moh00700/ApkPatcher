@@ -3592,7 +3592,6 @@ object ApkAnalyzer {
             setterForce = candidate.setterForce,
             jsonDefaultFlip = candidate.jsonDefaultFlip,
             prefReadDefaultFlip = candidate.prefReadDefaultFlip,
-            purchaseMapGate = candidate.purchaseMapGate,
             reactiveFlip = candidate.reactiveFlip,
             hasWrittenField = writtenField != null
         )
