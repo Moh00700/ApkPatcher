@@ -987,7 +987,7 @@ fun AmbientBackground(
                     val center = Offset(cx, cy)
                     val pulse = 0.8f + 0.2f * sin(t + p.phase * 6.28318).toFloat()
                     val brush = Brush.radialGradient(
-                        colorStops = listOf(
+                        colorStops = arrayOf(
                             0f to p.color.copy(alpha = p.color.alpha * 0.35f * pulse),
                             0.62f to p.color.copy(alpha = p.color.alpha * 0.85f * pulse),
                             0.88f to mix(p.color, Color.White, 0.30f).copy(
