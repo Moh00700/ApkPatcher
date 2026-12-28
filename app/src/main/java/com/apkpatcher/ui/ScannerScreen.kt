@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -401,8 +402,11 @@ fun ScannerScreen(
                     .fillMaxSize()
                     .background(Color.Transparent)
                     // Reserve space for the overlaid navbar (phones only) so
-                    // scrollable content is not hidden behind the pill.
-                    .padding(bottom = if (!isExpanded) 92.dp else 0.dp)
+                    // scrollable content is not hidden behind the pill. The
+                    // navbar also sits above the system navigation bar, so
+                    // include that inset instead of a fixed dp guess.
+                    .navigationBarsPadding()
+                    .padding(bottom = if (!isExpanded) 84.dp else 0.dp)
             ) {
                 if (currentTab == BottomTab.START && !showSettings) {
                     BrandingHeader()

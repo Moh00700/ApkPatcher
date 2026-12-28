@@ -827,42 +827,59 @@ fun ParticleEffectIcon(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    val petal = remember {
-        Path().apply {
-            moveTo(0f, -1f)
-            quadraticTo(0.85f, -0.25f, 0f, 1f)
-            quadraticTo(-0.85f, -0.25f, 0f, -1f)
-            close()
-        }
+    // Unit-space outlines sampled from bezier definitions. Points are
+    // transformed manually when drawing so stroke widths stay true px
+    // (stroking under a scale transform inflates the stroke by that scale).
+    fun quadPts(
+        p0: Offset, p1: Offset, p2: Offset, segments: Int = 14
+    ): List<Offset> = (0..segments).map { i ->
+        val t = i / segments.toFloat()
+        val mt = 1f - t
+        Offset(
+            mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
+            mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y
+        )
     }
-    val heart = remember {
-        Path().apply {
-            moveTo(0f, 0.85f)
-            cubicTo(-1.05f, 0.10f, -0.65f, -0.85f, 0f, -0.35f)
-            cubicTo(0.65f, -0.85f, 1.05f, 0.10f, 0f, 0.85f)
-            close()
-        }
+    fun cubicPts(
+        p0: Offset, p1: Offset, p2: Offset, p3: Offset, segments: Int = 16
+    ): List<Offset> = (0..segments).map { i ->
+        val t = i / segments.toFloat()
+        val mt = 1f - t
+        Offset(
+            mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x +
+                3 * mt * t * t * p2.x + t * t * t * p3.x,
+            mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y +
+                3 * mt * t * t * p2.y + t * t * t * p3.y
+        )
     }
-    val star = remember {
-        Path().apply {
-            moveTo(0f, -1f)
-            lineTo(0.22f, -0.22f)
-            lineTo(1f, 0f)
-            lineTo(0.22f, 0.22f)
-            lineTo(0f, 1f)
-            lineTo(-0.22f, 0.22f)
-            lineTo(-1f, 0f)
-            lineTo(-0.22f, -0.22f)
-            close()
-        }
+    val petalPts = remember {
+        quadPts(Offset(0f, -1f), Offset(0.85f, -0.25f), Offset(0f, 1f)) +
+            quadPts(Offset(0f, 1f), Offset(-0.85f, -0.25f), Offset(0f, -1f))
     }
-    val flame = remember {
-        Path().apply {
-            moveTo(0f, -1f)
-            cubicTo(0.55f, -0.20f, 0.78f, 0.35f, 0f, 1f)
-            cubicTo(-0.78f, 0.35f, -0.55f, -0.20f, 0f, -1f)
-            close()
-        }
+    val heartPts = remember {
+        cubicPts(
+            Offset(0f, 0.85f), Offset(-1.05f, 0.10f),
+            Offset(-0.65f, -0.85f), Offset(0f, -0.35f)
+        ) + cubicPts(
+            Offset(0f, -0.35f), Offset(0.65f, -0.85f),
+            Offset(1.05f, 0.10f), Offset(0f, 0.85f)
+        )
+    }
+    val starPts = remember {
+        listOf(
+            Offset(0f, -1f), Offset(0.22f, -0.22f), Offset(1f, 0f),
+            Offset(0.22f, 0.22f), Offset(0f, 1f), Offset(-0.22f, 0.22f),
+            Offset(-1f, 0f), Offset(-0.22f, -0.22f)
+        )
+    }
+    val flamePts = remember {
+        cubicPts(
+            Offset(0f, -1f), Offset(0.55f, -0.20f),
+            Offset(0.78f, 0.35f), Offset(0f, 1f)
+        ) + cubicPts(
+            Offset(0f, 1f), Offset(-0.78f, 0.35f),
+            Offset(-0.55f, -0.20f), Offset(0f, -1f)
+        )
     }
     Canvas(modifier) {
         val cx = size.width / 2f
@@ -874,8 +891,8 @@ fun ParticleEffectIcon(
             join = StrokeJoin.Round
         )
 
-        fun unitPath(
-            path: Path,
+        fun drawUnit(
+            pts: List<Offset>,
             scaleX: Float,
             scaleY: Float,
             angle: Float = 0f,
@@ -883,13 +900,18 @@ fun ParticleEffectIcon(
             centerX: Float = cx,
             centerY: Float = cy
         ) {
-            withTransform({
-                translate(centerX, centerY)
-                rotate(angle, pivot = Offset.Zero)
-                scale(scaleX, scaleY, pivot = Offset.Zero)
-            }) {
-                if (filled) drawPath(path, color) else drawPath(path, color, style = stroke)
+            val rad = angle * PI / 180.0
+            val cosA = cos(rad).toFloat()
+            val sinA = sin(rad).toFloat()
+            val path = Path().apply {
+                pts.forEachIndexed { index, pt ->
+                    val x = centerX + (pt.x * cosA - pt.y * sinA) * scaleX
+                    val y = centerY + (pt.x * sinA + pt.y * cosA) * scaleY
+                    if (index == 0) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
             }
+            if (filled) drawPath(path, color) else drawPath(path, color, style = stroke)
         }
 
         fun spoke(angleDeg: Double, r0: Float, r1: Float) {
@@ -927,8 +949,8 @@ fun ParticleEffectIcon(
                     radius = 0.08f * u,
                     center = Offset(cx + 0.24f * u, cy - 0.22f * u)
                 )
-                unitPath(
-                    path = star, scaleX = 0.13f * u, scaleY = 0.13f * u,
+                drawUnit(
+                    pts = starPts, scaleX = 0.13f * u, scaleY = 0.13f * u,
                     filled = true, centerX = cx + 0.22f * u, centerY = cy + 0.24f * u
                 )
             }
@@ -960,8 +982,8 @@ fun ParticleEffectIcon(
                 }
             }
             BackgroundEffect.SAKURA -> {
-                unitPath(
-                    path = petal, scaleX = 0.30f * u, scaleY = 0.40f * u,
+                drawUnit(
+                    pts = petalPts, scaleX = 0.30f * u, scaleY = 0.40f * u,
                     angle = -20f, filled = false
                 )
                 drawLine(
@@ -972,8 +994,8 @@ fun ParticleEffectIcon(
                 )
             }
             BackgroundEffect.LEAVES -> {
-                unitPath(
-                    path = petal, scaleX = 0.32f * u, scaleY = 0.42f * u,
+                drawUnit(
+                    pts = petalPts, scaleX = 0.32f * u, scaleY = 0.42f * u,
                     angle = 35f, filled = false
                 )
                 drawLine(
@@ -1017,26 +1039,26 @@ fun ParticleEffectIcon(
                 )
             }
             BackgroundEffect.EMBERS -> {
-                unitPath(
-                    path = flame, scaleX = 0.32f * u, scaleY = 0.42f * u, filled = false
+                drawUnit(
+                    pts = flamePts, scaleX = 0.32f * u, scaleY = 0.42f * u, filled = false
                 )
-                unitPath(
-                    path = flame, scaleX = 0.14f * u, scaleY = 0.18f * u,
+                drawUnit(
+                    pts = flamePts, scaleX = 0.14f * u, scaleY = 0.18f * u,
                     filled = true, centerY = cy + 0.16f * u
                 )
             }
             BackgroundEffect.TWINKLE -> {
-                unitPath(
-                    path = star, scaleX = 0.34f * u, scaleY = 0.34f * u,
+                drawUnit(
+                    pts = starPts, scaleX = 0.34f * u, scaleY = 0.34f * u,
                     filled = true, centerX = cx - 0.08f * u, centerY = cy - 0.06f * u
                 )
-                unitPath(
-                    path = star, scaleX = 0.15f * u, scaleY = 0.15f * u,
+                drawUnit(
+                    pts = starPts, scaleX = 0.15f * u, scaleY = 0.15f * u,
                     filled = true, centerX = cx + 0.26f * u, centerY = cy + 0.22f * u
                 )
             }
             BackgroundEffect.HEARTS ->
-                unitPath(path = heart, scaleX = 0.38f * u, scaleY = 0.38f * u, filled = false)
+                drawUnit(pts = heartPts, scaleX = 0.38f * u, scaleY = 0.38f * u, filled = false)
             BackgroundEffect.BOKEH -> {
                 drawCircle(
                     color, radius = 0.34f * u, center = Offset(cx, cy), style = stroke
@@ -1053,8 +1075,8 @@ fun ParticleEffectIcon(
                     end = Offset(cx - 0.12f * u, cy + 0.14f * u),
                     strokeWidth = u * 0.10f, cap = StrokeCap.Round
                 )
-                unitPath(
-                    path = star, scaleX = 0.14f * u, scaleY = 0.14f * u,
+                drawUnit(
+                    pts = starPts, scaleX = 0.14f * u, scaleY = 0.14f * u,
                     filled = true, centerX = cx + 0.34f * u, centerY = cy - 0.32f * u
                 )
             }
@@ -1065,8 +1087,8 @@ fun ParticleEffectIcon(
                 drawCircle(color, radius = 0.07f * u, center = Offset(cx, cy))
             }
             BackgroundEffect.FEATHERS -> {
-                unitPath(
-                    path = petal, scaleX = 0.20f * u, scaleY = 0.42f * u,
+                drawUnit(
+                    pts = petalPts, scaleX = 0.20f * u, scaleY = 0.42f * u,
                     angle = -25f, filled = false
                 )
                 drawLine(
