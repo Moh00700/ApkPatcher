@@ -187,7 +187,7 @@ object ApkAnalyzer {
 
     /** Field names that are strong evidence of a premium flag (mIsVip, isPremium, isPro…). */
     internal val PREMIUM_FIELD = Regex(
-        "(?i)(premium|vip|subscri|licen[cs]|purchas|entitle|paywall|unlock|" +
+        "(?i)(premium|vip|subscri|subrecord|sub_record|sub-record|licen[cs]|purchas|entitle|paywall|unlock|" +
             "trial|adfree|no_?ads|ispro\\b|haspro\\b|temp_?pro|pro$|" +
             "pro(?:user|member|version|mode|feature|unlock|access|plan|status|active|upgrade)|(?<![a-z])pro(?![a-z]))"
     )
@@ -346,7 +346,7 @@ object ApkAnalyzer {
     )
 
     private val CONTEXT_TOKENS = setOf(
-        "premium", "vip", "subscription", "subscriptions", "subscribed", "subscribe",
+        "premium", "vip", "subscription", "subscriptions", "subscribed", "subscribe", "subs",
         "license", "licence", "licensing", "billing", "purchase", "purchases",
         "purchased", "entitlement", "entitlements", "paywall", "iap", "unlock",
         "unlocked", "pro", "sku", "capability", "capabilities"
@@ -505,6 +505,7 @@ object ApkAnalyzer {
         val flowGate: Boolean = false,
         val tierSwitchGate: Boolean = false,
         val enumSourceGate: Boolean = false,
+        val mapPremiumGate: Boolean = false,
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
@@ -1523,6 +1524,25 @@ object ApkAnalyzer {
                         !CONFIG_GETTER_NAME.containsMatchIn(methodName) &&
                         !methodName.startsWith("component")
 
+                    // Storage-map premium gate: a small boolean getter whose
+                    // result is a Map/SharedPreferences lookup of a premium
+                    // key (e.g. containsKey("subRecord") on the subscription
+                    // store). Obfuscated method/class names hide these from
+                    // name/context heuristics, so the key literal is the
+                    // evidence. Size-capped so larger logic that transforms
+                    // the lookup (ad-availability xor paths) is excluded.
+                    val mapPremiumKey = if (impl != null && isBoolRet &&
+                        instructions.size in 3..24 && !taskStateGetter
+                    ) {
+                        detectMapPremiumKey(instructions)
+                    } else {
+                        null
+                    }
+                    val mapPremiumGate = mapPremiumKey != null
+                    if (mapPremiumGate && evidence.size < 6) {
+                        evidence.add("premium key \"$mapPremiumKey\" present in storage map")
+                    }
+
                     // Feature-set gate: hasFeature(String) backed by a Set/Map
                     // lookup (for example rawFeatures.contains(feature)).
                     // Forcing it true unlocks every feature checked through it.
@@ -1584,7 +1604,7 @@ object ApkAnalyzer {
                         evidence.add("premium Flow state in a premium-context class")
                     }
 
-                    if (!strong && !structural && !taskStateGetter &&
+                    if (!strong && !structural && !taskStateGetter && !mapPremiumGate &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
@@ -1601,7 +1621,7 @@ object ApkAnalyzer {
                     val directEvidence = strong || fieldGate || licenseGate ||
                         cryptoGate || coroutineGate || tamperCheck || installerSpoof ||
                         trackerInit || signatureHash || delegateGate || promotedGetter ||
-                        enumStateGate || entitlementFlag || featureGate || setterForce ||
+                        mapPremiumGate || enumStateGate || entitlementFlag || featureGate || setterForce ||
                         prefWrite || expiryGate || adShowGate || jsonDefaultFlip ||
                         featureFlagSdk || prefReadDefaultFlip || prefWrapperGate ||
                         flowGate || tierSwitchGate ||
@@ -1670,6 +1690,7 @@ object ApkAnalyzer {
                         flowGate = flowGate,
                         tierSwitchGate = tierSwitchGate,
                         enumSourceGate = enumSourceGate,
+                        mapPremiumGate = mapPremiumGate,
                         longExpiryGate = longExpiryGate,
                         reactiveAccessor = reactiveAccessor,
                         reactiveFlip = reactiveFlip,
@@ -1842,6 +1863,7 @@ object ApkAnalyzer {
                 c.delegateGate ||
                 c.promotedGetter ||
                 c.enumStateGate ||
+                c.mapPremiumGate ||
                 c.entitlementFlag ||
                 c.featureGate ||
                 c.setterForce ||
@@ -1915,6 +1937,7 @@ object ApkAnalyzer {
             if (c.delegateGate) score += 18
             if (c.promotedGetter) score += 18
             if (c.enumStateGate) score += 18
+            if (c.mapPremiumGate) score += 18
             if (c.entitlementFlag) score += 18
             if (c.featureGate) score += 18
             if (c.expiryGate) score += 18
@@ -1954,7 +1977,7 @@ object ApkAnalyzer {
         // unlock levers with modest cheap scores; never let them be crowded
         // out of the graph walk.
         val phaseB = phaseBBase + cheapScored.filter { (c, _, _) ->
-            (c.tierSwitchGate || c.enumSourceGate) &&
+            (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate) &&
                 phaseBBase.none { it.first.signature == c.signature }
         }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
@@ -2007,7 +2030,8 @@ object ApkAnalyzer {
         val topSigs = HashSet<String>()
         // Tier-switch and enum-source gates always survive the display cap.
         for (s in unique) {
-            if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate) &&
+            if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate ||
+                    s.candidate.mapPremiumGate) &&
                 topSigs.add(s.candidate.signature)
             ) {
                 top.add(s)
@@ -2502,6 +2526,31 @@ object ApkAnalyzer {
         is TwoRegisterInstruction -> ins.registerA == register
         is ThreeRegisterInstruction -> ins.registerA == register
         else -> false
+    }
+
+    /**
+     * Premium-looking storage key used with Map.containsKey/get or
+     * SharedPreferences.contains, e.g. `map.containsKey("subRecord")`.
+     * Returns the key on a match.
+     */
+    private fun detectMapPremiumKey(instructions: List<Instruction>): String? {
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
+            val isMapLookup = (ref.definingClass == "Ljava/util/Map;" ||
+                ref.definingClass == "Ljava/util/HashMap;") &&
+                (ref.name == "containsKey" || ref.name == "get")
+            val isPrefsContains =
+                ref.definingClass == "Landroid/content/SharedPreferences;" &&
+                    ref.name == "contains"
+            if (!isMapLookup && !isPrefsContains) continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 2) continue
+            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            if (PREMIUM_FIELD.containsMatchIn(key)) return key
+        }
+        return null
     }
 
     private fun detectPrefWrite(instructions: List<Instruction>): BooleanFieldWrite? {
@@ -3209,6 +3258,7 @@ object ApkAnalyzer {
             candidate.delegateGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
             candidate.enumStateGate -> AnalysisResult.Type.BILLING_GATE
+            candidate.mapPremiumGate -> AnalysisResult.Type.BILLING_GATE
             candidate.entitlementFlag -> AnalysisResult.Type.BILLING_GATE
             candidate.featureGate -> AnalysisResult.Type.BILLING_GATE
             candidate.setterForce -> AnalysisResult.Type.FLAG_TOGGLE
@@ -3534,7 +3584,7 @@ object ApkAnalyzer {
                 candidate.reactiveAccessor || candidate.featureFlagSdk ||
                 candidate.setterForce || candidate.prefWrite || candidate.signatureHash ||
                 candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
-                candidate.enumStateGate ||
+                candidate.enumStateGate || candidate.mapPremiumGate ||
                 (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
                 candidate.flowGate || candidate.tierSwitchGate ||
                 (candidate.flowReturn &&
