@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -147,8 +148,8 @@ class ScannerViewModel @Inject constructor(
     val saveHistory = mutableStateOf(true)
     val confettiEnabled = mutableStateOf(true)
     val backgroundEffectState = mutableStateOf(BackgroundEffect.CONFETTI)
-    val particleSizeScale = mutableStateOf(1f)
-    val particleGlowScale = mutableStateOf(1f)
+    val particleSizeScale = mutableFloatStateOf(1f)
+    val particleGlowScale = mutableFloatStateOf(1f)
     val includeThirdParty = mutableStateOf(false)
     val historyView = mutableStateOf(false)
     val canReloadHistory = mutableStateOf(false)
