@@ -51,7 +51,7 @@ internal fun BottomNav(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 8.dp)
+            .padding(horizontal = 18.dp, top = 8.dp, bottom = 0.dp)
     ) {
         Row(
             modifier = Modifier
