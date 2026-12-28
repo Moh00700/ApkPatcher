@@ -48,6 +48,8 @@ import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.instruction.RegisterRangeInstruction
+import org.jf.dexlib2.iface.instruction.ThreeRegisterInstruction
+import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction
 import org.jf.dexlib2.iface.instruction.VariableRegisterInstruction
 import org.jf.dexlib2.iface.instruction.WideLiteralInstruction
 import org.jf.dexlib2.iface.reference.FieldReference
@@ -3561,6 +3563,43 @@ object ApkPatcher {
      * SharedPreferences write flip: the literal `const 0x0` loaded into the
      * putBoolean value register becomes `0x1`, same-size replacement.
      */
+    /**
+     * Index of a `const/4|16 register, 0` load feeding the register used at
+     * [index], scanning backwards past a conditional const-1 load to the
+     * default-false initialisation. Stops at any other write to the
+     * register. Mirrors the analyzer's detection window.
+     */
+    private fun findZeroConstBefore(
+        instructions: List<Instruction>,
+        index: Int,
+        register: Int
+    ): Int {
+        var j = index - 1
+        val floor = maxOf(0, index - 16)
+        while (j >= floor) {
+            val ins = instructions[j]
+            val one = ins as? OneRegisterInstruction
+            val narrow = ins as? NarrowLiteralInstruction
+            if (one != null && narrow != null && one.registerA == register &&
+                (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
+            ) {
+                if (narrow.narrowLiteral == 0) return j
+                // Conditional true load: keep scanning for the default false.
+            } else if (writesRegister(ins, register)) {
+                return -1
+            }
+            j--
+        }
+        return -1
+    }
+
+    private fun writesRegister(ins: Instruction, register: Int): Boolean = when (ins) {
+        is OneRegisterInstruction -> ins.registerA == register
+        is TwoRegisterInstruction -> ins.registerA == register
+        is ThreeRegisterInstruction -> ins.registerA == register
+        else -> false
+    }
+
     internal fun flipPrefWriteTrue(
         impl: MethodImplementation,
         key: String?
@@ -3578,17 +3617,21 @@ object ApkPatcher {
                 continue
             }
             if (i == 0) continue
-            val prev = instructions[i - 1]
-            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
-            if (prev.registerA != five.registerE) continue
-            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
-            if (prev.narrowLiteral != 0) continue
-            val replacement = if (prev.opcode == Opcode.CONST_4) {
-                BuilderInstruction11n(Opcode.CONST_4, prev.registerA, 1)
+            val constIndex = findZeroConstBefore(instructions, i, five.registerE)
+            if (constIndex < 0) continue
+            val prev = instructions[constIndex]
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            if (prev.opcode == Opcode.CONST_4) {
+                mutable.replaceInstruction(
+                    constIndex,
+                    BuilderInstruction11n(Opcode.CONST_4, prevOne.registerA, 1)
+                )
             } else {
-                BuilderInstruction21s(Opcode.CONST_16, prev.registerA, 1)
+                mutable.replaceInstruction(
+                    constIndex,
+                    BuilderInstruction21s(Opcode.CONST_16, prevOne.registerA, 1)
+                )
             }
-            mutable.replaceInstruction(i - 1, replacement)
             changed = true
         }
         return if (changed) mutable else null
@@ -3747,23 +3790,27 @@ object ApkPatcher {
                 continue
             }
             if (i == 0) continue
-            val prev = instructions[i - 1]
-            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
-            if (prev.registerA != five.registerE) continue
-            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
-            if (prev.narrowLiteral != 0) continue
-            val replacement = if (prev.opcode == Opcode.CONST_4) {
-                BuilderInstruction11n(Opcode.CONST_4, prev.registerA, 1)
+            val constIndex = findZeroConstBefore(instructions, i, five.registerE)
+            if (constIndex < 0) continue
+            val prev = instructions[constIndex]
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            if (prev.opcode == Opcode.CONST_4) {
+                mutable.replaceInstruction(
+                    constIndex,
+                    BuilderInstruction11n(Opcode.CONST_4, prevOne.registerA, 1)
+                )
             } else {
-                BuilderInstruction21s(Opcode.CONST_16, prev.registerA, 1)
+                mutable.replaceInstruction(
+                    constIndex,
+                    BuilderInstruction21s(Opcode.CONST_16, prevOne.registerA, 1)
+                )
             }
-            mutable.replaceInstruction(i - 1, replacement)
             changed = true
         }
         return if (changed) mutable else null
     }
 
-    /** A getBoolean for [key] whose immediately preceding default load is const 1. */
+    /** A getBoolean for [key] whose nearest preceding default load is const 1. */
     private fun verifiedPrefReadDefault(impl: MethodImplementation, key: String): Boolean {
         val instructions = try {
             impl.instructions.toList()
@@ -3783,12 +3830,7 @@ object ApkPatcher {
             if (five.registerCount < 3) continue
             if (stringKeyBeforePatcher(instructions, i, five.registerD) != key) continue
             if (i == 0) continue
-            val prev = instructions[i - 1]
-            if (prev !is OneRegisterInstruction || prev !is NarrowLiteralInstruction) continue
-            if (prev.registerA != five.registerE) continue
-            if ((prev.opcode == Opcode.CONST_4 || prev.opcode == Opcode.CONST_16) &&
-                prev.narrowLiteral == 1
-            ) {
+            if (constOneBefore(instructions, i, five.registerE)) {
                 return true
             }
         }
@@ -4299,11 +4341,21 @@ object ApkPatcher {
         register: Int
     ): Boolean {
         if (index <= 0) return false
-        val prev = instructions[index - 1]
-        if (prev !is OneRegisterInstruction || prev.registerA != register) return false
-        if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) return false
-        val narrow = prev as? NarrowLiteralInstruction ?: return false
-        return narrow.narrowLiteral == 1
+        var j = index - 1
+        val floor = maxOf(0, index - 16)
+        while (j >= floor) {
+            val ins = instructions[j]
+            val one = ins as? OneRegisterInstruction
+            val narrow = ins as? NarrowLiteralInstruction
+            if (one != null && narrow != null && one.registerA == register &&
+                (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
+            ) {
+                return narrow.narrowLiteral == 1
+            }
+            if (writesRegister(ins, register)) return false
+            j--
+        }
+        return false
     }
 
     /** A putBoolean for [key] whose immediately preceding value load is const 1. */

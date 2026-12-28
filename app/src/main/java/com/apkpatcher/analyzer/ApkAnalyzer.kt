@@ -14,6 +14,8 @@ import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.instruction.ThreeRegisterInstruction
+import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction
 import org.jf.dexlib2.iface.instruction.formats.Instruction21t
 import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
@@ -2464,6 +2466,44 @@ object ApkAnalyzer {
      * Literal-false SharedPreferences write under a premium-looking key:
      * `const-string vKey, "is_premium"; const/4 vVal, 0x0; putBoolean(vKey, vVal)`.
      */
+    /**
+     * Index of a `const/4|16 register, 0` load feeding the register used at
+     * [index], scanning backwards past a conditional const-1 load (the
+     * premium-true branch) to the default-false initialisation. Stops at
+     * any other write to the register. -1 when the value does not provably
+     * come from a literal false load within the window.
+     */
+    private fun findZeroConstBefore(
+        instructions: List<Instruction>,
+        index: Int,
+        register: Int
+    ): Int {
+        var j = index - 1
+        val floor = maxOf(0, index - 16)
+        while (j >= floor) {
+            val ins = instructions[j]
+            val one = ins as? OneRegisterInstruction
+            val narrow = ins as? NarrowLiteralInstruction
+            if (one != null && narrow != null && one.registerA == register &&
+                (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
+            ) {
+                if (narrow.narrowLiteral == 0) return j
+                // Conditional true load: keep scanning for the default false.
+            } else if (writesRegister(ins, register)) {
+                return -1
+            }
+            j--
+        }
+        return -1
+    }
+
+    private fun writesRegister(ins: Instruction, register: Int): Boolean = when (ins) {
+        is OneRegisterInstruction -> ins.registerA == register
+        is TwoRegisterInstruction -> ins.registerA == register
+        is ThreeRegisterInstruction -> ins.registerA == register
+        else -> false
+    }
+
     private fun detectPrefWrite(instructions: List<Instruction>): BooleanFieldWrite? {
         for (i in instructions.indices) {
             val ins = instructions[i]
@@ -2479,14 +2519,10 @@ object ApkAnalyzer {
             val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             if (i == 0) continue
-            val prev = instructions[i - 1]
-            val prevOne = prev as? OneRegisterInstruction ?: continue
-            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
-            if (prevOne.registerA != five.registerE) continue
-            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
-            if (prevNarrow.narrowLiteral != 0) continue
+            val constIndex = findZeroConstBefore(instructions, i, five.registerE)
+            if (constIndex < 0) continue
             return BooleanFieldWrite(
-                constIndex = i - 1,
+                constIndex = constIndex,
                 register = five.registerE,
                 fieldName = key,
                 fieldRef = "SharedPreferences.$key"
@@ -2621,12 +2657,7 @@ object ApkAnalyzer {
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             // Default-value register is registerE (receiver, key, default).
             if (i == 0) continue
-            val prev = instructions[i - 1]
-            val prevOne = prev as? OneRegisterInstruction ?: continue
-            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
-            if (prevOne.registerA != five.registerE) continue
-            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
-            if (prevNarrow.narrowLiteral != 0) continue
+            if (findZeroConstBefore(instructions, i, five.registerE) < 0) continue
             return key
         }
         return null
