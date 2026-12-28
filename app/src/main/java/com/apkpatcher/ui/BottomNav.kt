@@ -57,7 +57,6 @@ internal fun BottomNav(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(barShape)
-                .background(Color.Transparent)
                 .border(1.dp, scheme.outline.copy(alpha = 0.55f), barShape)
                 .padding(horizontal = 6.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically

@@ -361,21 +361,11 @@ fun ScannerScreen(
     }
     val isExpanded = windowWidth >= 600.dp
 
+    // No Scaffold bottomBar: the phone navbar is overlaid inside the content
+    // Box below so its transparent pill truly shows the page/particles
+    // behind it (the Scaffold slot paints its own background).
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            if (!isExpanded) {
-                BottomNav(
-                    selected = selectedTab,
-                    onStart = onStartTab,
-                    onScanTab = onScanTabAction,
-                    onPatch = onPatchTab,
-                    onHistory = onHistoryTab,
-                    onSettings = onSettingsTab,
-                    patchCount = results.count { isChosen(it) }
-                )
-            }
-        }
+        containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
         Row(
             modifier = Modifier
@@ -410,6 +400,9 @@ fun ScannerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Transparent)
+                    // Reserve space for the overlaid navbar (phones only) so
+                    // scrollable content is not hidden behind the pill.
+                    .padding(bottom = if (!isExpanded) 92.dp else 0.dp)
             ) {
                 if (currentTab == BottomTab.START && !showSettings) {
                     BrandingHeader()
@@ -594,6 +587,23 @@ fun ScannerScreen(
                         onCustomRvaPatch = applyCustomRva,
                         onReset = resetToStart,
                         onDismissError = onDismissError
+                    )
+                }
+            }
+            if (!isExpanded) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                ) {
+                    BottomNav(
+                        selected = selectedTab,
+                        onStart = onStartTab,
+                        onScanTab = onScanTabAction,
+                        onPatch = onPatchTab,
+                        onHistory = onHistoryTab,
+                        onSettings = onSettingsTab,
+                        patchCount = results.count { isChosen(it) }
                     )
                 }
             }
