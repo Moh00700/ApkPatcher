@@ -543,7 +543,7 @@ fun SettingsContent(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "Classic follows System / Dark / Light. The other themes keep their own light or dark look.",
+                    "Dark, Light or System applies to every theme. System follows your device setting.",
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 16.sp

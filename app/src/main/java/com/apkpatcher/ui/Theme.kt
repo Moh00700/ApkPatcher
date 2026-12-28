@@ -132,8 +132,8 @@ fun ThemeStyle.displayName(): String = when (this) {
 /**
  * Builds a scheme from one Il2Patch palette (bg/card/card2/border/accent):
  * the design copied whole from Il2Patch — gray surfaces, tinted accent,
- * dark/light text pairs. Palette themes keep their own dark/light look;
- * only Classic follows the Dark/Light/System style chips.
+ * dark/light text pairs. Every palette ships dark and light variants so
+ * the Dark/Light/System style chips apply to all themes.
  */
 private fun paletteScheme(
     bg: Color, card: Color, card2: Color, border: Color,
@@ -269,6 +269,75 @@ private val AuroraDark = paletteScheme(
     onSurface = Color(0xFFEEF0FF), onVariant = Color(0xFFA8B0D0), dark = true
 )
 
+// Light/dark counterparts so the Dark/Light/System style applies to every
+// palette, in the same hue family as its sibling variant.
+
+private val GlassLight = paletteScheme(
+    bg = Color(0xFFEAF2FF), card = Color(0xFFFFFFFF), card2 = Color(0xFFDCE9FF),
+    border = Color(0xFFB9CBE8), accent = Color(0xFF1D4ED8), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF17233F), onVariant = Color(0xFF54648A), dark = false
+)
+
+private val FrostDark = paletteScheme(
+    bg = Color(0xFF0F1B33), card = Color(0xFF16263F), card2 = Color(0xFF1E3352),
+    border = Color(0xFF33507A), accent = Color(0xFF93B4FF), onAccent = Color(0xFF0A1E3D),
+    onSurface = Color(0xFFE8EFFF), onVariant = Color(0xFFA9BEDD), dark = true
+)
+
+private val MidnightLight = paletteScheme(
+    bg = Color(0xFFF2F4F8), card = Color(0xFFFFFFFF), card2 = Color(0xFFE4E7EF),
+    border = Color(0xFFC6CBD8), accent = Color(0xFF2B4ACB), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF111318), onVariant = Color(0xFF565E6E), dark = false
+)
+
+private val OceanLight = paletteScheme(
+    bg = Color(0xFFE6F4F1), card = Color(0xFFFFFFFF), card2 = Color(0xFFD3ECE5),
+    border = Color(0xFFA9CFC2), accent = Color(0xFF0F766E), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0C2B26), onVariant = Color(0xFF47665E), dark = false
+)
+
+private val ForestLight = paletteScheme(
+    bg = Color(0xFFEDF7EE), card = Color(0xFFFFFFFF), card2 = Color(0xFFD9EEDC),
+    border = Color(0xFFAECFB4), accent = Color(0xFF15803D), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF12261A), onVariant = Color(0xFF4A6650), dark = false
+)
+
+private val SunsetLight = paletteScheme(
+    bg = Color(0xFFFDF0E9), card = Color(0xFFFFFFFF), card2 = Color(0xFFFBE3D3),
+    border = Color(0xFFEBC4AC), accent = Color(0xFFC2410C), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF33150A), onVariant = Color(0xFF7A5546), dark = false
+)
+
+private val CyberLight = paletteScheme(
+    bg = Color(0xFFEEF0FF), card = Color(0xFFFFFFFF), card2 = Color(0xFFE0E4FF),
+    border = Color(0xFFB9C0EC), accent = Color(0xFF0E7490), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF141433), onVariant = Color(0xFF55557A), dark = false
+)
+
+private val SandDark = paletteScheme(
+    bg = Color(0xFF211A12), card = Color(0xFF2D2417), card2 = Color(0xFF3A2E1E),
+    border = Color(0xFF5A4832), accent = Color(0xFFF2B25C), onAccent = Color(0xFF2B1A05),
+    onSurface = Color(0xFFF7EEDD), onVariant = Color(0xFFCBB79A), dark = true
+)
+
+private val MintDark = paletteScheme(
+    bg = Color(0xFF0C1F19), card = Color(0xFF122B22), card2 = Color(0xFF18392C),
+    border = Color(0xFF28543F), accent = Color(0xFF5EEAD4), onAccent = Color(0xFF04201C),
+    onSurface = Color(0xFFE2F5EA), onVariant = Color(0xFFA3C4B1), dark = true
+)
+
+private val NordLight = paletteScheme(
+    bg = Color(0xFFECEFF4), card = Color(0xFFFFFFFF), card2 = Color(0xFFE5E9F0),
+    border = Color(0xFFC3CCD8), accent = Color(0xFF33748C), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF232A35), onVariant = Color(0xFF5B6779), dark = false
+)
+
+private val AuroraLight = paletteScheme(
+    bg = Color(0xFFF0EEFF), card = Color(0xFFFFFFFF), card2 = Color(0xFFE4DEFF),
+    border = Color(0xFFC4B8F2), accent = Color(0xFF6D28D9), onAccent = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1E1548), onVariant = Color(0xFF554E7A), dark = false
+)
+
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(12.dp),
@@ -353,8 +422,8 @@ fun ApkPatcherTheme(
         style
     }
     // Dynamic color (Android 12+ wallpaper palette) overrides the brand
-    // palettes when enabled; otherwise palettes keep their own look and
-    // only Classic follows the Dark/Light/System style choice.
+    // palettes when enabled; otherwise the resolved Dark/Light/System
+    // style picks each palette's dark or light variant.
     val context = LocalContext.current
     val dynamicScheme = if (dynamicColor && android.os.Build.VERSION.SDK_INT >= 31) {
         if (resolvedStyle == ThemeStyle.DARK) {
@@ -365,19 +434,20 @@ fun ApkPatcherTheme(
     } else {
         null
     }
+    val dark = resolvedStyle == ThemeStyle.DARK
     val scheme = dynamicScheme ?: when (mode) {
-        ThemeMode.CLASSIC -> if (resolvedStyle == ThemeStyle.DARK) ClassicDark else ClassicLight
-        ThemeMode.GLASS -> GlassDark
-        ThemeMode.FROST -> FrostLight
-        ThemeMode.MIDNIGHT -> MidnightDark
-        ThemeMode.OCEAN -> OceanDark
-        ThemeMode.FOREST -> ForestDark
-        ThemeMode.SUNSET -> SunsetDark
-        ThemeMode.CYBER -> CyberDark2
-        ThemeMode.SAND -> SandLight
-        ThemeMode.MINT -> MintLight
-        ThemeMode.NORD -> NordDark
-        ThemeMode.AURORA -> AuroraDark
+        ThemeMode.CLASSIC -> if (dark) ClassicDark else ClassicLight
+        ThemeMode.GLASS -> if (dark) GlassDark else GlassLight
+        ThemeMode.FROST -> if (dark) FrostDark else FrostLight
+        ThemeMode.MIDNIGHT -> if (dark) MidnightDark else MidnightLight
+        ThemeMode.OCEAN -> if (dark) OceanDark else OceanLight
+        ThemeMode.FOREST -> if (dark) ForestDark else ForestLight
+        ThemeMode.SUNSET -> if (dark) SunsetDark else SunsetLight
+        ThemeMode.CYBER -> if (dark) CyberDark2 else CyberLight
+        ThemeMode.SAND -> if (dark) SandDark else SandLight
+        ThemeMode.MINT -> if (dark) MintDark else MintLight
+        ThemeMode.NORD -> if (dark) NordDark else NordLight
+        ThemeMode.AURORA -> if (dark) AuroraDark else AuroraLight
     }
     val view = LocalView.current
     val activity = view.context as? android.app.Activity
