@@ -31,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -66,6 +67,7 @@ import com.google.gson.reflect.TypeToken
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun HistoryContent(
@@ -456,10 +458,14 @@ fun SettingsContent(
     themeStyle: ThemeStyle = ThemeStyle.DARK,
     dynamicColor: Boolean = false,
     backgroundEffect: BackgroundEffect = BackgroundEffect.CONFETTI,
+    particleSizeScale: Float = 1f,
+    particleGlowScale: Float = 1f,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onThemeStyleChange: (ThemeStyle) -> Unit = {},
     onDynamicColorChange: (Boolean) -> Unit = {},
     onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
+    onParticleSizeChange: (Float) -> Unit = {},
+    onParticleGlowChange: (Float) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
     onConfettiChange: (Boolean) -> Unit = {},
@@ -559,7 +565,7 @@ fun SettingsContent(
         }
 
         Spacer(Modifier.height(18.dp))
-        SectionLabel("Preferences")
+        SectionLabel("Particles")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
@@ -569,16 +575,8 @@ fun SettingsContent(
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 PreferenceRow(
-                    title = "Dynamic color",
-                    subtitle = "Use wallpaper colors (Android 12+); overrides the palette themes above.",
-                    checked = dynamicColor,
-                    onChange = onDynamicColorChange,
-                    accent = purpleColor()
-                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
-                PreferenceDivider()
-                PreferenceRow(
                     title = "Ambient background",
-                    subtitle = "Animated particles drifting behind the app screens.",
+                    subtitle = "Animated Live FX-style particles behind the app screens.",
                     checked = confettiEnabled,
                     onChange = onConfettiChange,
                     accent = accentColor()
@@ -624,8 +622,42 @@ fun SettingsContent(
                                 lineHeight = 16.sp
                             )
                         }
+                        ParticleSliderRow(
+                            title = "Size",
+                            percent = (particleSizeScale * 100f).roundToInt(),
+                            value = particleSizeScale,
+                            valueRange = 0.5f..2f,
+                            onValueChange = onParticleSizeChange
+                        )
+                        ParticleSliderRow(
+                            title = "Glow",
+                            percent = (particleGlowScale * 100f).roundToInt(),
+                            value = particleGlowScale,
+                            valueRange = 0f..2f,
+                            onValueChange = onParticleGlowChange
+                        )
                     }
                 }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Preferences")
+        Spacer(Modifier.height(10.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                PreferenceRow(
+                    title = "Dynamic color",
+                    subtitle = "Use wallpaper colors (Android 12+); overrides the palette themes above.",
+                    checked = dynamicColor,
+                    onChange = onDynamicColorChange,
+                    accent = purpleColor()
+                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     title = "Include third-party classes",
@@ -882,6 +914,51 @@ private fun PreferenceActionRow(
         TextButton(onClick = onClick) {
             Text(actionLabel, color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
         }
+    }
+}
+
+@Composable
+private fun ParticleSliderRow(
+    title: String,
+    percent: Int,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                title,
+                color = scheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(scheme.primary)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "$percent%",
+                    color = scheme.onPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+            }
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange
+        )
     }
 }
 

@@ -80,6 +80,8 @@ private const val KEY_THEME_STYLE = "theme_style"
 private const val KEY_DYNAMIC_COLOR = "dynamic_color"
 private const val KEY_CONFETTI = "confetti_enabled"
 private const val KEY_BACKGROUND_EFFECT = "background_effect"
+private const val KEY_PARTICLE_SIZE = "particle_size_scale"
+private const val KEY_PARTICLE_GLOW = "particle_glow_scale"
 private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
 private const val KEY_INSTALLER_TARGET = "installer_target_package"
 private const val KEY_KEYSTORE_LABEL = "keystore_file_label"
@@ -144,6 +146,8 @@ class ScannerViewModel @Inject constructor(
     val saveHistory = mutableStateOf(true)
     val confettiEnabled = mutableStateOf(true)
     val backgroundEffectState = mutableStateOf(BackgroundEffect.CONFETTI)
+    val particleSizeScale = mutableStateOf(1f)
+    val particleGlowScale = mutableStateOf(1f)
     val includeThirdParty = mutableStateOf(false)
     val historyView = mutableStateOf(false)
     val canReloadHistory = mutableStateOf(false)
@@ -193,6 +197,10 @@ class ScannerViewModel @Inject constructor(
         } catch (_: Throwable) {
             BackgroundEffect.CONFETTI
         }
+        particleSizeScale.value =
+            prefs.getFloat(KEY_PARTICLE_SIZE, 1f).coerceIn(0.5f, 2f)
+        particleGlowScale.value =
+            prefs.getFloat(KEY_PARTICLE_GLOW, 1f).coerceIn(0f, 2f)
         includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
         themeModeState.value = try {
             ThemeMode.valueOf(
@@ -611,6 +619,18 @@ class ScannerViewModel @Inject constructor(
     fun onBackgroundEffectChange(effect: BackgroundEffect) {
         backgroundEffectState.value = effect
         prefs.edit { putString(KEY_BACKGROUND_EFFECT, effect.name) }
+    }
+
+    fun onParticleSizeChange(scale: Float) {
+        val clean = scale.coerceIn(0.5f, 2f)
+        particleSizeScale.value = clean
+        prefs.edit { putFloat(KEY_PARTICLE_SIZE, clean) }
+    }
+
+    fun onParticleGlowChange(scale: Float) {
+        val clean = scale.coerceIn(0f, 2f)
+        particleGlowScale.value = clean
+        prefs.edit { putFloat(KEY_PARTICLE_GLOW, clean) }
     }
 
     fun onIncludeThirdPartyChange(enabled: Boolean) {

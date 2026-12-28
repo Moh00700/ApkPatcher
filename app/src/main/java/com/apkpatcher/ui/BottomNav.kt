@@ -23,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -55,9 +54,8 @@ internal fun BottomNav(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(14.dp, barShape)
                 .clip(barShape)
-                .background(scheme.surfaceVariant.copy(alpha = 0.94f))
+                .background(Color.Transparent)
                 .border(1.dp, scheme.outline.copy(alpha = 0.55f), barShape)
                 .padding(horizontal = 6.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically

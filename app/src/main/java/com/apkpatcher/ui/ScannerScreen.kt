@@ -153,6 +153,8 @@ fun ScannerScreen(
     saveHistory: Boolean = true,
     confettiEnabled: Boolean = true,
     backgroundEffect: BackgroundEffect = BackgroundEffect.CONFETTI,
+    particleSizeScale: Float = 1f,
+    particleGlowScale: Float = 1f,
     appVersion: String = "",
     scanKey: Long = 0,
     scanElapsedMs: Long = 0,
@@ -191,6 +193,8 @@ fun ScannerScreen(
     onSaveHistoryChange: (Boolean) -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
+    onParticleSizeChange: (Float) -> Unit = {},
+    onParticleGlowChange: (Float) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit = {},
     onClearCache: () -> Unit = {},
@@ -398,7 +402,9 @@ fun ScannerScreen(
             AmbientBackground(
                 Modifier.fillMaxSize(),
                 enabled = confettiEnabled,
-                effect = backgroundEffect
+                effect = backgroundEffect,
+                sizeScale = particleSizeScale,
+                glowScale = particleGlowScale
             )
             Column(
                 modifier = Modifier
@@ -424,6 +430,8 @@ fun ScannerScreen(
                         saveHistory = saveHistory,
                         confettiEnabled = confettiEnabled,
                         backgroundEffect = backgroundEffect,
+                        particleSizeScale = particleSizeScale,
+                        particleGlowScale = particleGlowScale,
                         includeThirdParty = includeThirdParty,
                         appVersion = appVersion,
                         themeMode = themeMode,
@@ -436,6 +444,8 @@ fun ScannerScreen(
                         onSaveHistoryChange = onSaveHistoryChange,
                         onConfettiChange = onConfettiChange,
                         onBackgroundEffectChange = onBackgroundEffectChange,
+                        onParticleSizeChange = onParticleSizeChange,
+                        onParticleGlowChange = onParticleGlowChange,
                         onIncludeThirdPartyChange = onIncludeThirdPartyChange,
                         onOpenInstallSettings = onOpenInstallSettings,
                         cacheSizeLabel = if (cacheSizeBytes <= 0) "0 B" else workflowSizeLabel(cacheSizeBytes),

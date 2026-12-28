@@ -311,7 +311,8 @@ private fun buildAmbientParticles(
         Color(0xFFFF6B9D), Color(0xFFFF4757), Color(0xFFFF8FA3)
     )
     val emberColors = listOf(
-        Color(0xFFFF9F43), Color(0xFFFF6B35), Color(0xFFFECA57), Color(0xFFFF4757)
+        Color(0xFFFF9F43), Color(0xFFFF6B35), Color(0xFFFECA57),
+        Color(0xFFFF4757), Color(0xFFFFD93D)
     )
 
     return when (effect) {
@@ -372,13 +373,24 @@ private fun buildAmbientParticles(
                 sway = 0.010f + rnd.nextFloat() * 0.022f
             )
         }
-        BackgroundEffect.EMBERS -> List(55) {
-            make(
-                size = 0.003f + rnd.nextFloat() * 0.005f,
-                color = pick(emberColors).copy(alpha = 0.45f + rnd.nextFloat() * 0.45f),
-                speed = 0.70f + rnd.nextFloat() * 1.10f,
-                sway = 0.006f + rnd.nextFloat() * 0.014f
-            )
+        BackgroundEffect.EMBERS -> {
+            // Sparks cluster around a few columns (like the reference Live FX
+            // photo) instead of spreading uniformly across the screen.
+            val centers = List(3) { 0.12f + rnd.nextFloat() * 0.76f }
+            List(80) {
+                val center = centers[rnd.nextInt(centers.size)]
+                val clusteredX = (center +
+                    (rnd.nextFloat() + rnd.nextFloat() + rnd.nextFloat() - 1.5f) * 0.22f)
+                    .coerceIn(0f, 1f)
+                make(
+                    size = 0.004f + rnd.nextFloat() * 0.007f,
+                    color = pick(emberColors)
+                        .copy(alpha = 0.50f + rnd.nextFloat() * 0.50f),
+                    speed = 0.70f + rnd.nextFloat() * 1.30f,
+                    sway = 0.010f + rnd.nextFloat() * 0.022f,
+                    x = clusteredX
+                )
+            }
         }
         BackgroundEffect.TWINKLE -> List(70) {
             make(
@@ -458,9 +470,13 @@ private fun buildAmbientParticles(
 fun AmbientBackground(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    effect: BackgroundEffect = BackgroundEffect.CONFETTI
+    effect: BackgroundEffect = BackgroundEffect.CONFETTI,
+    sizeScale: Float = 1f,
+    glowScale: Float = 1f
 ) {
     if (!enabled) return
+    val safeSizeScale = sizeScale.coerceIn(0.25f, 3f)
+    val safeGlowScale = glowScale.coerceIn(0f, 2.5f)
     val accent = accentColor()
     val teal = tealColor()
     val purple = purpleColor()
@@ -544,7 +560,7 @@ fun AmbientBackground(
         val cycle = phase.toDouble() * 2.0 * PI
         for (p in particles) {
             val t = cycle + p.phase * 2.0 * PI
-            val s = p.size * minSide
+            val s = p.size * minSide * safeSizeScale
             when (resolved) {
                 BackgroundEffect.CONFETTI, BackgroundEffect.SEASONAL -> {
                     val cx = (p.x + sin(t).toFloat() * p.sway) * w
@@ -644,7 +660,9 @@ fun AmbientBackground(
                     val pulse = (sin(t * 2.2 + p.phase * 6.28318).toFloat() + 1f) / 2f
                     val center = Offset(cx, cy)
                     drawCircle(
-                        p.color.copy(alpha = pulse * 0.28f),
+                        p.color.copy(
+                            alpha = (pulse * 0.28f * safeGlowScale).coerceIn(0f, 1f)
+                        ),
                         radius = s * 2.4f,
                         center = center
                     )
@@ -676,15 +694,53 @@ fun AmbientBackground(
                     )
                 }
                 BackgroundEffect.EMBERS -> {
+                    // Glowing spark streaks (reference Live FX look): soft halo,
+                    // tapered trail behind the rising head, bright core.
                     val yy = 1f - fract01(p.y + phase * p.speed)
-                    val cx = (p.x + sin(t * 3.0 + p.seed * 10.0).toFloat() * p.sway) * w
+                    val cx = (p.x + sin(t * 2.0 + p.seed * 10.0).toFloat() * p.sway * 1.8f) * w
+                    val cy = yy * h
                     val flicker = (0.55f + 0.45f *
                         sin(t * 7.0 + p.phase * 20.0).toFloat() *
                         sin(t * 3.1).toFloat()).coerceIn(0.15f, 1f)
+                    val head = Offset(cx, cy)
+                    val trailLen = (0.018f + p.seed * 0.030f) * h *
+                        safeSizeScale * (0.7f + 0.3f * flicker)
+                    val trail = Offset(cx + trailLen * 0.24f, cy + trailLen)
+                    val core = if (p.seed > 0.55f) Color(0xFFFFE082) else p.color
                     drawCircle(
-                        p.color.copy(alpha = p.color.alpha * flicker),
-                        radius = s * (0.7f + 0.3f * flicker),
-                        center = Offset(cx, yy * h)
+                        p.color.copy(
+                            alpha = (p.color.alpha * flicker * 0.16f * safeGlowScale)
+                                .coerceIn(0f, 1f)
+                        ),
+                        radius = s * 3.4f,
+                        center = head
+                    )
+                    drawCircle(
+                        p.color.copy(
+                            alpha = (p.color.alpha * flicker * 0.32f * safeGlowScale)
+                                .coerceIn(0f, 1f)
+                        ),
+                        radius = s * 1.9f,
+                        center = head
+                    )
+                    drawLine(
+                        p.color.copy(alpha = p.color.alpha * flicker * 0.55f),
+                        start = trail,
+                        end = head,
+                        strokeWidth = (s * 0.55f).coerceAtLeast(1.4f),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        core.copy(alpha = flicker * 0.95f),
+                        start = trail,
+                        end = head,
+                        strokeWidth = (s * 0.22f).coerceAtLeast(0.8f),
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(
+                        core.copy(alpha = flicker),
+                        radius = s * 0.5f,
+                        center = head
                     )
                 }
                 BackgroundEffect.TWINKLE -> {
@@ -768,7 +824,15 @@ fun AmbientBackground(
 fun ConfettiBackground(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    effect: BackgroundEffect = BackgroundEffect.CONFETTI
+    effect: BackgroundEffect = BackgroundEffect.CONFETTI,
+    sizeScale: Float = 1f,
+    glowScale: Float = 1f
 ) {
-    AmbientBackground(modifier = modifier, enabled = enabled, effect = effect)
+    AmbientBackground(
+        modifier = modifier,
+        enabled = enabled,
+        effect = effect,
+        sizeScale = sizeScale,
+        glowScale = glowScale
+    )
 }
