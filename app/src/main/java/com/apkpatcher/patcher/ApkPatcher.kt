@@ -3624,8 +3624,8 @@ object ApkPatcher {
                 if (regs.take(five.registerCount).contains(register)) return true
             }
             val range = ins as? RegisterRangeInstruction
-            if (range != null && register >= range.registerF &&
-                register < range.registerF + range.registerCount
+            if (range != null && register >= range.startRegister &&
+                register < range.startRegister + range.registerCount
             ) {
                 return true
             }
