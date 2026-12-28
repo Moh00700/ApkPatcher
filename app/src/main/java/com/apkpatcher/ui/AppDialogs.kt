@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -508,28 +509,30 @@ fun SettingsContent(
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.height(14.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ThemeMode.entries.chunked(4).forEach { rowModes ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowModes.forEach { mode ->
-                                ThemeChoice(
-                                    option = mode,
-                                    current = themeMode,
-                                    onSelect = onThemeModeChange,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            repeat(4 - rowModes.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
+                    ThemeMode.entries.forEach { mode ->
+                        ThemeChoice(
+                            option = mode,
+                            current = themeMode,
+                            onSelect = onThemeModeChange,
+                            modifier = Modifier.width(68.dp)
+                        )
                     }
+                }
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text(
+                        "swipe ›",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
                 }
                 Spacer(Modifier.height(18.dp))
                 Text(
@@ -602,24 +605,30 @@ fun SettingsContent(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
-                        BackgroundEffect.entries.chunked(4).forEach { rowEffects ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowEffects.forEach { option ->
-                                    EffectChoice(
-                                        option = option,
-                                        current = backgroundEffect,
-                                        onSelect = onBackgroundEffectChange,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                // Keep a partial last row aligned to the grid.
-                                repeat(4 - rowEffects.size) {
-                                    Spacer(Modifier.weight(1f))
-                                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackgroundEffect.entries.forEach { option ->
+                                EffectChoice(
+                                    option = option,
+                                    current = backgroundEffect,
+                                    onSelect = onBackgroundEffectChange,
+                                    modifier = Modifier.width(78.dp)
+                                )
                             }
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Text(
+                                "swipe ›",
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
                         }
                         if (backgroundEffect == BackgroundEffect.SEASONAL) {
                             Text(

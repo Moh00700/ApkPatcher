@@ -3,6 +3,7 @@ package com.apkpatcher.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +115,7 @@ private fun BottomNavItem(
     val scheme = MaterialTheme.colorScheme
     val selected = tab == selectedTab
     val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
     val pillColor by animateColorAsState(
         if (selected) scheme.onSurface.copy(alpha = 0.12f) else Color.Transparent,
         label = "navPill"
@@ -123,12 +126,19 @@ private fun BottomNavItem(
     )
     Column(
         modifier = modifier
-            .selectable(selected = selected, role = Role.Tab) {
+            .clip(RoundedCornerShape(50.dp))
+            .background(pillColor)
+            // No ripple indication: the default ripple flashed as an
+            // unclipped square over the pill on tap.
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab
+            ) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .clip(RoundedCornerShape(50.dp))
-            .background(pillColor)
             .padding(horizontal = 6.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
