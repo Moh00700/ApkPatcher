@@ -201,6 +201,11 @@ object ApkAnalyzer {
             "trial|entitle|billing|upgrade|access|feature|gate|entitled|active|hideads)"
     )
 
+    /** Async/task state getters: forcing true corrupts job/state logic, never a gate. */
+    private val TASK_STATE_NAME = Regex(
+        "(?i)^(isRunning|isCancelled|isCanceled|isDone|isComplete|isCompleted|isFinished|isLoading|isBusy)$"
+    )
+
     /** Boolean methods whose true value means "show an ad" (force the false side). */
     private val AD_SHOW_NAME = Regex("(?i)(show.*ads)")
 
@@ -721,6 +726,13 @@ object ApkAnalyzer {
                 // scored as candidates when a class/field name happened to
                 // contain a premium token (e.g. ...SubscriptionBindingImpl).
                 if (classType.contains("/databinding/") && simple.endsWith("BindingImpl")) {
+                    continue
+                }
+                // PairIP's own classes are owned by PairIpDisabler (dedicated
+                // PAIRIP findings with neutralization). Generic detection
+                // only duplicates them as confusing manual findings under
+                // OBFUSCATED / PREMIUM CHECK / ENCRYPTED CONFIG.
+                if (classType.startsWith("Lcom/pairip/")) {
                     continue
                 }
                 val obfuscatedClass = isObfuscatedClass(classType)
@@ -1477,6 +1489,10 @@ object ApkAnalyzer {
                         !writesField &&
                         !suspendMethod
 
+                    // Async/task state getters (isRunning/isDone/isCancelled)
+                    // are never premium gates; forcing them corrupts logic.
+                    val taskStateGetter = TASK_STATE_NAME.matches(methodName)
+
                     // Simple zero-arg model getters of any forced-success type
                     // (boolean, int state, boxed boolean). Forcing one on a
                     // class that also carries expiry/token state can make its
@@ -1566,7 +1582,7 @@ object ApkAnalyzer {
                         evidence.add("premium Flow state in a premium-context class")
                     }
 
-                    if (!strong && !structural &&
+                    if (!strong && !structural && !taskStateGetter &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
