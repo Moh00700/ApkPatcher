@@ -1741,31 +1741,6 @@ object ApkAnalyzer {
             }
         }
 
-        if (candidates.isEmpty()) return@withContext
-
-        // ---- App-own filtering ----
-        val appCandidates = candidates.values.filter {
-            includeThirdParty || isAppOwn(it.classType, appRoots)
-        }
-        if (appCandidates.isEmpty()) return@withContext
-        val thirdPartySignatures = if (includeThirdParty) {
-            appCandidates.filter { !isAppOwn(it.classType, appRoots) }
-                .map { it.signature }
-                .toHashSet()
-        } else {
-            emptySet()
-        }
-
-        val appSignatures = appCandidates.map { it.signature }.toHashSet()
-
-        // Interface dispatch fallback: index candidates by member signature.
-        val byMember = HashMap<String, MutableList<String>>()
-        for (c in appCandidates) {
-            byMember.getOrPut(memberKey(c.methodName, c.params, c.returnType)) { ArrayList() }
-                .add(c.signature)
-        }
-
-        onProgress?.invoke("Tracing call graph…")
         // ---- Supplementary pass: billing purchase-map gates ----
         // Billing UI classes decide owned-vs-subscribe with
         // Map.containsKey(productId) against the Play purchases map. These
@@ -1830,6 +1805,31 @@ object ApkAnalyzer {
                 }
             }
         }
+        if (candidates.isEmpty()) return@withContext
+
+        // ---- App-own filtering ----
+        val appCandidates = candidates.values.filter {
+            includeThirdParty || isAppOwn(it.classType, appRoots)
+        }
+        if (appCandidates.isEmpty()) return@withContext
+        val thirdPartySignatures = if (includeThirdParty) {
+            appCandidates.filter { !isAppOwn(it.classType, appRoots) }
+                .map { it.signature }
+                .toHashSet()
+        } else {
+            emptySet()
+        }
+
+        val appSignatures = appCandidates.map { it.signature }.toHashSet()
+
+        // Interface dispatch fallback: index candidates by member signature.
+        val byMember = HashMap<String, MutableList<String>>()
+        for (c in appCandidates) {
+            byMember.getOrPut(memberKey(c.methodName, c.params, c.returnType)) { ArrayList() }
+                .add(c.signature)
+        }
+
+        onProgress?.invoke("Tracing call graph…")
         // ---- Pass 2: count callers + build the app call graph ----
         val callers = HashMap<String, MutableList<String>>()
         val incoming = HashMap<String, MutableSet<String>>()
