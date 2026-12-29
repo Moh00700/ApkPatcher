@@ -1556,8 +1556,16 @@ object ApkAnalyzer {
                     // the purchase page render the owned state.
                     val purchaseMapGate = impl != null &&
                         instructions.size in 3..400 &&
-                        classType.contains("/billing/", ignoreCase = true) &&
-                        detectPurchaseMapKey(instructions)
+                        (classType.contains("/billing/", ignoreCase = true) ||
+                            classType.contains(".billing.", ignoreCase = true)) &&
+                        (detectPurchaseMapKey(instructions) ||
+                            instructions.any { ins ->
+                                val r = (ins as? ReferenceInstruction)?.reference as?
+                                    MethodReference
+                                r != null && r.name == "containsKey" &&
+                                    (r.definingClass == "Ljava/util/Map;" ||
+                                        r.definingClass == "Ljava/util/HashMap;")
+                            })
                     if (purchaseMapGate && evidence.size < 6) {
                         evidence.add(
                             "purchase map lookup by product id decides owned vs subscribe UI"
@@ -1758,6 +1766,70 @@ object ApkAnalyzer {
         }
 
         onProgress?.invoke("Tracing call graph…")
+        // ---- Supplementary pass: billing purchase-map gates ----
+        // Billing UI classes decide owned-vs-subscribe with
+        // Map.containsKey(productId) against the Play purchases map. These
+        // large void UI callbacks can slip through the main pass's gate
+        // heuristics, so scan billing-package classes directly with fresh
+        // instruction lists.
+        forEachDex { sourceApk, dexFile ->
+            for (cls in dexFile.classes) {
+                currentCoroutineContext().ensureActive()
+                val supType = cls.type
+                if (!supType.contains("/billing/", ignoreCase = true)) continue
+                val supDotted = supType.replace('/', '.')
+                    .removePrefix("L").removeSuffix(";")
+                for (method in cls.methods) {
+                    val impl = method.implementation ?: continue
+                    val instructions = try {
+                        impl.instructions.toList()
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    if (instructions.size !in 3..400) continue
+                    val detected = runCatching {
+                        detectPurchaseMapKey(instructions)
+                    }.getOrDefault(false)
+                    if (!detected) continue
+                    val paramsString =
+                        method.parameterTypes.joinToString("") { it.toString() }
+                    val signature =
+                        "$supType->${method.name}($paramsString)${method.returnType}"
+                    if (candidates.containsKey(signature)) continue
+                    sourceBySignature[signature] = sourceApk.name
+                    candidates[signature] = CandidateInfo(
+                        classType = supType,
+                        dottedClass = supDotted,
+                        methodName = method.name,
+                        returnType = method.returnType.toString(),
+                        params = paramsString,
+                        signature = signature,
+                        paramCount = method.parameterTypes.size,
+                        nameMatch = false,
+                        classContext = true,
+                        hasImplementation = true,
+                        body = runCatching { analyzeBody(instructions) }
+                            .getOrDefault(Body()),
+                        evidence = listOf(
+                            "purchase map lookup by product id decides owned vs subscribe UI"
+                        ),
+                        billingTouch = true,
+                        prefTouch = false,
+                        remoteConfigTouch = false,
+                        stringHit = false,
+                        invokesAnything = true,
+                        writesField = false,
+                        licenseTouch = false,
+                        cryptoTouch = false,
+                        coroutineTouch = false,
+                        suspendMethod = false,
+                        flowReturn = false,
+                        fieldWrite = null,
+                        purchaseMapGate = true
+                    )
+                }
+            }
+        }
         // ---- Pass 2: count callers + build the app call graph ----
         val callers = HashMap<String, MutableList<String>>()
         val incoming = HashMap<String, MutableSet<String>>()
