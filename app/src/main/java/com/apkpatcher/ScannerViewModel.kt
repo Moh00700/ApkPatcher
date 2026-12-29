@@ -51,8 +51,15 @@ import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
+import com.apkpatcher.ui.AvailableUpdate
 import com.apkpatcher.ui.BackgroundEffect
+import com.apkpatcher.ui.BatchItem
+import com.apkpatcher.ui.BatchItemStatus
 import com.apkpatcher.ui.ScanProgressLogic
+import com.apkpatcher.ui.UpdateAlert
+import com.apkpatcher.ui.UserPreset
+import com.apkpatcher.ui.findAvailableUpdates
+import com.apkpatcher.ui.parseLatestRelease
 import com.apkpatcher.ui.ThemeMode
 import com.apkpatcher.ui.ThemeStyle
 import com.apkpatcher.ui.isAutoPatchable
@@ -84,7 +91,10 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.UUID
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
