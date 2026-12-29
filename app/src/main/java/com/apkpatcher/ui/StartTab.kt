@@ -56,6 +56,7 @@ import com.apkpatcher.R
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
+import androidx.core.net.toUri
 import java.util.Locale
 
 @Composable
@@ -286,7 +287,7 @@ internal fun StartContent(
                             updateContext.startActivity(
                                 android.content.Intent(
                                     android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(url)
+                                    url.toUri()
                                 )
                             )
                         }
