@@ -2036,7 +2036,16 @@ object ApkAnalyzer {
 
             Scored(c, callerList, score.coerceIn(0, 99), tier, entryReach, entryPath, fieldWriter)
         }
-            .filter { it.confidence >= MIN_CONFIDENCE }
+            .filter {
+                // Direct-evidence gates are never confidence-floored out:
+                // their cheap scores can dip below the floor when the call
+                // graph recorded few callers, which is exactly the
+                // crowding-out the guarantees below exist to prevent.
+                it.confidence >= MIN_CONFIDENCE ||
+                    it.candidate.tierSwitchGate || it.candidate.enumSourceGate ||
+                    it.candidate.mapPremiumGate || it.candidate.purchaseMapGate ||
+                    it.candidate.delegateGate || it.candidate.setterForce
+            }
             .sortedWith(
                 compareBy<Scored> { it.tier }
                     .thenBy { it.candidate.signature in thirdPartySignatures }
