@@ -2718,6 +2718,12 @@ object ApkAnalyzer {
                 return true
             }
         }
+        // Last resort: string form of the reference (immune to API-shape
+        // quirks in definingClass/name accessors across dexlib2 versions).
+        for (ins in instructions) {
+            val ref = (ins as? ReferenceInstruction)?.reference ?: continue
+            if (ref.toString().contains("containsKey")) return true
+        }
         return false
     }
 
