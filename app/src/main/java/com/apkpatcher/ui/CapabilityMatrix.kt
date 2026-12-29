@@ -38,8 +38,8 @@ private data class CapabilityRowData(
 private val CAPABILITY_MATRIX = listOf(
     CapabilityRowData(
         "Native Android (dex)",
-        "Boolean gates, flags, fields, prefs, flows, Compose/atomic state and SDK gates at app-owned call sites",
-        "Native .so gates, encrypted assets and SDK internals with no app-owned callers"
+        "Boolean gates, flags, fields, storage reads/writes (SharedPreferences, DataStore, MMKV, Hawk, Paper, SQLite), flows, Compose state (incl. mutableStateOf), SDK gates (Play Billing, RevenueCat, Adapty, Superwall, Qonversion, Unity/Amazon/Huawei/Samsung IAP) at app-owned call sites, with windowed evidence, deobfuscated strings and a visible score breakdown; per-package learning pre-checks gates you applied before",
+        "Native .so gates, encrypted assets, hard string encryption, control-flow-flattened SDK internals with no app-owned callers, server-enforced entitlements"
     ),
     CapabilityRowData(
         "React Native",

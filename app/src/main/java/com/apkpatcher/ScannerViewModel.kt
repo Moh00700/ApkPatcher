@@ -30,6 +30,8 @@ import com.apkpatcher.analyzer.AppProfiler
 import com.apkpatcher.analyzer.AssetGateScanner
 import com.apkpatcher.analyzer.EngineWorkflowScanner
 import com.apkpatcher.analyzer.NativeResourceScanner
+import com.apkpatcher.analyzer.PackageMemoryEntry
+import com.apkpatcher.analyzer.PackageMemoryLogic
 import com.apkpatcher.analyzer.PairIpDisabler
 import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.TamperDetector
@@ -83,10 +85,14 @@ private const val PREFS_NAME = "apkpatcher_settings"
  *  package used to outvote it and hide readable app classes, e.g.
  *  EZ Notes' BillingActivity.
  *  v3: delegate gates require pure pass-through shape; boolean "show*"
- *  UI predicates (Easy Notes showLock) are no longer force-true findings.)
+ *  UI predicates (Easy Notes showLock) are no longer force-true findings.
+ *  v4: windowed evidence, generalized storage backends, SDK identity,
+ *  mutableStateOf sites, deobfuscated strings, score breakdowns.)
  */
-private const val SESSION_ANALYZER_VERSION = 3
+private const val SESSION_ANALYZER_VERSION = 4
 private const val KEY_AUTO_SELECT = "auto_select_all"
+private const val KEY_LEARN_PER_PACKAGE = "learn_per_package"
+private const val KEY_PACKAGE_MEMORY = "package_memory_v1"
 private const val KEY_SPOOF_INSTALL_SOURCE = "spoof_install_source"
 private const val KEY_SAVE_HISTORY = "save_history"
 private const val KEY_THEME = "theme_mode"
@@ -146,6 +152,10 @@ class ScannerViewModel @Inject constructor(
     val tamperRisks = mutableStateOf<List<TamperRisk>>(emptyList())
     val historyState = mutableStateListOf<ScanRecord>()
     val autoSelectAll = mutableStateOf(true)
+    val learnPerPackage = mutableStateOf(true)
+    /** Packages with at least one applied signature in the learned memory. */
+    val learnedPackageCount = mutableStateOf(0)
+    private var packageMemory: MutableMap<String, PackageMemoryEntry> = mutableMapOf()
     val spoofInstallSource = mutableStateOf(false)
     val installerTarget = mutableStateOf("com.android.vending")
     val cacheSizeBytes = mutableLongStateOf(0L)
@@ -201,6 +211,8 @@ class ScannerViewModel @Inject constructor(
         installerTarget.value = prefs.getString(KEY_INSTALLER_TARGET, "com.android.vending")
             ?.trim()?.takeIf { it.isNotEmpty() } ?: "com.android.vending"
         saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
+        learnPerPackage.value = prefs.getBoolean(KEY_LEARN_PER_PACKAGE, true)
+        loadPackageMemory()
         confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
         backgroundEffectState.value = try {
             BackgroundEffect.valueOf(
@@ -348,6 +360,7 @@ class ScannerViewModel @Inject constructor(
                 it.copy(
                     steps = it.steps.orEmpty(),
                     evidence = it.evidence.orEmpty(),
+                    scoreBreakdown = it.scoreBreakdown.orEmpty(),
                     callerSignatures = it.callerSignatures.orEmpty(),
                     className = it.className.orEmpty(),
                     classType = it.classType.orEmpty(),
@@ -633,6 +646,64 @@ class ScannerViewModel @Inject constructor(
     fun onSaveHistoryChange(enabled: Boolean) {
         saveHistory.value = enabled
         prefs.edit { putBoolean(KEY_SAVE_HISTORY, enabled) }
+    }
+
+    fun onLearnPerPackageChange(enabled: Boolean) {
+        learnPerPackage.value = enabled
+        prefs.edit { putBoolean(KEY_LEARN_PER_PACKAGE, enabled) }
+    }
+
+    fun clearPackageMemory() {
+        packageMemory = mutableMapOf()
+        learnedPackageCount.value = 0
+        prefs.edit { remove(KEY_PACKAGE_MEMORY) }
+    }
+
+    private fun loadPackageMemory() {
+        val type = object : TypeToken<MutableMap<String, PackageMemoryEntry>>() {}.type
+        val parsed: MutableMap<String, PackageMemoryEntry>? =
+            try {
+                prefs.getString(KEY_PACKAGE_MEMORY, null)
+                    ?.let { gson.fromJson(it, type) }
+            } catch (_: Throwable) {
+                null
+            }
+        packageMemory = parsed ?: mutableMapOf()
+        learnedPackageCount.value =
+            packageMemory.values.count { e -> e.applied.values.any { it > 0 } }
+    }
+
+    private fun persistPackageMemory() {
+        prefs.edit { putString(KEY_PACKAGE_MEMORY, gson.toJson(packageMemory)) }
+        learnedPackageCount.value =
+            packageMemory.values.count { e -> e.applied.values.any { it > 0 } }
+    }
+
+    /**
+     * Records applied/skipped signatures from a finished patch run into
+     * the per-package memory (applied strings are "signature — detail",
+     * bundle reports prefix a split tag, which is stripped). Only
+     * signatures belonging to this run's findings are recorded.
+     */
+    private fun recordPackageMemory(
+        appliedEntries: List<String>,
+        skippedEntries: List<String>,
+        knownSignatures: Set<String>,
+        explicitlySkipped: Set<String>
+    ) {
+        if (!learnPerPackage.value) return
+        val pkg = appInfoState.value?.packageName?.takeIf { it.isNotBlank() } ?: return
+        fun sigOf(entry: String): String? {
+            val head = entry.substringBefore(" —").trim()
+            val cand = head.substringAfterLast(": ").trim()
+            return cand.takeIf { it in knownSignatures }
+        }
+        val applied = appliedEntries.mapNotNull { sigOf(it) }
+        val skipped = skippedEntries.mapNotNull { sigOf(it) } + explicitlySkipped
+        if (applied.isEmpty() && skipped.isEmpty()) return
+        val entry = packageMemory.getOrPut(pkg) { PackageMemoryEntry() }
+        PackageMemoryLogic.record(entry, applied, skipped)
+        persistPackageMemory()
     }
 
     fun onConfettiChange(enabled: Boolean) {
@@ -1269,7 +1340,20 @@ class ScannerViewModel @Inject constructor(
                 viewModelScope.launch(Dispatchers.Main) {
                     if (currentJob === job) {
                         if (results.none { it.methodSignature == result.methodSignature }) {
-                            results.add(result)
+                            // Per-package learning: nudge confidence and
+                            // pre-check state from earlier applied/skipped
+                            // outcomes for this exact package + signature.
+                            val learned = if (learnPerPackage.value) {
+                                val pkg = appInfoState.value?.packageName
+                                if (!pkg.isNullOrBlank()) {
+                                    PackageMemoryLogic.applyTo(result, packageMemory[pkg])
+                                } else {
+                                    result
+                                }
+                            } else {
+                                result
+                            }
+                            results.add(learned)
                             // Checkpoint partial results so a process kill
                             // mid-scan keeps findings found so far.
                             if (results.size % 25 == 0) persistSession()
@@ -1344,6 +1428,14 @@ class ScannerViewModel @Inject constructor(
         if (selected.isEmpty() && newLabel == null && pkg == null) return
 
         val findings = selected
+        // Explicitly unticked findings count as skipped outcomes for
+        // per-package learning.
+        val resultSigs = results.map { it.methodSignature }.toSet()
+        val explicitlySkipped = selectedFindings.entries
+            .filter { !it.value && it.key in resultSigs }
+            .map { it.key }
+            .toSet()
+        val knownSigs = findings.map { it.methodSignature }.toSet()
         isPatching.value = true
         patchStatus.value = "Preparing…"
         ScanForegroundService.setStatus("Preparing patch…")
@@ -1386,6 +1478,10 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = report.archive
                             patchReport.value = enrichReport(report.report)
                             patchStatus.value = null
+                            recordPackageMemory(
+                                report.report.applied, report.report.skipped,
+                                knownSigs, explicitlySkipped
+                            )
                             persistSession()
                         }
                     }
@@ -1417,6 +1513,10 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = out
                             patchReport.value = enrichReport(report)
                             patchStatus.value = null
+                            recordPackageMemory(
+                                report.applied, report.skipped,
+                                knownSigs, explicitlySkipped
+                            )
                             persistSession()
                         }
                     }
@@ -1636,7 +1736,14 @@ class ScannerViewModel @Inject constructor(
         }
 
         results.clear()
-        results.addAll(findings)
+        results.addAll(findings.map {
+            it.copy(
+                steps = it.steps.orEmpty(),
+                evidence = it.evidence.orEmpty(),
+                scoreBreakdown = it.scoreBreakdown.orEmpty(),
+                callerSignatures = it.callerSignatures.orEmpty()
+            )
+        })
         targetName.value = record.fileName
         val infoWithIcon = (appInfo ?: AppInfo(
             label = record.appLabel,

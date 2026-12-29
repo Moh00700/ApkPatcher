@@ -452,6 +452,8 @@ private fun HistoryRow(
 fun SettingsContent(
     autoSelectAll: Boolean,
     saveHistory: Boolean,
+    learnPerPackage: Boolean = true,
+    learnedPackageCount: Int = 0,
     confettiEnabled: Boolean = true,
     includeThirdParty: Boolean = false,
     appVersion: String,
@@ -469,6 +471,8 @@ fun SettingsContent(
     onParticleGlowChange: (Float) -> Unit = {},
     onAutoSelectAllChange: (Boolean) -> Unit,
     onSaveHistoryChange: (Boolean) -> Unit,
+    onLearnPerPackageChange: (Boolean) -> Unit = {},
+    onClearPackageMemory: () -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit,
@@ -700,6 +704,24 @@ fun SettingsContent(
                     onChange = onSaveHistoryChange,
                     accent = orangeColor()
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceRow(
+                    title = "Learn per package",
+                    subtitle = "Remember gates you applied for each app package and pre-check them next scan. Stored only on this device.",
+                    checked = learnPerPackage,
+                    onChange = onLearnPerPackageChange,
+                    accent = greenColor()
+                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+                if (learnedPackageCount > 0) {
+                    PreferenceDivider()
+                    PreferenceActionRow(
+                        title = "Forget learned packages",
+                        subtitle = "$learnedPackageCount package(s) with applied gates remembered.",
+                        actionLabel = "Clear",
+                        onClick = onClearPackageMemory,
+                        accent = orangeColor()
+                    ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                }
                 PreferenceDivider()
                 PreferenceActionRow(
                     title = "Install permission",

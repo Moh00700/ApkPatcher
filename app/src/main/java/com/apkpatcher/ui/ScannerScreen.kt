@@ -151,6 +151,8 @@ fun ScannerScreen(
     installedApps: List<InstalledAppItem> = emptyList(),
     isLoadingInstalledApps: Boolean = false,
     saveHistory: Boolean = true,
+    learnPerPackage: Boolean = true,
+    learnedPackageCount: Int = 0,
     confettiEnabled: Boolean = true,
     backgroundEffect: BackgroundEffect = BackgroundEffect.CONFETTI,
     particleSizeScale: Float = 1f,
@@ -191,6 +193,8 @@ fun ScannerScreen(
     onSpoofInstallSourceChange: (Boolean) -> Unit = {},
     onInstallerTargetChange: (String) -> Unit = {},
     onSaveHistoryChange: (Boolean) -> Unit = {},
+    onLearnPerPackageChange: (Boolean) -> Unit = {},
+    onClearPackageMemory: () -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
     onParticleSizeChange: (Float) -> Unit = {},
@@ -424,6 +428,8 @@ fun ScannerScreen(
                     showSettings -> SettingsContent(
                         autoSelectAll = autoSelectAll,
                         saveHistory = saveHistory,
+                        learnPerPackage = learnPerPackage,
+                        learnedPackageCount = learnedPackageCount,
                         confettiEnabled = confettiEnabled,
                         backgroundEffect = backgroundEffect,
                         particleSizeScale = particleSizeScale,
@@ -438,6 +444,8 @@ fun ScannerScreen(
                         onDynamicColorChange = onDynamicColorChange,
                         onAutoSelectAllChange = onAutoSelectAllChange,
                         onSaveHistoryChange = onSaveHistoryChange,
+                        onLearnPerPackageChange = onLearnPerPackageChange,
+                        onClearPackageMemory = onClearPackageMemory,
                         onConfettiChange = onConfettiChange,
                         onBackgroundEffectChange = onBackgroundEffectChange,
                         onParticleSizeChange = onParticleSizeChange,
@@ -2992,6 +3000,26 @@ private fun ResultCard(
                                 color = color,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                    if (r.scoreBreakdown.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Score",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        r.scoreBreakdown.forEach { line ->
+                            Text(
+                                line,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(bottom = 2.dp)
                             )
                         }
                     }

@@ -2075,15 +2075,14 @@ object ApkPatcher {
             val hasPut = instructions.any { ins ->
                 ins is ReferenceInstruction &&
                     (ins.reference as? MethodReference)?.let { ref ->
-                        ref.definingClass == "Landroid/content/SharedPreferences\$Editor;" &&
-                            ref.name == "putBoolean"
+                        storageWriteLayout(ref) != null
                     } == true
             }
             if (!hasPut) {
-                return Strategy.SKIP to "no SharedPreferences.putBoolean call to flip"
+                return Strategy.SKIP to "no storage write call to flip"
             }
             return Strategy.PREF_WRITE_TRUE to
-                "flip the literal false putBoolean write to true"
+                "flip the literal false storage write to true"
         }
 
         if (purchaseMapGate) {
@@ -2106,15 +2105,14 @@ object ApkPatcher {
             val hasGet = instructions.any { ins ->
                 ins is ReferenceInstruction &&
                     (ins.reference as? MethodReference)?.let { ref ->
-                        ref.definingClass == "Landroid/content/SharedPreferences;" &&
-                            ref.name == "getBoolean"
+                        storageReadLayout(ref) != null
                     } == true
             }
             if (!hasGet) {
-                return Strategy.SKIP to "no SharedPreferences.getBoolean call to flip"
+                return Strategy.SKIP to "no storage read call to flip"
             }
             return Strategy.PREF_READ_DEFAULT_TRUE to
-                "flip the literal false getBoolean(key, false) default to true"
+                "flip the literal false storage-read default to true"
         }
 
         if (expiryGate || adShowGate) {
@@ -3549,33 +3547,261 @@ object ApkPatcher {
      * Same instruction size, so branch offsets do not move.
      */
     /** Nearest preceding const-string loaded into [keyRegister], if the first touch of that register is one. */
+    /**
+     * String feeding [keyRegister] at [invokeIndex], mirroring the
+     * analyzer's resolvedStringBefore: direct const-string/jumbo, move
+     * chains, StringBuilder append sequences, String.concat and Base64
+     * literals decoded just before use. The patcher must resolve keys the
+     * same deobfuscated way the analyzer matched them, or a joined key
+     * ("is_" + "premium") would never match its reconstructed form.
+     */
     private fun stringKeyBeforePatcher(
         instructions: List<Instruction>,
         invokeIndex: Int,
         keyRegister: Int
+    ): String? = resolvedStringBeforePatcher(instructions, invokeIndex, keyRegister, 0)
+
+    private fun resolvedStringBeforePatcher(
+        instructions: List<Instruction>,
+        invokeIndex: Int,
+        keyRegister: Int,
+        depth: Int
     ): String? {
-        for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
-            val ins = instructions[j]
-            if (ins !is OneRegisterInstruction || ins.registerA != keyRegister) continue
-            // Strings whose index exceeds 0xFFFF use const-string/jumbo (31c);
-            // both forms carry a StringReference in the same register slot.
-            if (ins.opcode != Opcode.CONST_STRING && ins.opcode != Opcode.CONST_STRING_JUMBO) return null
-            val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
-                ?: return null
-            return ref.string
+        if (depth > 3) return null
+        var reg = keyRegister
+        var cursor = invokeIndex
+        repeat(4) {
+            var moved = false
+            var j = cursor - 1
+            val floor = maxOf(0, cursor - 28)
+            while (j >= floor) {
+                val ins = instructions[j]
+                if (ins is OneRegisterInstruction && ins.registerA == reg) {
+                    when {
+                        ins.opcode == Opcode.CONST_STRING ||
+                            ins.opcode == Opcode.CONST_STRING_JUMBO -> {
+                            val ref = (ins as? ReferenceInstruction)?.reference
+                                as? StringReference ?: return null
+                            return ref.string
+                        }
+                        ins.opcode.name.startsWith("move-result-object") -> {
+                            return reconstructStringFromProducerPatcher(instructions, j - 1, depth)
+                        }
+                        ins.opcode.name.startsWith("move-object") -> {
+                            val two = ins as? TwoRegisterInstruction ?: return null
+                            reg = two.registerB
+                            cursor = j
+                            moved = true
+                        }
+                        else -> return null
+                    }
+                    break
+                }
+                j--
+            }
+            if (!moved) return null
         }
         return null
+    }
+
+    private fun reconstructStringFromProducerPatcher(
+        instructions: List<Instruction>,
+        producerIndex: Int,
+        depth: Int
+    ): String? {
+        val ins = instructions.getOrNull(producerIndex) ?: return null
+        val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+            ?: return null
+        val five = ins as? FiveRegisterInstruction ?: return null
+        return when {
+            ref.definingClass == "Ljava/lang/StringBuilder;" && ref.name == "toString" -> {
+                val builderReg = five.registerC
+                val parts = ArrayList<String>()
+                var k = producerIndex - 1
+                val floor = maxOf(0, producerIndex - 40)
+                while (k >= floor) {
+                    val surr = (instructions[k] as? ReferenceInstruction)?.reference
+                        as? MethodReference
+                    val sfive = instructions[k] as? FiveRegisterInstruction
+                    if (surr != null && sfive != null && sfive.registerC == builderReg) {
+                        val firstParam = surr.parameterTypes.firstOrNull()?.toString()
+                        if (surr.name == "append" &&
+                            (firstParam == "Ljava/lang/String;" ||
+                                firstParam == "Ljava/lang/CharSequence;")
+                        ) {
+                            val frag = resolvedStringBeforePatcher(
+                                instructions, k, sfive.registerD, depth + 1
+                            )
+                            if (frag != null) parts.add(frag)
+                        } else if (surr.name == "<init>" &&
+                            firstParam == "Ljava/lang/String;"
+                        ) {
+                            val frag = resolvedStringBeforePatcher(
+                                instructions, k, sfive.registerD, depth + 1
+                            )
+                            if (frag != null) parts.add(frag)
+                            break
+                        }
+                    }
+                    k--
+                }
+                parts.asReversed().joinToString("").takeIf { it.isNotEmpty() }
+            }
+            ref.definingClass == "Ljava/lang/String;" && ref.name == "concat" -> {
+                val recv = resolvedStringBeforePatcher(
+                    instructions, producerIndex, five.registerC, depth + 1
+                )
+                val arg = resolvedStringBeforePatcher(
+                    instructions, producerIndex, five.registerD, depth + 1
+                )
+                if (recv == null || arg == null) null else recv + arg
+            }
+            ref.name == "decode" && ref.definingClass.contains("Base64") -> {
+                val encoded = resolvedStringBeforePatcher(
+                    instructions, producerIndex, five.registerC, depth + 1
+                )
+                encoded?.let { decodeBase64TextOrNullPatcher(it) }
+            }
+            else -> null
+        }
+    }
+
+    /** Mirrors ApkAnalyzer.decodeBase64TextOrNull (see analyzer for rules). */
+    private fun decodeBase64TextOrNullPatcher(value: String): String? {
+        val s = value.trim()
+        if (s.length < 8 || s.length > 512) return null
+        val sextets = ArrayList<Int>(s.length)
+        for (ch in s) {
+            when (ch) {
+                '=' -> break
+                in 'A'..'Z' -> sextets.add(ch - 'A')
+                in 'a'..'z' -> sextets.add(ch - 'a' + 26)
+                in '0'..'9' -> sextets.add(ch - '0' + 52)
+                '+', '-' -> sextets.add(62)
+                '/', '_' -> sextets.add(63)
+                '\n', '\r', ' ' -> continue
+                else -> return null
+            }
+        }
+        if (sextets.size < 6) return null
+        val bytes = ArrayList<Byte>(sextets.size * 3 / 4 + 3)
+        var acc = 0
+        var bits = 0
+        for (v in sextets) {
+            acc = (acc shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                bytes.add(((acc shr bits) and 0xFF).toByte())
+            }
+        }
+        if (bytes.isEmpty()) return null
+        val text = String(bytes.toByteArray(), Charsets.UTF_8)
+        return if (text.all { it.code in 32..126 || it == '\t' }) text else null
     }
 
     private fun isPutBooleanInvoke(ins: Instruction): MethodReference? {
         if (ins !is ReferenceInstruction) return null
         val ref = ins.reference as? MethodReference ?: return null
-        if (ref.definingClass != "Landroid/content/SharedPreferences\$Editor;" ||
-            ref.name != "putBoolean"
-        ) {
-            return null
-        }
+        val isPrefsPut = ref.definingClass ==
+            "Landroid/content/SharedPreferences\$Editor;" && ref.name == "putBoolean"
+        val isMmkvEncode = ref.definingClass.startsWith("Lcom/tencent/mmkv/") &&
+            ref.name == "encode" &&
+            ref.parameterTypes.map { it.toString() } ==
+            listOf("Ljava/lang/String;", "Z")
+        if (!isPrefsPut && !isMmkvEncode) return null
         return ref
+    }
+
+    /** 35c slot layout of a storage write/read invoke (slots: 0=C, 1=D, 2=E). */
+    private data class StorageCallLayout(
+        val keySlot: Int,
+        val valueSlot: Int,
+        val objectValue: Boolean
+    )
+
+    private fun storageWriteLayout(ref: MethodReference): StorageCallLayout? {
+        val dc = ref.definingClass
+        val params = ref.parameterTypes.map { it.toString() }
+        return when {
+            dc == "Landroid/content/SharedPreferences\$Editor;" &&
+                ref.name == "putBoolean" -> StorageCallLayout(1, 2, false)
+            dc.startsWith("Lcom/tencent/mmkv/") && ref.name == "encode" &&
+                params == listOf("Ljava/lang/String;", "Z") ->
+                StorageCallLayout(1, 2, false)
+            dc.startsWith("Lcom/tencent/mmkv/") && ref.name == "encode" &&
+                params == listOf("Ljava/lang/String;", "Ljava/lang/Boolean;") ->
+                StorageCallLayout(1, 2, true)
+            dc.startsWith("Lcom/orhanobut/hawk/") && ref.name == "put" ->
+                StorageCallLayout(0, 1, true)
+            dc == "Lio/paperdb/Book;" && ref.name == "write" ->
+                StorageCallLayout(1, 2, true)
+            else -> null
+        }
+    }
+
+    private fun storageReadLayout(ref: MethodReference): StorageCallLayout? {
+        val dc = ref.definingClass
+        return when {
+            (dc == "Landroid/content/SharedPreferences;" ||
+                dc.contains("EncryptedSharedPreferences")) &&
+                ref.name == "getBoolean" -> StorageCallLayout(1, 2, false)
+            dc.startsWith("Lcom/tencent/mmkv/") && ref.name == "decodeBool" ->
+                StorageCallLayout(1, 2, false)
+            dc.startsWith("Lcom/orhanobut/hawk/") && ref.name == "get" ->
+                StorageCallLayout(0, 1, true)
+            dc == "Lio/paperdb/Book;" && ref.name == "read" ->
+                StorageCallLayout(1, 2, true)
+            else -> null
+        }
+    }
+
+    private fun fiveRegisterAt(five: FiveRegisterInstruction, slot: Int): Int = when (slot) {
+        0 -> five.registerC
+        1 -> five.registerD
+        else -> five.registerE
+    }
+
+    /**
+     * Index of a literal-boolean load (const 0/1 or sget Boolean.FALSE/TRUE)
+     * feeding [register] within the preceding 16 instructions, stopping at
+     * any other write. Mirrors the analyzer's findFalseLoadBefore.
+     */
+    private fun findBooleanLoadBeforePatcher(
+        instructions: List<Instruction>,
+        index: Int,
+        register: Int,
+        trueValue: Boolean
+    ): Int {
+        var j = index - 1
+        val floor = maxOf(0, index - 16)
+        while (j >= floor) {
+            val ins = instructions[j]
+            val one = ins as? OneRegisterInstruction
+            if (one != null && one.registerA == register) {
+                if (ins.opcode == Opcode.SGET_OBJECT) {
+                    val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference
+                    val wanted = if (trueValue) "TRUE" else "FALSE"
+                    return if (ref != null && ref.definingClass == BOXED_BOOLEAN &&
+                        ref.name == wanted && ref.type == BOXED_BOOLEAN
+                    ) {
+                        j
+                    } else {
+                        -1
+                    }
+                }
+                val narrow = ins as? NarrowLiteralInstruction
+                if (narrow != null &&
+                    (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
+                ) {
+                    val wantedLit = if (trueValue) 1 else 0
+                    return if (narrow.narrowLiteral == wantedLit) j else -1
+                }
+                return -1
+            }
+            j--
+        }
+        return -1
     }
 
     /**
@@ -3689,31 +3915,47 @@ object ApkPatcher {
             val register: Int,
             val opcode: Opcode,
             val insert: Boolean,
-            val literal: Int = 1
+            val literal: Int = 1,
+            val sget: Boolean = false
         )
         val actions = ArrayList<Action>()
         for (i in instructions.indices) {
-            isPutBooleanInvoke(instructions[i]) ?: continue
+            val ref = (instructions[i] as? ReferenceInstruction)?.reference
+                as? MethodReference ?: continue
+            val layout = storageWriteLayout(ref) ?: continue
             val five = instructions[i] as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 3) continue
+            if (five.registerCount < layout.valueSlot + 1) continue
+            val keyReg = fiveRegisterAt(five, layout.keySlot)
+            val valueReg = fiveRegisterAt(five, layout.valueSlot)
             if (key != null &&
-                stringKeyBeforePatcher(instructions, i, five.registerD) != key
+                stringKeyBeforePatcher(instructions, i, keyReg) != key
             ) {
                 continue
             }
             if (i == 0) continue
-            val constIndex = findZeroConstBefore(instructions, i, five.registerE)
-            if (constIndex < 0) continue
+            val loadIndex = if (layout.objectValue) {
+                findBooleanLoadBeforePatcher(instructions, i, valueReg, trueValue = false)
+            } else {
+                findZeroConstBefore(instructions, i, valueReg)
+            }
+            if (loadIndex < 0) continue
             val consumed = registerConsumedByInvoke(
-                instructions, constIndex + 1, i, five.registerE
+                instructions, loadIndex + 1, i, valueReg
             )
             actions += if (consumed) {
-                // The zero load fed an earlier invoke (e.g. prefs mode):
+                // The false load fed an earlier invoke (e.g. prefs mode):
                 // flipping it would break that call. Insert a fresh true
-                // load immediately before the putBoolean instead.
-                Action(i, five.registerE, Opcode.CONST_4, insert = true)
+                // load immediately before the storage write instead.
+                Action(
+                    i, valueReg,
+                    if (layout.objectValue) Opcode.SGET_OBJECT else Opcode.CONST_4,
+                    insert = true, sget = layout.objectValue
+                )
             } else {
-                Action(constIndex, five.registerE, instructions[constIndex].opcode, insert = false)
+                Action(
+                    loadIndex, valueReg, instructions[loadIndex].opcode,
+                    insert = false, sget = layout.objectValue
+                )
             }
             // If the register is reused later (typically as the next
             // getSharedPreferences mode), restore its zero right after this
@@ -3722,19 +3964,32 @@ object ApkPatcher {
             val moveResult = instructions.getOrNull(moveResultIndex)
             val destReg = (moveResult as? OneRegisterInstruction)?.registerA
             if (moveResult != null && moveResult.opcode.name.startsWith("move-result") &&
-                destReg != null && destReg != five.registerE &&
-                consumedBeforeRewrite(instructions, moveResultIndex + 1, five.registerE)
+                destReg != null && destReg != valueReg &&
+                consumedBeforeRewrite(instructions, moveResultIndex + 1, valueReg)
             ) {
                 actions += Action(
-                    moveResultIndex + 1, five.registerE,
-                    Opcode.CONST_4, insert = true, literal = 0
+                    moveResultIndex + 1, valueReg,
+                    if (layout.objectValue) Opcode.SGET_OBJECT else Opcode.CONST_4,
+                    insert = true, literal = 0, sget = layout.objectValue
                 )
             }
         }
         if (actions.isEmpty()) return null
         // Apply right-to-left so insertions do not shift pending indices.
         for (action in actions.sortedByDescending { it.index }) {
-            if (action.insert) {
+            if (action.sget) {
+                val fieldRef = ImmutableFieldReference(
+                    BOXED_BOOLEAN,
+                    if (action.literal == 1) "TRUE" else "FALSE",
+                    BOXED_BOOLEAN
+                )
+                val instr = BuilderInstruction21c(Opcode.SGET_OBJECT, action.register, fieldRef)
+                if (action.insert) {
+                    mutable.addInstruction(action.index, instr)
+                } else {
+                    mutable.replaceInstruction(action.index, instr)
+                }
+            } else if (action.insert) {
                 mutable.addInstruction(
                     action.index,
                     BuilderInstruction11n(Opcode.CONST_4, action.register, action.literal)
@@ -3878,10 +4133,13 @@ object ApkPatcher {
     }
 
     /**
-     * SharedPreferences.getBoolean default flip: the literal `const 0x0`
-     * loaded into the default-value register (registerE, the third invoke
-     * argument) before a `getBoolean(key, default)` call for [key] becomes
-     * `0x1`, same-size replacement. Mirrors [flipJsonDefaultTrue].
+     * Storage read-default flip across backends: the literal false loaded
+     * into the default-value register before a read call for [key]
+     * (SharedPreferences/EncryptedSharedPreferences getBoolean, MMKV
+     * decodeBool, Hawk.get, Paper.read) becomes true. Primitive forms
+     * flip a const 0 load; object forms flip a Boolean.FALSE sget load.
+     * Same-size replacements keep indices stable; register-reuse
+     * protections mirror the original SharedPreferences logic.
      */
     internal fun flipPrefReadDefaultTrue(
         impl: MethodImplementation,
@@ -3894,39 +4152,49 @@ object ApkPatcher {
             val register: Int,
             val opcode: Opcode,
             val insert: Boolean,
-            val literal: Int = 1
+            val literal: Int = 1,
+            val sget: Boolean = false
         )
         val actions = ArrayList<Action>()
         for (i in instructions.indices) {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
-            if (ref.definingClass != "Landroid/content/SharedPreferences;" ||
-                ref.name != "getBoolean"
-            ) {
-                continue
-            }
+            val layout = storageReadLayout(ref) ?: continue
             val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 3) continue
+            if (five.registerCount < layout.valueSlot + 1) continue
+            val keyReg = fiveRegisterAt(five, layout.keySlot)
+            val defaultReg = fiveRegisterAt(five, layout.valueSlot)
             if (key != null &&
-                stringKeyBeforePatcher(instructions, i, five.registerD) != key
+                stringKeyBeforePatcher(instructions, i, keyReg) != key
             ) {
                 continue
             }
             if (i == 0) continue
-            val constIndex = findZeroConstBefore(instructions, i, five.registerE)
-            if (constIndex < 0) continue
+            val loadIndex = if (layout.objectValue) {
+                findBooleanLoadBeforePatcher(instructions, i, defaultReg, trueValue = false)
+            } else {
+                findZeroConstBefore(instructions, i, defaultReg)
+            }
+            if (loadIndex < 0) continue
             val consumed = registerConsumedByInvoke(
-                instructions, constIndex + 1, i, five.registerE
+                instructions, loadIndex + 1, i, defaultReg
             )
             actions += if (consumed) {
-                // The zero load fed an earlier invoke (the prefs mode
+                // The false load fed an earlier invoke (the prefs mode
                 // argument, reused as the default register): flipping it
                 // would break that call. Insert a fresh true load
-                // immediately before the getBoolean instead.
-                Action(i, five.registerE, Opcode.CONST_4, insert = true)
+                // immediately before the read instead.
+                Action(
+                    i, defaultReg,
+                    if (layout.objectValue) Opcode.SGET_OBJECT else Opcode.CONST_4,
+                    insert = true, sget = layout.objectValue
+                )
             } else {
-                Action(constIndex, five.registerE, instructions[constIndex].opcode, insert = false)
+                Action(
+                    loadIndex, defaultReg, instructions[loadIndex].opcode,
+                    insert = false, sget = layout.objectValue
+                )
             }
             // If the register is reused later (typically as the next
             // getSharedPreferences mode), restore its zero right after this
@@ -3935,19 +4203,32 @@ object ApkPatcher {
             val moveResult = instructions.getOrNull(moveResultIndex)
             val destReg = (moveResult as? OneRegisterInstruction)?.registerA
             if (moveResult != null && moveResult.opcode.name.startsWith("move-result") &&
-                destReg != null && destReg != five.registerE &&
-                consumedBeforeRewrite(instructions, moveResultIndex + 1, five.registerE)
+                destReg != null && destReg != defaultReg &&
+                consumedBeforeRewrite(instructions, moveResultIndex + 1, defaultReg)
             ) {
                 actions += Action(
-                    moveResultIndex + 1, five.registerE,
-                    Opcode.CONST_4, insert = true, literal = 0
+                    moveResultIndex + 1, defaultReg,
+                    if (layout.objectValue) Opcode.SGET_OBJECT else Opcode.CONST_4,
+                    insert = true, literal = 0, sget = layout.objectValue
                 )
             }
         }
         if (actions.isEmpty()) return null
         // Apply right-to-left so insertions do not shift pending indices.
         for (action in actions.sortedByDescending { it.index }) {
-            if (action.insert) {
+            if (action.sget) {
+                val fieldRef = ImmutableFieldReference(
+                    BOXED_BOOLEAN,
+                    if (action.literal == 1) "TRUE" else "FALSE",
+                    BOXED_BOOLEAN
+                )
+                val instr = BuilderInstruction21c(Opcode.SGET_OBJECT, action.register, fieldRef)
+                if (action.insert) {
+                    mutable.addInstruction(action.index, instr)
+                } else {
+                    mutable.replaceInstruction(action.index, instr)
+                }
+            } else if (action.insert) {
                 mutable.addInstruction(
                     action.index,
                     BuilderInstruction11n(Opcode.CONST_4, action.register, action.literal)
@@ -4027,7 +4308,7 @@ object ApkPatcher {
         return false
     }
 
-    /** A getBoolean for [key] whose nearest preceding default load is const 1. */
+    /** A storage read for [key] whose nearest preceding default load is true. */
     private fun verifiedPrefReadDefault(impl: MethodImplementation, key: String): Boolean {
         val instructions = try {
             impl.instructions.toList()
@@ -4038,18 +4319,19 @@ object ApkPatcher {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
-            if (ref.definingClass != "Landroid/content/SharedPreferences;" ||
-                ref.name != "getBoolean"
-            ) {
-                continue
-            }
+            val layout = storageReadLayout(ref) ?: continue
             val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 3) continue
-            if (stringKeyBeforePatcher(instructions, i, five.registerD) != key) continue
+            if (five.registerCount < layout.valueSlot + 1) continue
+            val keyReg = fiveRegisterAt(five, layout.keySlot)
+            val defaultReg = fiveRegisterAt(five, layout.valueSlot)
+            if (stringKeyBeforePatcher(instructions, i, keyReg) != key) continue
             if (i == 0) continue
-            if (constOneBefore(instructions, i, five.registerE)) {
-                return true
+            val verified = if (layout.objectValue) {
+                findBooleanLoadBeforePatcher(instructions, i, defaultReg, trueValue = true) >= 0
+            } else {
+                constOneBefore(instructions, i, defaultReg)
             }
+            if (verified) return true
         }
         return false
     }
@@ -4223,6 +4505,18 @@ object ApkPatcher {
                     continue
                 }
             }
+            // Jetpack Compose mutableStateOf(false) stored into a premium
+            // field: static factory, Boolean.FALSE argument register (C).
+            val isMutableStateOf = ref.name == "mutableStateOf" &&
+                ref.definingClass.contains("compose/runtime") &&
+                params == listOf("Ljava/lang/Object;")
+            if (isMutableStateOf &&
+                prevSgetBooleanInto(instructions, i, five.registerC, sgetWanted) &&
+                mutableStateOfStoredPremiumPatcher(instructions, i)
+            ) {
+                sites.add(ReactiveFlipSite(i - 1, five.registerC, 1))
+                continue
+            }
             // Jetpack Compose MutableState.value = false on a premium field.
             if (ref.definingClass == "Landroidx/compose/runtime/MutableState;" &&
                 ref.name == "setValue" && params == listOf("Ljava/lang/Object;") &&
@@ -4266,6 +4560,32 @@ object ApkPatcher {
             val one = ins as? OneRegisterInstruction ?: continue
             if (one.registerA != register) continue
             val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+            if (ApkAnalyzer.PREMIUM_FIELD.containsMatchIn(ref.name)) return true
+        }
+        return false
+    }
+
+    /** Mirrors ApkAnalyzer.mutableStateOfStoredPremium for reactive sites. */
+    private fun mutableStateOfStoredPremiumPatcher(
+        instructions: List<Instruction>,
+        invokeIndex: Int
+    ): Boolean {
+        var holderReg = -1
+        for (j in (invokeIndex + 1)..minOf(instructions.lastIndex, invokeIndex + 4)) {
+            val ins = instructions[j]
+            if (holderReg < 0) {
+                if (ins.opcode.name.startsWith("move-result-object") &&
+                    ins is OneRegisterInstruction
+                ) {
+                    holderReg = ins.registerA
+                }
+                continue
+            }
+            if (ins.opcode != Opcode.IPUT_OBJECT && ins.opcode != Opcode.SPUT_OBJECT) continue
+            val one = ins as? OneRegisterInstruction ?: continue
+            if (one.registerA != holderReg) continue
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference
+                ?: continue
             if (ApkAnalyzer.PREMIUM_FIELD.containsMatchIn(ref.name)) return true
         }
         return false
@@ -4575,7 +4895,7 @@ object ApkPatcher {
         return false
     }
 
-    /** A putBoolean for [key] whose immediately preceding value load is const 1. */
+    /** A storage write for [key] whose value load is now true. */
     private fun verifiedPrefWrite(impl: MethodImplementation, key: String): Boolean {
         val instructions = try {
             impl.instructions.toList()
@@ -4583,11 +4903,20 @@ object ApkPatcher {
             return false
         }
         for (i in instructions.indices) {
-            isPutBooleanInvoke(instructions[i]) ?: continue
+            val ref = (instructions[i] as? ReferenceInstruction)?.reference
+                as? MethodReference ?: continue
+            val layout = storageWriteLayout(ref) ?: continue
             val five = instructions[i] as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 3) continue
-            if (stringKeyBeforePatcher(instructions, i, five.registerD) != key) continue
-            if (constOneBefore(instructions, i, five.registerE)) return true
+            if (five.registerCount < layout.valueSlot + 1) continue
+            val keyReg = fiveRegisterAt(five, layout.keySlot)
+            val valueReg = fiveRegisterAt(five, layout.valueSlot)
+            if (stringKeyBeforePatcher(instructions, i, keyReg) != key) continue
+            val verified = if (layout.objectValue) {
+                findBooleanLoadBeforePatcher(instructions, i, valueReg, trueValue = true) >= 0
+            } else {
+                constOneBefore(instructions, i, valueReg)
+            }
+            if (verified) return true
         }
         return false
     }

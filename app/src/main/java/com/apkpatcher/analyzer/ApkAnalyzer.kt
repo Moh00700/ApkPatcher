@@ -119,7 +119,32 @@ data class AnalysisResult(
      * legacy findings saved before this field existed, in which case the
      * patcher falls back to locating the class across the bundle.
      */
-    val sourceApkName: String? = null
+    val sourceApkName: String? = null,
+    /**
+     * Human-readable scoring trail ("base 30", "+28 · billing SDK touch",
+     * "−20 · no callers recorded", "+9 · reachable from 2 UI entry points",
+     * "confidence = 87"). Shown in the finding card so the confidence
+     * number is auditable instead of a black box.
+     */
+    val scoreBreakdown: List<String> = emptyList(),
+    /**
+     * Local storage backend the gate reads/writes through when detected:
+     * SharedPreferences, EncryptedSharedPreferences, DataStore, MMKV,
+     * Hawk, Paper, SQLite or Realm.
+     */
+    val storageBackend: String? = null,
+    /** Entitlement/paywall SDK detected in the method, when known. */
+    val sdkName: String? = null,
+    /**
+     * True when a premium-looking key was found in a ±12 instruction window
+     * around a storage/SDK/billing call (windowed detection), rather than
+     * merely somewhere in a possibly large method body.
+     */
+    val windowedGate: Boolean = false,
+    /** Per-package learning: times this signature was applied for this package. */
+    val learnedApplied: Int = 0,
+    /** Per-package learning: times this signature was skipped/deselected. */
+    val learnedSkipped: Int = 0
 ) {
     enum class Type {
         ROOT_GATE,
@@ -517,7 +542,10 @@ object ApkAnalyzer {
         val riskyGetter: Boolean = false,
         val branchFlip: Boolean = false,
         val branchIndex: Int = -1,
-        val branchTakeTarget: Boolean = false
+        val branchTakeTarget: Boolean = false,
+        val storageBackend: String? = null,
+        val sdkName: String? = null,
+        val windowedGate: Boolean = false
     )
 
     private data class Body(
@@ -545,7 +573,16 @@ object ApkAnalyzer {
         val tier: Int,
         val entryReach: Int = 0,
         val entryPath: List<String>? = null,
-        val fieldWriter: String? = null
+        val fieldWriter: String? = null,
+        val scoreBreakdown: List<String> = emptyList()
+    )
+
+    /** Cheap-score stage result before the call-graph walk. */
+    private data class CheapScored(
+        val candidate: CandidateInfo,
+        val tier: Int,
+        val score: Int,
+        val breakdown: List<String>
     )
 
     suspend fun scan(
@@ -839,6 +876,11 @@ object ApkAnalyzer {
                     var hasReactiveSite = false
                     var hasOrdinalSwitch = false
                     var hasFeatureFlagCall = false
+                    var storageBackend: String? = null
+                    var sdkName: String? = null
+                    var hasStorageReadCall = false
+                    var hasStorageWriteCall = false
+                    var lastConstString: String? = null
                     val evidence = ArrayList<String>()
 
                     for (instr in instructions) {
@@ -872,7 +914,25 @@ object ApkAnalyzer {
                                     if (evidence.size < 6) {
                                         evidence.add("string \"${s.take(60)}\"")
                                     }
+                                } else {
+                                    // Deobfuscation-lite: Base64-encoded and
+                                    // split-concatenated premium strings
+                                    // ("aXNfcHJlbWl1bQ==", "is_" + "premium").
+                                    val decoded = decodeBase64TextOrNull(s)
+                                    val joined = lastConstString?.let { it + s }
+                                        ?.takeIf { it.length <= 120 }
+                                    val deobfuscated = listOfNotNull(decoded, joined)
+                                        .firstOrNull { isPremiumString(it) }
+                                    if (deobfuscated != null) {
+                                        stringHit = true
+                                        if (evidence.size < 6) {
+                                            evidence.add(
+                                                "deobfuscated string \"${deobfuscated.take(60)}\""
+                                            )
+                                        }
+                                    }
                                 }
+                                lastConstString = s
                             }
                             is MethodReference -> {
                                 val dc = ref.definingClass
@@ -948,10 +1008,12 @@ object ApkAnalyzer {
                                 }
                                 if (dc.startsWith("Lcom/revenuecat/purchases")) {
                                     revenueCatTouch = true
+                                    if (sdkName == null) sdkName = "RevenueCat"
                                     if (evidence.size < 6) evidence.add("RevenueCat $refName")
                                 }
                                 if (dc.startsWith("Lcom/adapty/")) {
                                     adaptyTouch = true
+                                    if (sdkName == null) sdkName = "Adapty"
                                     if (evidence.size < 6) evidence.add("Adapty $refName")
                                 }
                                 val paywallSdkLabel = when {
@@ -961,19 +1023,66 @@ object ApkAnalyzer {
                                     dc.startsWith("Lcom/nami") -> "Nami"
                                     dc.startsWith("Lcom/unity/purchasing/") ||
                                         dc.startsWith("Lcom/unity/services/purchasing/") -> "Unity IAP"
-                                    dc.startsWith("Lcom/huawei/hms/iap/") -> "Huawei IAP"
+                                    dc.startsWith("Lcom/huawei/hms/iap/") ||
+                                        dc.startsWith("Lcom/huawei/hms/purchasing/") -> "Huawei IAP"
                                     dc.startsWith("Lcom/amazon/device/iap/") ||
                                         dc.startsWith("Lcom/amazon/iap/") -> "Amazon IAP"
-                                    dc.startsWith("Lcom/samsung/android/iap/") -> "Samsung IAP"
+                                    dc.startsWith("Lcom/samsung/android/iap/") ||
+                                        dc.startsWith("Lcom/samsung/android/purchasing/") ->
+                                        "Samsung IAP"
                                     else -> null
                                 }
                                 if (paywallSdkLabel != null) {
                                     billingTouch = true
+                                    if (sdkName == null) sdkName = paywallSdkLabel
                                     if (evidence.size < 6) evidence.add("$paywallSdkLabel $refName")
+                                }
+                                // Additional local storage backends beyond
+                                // SharedPreferences/DataStore: MMKV, Hawk,
+                                // Paper, SQLite/Cursor, Realm and encrypted
+                                // preferences. All are local stored-value
+                                // sources, so they set prefTouch like prefs.
+                                val storageLabel = when {
+                                    dc.startsWith("Lcom/tencent/mmkv/") -> "MMKV"
+                                    dc.startsWith("Lcom/orhanobut/hawk/") -> "Hawk"
+                                    dc.startsWith("Lio/paperdb/") -> "Paper"
+                                    dc.startsWith("Landroid/database/sqlite/") ||
+                                        dc == "Landroid/database/Cursor;" -> "SQLite"
+                                    dc.startsWith("Lio/realm/") -> "Realm"
+                                    dc.contains("EncryptedSharedPreferences") ->
+                                        "EncryptedSharedPreferences"
+                                    else -> null
+                                }
+                                if (storageLabel != null) {
+                                    prefTouch = true
+                                    if (storageBackend == null) storageBackend = storageLabel
+                                    if (evidence.size < 6) {
+                                        evidence.add("$storageLabel $refName")
+                                    }
+                                    when (storageLabel) {
+                                        "MMKV" -> {
+                                            if (refName == "decodeBool") hasStorageReadCall = true
+                                            if (refName == "encode") hasStorageWriteCall = true
+                                        }
+                                        "Hawk" -> {
+                                            if (refName == "get") hasStorageReadCall = true
+                                            if (refName == "put") hasStorageWriteCall = true
+                                        }
+                                        "Paper" -> {
+                                            if (refName == "read") hasStorageReadCall = true
+                                            if (refName == "write") hasStorageWriteCall = true
+                                        }
+                                        "EncryptedSharedPreferences" -> {
+                                            if (refName == "getBoolean") hasStorageReadCall = true
+                                        }
+                                    }
                                 }
                                 if (dc == "Landroid/content/SharedPreferences;" && refName == "getBoolean") {
                                     prefTouch = true
                                     hasPrefGetBoolean = true
+                                    if (storageBackend == null) {
+                                        storageBackend = "SharedPreferences"
+                                    }
                                     if (evidence.size < 6) evidence.add("prefs getBoolean")
                                 }
                                 if (dc == "Landroid/content/SharedPreferences\$Editor;" &&
@@ -995,6 +1104,11 @@ object ApkAnalyzer {
                                 }
                                 if (refName == "setValue" || refName == "postValue" ||
                                     refName == "onNext" ||
+                                    // Compose mutableStateOf(false) factory:
+                                    // the holder is created here, so the
+                                    // reactive-flip detector must see it.
+                                    (refName == "mutableStateOf" &&
+                                        dc.contains("compose/runtime")) ||
                                     (refName == "<init>" && dc.contains("StateFlow")) ||
                                     ((refName == "<init>" || refName == "set" || refName == "lazySet") &&
                                         (dc == "Ljava/util/concurrent/atomic/AtomicBoolean;" ||
@@ -1013,6 +1127,7 @@ object ApkAnalyzer {
                                     dc.contains("DataStore")
                                 ) {
                                     dataStoreTouch = true
+                                    if (storageBackend == null) storageBackend = "DataStore"
                                     if (evidence.size < 6) evidence.add("DataStore $refName")
                                 }
                                 if (dc.startsWith("Lcom/google/firebase/remoteconfig/") && refName == "getBoolean") {
@@ -1086,6 +1201,51 @@ object ApkAnalyzer {
                         }
                     }
 
+                    // Windowed detection: a premium-looking key/load within
+                    // ±12 instructions of a storage/SDK/billing/strong call
+                    // attributes evidence locally instead of relying on a
+                    // premium string somewhere in a large method body.
+                    var windowedGate = false
+                    if (instructions.size >= 8) {
+                        for ((wIndex, wIns) in instructions.withIndex()) {
+                            val wRef = (wIns as? ReferenceInstruction)?.reference
+                                as? MethodReference ?: continue
+                            if (!wIns.opcode.name.startsWith("invoke")) continue
+                            val wdc = wRef.definingClass
+                            val interesting = wdc.startsWith("Landroid/content/SharedPreferences") ||
+                                wdc.startsWith("Landroidx/datastore/") ||
+                                wdc.startsWith("Lcom/tencent/mmkv/") ||
+                                wdc.startsWith("Lcom/orhanobut/hawk/") ||
+                                wdc.startsWith("Lio/paperdb/") ||
+                                wdc.startsWith("Landroid/database/") ||
+                                wdc.startsWith("Lio/realm/") ||
+                                wdc.contains("EncryptedSharedPreferences") ||
+                                wdc.startsWith("Lcom/revenuecat/") ||
+                                wdc.startsWith("Lcom/adapty/") ||
+                                wdc.startsWith("Lcom/superwall/") ||
+                                wdc.startsWith("Lcom/qonversion/") ||
+                                wdc.startsWith("Lcom/purchasely/") ||
+                                wdc.startsWith("Lcom/unity/") ||
+                                wdc.startsWith("Lcom/huawei/hms/iap/") ||
+                                wdc.startsWith("Lcom/amazon/") ||
+                                (isBooleanReturn(wRef.returnType.toString()) &&
+                                    strongNameMatch(wRef.name, wRef.returnType.toString()))
+                            if (!interesting) continue
+                            val hits = windowPremiumStrings(instructions, wIndex, 12)
+                                .filter { isPremiumString(it) || PREMIUM_FIELD.containsMatchIn(it) }
+                            if (hits.isNotEmpty()) {
+                                windowedGate = true
+                                if (evidence.size < 6) {
+                                    evidence.add(
+                                        "premium key/prefix \"${hits.first().take(48)}\" beside " +
+                                            "${wRef.name} (windowed ±12)"
+                                    )
+                                }
+                                break
+                            }
+                        }
+                    }
+
                     val suspendMethod = paramTypes.any {
                         it.toString() == "Lkotlin/coroutines/Continuation;"
                     }
@@ -1108,7 +1268,11 @@ object ApkAnalyzer {
                     // premium-looking key: flipping that write survives even
                     // when the reading gate lives in another class.
                     val prefWriteInfo =
-                        if (hasPrefPutBoolean) detectPrefWrite(instructions) else null
+                        if (hasPrefPutBoolean || hasStorageWriteCall) {
+                            detectPrefWrite(instructions)
+                        } else {
+                            null
+                        }
                     val prefWrite = prefWriteInfo != null
                     if (prefWrite && fieldWrite == null) {
                         fieldWrite = prefWriteInfo
@@ -1176,12 +1340,19 @@ object ApkAnalyzer {
                         evidence.add("JSON default flip on key `$jsonDefaultKey`")
                     }
 
-                    // SharedPreferences.getBoolean(key, false) default flip on a premium key.
+                    // Storage read default flip on a premium key:
+                    // SharedPreferences/EncryptedSharedPreferences
+                    // getBoolean(key, false), MMKV decodeBool(key, false),
+                    // Hawk.get(key, false), Paper.read(key, false).
                     val prefReadKey =
-                        if (hasPrefGetBoolean) detectPrefReadDefaultFlip(instructions) else null
+                        if (hasPrefGetBoolean || hasStorageReadCall) {
+                            detectPrefReadDefaultFlip(instructions)
+                        } else {
+                            null
+                        }
                     val prefReadDefaultFlip = prefReadKey != null
                     if (prefReadDefaultFlip && evidence.size < 6) {
-                        evidence.add("prefs getBoolean default flip on key `$prefReadKey`")
+                        evidence.add("storage read default flip on key `$prefReadKey`")
                     }
 
                     // Pure boolean getter delegating to a prefs boolean loader
@@ -1757,7 +1928,10 @@ object ApkAnalyzer {
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField,
                         branchFlip = body.branchFlipIndex >= 0,
                         branchIndex = body.branchFlipIndex,
-                        branchTakeTarget = body.branchTakeTarget
+                        branchTakeTarget = body.branchTakeTarget,
+                        storageBackend = storageBackend,
+                        sdkName = sdkName,
+                        windowedGate = windowedGate
                     )
                 }
             }
@@ -2026,60 +2200,90 @@ object ApkAnalyzer {
                 else -> 2
             }
 
+            // Scoring transparency: every adjustment is recorded as a
+            // labeled line so the UI can show exactly how the confidence
+            // number was built. Amounts are unchanged from the opaque
+            // arithmetic they replace.
             var score = 30
-            if (c.nameMatch) score += 30
-            if (c.billingTouch) score += 28
-            if (c.licenseTouch) score += 24
-            if (fieldGate) score += 32
-            if (c.cryptoTouch) score += 14
-            if (c.remoteConfigTouch) score += 20
-            if (c.prefTouch && c.stringHit) score += 22
-            if (c.suspendMethod || c.flowReturn) score += 10
-            if (c.coroutineTouch) score += 6
-            if (c.stringHit) score += 14
-            if (boolRet) score += 12
-            if (c.classContext) score += 10
-            score += when {
+            val breakdown = ArrayList<String>()
+            breakdown.add("base 30")
+            fun bonus(points: Int, label: String) {
+                if (points != 0) {
+                    score += points
+                    val sign = if (points > 0) "+" else "−"
+                    breakdown.add("$sign${kotlin.math.abs(points)} · $label")
+                }
+            }
+            if (c.nameMatch) bonus(30, "strong premium name")
+            if (c.billingTouch) bonus(28, "billing/SDK touch")
+            if (c.licenseTouch) bonus(24, "license SDK touch")
+            if (fieldGate) bonus(32, "writes premium-named field")
+            if (c.cryptoTouch) bonus(14, "crypto/signature API touch")
+            if (c.remoteConfigTouch) bonus(20, "remote config touch")
+            if (c.prefTouch && c.stringHit) bonus(22, "stored value + premium string")
+            if (c.suspendMethod || c.flowReturn) bonus(10, "suspend/Flow method")
+            if (c.coroutineTouch) bonus(6, "coroutines touch")
+            if (c.stringHit) bonus(14, "premium string present")
+            if (boolRet) bonus(12, "boolean return")
+            if (c.classContext) bonus(10, "premium class/package context")
+            val callerPoints = when {
                 n >= 5 -> 20
                 n >= 2 -> 14
                 n == 1 -> 6
                 c.tamperCheck -> 0
                 else -> -20
             }
-            if (c.body.hasConstTrue || c.body.hasConstFalse) score += 6
-            if (c.body.hasNetworkCall) score += 4
-            if (c.body.instrCount in 1..24) score += 4
-            if (c.writesField && !fieldGate) score -= 15
-            if (c.tamperCheck) score += 18
-            if (c.signatureHash) score += 18
-            if (c.delegateGate) score += 18
-            if (c.promotedGetter) score += 18
-            if (c.enumStateGate) score += 18
-            if (c.mapPremiumGate) score += 18
-            if (c.purchaseMapGate) score += 18
-            if (c.entitlementFlag) score += 18
-            if (c.featureGate) score += 18
-            if (c.expiryGate) score += 18
-            if (c.adShowGate) score += 18
-            if (c.jsonDefaultFlip) score += 18
-            if (c.featureFlagSdk) score += 18
-            if (c.prefReadDefaultFlip) score += 18
-            if (c.flowGate) score += 18
-            if (c.tierSwitchGate) score += 18
-            if (c.enumSourceGate) score += 18
-            if (c.longExpiryGate) score += 18
-            if (c.reactiveAccessor) score += 14
-            if (c.reactiveFlip) score += 18
-            if (c.revenueCatTouch) score += 20
-            if (c.adaptyTouch) score += 20
-            if (c.installerSpoof) score += 5
-            if (c.trackerInit) score += 5
+            bonus(
+                callerPoints,
+                when {
+                    n >= 5 -> "$n callers"
+                    n >= 2 -> "$n callers"
+                    n == 1 -> "1 caller"
+                    c.tamperCheck -> "tamper check (caller-neutral)"
+                    else -> "no callers recorded"
+                }
+            )
+            if (c.body.hasConstTrue || c.body.hasConstFalse) {
+                bonus(6, "literal true/false in body")
+            }
+            if (c.body.hasNetworkCall) bonus(4, "network call in body")
+            if (c.body.instrCount in 1..24) bonus(4, "small body (${c.body.instrCount} insns)")
+            if (c.writesField && !fieldGate) bonus(-15, "writes a field (non-premium)")
+            if (c.tamperCheck) bonus(18, "tamper/signature check")
+            if (c.signatureHash) bonus(18, "signature hash comparison")
+            if (c.delegateGate) bonus(18, "delegate wrapper gate")
+            if (c.promotedGetter) bonus(18, "promoted-content marker")
+            if (c.enumStateGate) bonus(18, "enum-state gate")
+            if (c.mapPremiumGate) bonus(18, "storage-map premium key")
+            if (c.purchaseMapGate) bonus(18, "purchase-map lookup")
+            if (c.windowedGate) bonus(18, "premium key beside storage/SDK call (windowed)")
+            if (c.entitlementFlag) bonus(18, "entitlement-flag getter")
+            if (c.featureGate) bonus(18, "feature-set membership gate")
+            if (c.expiryGate) bonus(18, "expiry gate (forced not-expired)")
+            if (c.adShowGate) bonus(18, "ad-visibility gate (forced hidden)")
+            if (c.jsonDefaultFlip) bonus(18, "JSON false-default flip")
+            if (c.featureFlagSdk) bonus(18, "feature-flag SDK wrapper")
+            if (c.prefReadDefaultFlip) bonus(18, "storage false-default flip")
+            if (c.flowGate) bonus(18, "premium Flow gate")
+            if (c.tierSwitchGate) bonus(18, "tier-switch limits factory")
+            if (c.enumSourceGate) bonus(18, "enum tier source mapper")
+            if (c.longExpiryGate) bonus(18, "expiry timestamp getter")
+            if (c.reactiveAccessor) bonus(14, "reactive value accessor")
+            if (c.reactiveFlip) bonus(18, "reactive holder forced false")
+            if (c.revenueCatTouch) bonus(20, "RevenueCat entitlement read")
+            if (c.adaptyTouch) bonus(20, "Adapty access-level read")
+            if (c.installerSpoof) bonus(5, "install-source check")
+            if (c.trackerInit) bonus(5, "tracker/ad init call")
+            breakdown.add(
+                "evidence tier $tier " +
+                    if (tier == 0) "(direct)" else if (tier == 1) "(medium)" else "(weak)"
+            )
 
             // Cheap score only (no call-graph walk yet). Below 20 a
             // candidate cannot reach MIN_CONFIDENCE even with both the
             // entry-reach (+15) and field-writer (+10) bonuses.
             if (score < 20) return@mapNotNull null
-            Triple(c, tier, score)
+            CheapScored(c, tier, score, breakdown)
         }
 
         // Only the strongest candidates pay for the call-graph walk. On
@@ -2088,20 +2292,22 @@ object ApkAnalyzer {
         // (tier, cheap score) is far more than the 40 findings shown.
         val phaseBBase = cheapScored
             .sortedWith(
-                compareBy<Triple<CandidateInfo, Int, Int>> { it.second }
-                    .thenByDescending { it.third }
+                compareBy<CheapScored> { it.tier }
+                    .thenByDescending { it.score }
             )
             .take(MAX_SCORED_CANDIDATES)
         // Tier-switch setters/factories and enum-source mappers are direct
         // unlock levers with modest cheap scores; never let them be crowded
         // out of the graph walk.
-        val phaseB = phaseBBase + cheapScored.filter { (c, _, _) ->
+        val phaseB = phaseBBase + cheapScored.filter { cs ->
+            val c = cs.candidate
             (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate ||
                 c.purchaseMapGate || c.delegateGate || c.setterForce) &&
-                phaseBBase.none { it.first.signature == c.signature }
+                phaseBBase.none { it.candidate.signature == c.signature }
         }
-        val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
+        val scored = phaseB.mapNotNull { (c, tier, cheapScore, cheapBreakdown) ->
             var score = cheapScore
+            val breakdown = ArrayList(cheapBreakdown)
             val callerList = callers[c.signature].orEmpty().distinct()
 
             // Root-gate evidence: how many real UI entry points can reach this method.
@@ -2113,7 +2319,13 @@ object ApkAnalyzer {
             )
             val entryReach = reaches.size
             val entryPath = reaches.minByOrNull { it.path.size }?.path
-            if (entryReach > 0) score += minOf(15, 5 + entryReach * 2)
+            if (entryReach > 0) {
+                val reachPoints = minOf(15, 5 + entryReach * 2)
+                score += reachPoints
+                breakdown.add(
+                    "+$reachPoints · reachable from $entryReach UI entry point(s)"
+                )
+            }
 
             // Entitlement lineage: the boolean field this gate returns is written
             // somewhere else (billing callback, prefs loader, remote config). That
@@ -2126,9 +2338,16 @@ object ApkAnalyzer {
             } else {
                 null
             }
-            if (fieldWriter != null) score += 10
-
-            Scored(c, callerList, score.coerceIn(0, 99), tier, entryReach, entryPath, fieldWriter)
+            if (fieldWriter != null) {
+                score += 10
+                breakdown.add("+10 · entitlement field written by $fieldWriter")
+            }
+            val confidence = score.coerceIn(0, 99)
+            breakdown.add("confidence = $confidence")
+            Scored(
+                c, callerList, confidence, tier, entryReach, entryPath, fieldWriter,
+                breakdown
+            )
         }
             .filter {
                 // Direct-evidence gates are never confidence-floored out:
@@ -2215,7 +2434,8 @@ object ApkAnalyzer {
                     fieldWriter = s.fieldWriter,
                     originalCertSha256 = originalCertSha256,
                     sourceApkName = sourceBySignature[s.candidate.signature] ?: apkFiles.first().name,
-                    callerSignatures = callerPatchSites[s.candidate.signature].orEmpty()
+                    callerSignatures = callerPatchSites[s.candidate.signature].orEmpty(),
+                    scoreBreakdown = s.scoreBreakdown
                 )
             )
         }
@@ -2687,23 +2907,187 @@ object ApkAnalyzer {
         val isPrefs: Boolean
     )
 
-    /** Nearest preceding const-string loaded into [keyRegister], if the first touch of that register is one. */
+    /**
+     * String value feeding [keyRegister] at [invokeIndex], resolving the
+     * shapes obfuscators and Kotlin templates produce: a direct const-string
+     * (including const-string/jumbo), a move chain, a StringBuilder
+     * append sequence, a String.concat, or a Base64 literal decoded by an
+     * android/util/Base64 or java.util.Base64 call just before use.
+     * Returns null when the register's first write is none of those.
+     */
     private fun stringKeyBefore(
         instructions: List<Instruction>,
         invokeIndex: Int,
         keyRegister: Int
+    ): String? = resolvedStringBefore(instructions, invokeIndex, keyRegister, 0)
+
+    private fun resolvedStringBefore(
+        instructions: List<Instruction>,
+        invokeIndex: Int,
+        keyRegister: Int,
+        depth: Int
     ): String? {
-        for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
-            val ins = instructions[j]
-            if (ins !is OneRegisterInstruction || ins.registerA != keyRegister) continue
-            // Strings whose index exceeds 0xFFFF are loaded with
-            // const-string/jumbo (31c); both forms carry a StringReference.
-            if (ins.opcode != Opcode.CONST_STRING && ins.opcode != Opcode.CONST_STRING_JUMBO) return null
-            val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
-                ?: return null
-            return ref.string
+        if (depth > 3) return null
+        var reg = keyRegister
+        var cursor = invokeIndex
+        repeat(4) {
+            var moved = false
+            var j = cursor - 1
+            val floor = maxOf(0, cursor - 28)
+            while (j >= floor) {
+                val ins = instructions[j]
+                if (ins is OneRegisterInstruction && ins.registerA == reg) {
+                    when {
+                        ins.opcode == Opcode.CONST_STRING ||
+                            ins.opcode == Opcode.CONST_STRING_JUMBO -> {
+                            val ref = (ins as? ReferenceInstruction)?.reference
+                                as? StringReference ?: return null
+                            return ref.string
+                        }
+                        ins.opcode.name.startsWith("move-result-object") -> {
+                            return reconstructStringFromProducer(instructions, j - 1, depth)
+                        }
+                        ins.opcode.name.startsWith("move-object") -> {
+                            val two = ins as? TwoRegisterInstruction ?: return null
+                            reg = two.registerB
+                            cursor = j
+                            moved = true
+                        }
+                        else -> return null
+                    }
+                    break
+                }
+                j--
+            }
+            if (!moved) return null
         }
         return null
+    }
+
+    /** Rebuilds a string produced by the invoke at [producerIndex]. */
+    private fun reconstructStringFromProducer(
+        instructions: List<Instruction>,
+        producerIndex: Int,
+        depth: Int
+    ): String? {
+        val ins = instructions.getOrNull(producerIndex) ?: return null
+        val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+            ?: return null
+        val five = ins as? FiveRegisterInstruction ?: return null
+        return when {
+            ref.definingClass == "Ljava/lang/StringBuilder;" && ref.name == "toString" -> {
+                val builderReg = five.registerC
+                val parts = ArrayList<String>()
+                var k = producerIndex - 1
+                val floor = maxOf(0, producerIndex - 40)
+                while (k >= floor) {
+                    val surr = (instructions[k] as? ReferenceInstruction)?.reference
+                        as? MethodReference
+                    val sfive = instructions[k] as? FiveRegisterInstruction
+                    if (surr != null && sfive != null && sfive.registerC == builderReg) {
+                        val firstParam = surr.parameterTypes.firstOrNull()?.toString()
+                        if (surr.name == "append" &&
+                            (firstParam == "Ljava/lang/String;" ||
+                                firstParam == "Ljava/lang/CharSequence;")
+                        ) {
+                            val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
+                            if (frag != null) parts.add(frag)
+                        } else if (surr.name == "<init>" && firstParam == "Ljava/lang/String;") {
+                            val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
+                            if (frag != null) parts.add(frag)
+                            break
+                        }
+                    }
+                    k--
+                }
+                parts.asReversed().joinToString("").takeIf { it.isNotEmpty() }
+            }
+            ref.definingClass == "Ljava/lang/String;" && ref.name == "concat" -> {
+                val recv = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
+                val arg = resolvedStringBefore(instructions, producerIndex, five.registerD, depth + 1)
+                if (recv == null || arg == null) null else recv + arg
+            }
+            ref.name == "decode" && ref.definingClass.contains("Base64") -> {
+                // android.util.Base64.decode(String, int) is static: the
+                // encoded text is the first argument register (C).
+                val encoded = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
+                encoded?.let { decodeBase64TextOrNull(it) }
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Decodes a Base64 literal to text when it is well-formed and decodes
+     * to printable ASCII; null otherwise. Pure Kotlin (no platform Base64)
+     * so it behaves identically on device and in JVM tests. Accepts the
+     * standard and URL-safe alphabets, with or without padding.
+     */
+    internal fun decodeBase64TextOrNull(value: String): String? {
+        val s = value.trim()
+        if (s.length < 8 || s.length > 512) return null
+        val sextets = ArrayList<Int>(s.length)
+        for (ch in s) {
+            when (ch) {
+                '=' -> break
+                in 'A'..'Z' -> sextets.add(ch - 'A')
+                in 'a'..'z' -> sextets.add(ch - 'a' + 26)
+                in '0'..'9' -> sextets.add(ch - '0' + 52)
+                '+', '-' -> sextets.add(62)
+                '/', '_' -> sextets.add(63)
+                '\n', '\r', ' ' -> continue
+                else -> return null
+            }
+        }
+        if (sextets.size < 6) return null
+        val bytes = ArrayList<Byte>(sextets.size * 3 / 4 + 3)
+        var acc = 0
+        var bits = 0
+        for (v in sextets) {
+            acc = (acc shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                bytes.add(((acc shr bits) and 0xFF).toByte())
+            }
+        }
+        if (bytes.isEmpty()) return null
+        val text = String(bytes.toByteArray(), Charsets.UTF_8)
+        return if (text.all { it.code in 32..126 || it == '\t' }) text else null
+    }
+
+    /**
+     * Distinct string values near [centerIndex] (±[radius] instructions):
+     * raw const-strings, their Base64 decodings, and adjacent-fragment
+     * joins — the local evidence windowed detection attributes calls to.
+     */
+    private fun windowPremiumStrings(
+        instructions: List<Instruction>,
+        centerIndex: Int,
+        radius: Int
+    ): List<String> {
+        val from = maxOf(0, centerIndex - radius)
+        val to = minOf(instructions.lastIndex, centerIndex + radius)
+        val consts = ArrayList<String>()
+        for (j in from..to) {
+            val ins = instructions[j]
+            if (ins.opcode != Opcode.CONST_STRING && ins.opcode != Opcode.CONST_STRING_JUMBO) {
+                continue
+            }
+            val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
+                ?: continue
+            consts.add(ref.string)
+        }
+        val out = LinkedHashSet<String>()
+        for (s in consts) {
+            out.add(s)
+            decodeBase64TextOrNull(s)?.let { out.add(it) }
+        }
+        for (i in 0 until consts.lastIndex) {
+            val joined = consts[i] + consts[i + 1]
+            if (joined.length <= 160) out.add(joined)
+        }
+        return out.toList()
     }
 
     /**
@@ -2839,31 +3223,108 @@ object ApkAnalyzer {
         return false
     }
 
+    /**
+     * Literal-false storage write under a premium key across backends:
+     * `SharedPreferences.Editor.putBoolean(key, false)`,
+     * `MMKV.encode(key, false)`, `Hawk.put(key, false)` and
+     * `Paper.book().write(key, false)`. Returns the write to flip.
+     * Register layouts follow the 35c slots: virtual writes are
+     * (receiver, key, value); Hawk.put is static (key, value).
+     */
     private fun detectPrefWrite(instructions: List<Instruction>): BooleanFieldWrite? {
         for (i in instructions.indices) {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
-            if (ref.definingClass != "Landroid/content/SharedPreferences\$Editor;" ||
-                ref.name != "putBoolean"
-            ) {
-                continue
+            val dc = ref.definingClass
+            val backend: String
+            val keySlot: Int
+            val valueSlot: Int
+            val objectValue: Boolean
+            when {
+                dc == "Landroid/content/SharedPreferences\$Editor;" &&
+                    ref.name == "putBoolean" -> {
+                    backend = "SharedPreferences"; keySlot = 1; valueSlot = 2; objectValue = false
+                }
+                dc.startsWith("Lcom/tencent/mmkv/") && ref.name == "encode" &&
+                    ref.parameterTypes.map { it.toString() } ==
+                    listOf("Ljava/lang/String;", "Z") -> {
+                    backend = "MMKV"; keySlot = 1; valueSlot = 2; objectValue = false
+                }
+                dc.startsWith("Lcom/tencent/mmkv/") && ref.name == "encode" &&
+                    ref.parameterTypes.map { it.toString() } ==
+                    listOf("Ljava/lang/String;", "Ljava/lang/Boolean;") -> {
+                    backend = "MMKV"; keySlot = 1; valueSlot = 2; objectValue = true
+                }
+                dc.startsWith("Lcom/orhanobut/hawk/") && ref.name == "put" -> {
+                    backend = "Hawk"; keySlot = 0; valueSlot = 1; objectValue = true
+                }
+                dc == "Lio/paperdb/Book;" && ref.name == "write" -> {
+                    backend = "Paper"; keySlot = 1; valueSlot = 2; objectValue = true
+                }
+                else -> continue
             }
             val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 3) continue
-            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            if (five.registerCount < valueSlot + 1) continue
+            val regs = intArrayOf(
+                five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
+            )
+            val key = stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             if (i == 0) continue
-            val constIndex = findZeroConstBefore(instructions, i, five.registerE)
-            if (constIndex < 0) continue
+            val valueReg = regs[valueSlot]
+            val loadIndex = if (objectValue) {
+                findFalseLoadBefore(instructions, i, valueReg)
+            } else {
+                findZeroConstBefore(instructions, i, valueReg)
+            }
+            if (loadIndex < 0) continue
             return BooleanFieldWrite(
-                constIndex = constIndex,
-                register = five.registerE,
+                constIndex = loadIndex,
+                register = valueReg,
                 fieldName = key,
-                fieldRef = "SharedPreferences.$key"
+                fieldRef = "$backend.$key"
             )
         }
         return null
+    }
+
+    /**
+     * Index of a literal-false load (const 0 or sget Boolean.FALSE) feeding
+     * [register] within the preceding 16 instructions, stopping at any
+     * other write. -1 when the value does not provably come from false.
+     */
+    private fun findFalseLoadBefore(
+        instructions: List<Instruction>,
+        index: Int,
+        register: Int
+    ): Int {
+        var j = index - 1
+        val floor = maxOf(0, index - 16)
+        while (j >= floor) {
+            val ins = instructions[j]
+            val one = ins as? OneRegisterInstruction
+            if (one != null && one.registerA == register) {
+                if (ins.opcode == Opcode.SGET_OBJECT) {
+                    val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference
+                    if (ref != null && ref.definingClass == BOXED_BOOLEAN &&
+                        ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
+                    ) {
+                        return j
+                    }
+                    return -1
+                }
+                val narrow = ins as? NarrowLiteralInstruction
+                if (narrow != null &&
+                    (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
+                ) {
+                    return if (narrow.narrowLiteral == 0) j else -1
+                }
+                return -1
+            }
+            j--
+        }
+        return -1
     }
 
     /**
@@ -2921,16 +3382,22 @@ object ApkAnalyzer {
             }
             if (ins is ReferenceInstruction) {
                 val ref = ins.reference as? MethodReference ?: continue
-                if (ref.definingClass != "Landroid/content/SharedPreferences\$Editor;" ||
-                    ref.name != "putBoolean"
-                ) {
-                    continue
-                }
+                val isPrefsPut = ref.definingClass ==
+                    "Landroid/content/SharedPreferences\$Editor;" && ref.name == "putBoolean"
+                // MMKV.encode(key, value) has the same (receiver, key, value)
+                // layout with a primitive boolean, so the same forced-true
+                // insert works for setters that persist through MMKV.
+                val isMmkvEncode = ref.definingClass.startsWith("Lcom/tencent/mmkv/") &&
+                    ref.name == "encode" &&
+                    ref.parameterTypes.map { it.toString() } ==
+                    listOf("Ljava/lang/String;", "Z")
+                if (!isPrefsPut && !isMmkvEncode) continue
                 val five = ins as? FiveRegisterInstruction ?: continue
                 if (five.registerCount < 3 || five.registerE != paramRegister) continue
                 val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
                 if (!PREMIUM_FIELD.containsMatchIn(key)) continue
-                return SetterInfo(i, paramRegister, key, "SharedPreferences.$key", true)
+                val backend = if (isMmkvEncode) "MMKV" else "SharedPreferences"
+                return SetterInfo(i, paramRegister, key, "$backend.$key", true)
             }
         }
         return null
@@ -2974,29 +3441,58 @@ object ApkAnalyzer {
     }
 
     /**
-     * Detects `SharedPreferences.getBoolean(key, false)` where the key looks
-     * premium-related and the default literal is false. Flipping that default
-     * to true makes the read start entitled when the key was never written;
-     * a stored true value is unaffected either way.
+     * Detects a storage read with a literal-false default under a
+     * premium-looking key: `getBoolean(key, false)` on SharedPreferences /
+     * EncryptedSharedPreferences, `MMKV.decodeBool(key, false)`,
+     * `Hawk.get(key, false)` and `Paper.read(key, false)`. Flipping the
+     * default to true makes the read start entitled when the key was
+     * never written; a stored true value is unaffected either way.
+     * Register layouts follow the 35c slots: virtual reads are
+     * (receiver, key, default); Hawk.get is static (key, default).
      */
     private fun detectPrefReadDefaultFlip(instructions: List<Instruction>): String? {
         for (i in instructions.indices) {
             val ins = instructions[i]
             if (ins !is ReferenceInstruction) continue
             val ref = ins.reference as? MethodReference ?: continue
-            if (ref.definingClass != "Landroid/content/SharedPreferences;" ||
-                ref.name != "getBoolean" ||
-                ref.returnType.toString() != "Z"
-            ) {
-                continue
+            val dc = ref.definingClass
+            val keySlot: Int
+            val defaultSlot: Int
+            val objectDefault: Boolean
+            when {
+                (dc == "Landroid/content/SharedPreferences;" ||
+                    dc.contains("EncryptedSharedPreferences")) &&
+                    ref.name == "getBoolean" &&
+                    ref.returnType.toString() == "Z" -> {
+                    keySlot = 1; defaultSlot = 2; objectDefault = false
+                }
+                dc.startsWith("Lcom/tencent/mmkv/") && ref.name == "decodeBool" &&
+                    ref.returnType.toString() == "Z" -> {
+                    keySlot = 1; defaultSlot = 2; objectDefault = false
+                }
+                dc.startsWith("Lcom/orhanobut/hawk/") && ref.name == "get" -> {
+                    keySlot = 0; defaultSlot = 1; objectDefault = true
+                }
+                dc == "Lio/paperdb/Book;" && ref.name == "read" -> {
+                    keySlot = 1; defaultSlot = 2; objectDefault = true
+                }
+                else -> continue
             }
             val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 3) continue
-            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            if (five.registerCount < defaultSlot + 1) continue
+            val regs = intArrayOf(
+                five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
+            )
+            val key = stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
-            // Default-value register is registerE (receiver, key, default).
             if (i == 0) continue
-            if (findZeroConstBefore(instructions, i, five.registerE) < 0) continue
+            val defaultReg = regs[defaultSlot]
+            val found = if (objectDefault) {
+                findFalseLoadBefore(instructions, i, defaultReg) >= 0
+            } else {
+                findZeroConstBefore(instructions, i, defaultReg) >= 0
+            }
+            if (!found) continue
             return key
         }
         return null
@@ -3200,6 +3696,19 @@ object ApkAnalyzer {
                     return true
                 }
             }
+            // Jetpack Compose mutableStateOf(false) stored into a
+            // premium-named field (`var isPremium by mutableStateOf(false)`
+            // and ViewModel state holders): static factory, Boolean.FALSE
+            // is the single argument register (C), the result lands in a
+            // field via move-result-object + iput-object.
+            val isMutableStateOf = ref.name == "mutableStateOf" &&
+                ref.definingClass.contains("compose/runtime") &&
+                params == listOf("Ljava/lang/Object;")
+            if (isMutableStateOf && prevSgetFalseInto(instructions, i, five.registerC) &&
+                mutableStateOfStoredPremium(instructions, i)
+            ) {
+                return true
+            }
             // Jetpack Compose MutableState.value = false on a premium-named field.
             val isComposeSet = ref.definingClass == "Landroidx/compose/runtime/MutableState;" &&
                 ref.name == "setValue" && params == listOf("Ljava/lang/Object;")
@@ -3248,6 +3757,36 @@ object ApkAnalyzer {
             val one = ins as? OneRegisterInstruction ?: continue
             if (one.registerA != register) continue
             val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+            if (PREMIUM_FIELD.containsMatchIn(ref.name)) return true
+        }
+        return false
+    }
+
+    /**
+     * True when the `mutableStateOf` result produced at [invokeIndex] is
+     * moved into a register that is stored into a premium-named field
+     * within the next few instructions.
+     */
+    private fun mutableStateOfStoredPremium(
+        instructions: List<Instruction>,
+        invokeIndex: Int
+    ): Boolean {
+        var holderReg = -1
+        for (j in (invokeIndex + 1)..minOf(instructions.lastIndex, invokeIndex + 4)) {
+            val ins = instructions[j]
+            if (holderReg < 0) {
+                if (ins.opcode.name.startsWith("move-result-object") &&
+                    ins is OneRegisterInstruction
+                ) {
+                    holderReg = ins.registerA
+                }
+                continue
+            }
+            if (ins.opcode != Opcode.IPUT_OBJECT && ins.opcode != Opcode.SPUT_OBJECT) continue
+            val one = ins as? OneRegisterInstruction ?: continue
+            if (one.registerA != holderReg) continue
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference
+                ?: continue
             if (PREMIUM_FIELD.containsMatchIn(ref.name)) return true
         }
         return false
@@ -3551,7 +4090,8 @@ object ApkAnalyzer {
         fieldWriter: String? = null,
         originalCertSha256: String? = null,
         sourceApkName: String? = null,
-        callerSignatures: List<String> = emptyList()
+        callerSignatures: List<String> = emptyList(),
+        scoreBreakdown: List<String> = emptyList()
     ): AnalysisResult {
         val body = candidate.body
         val writtenField = candidate.fieldWrite
@@ -3654,11 +4194,11 @@ object ApkAnalyzer {
                 }
             AnalysisResult.Type.PREF_GATE ->
                 if (candidate.prefReadDefaultFlip) {
-                    "Reads a stored boolean via SharedPreferences.getBoolean(key, false) under key `${candidate.setterFieldName}`. $callerTrace. Flip the false default to true so the read starts entitled when the key was never written."
+                    "Reads a stored boolean via ${candidate.storageBackend ?: "storage"} with a false default under key `${candidate.setterFieldName}`. $callerTrace. Flip the false default to true so the read starts entitled when the key was never written."
                 } else if (candidate.dataStoreTouch) {
                     "Reads a stored boolean from DataStore whose key looks premium-related. $callerTrace. Force the returned value to true so the stored preference starts entitled."
                 } else {
-                    "Reads a stored boolean (SharedPreferences) whose key looks premium-related. $callerTrace. Force the returned value to true."
+                    "Reads a stored boolean (${candidate.storageBackend ?: "SharedPreferences"}) whose key looks premium-related. $callerTrace. Force the returned value to true."
                 }
             AnalysisResult.Type.NETWORK_VERIFY ->
                 "Entitlement is decided remotely (network or remote config). $callerTrace. Force local success, but the server may re-check."
@@ -3678,7 +4218,7 @@ object ApkAnalyzer {
                 } else if (candidate.setterForce) {
                     "Boolean setter in app code. $callerTrace. It stores its argument into `${candidate.setterFieldName}`, so a billing/server refresh calling it with false re-locks the feature. The patch forces the stored value to true regardless of the argument."
                 } else if (candidate.prefWrite) {
-                    "Writes a premium flag to SharedPreferences as false under key `${candidate.setterFieldName}`. $callerTrace. Flip the written false to true so the stored preference starts entitled."
+                    "Writes a premium flag to ${candidate.storageBackend ?: "SharedPreferences"} as false under key `${candidate.setterFieldName}`. $callerTrace. Flip the written false to true so the stored preference starts entitled."
                 } else if (writtenField != null && writtenField.isInt) {
                     "Writes an entitlement-state int field `${writtenField.fieldRef}` as 0. $callerTrace. Flip the written 0 to 1 so the state starts as premium (1) instead of free (0)."
                 } else if (writtenField != null) {
@@ -3899,6 +4439,7 @@ object ApkAnalyzer {
                 candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
                 candidate.enumStateGate || candidate.mapPremiumGate ||
                 candidate.purchaseMapGate ||
+                (candidate.windowedGate && isBooleanReturn(candidate.returnType)) ||
                 (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
                 candidate.flowGate || candidate.tierSwitchGate ||
                 (candidate.flowReturn &&
@@ -3933,6 +4474,11 @@ object ApkAnalyzer {
         }
         if (thirdParty) evidence.add("scope: third-party library class (analysis only)")
         if (serverEnforced) evidence.add("likely server-enforced (network value source)")
+        candidate.storageBackend?.let { evidence.add("storage backend: $it") }
+        candidate.sdkName?.let { evidence.add("entitlement SDK: $it") }
+        if (candidate.windowedGate) {
+            evidence.add("windowed evidence: premium key beside call site (±12 insns)")
+        }
 
         return AnalysisResult(
             type = type,
@@ -3983,7 +4529,11 @@ object ApkAnalyzer {
             reactiveFlip = candidate.reactiveFlip,
             revenueCatTouch = candidate.revenueCatTouch,
             adaptyTouch = candidate.adaptyTouch,
-            sourceApkName = sourceApkName
+            sourceApkName = sourceApkName,
+            scoreBreakdown = scoreBreakdown,
+            storageBackend = candidate.storageBackend,
+            sdkName = candidate.sdkName,
+            windowedGate = candidate.windowedGate
         )
     }
 
