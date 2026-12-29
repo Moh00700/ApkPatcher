@@ -2003,7 +2003,7 @@ object ApkAnalyzer {
         // out of the graph walk.
         val phaseB = phaseBBase + cheapScored.filter { (c, _, _) ->
             (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate ||
-                c.purchaseMapGate || c.delegateGate) &&
+                c.purchaseMapGate || c.delegateGate || c.setterForce) &&
                 phaseBBase.none { it.first.signature == c.signature }
         }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore) ->
@@ -2058,7 +2058,7 @@ object ApkAnalyzer {
         for (s in unique) {
             if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate ||
                     s.candidate.mapPremiumGate || s.candidate.purchaseMapGate ||
-                    s.candidate.delegateGate) &&
+                    s.candidate.delegateGate || s.candidate.setterForce) &&
                 topSigs.add(s.candidate.signature)
             ) {
                 top.add(s)
@@ -2622,6 +2622,19 @@ object ApkAnalyzer {
                     }
                 }
                 j--
+            }
+        }
+        // Fallback: any Map.containsKey lookup inside a billing class is a
+        // purchase-state decision (key derivation varies by library version
+        // and obfuscation). The caller already restricts to /billing/ classes.
+        for (ins in instructions) {
+            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
+            if ((ref.definingClass == "Ljava/util/Map;" ||
+                    ref.definingClass == "Ljava/util/HashMap;") &&
+                ref.name == "containsKey"
+            ) {
+                return true
             }
         }
         return false
