@@ -20,9 +20,11 @@ import org.jf.dexlib2.iface.instruction.formats.Instruction21t
 import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
+import kotlinx.serialization.Serializable
 import java.io.File
 import java.util.zip.ZipFile
 
+@Serializable
 data class AnalysisResult(
     val type: Type,
     val location: String,

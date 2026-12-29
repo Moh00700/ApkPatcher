@@ -43,6 +43,9 @@ import com.apkpatcher.analyzer.TamperDetector
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.analyzer.decodeAppIcon
 import com.apkpatcher.analyzer.encodeAppIconBase64
+import com.apkpatcher.data.SettingsRepository
+import com.apkpatcher.data.SettingsKeys
+import com.apkpatcher.data.TypedSettings
 import com.apkpatcher.data.local.ScanHistoryDao
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
@@ -54,13 +57,16 @@ import com.apkpatcher.ui.ThemeMode
 import com.apkpatcher.ui.ThemeStyle
 import com.apkpatcher.ui.isAutoPatchable
 import com.apkpatcher.ui.isRecommendedGate
+import com.apkpatcher.util.AppError
+import com.apkpatcher.util.AppErrors
+import com.apkpatcher.util.AppJson
+import com.apkpatcher.util.AppLog
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
 import com.apkpatcher.util.MemoryWatchdogLogic
 import com.apkpatcher.util.ScanCacheKey
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.apkpatcher.util.SplitChoice
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -77,7 +83,6 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.lang.reflect.Type
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,23 +108,6 @@ private const val PREFS_NAME = "apkpatcher_settings"
  *  mutableStateOf sites, deobfuscated strings, score breakdowns.)
  */
 private const val SESSION_ANALYZER_VERSION = 4
-private const val KEY_AUTO_SELECT = "auto_select_all"
-private const val KEY_LEARN_PER_PACKAGE = "learn_per_package"
-private const val KEY_PACKAGE_MEMORY = "package_memory_v1"
-private const val KEY_SPOOF_INSTALL_SOURCE = "spoof_install_source"
-private const val KEY_SAVE_HISTORY = "save_history"
-private const val KEY_THEME = "theme_mode"
-private const val KEY_THEME_STYLE = "theme_style"
-private const val KEY_DYNAMIC_COLOR = "dynamic_color"
-private const val KEY_CONFETTI = "confetti_enabled"
-private const val KEY_BACKGROUND_EFFECT = "background_effect"
-private const val KEY_PARTICLE_SIZE = "particle_size_scale"
-private const val KEY_PARTICLE_GLOW = "particle_glow_scale"
-private const val KEY_BATTERY_AWARE_PARTICLES = "battery_aware_particles"
-private const val KEY_HAPTICS = "haptics_enabled"
-private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
-private const val KEY_INSTALLER_TARGET = "installer_target_package"
-private const val KEY_KEYSTORE_LABEL = "keystore_file_label"
 
 /**
  * Session state and operations for the scanner screen.
@@ -146,9 +134,6 @@ class ScannerViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
-    private val gson = Gson()
-    private val findingsListType: Type = object : TypeToken<List<AnalysisResult>>() {}.type
-    private val tamperListType: Type = object : TypeToken<List<TamperRisk>>() {}.type
     val results = mutableStateListOf<AnalysisResult>()
     val isImporting = mutableStateOf(false)
     val isScanning = mutableStateOf(false)
@@ -161,6 +146,8 @@ class ScannerViewModel @Inject constructor(
     val patchReport = mutableStateOf<ApkPatcher.PatchReport?>(null)
     val targetName = mutableStateOf<String?>(null)
     val errorMessage = mutableStateOf<String?>(null)
+    /** Latest failure as a sealed [AppError] (message shown via [errorMessage]). */
+    val lastError = mutableStateOf<AppError?>(null)
     val profileState = mutableStateOf<AppProfile?>(null)
     val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
     val appInfoState = mutableStateOf<AppInfo?>(null)
@@ -206,12 +193,61 @@ class ScannerViewModel @Inject constructor(
     /** Latest battery snapshot for the particle policy and diagnostics. */
     /** Times the memory watchdog stopped a scan early this session. */
     val memoryWatchdogTrips = mutableIntStateOf(0)
+    /** Split file names excluded via the split picker for the active bundle. */
+    val excludedSplitNames = mutableStateOf<Set<String>>(emptySet())
+    /** Split choices for the picker UI (name, size, currently excluded). */
+    val splitChoices: List<SplitChoice>
+        get() = activeBundle?.splits?.map { file ->
+            SplitChoice(file.name, file.length(), file.name in excludedSplitNames.value)
+        } ?: emptyList()
+
+    /**
+     * Includes/excludes one split for scanning and patching. Changing
+     * the selection invalidates any current scan (results are cleared;
+     * the extracted bundle itself is unchanged).
+     */
+    fun setSplitExcluded(name: String, excluded: Boolean) {
+        val updated = if (excluded) {
+            excludedSplitNames.value + name
+        } else {
+            excludedSplitNames.value - name
+        }
+        excludedSplitNames.value = updated
+        activeBundle = activeBundle?.copy(excludedSplitNames = updated)
+        results.clear()
+        plans.value = emptyMap()
+        selectedFindings.clear()
+        hasScanned.value = false
+        scanProgress.floatValue = 0f
+        patchedApk.value = null
+        patchReport.value = null
+        persistSession()
+        AppLog.info("splits", "selection changed", mapOf("excluded" to updated.size.toString()))
+    }
     val batteryLevelPercent = mutableIntStateOf(100)
     val batteryCharging = mutableStateOf(false)
     val powerSaveMode = mutableStateOf(false)
     val selectedFindings = mutableStateMapOf<String, Boolean>()
-    private val prefs: android.content.SharedPreferences by lazy {
+    private val settingsRepository: SettingsRepository by lazy {
+        SettingsRepository(appContext)
+    }
+    /** Legacy SharedPreferences, read once for DataStore migration. */
+    private val legacyPrefs: android.content.SharedPreferences by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun persistSetting(block: suspend () -> Unit) {
+        viewModelScope.launch { runCatching { block() } }
+    }
+
+    /** Records a sealed error: UI message, structured log, diagnostics. */
+    private fun setError(error: AppError) {
+        lastError.value = error
+        errorMessage.value = error.userMessage
+        AppLog.error(
+            "error", error.userMessage,
+            mapOf("error" to (error::class.simpleName ?: "AppError"))
+        )
     }
 
 
@@ -233,47 +269,16 @@ class ScannerViewModel @Inject constructor(
     private var patchJob: Job? = null
     private var installedImportJob: Job? = null
     init {
-        autoSelectAll.value = prefs.getBoolean(KEY_AUTO_SELECT, true)
-        spoofInstallSource.value = prefs.getBoolean(KEY_SPOOF_INSTALL_SOURCE, false)
-        installerTarget.value = prefs.getString(KEY_INSTALLER_TARGET, "com.android.vending")
-            ?.trim()?.takeIf { it.isNotEmpty() } ?: "com.android.vending"
-        saveHistory.value = prefs.getBoolean(KEY_SAVE_HISTORY, true)
-        learnPerPackage.value = prefs.getBoolean(KEY_LEARN_PER_PACKAGE, true)
-        loadPackageMemory()
-        confettiEnabled.value = prefs.getBoolean(KEY_CONFETTI, true)
-        backgroundEffectState.value = try {
-            BackgroundEffect.valueOf(
-                prefs.getString(
-                    KEY_BACKGROUND_EFFECT,
-                    BackgroundEffect.CONFETTI.name
-                ) ?: BackgroundEffect.CONFETTI.name
-            )
-        } catch (_: Throwable) {
-            BackgroundEffect.CONFETTI
+        // Typed settings load asynchronously from DataStore (with a
+        // one-time migration from the legacy SharedPreferences file).
+        viewModelScope.launch {
+            try {
+                settingsRepository.migrateLegacyIfNeeded(legacyPrefs)
+                applySettingsSnapshot(settingsRepository.snapshot())
+            } catch (_: Throwable) {
+                // Keep in-memory defaults; settings persist best-effort.
+            }
         }
-        particleSizeScale.floatValue =
-            prefs.getFloat(KEY_PARTICLE_SIZE, 1f).coerceIn(0.5f, 2f)
-        particleGlowScale.floatValue =
-            prefs.getFloat(KEY_PARTICLE_GLOW, 1f).coerceIn(0f, 2f)
-        batteryAwareParticles.value =
-            prefs.getBoolean(KEY_BATTERY_AWARE_PARTICLES, true)
-        hapticsEnabled.value = prefs.getBoolean(KEY_HAPTICS, true)
-        includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
-        themeModeState.value = try {
-            ThemeMode.valueOf(
-                prefs.getString(KEY_THEME, ThemeMode.CLASSIC.name) ?: ThemeMode.CLASSIC.name
-            )
-        } catch (_: Throwable) {
-            ThemeMode.CLASSIC
-        }
-        themeStyleState.value = try {
-            ThemeStyle.valueOf(
-                prefs.getString(KEY_THEME_STYLE, ThemeStyle.DARK.name) ?: ThemeStyle.DARK.name
-            )
-        } catch (_: Throwable) {
-            ThemeStyle.DARK
-        }
-        dynamicColorState.value = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
 
         viewModelScope.launch(Dispatchers.IO) {
             cacheSizeBytes.longValue = FileUtil.directorySizeBytes(appContext.cacheDir)
@@ -281,8 +286,9 @@ class ScannerViewModel @Inject constructor(
 
         val storedKeystore = File(appContext.filesDir, "keystores/imported.p12")
         if (storedKeystore.isFile) {
-            keystoreFileName.value =
-                prefs.getString(KEY_KEYSTORE_LABEL, null) ?: storedKeystore.name
+            // Label is applied from the settings snapshot when it loads;
+            // fall back to the file name until then.
+            keystoreFileName.value = storedKeystore.name
         }
         keystoreActive.value = DeviceApkSigner.isImportedActive
         refreshKeystoreFingerprint()
@@ -295,6 +301,53 @@ class ScannerViewModel @Inject constructor(
         }
 
         restoreSession()
+    }
+
+    /** Applies a typed settings snapshot to the Compose state fields. */
+    private fun applySettingsSnapshot(s: TypedSettings) {
+        autoSelectAll.value = s.autoSelectAll
+        spoofInstallSource.value = s.spoofInstallSource
+        installerTarget.value = s.installerTarget
+        saveHistory.value = s.saveHistory
+        learnPerPackage.value = s.learnPerPackage
+        loadPackageMemoryFromJson(s.packageMemoryJson)
+        confettiEnabled.value = s.confettiEnabled
+        backgroundEffectState.value = try {
+            BackgroundEffect.valueOf(s.backgroundEffect ?: BackgroundEffect.CONFETTI.name)
+        } catch (_: Throwable) {
+            BackgroundEffect.CONFETTI
+        }
+        particleSizeScale.floatValue = s.particleSizeScale
+        particleGlowScale.floatValue = s.particleGlowScale
+        batteryAwareParticles.value = s.batteryAwareParticles
+        hapticsEnabled.value = s.hapticsEnabled
+        includeThirdParty.value = s.includeThirdParty
+        themeModeState.value = try {
+            ThemeMode.valueOf(s.themeMode ?: ThemeMode.CLASSIC.name)
+        } catch (_: Throwable) {
+            ThemeMode.CLASSIC
+        }
+        themeStyleState.value = try {
+            ThemeStyle.valueOf(s.themeStyle ?: ThemeStyle.DARK.name)
+        } catch (_: Throwable) {
+            ThemeStyle.DARK
+        }
+        dynamicColorState.value = s.dynamicColor
+        val storedKeystore = File(appContext.filesDir, "keystores/imported.p12")
+        if (storedKeystore.isFile) {
+            keystoreFileName.value = s.keystoreLabel ?: storedKeystore.name
+        }
+    }
+
+    /** Resets every setting to its default in state, DataStore and legacy prefs. */
+    fun resetSettingsToDefaults() {
+        applySettingsSnapshot(TypedSettings())
+        legacyPrefs.edit { clear() }
+        viewModelScope.launch {
+            runCatching { settingsRepository.clearAll() }
+            runCatching { settingsRepository.migrateLegacyIfNeeded(legacyPrefs) }
+        }
+        AppLog.info("settings", "reset to defaults")
     }
 
     private fun sessionFile(): File = File(appContext.filesDir, "session.json")
@@ -320,12 +373,12 @@ class ScannerViewModel @Inject constructor(
             sourcePath = bundle?.source?.absolutePath,
             sourceUri = activeSourceUri,
             targetName = targetName.value,
-            appInfoJson = info?.let { gson.toJson(it) },
-            profileJson = profileState.value?.let { gson.toJson(it) },
-            findingsJson = gson.toJson(results.toList()),
-            tamperJson = gson.toJson(tamperRisks.value),
+            appInfoJson = info?.let { AppJson.encode(it) },
+            profileJson = profileState.value?.let { AppJson.encode(it) },
+            findingsJson = AppJson.encode(results.toList()),
+            tamperJson = AppJson.encode(tamperRisks.value),
             iconPng = encodeAppIconBase64(info?.icon),
-            selectedJson = gson.toJson(selectedFindings.toMap()),
+            selectedJson = AppJson.encode(selectedFindings.toMap()),
             hasScanned = hasScanned.value,
             wasScanning = isScanning.value,
             wasImporting = isImporting.value,
@@ -333,15 +386,16 @@ class ScannerViewModel @Inject constructor(
             packageId = packageId.value,
             patchedPath = patchedApk.value?.absolutePath,
             pendingInstallPaths = pendingInstall.map { it.absolutePath },
-            reportJson = patchReport.value?.let { gson.toJson(it) },
+            reportJson = patchReport.value?.let { AppJson.encode(it) },
             scanElapsedMs = scanElapsedMs.longValue,
             historyView = historyView.value,
             currentHistoryUri = currentHistoryUri.value,
             generation = sessionGeneration.incrementAndGet(),
-            analyzerVersion = SESSION_ANALYZER_VERSION
+            analyzerVersion = SESSION_ANALYZER_VERSION,
+            excludedSplitNames = excludedSplitNames.value.toList()
         )
         val json = try {
-            gson.toJson(snapshot)
+            AppJson.encode(snapshot)
         } catch (_: Throwable) {
             return
         }
@@ -369,7 +423,7 @@ class ScannerViewModel @Inject constructor(
             val file = sessionFile()
             if (!file.isFile) return@launch
             val snap = try {
-                gson.fromJson(file.readText(Charsets.UTF_8), SessionSnapshot::class.java)
+                AppJson.decodeOrNull<SessionSnapshot>(file.readText(Charsets.UTF_8))
             } catch (_: Throwable) {
                 null
             } ?: return@launch
@@ -382,7 +436,7 @@ class ScannerViewModel @Inject constructor(
             }
 
             val findings: List<AnalysisResult> = try {
-                snap.findingsJson?.let { gson.fromJson(it, findingsListType) } ?: emptyList()
+                snap.findingsJson?.let { AppJson.decodeOrNull<List<AnalysisResult>>(it) } ?: emptyList()
             } catch (_: Throwable) {
                 emptyList()
             }
@@ -403,29 +457,28 @@ class ScannerViewModel @Inject constructor(
                 )
             }
             val appInfo: AppInfo? = try {
-                snap.appInfoJson?.let { gson.fromJson(it, AppInfo::class.java) }
+                snap.appInfoJson?.let { AppJson.decodeOrNull<AppInfo>(it) }
             } catch (_: Throwable) {
                 null
             }
             val profile: AppProfile? = try {
-                snap.profileJson?.let { gson.fromJson(it, AppProfile::class.java) }
+                snap.profileJson?.let { AppJson.decodeOrNull<AppProfile>(it) }
             } catch (_: Throwable) {
                 null
             }
             val risks: List<TamperRisk> = try {
-                snap.tamperJson?.let { gson.fromJson(it, tamperListType) } ?: emptyList()
+                snap.tamperJson?.let { AppJson.decodeOrNull<List<TamperRisk>>(it) } ?: emptyList()
             } catch (_: Throwable) {
                 emptyList()
             }
-            val selectedTypes: Type = object : TypeToken<Map<String, Boolean>>() {}.type
             val selected: Map<String, Boolean> = try {
-                snap.selectedJson?.let { gson.fromJson<Map<String, Boolean>>(it, selectedTypes) }
+                snap.selectedJson?.let { AppJson.decodeOrNull<Map<String, Boolean>>(it) }
                     ?: emptyMap()
             } catch (_: Throwable) {
                 emptyMap()
             }
             val report: ApkPatcher.PatchReport? = try {
-                snap.reportJson?.let { gson.fromJson(it, ApkPatcher.PatchReport::class.java) }
+                snap.reportJson?.let { AppJson.decodeOrNull<ApkPatcher.PatchReport>(it) }
             } catch (_: Throwable) {
                 null
             }
@@ -453,7 +506,8 @@ class ScannerViewModel @Inject constructor(
                 ) {
                     return@withContext
                 }
-                activeBundle = bundle
+                excludedSplitNames.value = snap.excludedSplitNames.toSet()
+                activeBundle = bundle?.copy(excludedSplitNames = excludedSplitNames.value)
                 activeSourceUri = snap.sourceUri
                 targetName.value = snap.targetName
                 profileState.value = profile
@@ -578,7 +632,7 @@ class ScannerViewModel @Inject constructor(
                 result.onSuccess {
                     Toast.makeText(appContext, "Patch report exported", Toast.LENGTH_SHORT).show()
                 }.onFailure {
-                    errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                    setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
                 }
             }
         }
@@ -598,7 +652,7 @@ class ScannerViewModel @Inject constructor(
                 result.onSuccess {
                     Toast.makeText(appContext, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
                 }.onFailure {
-                    errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                    setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
                 }
             }
         }
@@ -643,68 +697,62 @@ class ScannerViewModel @Inject constructor(
 
     fun onThemeModeChange(mode: ThemeMode) {
         themeModeState.value = mode
-        prefs.edit { putString(KEY_THEME, mode.name) }
+        persistSetting { settingsRepository.set(SettingsKeys.THEME_MODE, mode.name) }
     }
 
     fun onThemeStyleChange(style: ThemeStyle) {
         themeStyleState.value = style
-        prefs.edit { putString(KEY_THEME_STYLE, style.name) }
+        persistSetting { settingsRepository.set(SettingsKeys.THEME_STYLE, style.name) }
     }
 
     fun onDynamicColorChange(enabled: Boolean) {
         dynamicColorState.value = enabled
-        prefs.edit { putBoolean(KEY_DYNAMIC_COLOR, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.DYNAMIC_COLOR, enabled) }
     }
 
     fun onAutoSelectAllChange(enabled: Boolean) {
         autoSelectAll.value = enabled
-        prefs.edit { putBoolean(KEY_AUTO_SELECT, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.AUTO_SELECT, enabled) }
     }
 
     fun onInstallerTargetChange(target: String) {
         val clean = target.trim()
         if (clean.isEmpty()) return
         installerTarget.value = clean
-        prefs.edit { putString(KEY_INSTALLER_TARGET, clean) }
+        persistSetting { settingsRepository.set(SettingsKeys.INSTALLER_TARGET, clean) }
     }
 
     fun onSpoofInstallSourceChange(enabled: Boolean) {
         spoofInstallSource.value = enabled
-        prefs.edit { putBoolean(KEY_SPOOF_INSTALL_SOURCE, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.SPOOF_INSTALL_SOURCE, enabled) }
     }
 
     fun onSaveHistoryChange(enabled: Boolean) {
         saveHistory.value = enabled
-        prefs.edit { putBoolean(KEY_SAVE_HISTORY, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.SAVE_HISTORY, enabled) }
     }
 
     fun onLearnPerPackageChange(enabled: Boolean) {
         learnPerPackage.value = enabled
-        prefs.edit { putBoolean(KEY_LEARN_PER_PACKAGE, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.LEARN_PER_PACKAGE, enabled) }
     }
 
     fun clearPackageMemory() {
         packageMemory = mutableMapOf()
         learnedPackageCount.intValue = 0
-        prefs.edit { remove(KEY_PACKAGE_MEMORY) }
+        persistSetting { settingsRepository.remove(SettingsKeys.PACKAGE_MEMORY) }
     }
 
-    private fun loadPackageMemory() {
-        val type = object : TypeToken<MutableMap<String, PackageMemoryEntry>>() {}.type
-        val parsed: MutableMap<String, PackageMemoryEntry>? =
-            try {
-                prefs.getString(KEY_PACKAGE_MEMORY, null)
-                    ?.let { gson.fromJson(it, type) }
-            } catch (_: Throwable) {
-                null
-            }
-        packageMemory = parsed ?: mutableMapOf()
+    private fun loadPackageMemoryFromJson(json: String?) {
+        val parsed: Map<String, PackageMemoryEntry>? =
+            AppJson.decodeOrNull<Map<String, PackageMemoryEntry>>(json)
+        packageMemory = parsed?.toMutableMap() ?: mutableMapOf()
         learnedPackageCount.intValue =
             packageMemory.values.count { e -> e.applied.values.any { it > 0 } }
     }
 
     private fun persistPackageMemory() {
-        prefs.edit { putString(KEY_PACKAGE_MEMORY, gson.toJson(packageMemory)) }
+        persistSetting { settingsRepository.set(SettingsKeys.PACKAGE_MEMORY, AppJson.encode(packageMemory)) }
         learnedPackageCount.intValue =
             packageMemory.values.count { e -> e.applied.values.any { it > 0 } }
     }
@@ -743,7 +791,7 @@ class ScannerViewModel @Inject constructor(
         val file = File(scanCacheDir(), "$key.json")
         if (!file.isFile) return null
         return try {
-            gson.fromJson<List<AnalysisResult>>(file.readText(Charsets.UTF_8), findingsListType)
+            AppJson.decodeOrNull<List<AnalysisResult>>(file.readText(Charsets.UTF_8))
                 ?.map {
                     it.copy(
                         steps = it.steps.orEmpty(),
@@ -760,7 +808,7 @@ class ScannerViewModel @Inject constructor(
     private fun saveScanCache(key: String, findings: List<AnalysisResult>) {
         try {
             val dir = scanCacheDir()
-            File(dir, "$key.json").writeText(gson.toJson(findings), Charsets.UTF_8)
+            File(dir, "$key.json").writeText(AppJson.encode(findings), Charsets.UTF_8)
             // Keep the cache bounded: newest three entries only.
             val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
                 ?.sortedByDescending { it.lastModified() }
@@ -773,17 +821,17 @@ class ScannerViewModel @Inject constructor(
 
     fun onConfettiChange(enabled: Boolean) {
         confettiEnabled.value = enabled
-        prefs.edit { putBoolean(KEY_CONFETTI, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.CONFETTI, enabled) }
     }
 
     fun onBatteryAwareParticlesChange(enabled: Boolean) {
         batteryAwareParticles.value = enabled
-        prefs.edit { putBoolean(KEY_BATTERY_AWARE_PARTICLES, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.BATTERY_AWARE_PARTICLES, enabled) }
     }
 
     fun onHapticsChange(enabled: Boolean) {
         hapticsEnabled.value = enabled
-        prefs.edit { putBoolean(KEY_HAPTICS, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.HAPTICS, enabled) }
     }
 
     /**
@@ -821,24 +869,24 @@ class ScannerViewModel @Inject constructor(
 
     fun onBackgroundEffectChange(effect: BackgroundEffect) {
         backgroundEffectState.value = effect
-        prefs.edit { putString(KEY_BACKGROUND_EFFECT, effect.name) }
+        persistSetting { settingsRepository.set(SettingsKeys.BACKGROUND_EFFECT, effect.name) }
     }
 
     fun onParticleSizeChange(scale: Float) {
         val clean = scale.coerceIn(0.5f, 2f)
         particleSizeScale.floatValue = clean
-        prefs.edit { putFloat(KEY_PARTICLE_SIZE, clean) }
+        persistSetting { settingsRepository.set(SettingsKeys.PARTICLE_SIZE, clean) }
     }
 
     fun onParticleGlowChange(scale: Float) {
         val clean = scale.coerceIn(0f, 2f)
         particleGlowScale.floatValue = clean
-        prefs.edit { putFloat(KEY_PARTICLE_GLOW, clean) }
+        persistSetting { settingsRepository.set(SettingsKeys.PARTICLE_GLOW, clean) }
     }
 
     fun onIncludeThirdPartyChange(enabled: Boolean) {
         includeThirdParty.value = enabled
-        prefs.edit { putBoolean(KEY_INCLUDE_THIRD_PARTY, enabled) }
+        persistSetting { settingsRepository.set(SettingsKeys.INCLUDE_THIRD_PARTY, enabled) }
     }
 
     fun refreshCacheSize() {
@@ -909,7 +957,7 @@ class ScannerViewModel @Inject constructor(
                 withContext(Dispatchers.Main) {
                     pendingKeystoreFile = dest
                     keystoreFileName.value = label
-                    prefs.edit { putString(KEY_KEYSTORE_LABEL, label) }
+                    persistSetting { settingsRepository.set(SettingsKeys.KEYSTORE_LABEL, label) }
                 }
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
@@ -1155,6 +1203,7 @@ class ScannerViewModel @Inject constructor(
                 )
                 withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) {
+                        excludedSplitNames.value = emptySet()
                         activeBundle = bundle
                         activeSourceUri = sourceUri
                         profileState.value = profile
@@ -1244,9 +1293,8 @@ class ScannerViewModel @Inject constructor(
                     )
                 ) {
                     memoryWatchdogTrips.intValue++
-                    errorMessage.value =
-                        "Scan stopped early: device memory pressure (watchdog). " +
-                            "Partial findings are kept — try a smaller bundle or free RAM first."
+                    setError(AppError.MemoryPressureError)
+                    AppLog.warn("watchdog", "scan stopped under memory pressure")
                     currentJob?.cancel()
                     break
                 }
@@ -1268,6 +1316,10 @@ class ScannerViewModel @Inject constructor(
                     "ApkPatcher",
                     "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=$engine"
                 )
+                AppLog.info(
+                    "scan", "started",
+                    mapOf("file" to bundle.base.name, "splits" to bundle.splits.size.toString())
+                )
                 // Incremental rescan cache: the exact same bundle with the
                 // same options reuses the previous findings instead of
                 // re-running every pass.
@@ -1287,6 +1339,7 @@ class ScannerViewModel @Inject constructor(
                             results.addAll(cachedFindings)
                         }
                     }
+                    AppLog.info("scan-cache", "hit", mapOf("findings" to cachedFindings.size.toString()))
                     snapshot = cachedFindings
                 } else {
                     analyzeDexBundle(bundle.allApks, thisJob)
@@ -1316,9 +1369,16 @@ class ScannerViewModel @Inject constructor(
                     snapshot = fresh
                 }
                 if (currentJob !== thisJob) return@launch
+                AppLog.info(
+                    "scan", "finished",
+                    mapOf(
+                        "findings" to snapshot.size.toString(),
+                        "cacheHit" to (cachedFindings != null).toString()
+                    )
+                )
                 setScanPhase("Preparing patch previews…")
                 val planned = try {
-                    ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.splits, installerTarget.value)
+                    ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.activeSplits, installerTarget.value)
                 } catch (t: CancellationException) {
                     throw t
                 } catch (e: Throwable) {
@@ -1346,10 +1406,10 @@ class ScannerViewModel @Inject constructor(
                         findingCount = snapshot.size,
                         patchableCount = snapshot.count { isAutoPatchable(it, profile) },
                         rootCount = snapshot.count { it.type == AnalysisResult.Type.ROOT_GATE },
-                        appInfoJson = gson.toJson(appInfo),
-                        profileJson = gson.toJson(profile),
-                        findingsJson = gson.toJson(snapshot),
-                        tamperJson = gson.toJson(risks),
+                        appInfoJson = AppJson.encode(appInfo),
+                        profileJson = AppJson.encode(profile),
+                        findingsJson = AppJson.encode(snapshot),
+                        tamperJson = AppJson.encode(risks),
                         sourceUri = sourceUri,
                         iconPng = encodeAppIconBase64(appInfo.icon)
                     )
@@ -1365,7 +1425,7 @@ class ScannerViewModel @Inject constructor(
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
                     if (currentJob === thisJob) {
-                        errorMessage.value = t.message ?: t.toString()
+                        setError(AppErrors.fromThrowable(t, AppErrors.Kind.SCAN))
                     }
                 }
             } finally {
@@ -1611,11 +1671,11 @@ class ScannerViewModel @Inject constructor(
                 val outDir = File(
                 appContext.getExternalFilesDir(null) ?: appContext.filesDir, "patched"
             ).apply { mkdirs() }
-                if (bundle.splits.isNotEmpty()) {
+                if (bundle.activeSplits.isNotEmpty()) {
                     val report = ApkPatcher.patchBundle(
                         appContext,
                         bundle.base,
-                        bundle.splits,
+                        bundle.activeSplits,
                         outDir,
                         findings,
                         newLabel,
@@ -1637,6 +1697,13 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = report.archive
                             patchReport.value = enrichReport(report.report)
                             patchStatus.value = null
+                            AppLog.info(
+                                "patch", "completed",
+                                mapOf(
+                                    "applied" to report.report.applied.size.toString(),
+                                    "skipped" to report.report.skipped.size.toString()
+                                )
+                            )
                             recordPackageMemory(
                                 report.report.applied, report.report.skipped,
                                 knownSigs, explicitlySkipped
@@ -1672,6 +1739,13 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = out
                             patchReport.value = enrichReport(report)
                             patchStatus.value = null
+                            AppLog.info(
+                                "patch", "completed",
+                                mapOf(
+                                    "applied" to report.applied.size.toString(),
+                                    "skipped" to report.skipped.size.toString()
+                                )
+                            )
                             recordPackageMemory(
                                 report.applied, report.skipped,
                                 knownSigs, explicitlySkipped
@@ -1685,7 +1759,7 @@ class ScannerViewModel @Inject constructor(
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
                     if (patchJob === thisJob) {
-                        errorMessage.value = t.message ?: t.toString()
+                        setError(AppErrors.fromThrowable(t, AppErrors.Kind.PATCH))
                         patchStatus.value = null
                     }
                 }
@@ -1764,7 +1838,7 @@ class ScannerViewModel @Inject constructor(
         runCatching { exportReportLauncher?.invoke(reportFileName()) }
             .onFailure {
                 pendingReportExport = null
-                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
             }
     }
 
@@ -1773,7 +1847,7 @@ class ScannerViewModel @Inject constructor(
         runCatching { exportReportLauncher?.invoke(diagnosticsFileName()) }
             .onFailure {
                 pendingReportExport = null
-                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
             }
     }
 
@@ -1822,6 +1896,14 @@ class ScannerViewModel @Inject constructor(
         appendLine("  memory watchdog trips: ${memoryWatchdogTrips.intValue}")
         appendLine("  scan cache entries: ${scanCacheDir().listFiles()?.count { it.name.endsWith(".json") } ?: 0}")
         errorMessage.value?.let { appendLine("  last error: $it") }
+        lastError.value?.let {
+            appendLine(
+                "  last sealed error: ${it::class.simpleName} cause=${it.causeMessage}"
+            )
+        }
+        appendLine()
+        appendLine("Recent structured log")
+        appendLine(AppLog.exportText(limit = 100).ifBlank { "(empty)" })
         appendLine()
         val report = patchReport.value
         if (report != null) {
@@ -1842,7 +1924,7 @@ class ScannerViewModel @Inject constructor(
         runCatching { exportReportLauncher?.invoke(reportFileName("json")) }
             .onFailure {
                 pendingReportExport = null
-                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
             }
     }
 
@@ -1914,7 +1996,7 @@ class ScannerViewModel @Inject constructor(
         runCatching { exportApkLauncher?.invoke(file.name) }
             .onFailure {
                 pendingApkExport = null
-                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+                setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
             }
     }
 
@@ -1938,22 +2020,22 @@ class ScannerViewModel @Inject constructor(
         patchJob?.cancel()
         patchJob = null
         val findings: List<AnalysisResult> = try {
-            gson.fromJson(record.findingsJson, findingsListType) ?: emptyList()
+            AppJson.decodeOrNull<List<AnalysisResult>>(record.findingsJson) ?: emptyList()
         } catch (_: Throwable) {
             emptyList()
         }
         val appInfo: AppInfo? = try {
-            gson.fromJson(record.appInfoJson, AppInfo::class.java)
+            AppJson.decodeOrNull<AppInfo>(record.appInfoJson)
         } catch (_: Throwable) {
             null
         }
         val profile: AppProfile? = try {
-            record.profileJson?.let { gson.fromJson(it, AppProfile::class.java) }
+            record.profileJson?.let { AppJson.decodeOrNull<AppProfile>(it) }
         } catch (_: Throwable) {
             null
         }
         val risks: List<TamperRisk> = try {
-            record.tamperJson?.let { gson.fromJson(it, tamperListType) } ?: emptyList()
+            record.tamperJson?.let { AppJson.decodeOrNull<List<TamperRisk>>(it) } ?: emptyList()
         } catch (_: Throwable) {
             emptyList()
         }

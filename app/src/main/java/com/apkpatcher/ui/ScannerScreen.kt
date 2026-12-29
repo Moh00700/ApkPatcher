@@ -208,6 +208,9 @@ fun ScannerScreen(
     onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
     onExportDiagnostics: () -> Unit = {},
+    onResetSettings: () -> Unit = {},
+    splits: List<com.apkpatcher.util.SplitChoice> = emptyList(),
+    onToggleSplit: (String, Boolean) -> Unit = { _, _ -> },
     onConfettiChange: (Boolean) -> Unit = {},
     onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
     onParticleSizeChange: (Float) -> Unit = {},
@@ -477,6 +480,7 @@ fun ScannerScreen(
                         onBatteryAwareParticlesChange = onBatteryAwareParticlesChange,
                         onHapticsChange = onHapticsChange,
                         onExportDiagnostics = onExportDiagnostics,
+                        onResetSettings = onResetSettings,
                         onConfettiChange = onConfettiChange,
                         onBackgroundEffectChange = onBackgroundEffectChange,
                         onParticleSizeChange = onParticleSizeChange,
@@ -508,7 +512,9 @@ fun ScannerScreen(
                         installedApps = installedApps,
                         isLoadingInstalledApps = isLoadingInstalledApps,
                         onLoadInstalledApps = onLoadInstalledApps,
-                        onPickInstalledApp = onPickInstalledApp
+                        onPickInstalledApp = onPickInstalledApp,
+                        splits = splits,
+                        onToggleSplit = onToggleSplit
                     )
                     currentTab == BottomTab.PATCH -> if (noScan) {
                         NoScanContent(
@@ -854,9 +860,12 @@ private fun StartContent(
     installedApps: List<InstalledAppItem> = emptyList(),
     isLoadingInstalledApps: Boolean = false,
     onLoadInstalledApps: () -> Unit = {},
-    onPickInstalledApp: (String) -> Unit = {}
+    onPickInstalledApp: (String) -> Unit = {},
+    splits: List<com.apkpatcher.util.SplitChoice> = emptyList(),
+    onToggleSplit: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     var showInstalledPicker by rememberSaveable { mutableStateOf(false) }
+    var showSplitPicker by rememberSaveable { mutableStateOf(false) }
     val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
         isImporting || isScanning || isHistoryView
     Column(
@@ -889,11 +898,32 @@ private fun StartContent(
             hasCurrent = hasCurrent,
             onOpenCurrent = onOpenCurrent
         )
+        if (splits.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showSplitPicker = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(28.dp)
+            ) {
+                Text(
+                    "Choose splits (${splits.count { !it.excluded }} of ${splits.size} included)",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+        }
         Spacer(Modifier.height(22.dp))
         SectionLabel("What it does")
         Spacer(Modifier.height(10.dp))
         CapabilitiesCard()
         Spacer(Modifier.height(24.dp))
+    }
+    if (showSplitPicker) {
+        SplitPickerDialog(
+            splits = splits,
+            onToggleSplit = onToggleSplit,
+            onDismiss = { showSplitPicker = false }
+        )
     }
     if (showInstalledPicker) {
         InstalledAppPickerDialog(
@@ -2157,12 +2187,25 @@ private fun PatchContent(
     onOpenScan: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val patchable = results.filter { isAutoPatchable(it, profile) }
-    val installerFindings = patchable.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
-    val manual = results.size - patchable.size
+    var patchQuery by rememberSaveable { mutableStateOf("") }
+    val patchableAll = results.filter { isAutoPatchable(it, profile) }
+    val patchable = if (patchQuery.isBlank()) {
+        patchableAll
+    } else {
+        val q = patchQuery.trim()
+        patchableAll.filter { r ->
+            r.location.contains(q, ignoreCase = true) ||
+                r.method.contains(q, ignoreCase = true) ||
+                typeLabel(r.type).contains(q, ignoreCase = true) ||
+                r.description.contains(q, ignoreCase = true) ||
+                r.evidence.any { it.contains(q, ignoreCase = true) }
+        }
+    }
+    val installerFindings = patchableAll.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
+    val manual = results.size - patchableAll.size
     fun isSelected(r: AnalysisResult): Boolean =
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
-    val chosen = patchable.filter { isSelected(it) }
+    val chosen = patchableAll.filter { isSelected(it) }
     // Group the patchable findings by category so the user can select a whole
     // defense layer (PairIP, license, tamper checks, …) with one tap instead of
     // ticking every individual card.
@@ -2567,7 +2610,7 @@ private fun PatchContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "${patchable.size} patchable finding(s)",
+                    if (patchQuery.isBlank()) "${patchableAll.size} patchable finding(s)" else "${patchable.size} of ${patchableAll.size} patchable finding(s)",
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
@@ -2593,9 +2636,9 @@ private fun PatchContent(
             ) {
                 PatchPreset.entries.forEachIndexed { index, preset ->
                     if (index > 0) Spacer(Modifier.width(6.dp))
-                    val presetActive = presetSelection(preset, patchable) { true }.let { sigs ->
+                    val presetActive = presetSelection(preset, patchableAll) { true }.let { sigs ->
                         sigs.isNotEmpty() &&
-                            patchable
+                            patchableAll
                                 .filter { it.type != AnalysisResult.Type.INSTALL_SOURCE }
                                 .all { isSelected(it) == (it.methodSignature in sigs) }
                     }
@@ -2606,6 +2649,25 @@ private fun PatchContent(
                     ) { if (canEdit) onApplyPreset(preset) }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = patchQuery,
+                onValueChange = { patchQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = {
+                    Text("Filter patch findings…", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 12.5.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = scheme.primary,
+                    unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                    cursorColor = scheme.primary,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent
+                )
+            )
             if (patchGroups.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 Text(

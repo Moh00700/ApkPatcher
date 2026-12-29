@@ -142,6 +142,7 @@ object ApkPatcher {
         val after: String = ""
     )
 
+    @kotlinx.serialization.Serializable
     data class PatchReport(
         val applied: List<String>,
         val skipped: List<String>,
@@ -179,37 +180,8 @@ object ApkPatcher {
             verification.forEach { appendLine("- $it") }
         }
 
-        /** Machine-readable JSON twin of [toText] (no org.json dependency). */
-        fun toJson(): String {
-            fun esc(s: String): String = buildString {
-                for (ch in s) {
-                    when (ch) {
-                        '"' -> append("\\\"")
-                        '\\' -> append("\\\\")
-                        '\n' -> append("\\n")
-                        '\r' -> append("\\r")
-                        '\t' -> append("\\t")
-                        else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
-                    }
-                }
-            }
-            fun arr(items: List<String>): String =
-                items.joinToString(",", "[", "]") { "\"" + esc(it) + "\"" }
-            return buildString {
-                append('{')
-                append("\"appLabel\":\"").append(esc(appLabel)).append("\",")
-                append("\"packageName\":\"").append(esc(packageName)).append("\",")
-                append("\"versionName\":\"").append(esc(versionName)).append("\",")
-                append("\"engine\":\"").append(esc(engine)).append("\",")
-                append("\"sourceName\":\"").append(esc(sourceName)).append("\",")
-                append("\"output\":\"").append(esc(output)).append("\",")
-                append("\"createdAt\":").append(createdAt).append(',')
-                append("\"applied\":").append(arr(applied)).append(',')
-                append("\"skipped\":").append(arr(skipped)).append(',')
-                append("\"verification\":").append(arr(verification))
-                append('}')
-            }
-        }
+        /** Machine-readable JSON twin of [toText] (kotlinx.serialization). */
+        fun toJson(): String = com.apkpatcher.util.AppJson.encode(this)
     }
 
     data class BundleReport(

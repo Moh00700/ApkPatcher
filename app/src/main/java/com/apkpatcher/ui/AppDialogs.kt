@@ -29,6 +29,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.apkpatcher.R
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CardDefaults
@@ -66,8 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.decodeAppIcon
 import com.apkpatcher.data.local.ScanRecord
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.apkpatcher.util.AppJson
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,17 +87,12 @@ fun HistoryContent(
     var compareBaselineId by remember { mutableStateOf<Long?>(null) }
     var diffPair by remember { mutableStateOf<Pair<ScanRecord, ScanRecord>?>(null) }
     var outcomeFilter by remember { mutableStateOf(HistoryOutcomeFilter.ALL) }
-    val gson = remember { Gson() }
     val visibleRecords = records.filter {
         historyRecordMatches(it, query) && historyRecordMatchesOutcome(it, outcomeFilter)
     }
 
-    fun parsedFindings(rec: ScanRecord): List<AnalysisResult> = try {
-        gson.fromJson(rec.findingsJson, object : TypeToken<List<AnalysisResult>>() {}.type)
-            ?: emptyList()
-    } catch (_: Throwable) {
-        emptyList()
-    }
+    fun parsedFindings(rec: ScanRecord): List<AnalysisResult> =
+        AppJson.decodeOrNull<List<AnalysisResult>>(rec.findingsJson) ?: emptyList()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -484,6 +479,7 @@ fun SettingsContent(
     onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
     onExportDiagnostics: () -> Unit = {},
+    onResetSettings: () -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit,
@@ -498,12 +494,40 @@ fun SettingsContent(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberAppHaptics(hapticsEnabled)
+    var settingsQuery by rememberSaveable { mutableStateOf("") }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    fun sectionVisible(words: String): Boolean {
+        val q = settingsQuery.trim().lowercase()
+        return q.isEmpty() || words.split(' ').any { it.contains(q) }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
+        OutlinedTextField(
+            value = settingsQuery,
+            onValueChange = { settingsQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = {
+                Text("Search settings…", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                color = scheme.onSurface, fontSize = 12.5.sp
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = scheme.primary,
+                unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                cursorColor = scheme.primary,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent
+            )
+        )
+        Spacer(Modifier.height(14.dp))
+        if (sectionVisible("appearance theme style dark light system dynamic color wallpaper palette")) {
         SectionLabel("Appearance")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
@@ -592,7 +616,9 @@ fun SettingsContent(
             }
         }
 
+        }
         Spacer(Modifier.height(18.dp))
+        if (sectionVisible("particles confetti snow rain sakura leaves effect size glow background seasonal")) {
         SectionLabel("Particles")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
@@ -676,7 +702,9 @@ fun SettingsContent(
             }
         }
 
+        }
         Spacer(Modifier.height(18.dp))
+        if (sectionVisible("preferences detection third party auto-select history learn package haptics battery diagnostics install permission spoof reset defaults")) {
         SectionLabel("Preferences")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
@@ -781,10 +809,62 @@ fun SettingsContent(
                     onClick = onOpenInstallSettings,
                     accent = tealColor()
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceActionRow(
+                    title = "Reset settings to defaults",
+                    subtitle = "Restore theme, particles, haptics, battery-aware particles, learning and detection defaults. History and learned packages are kept.",
+                    actionLabel = "Reset",
+                    onClick = { showResetConfirm = true },
+                    accent = orangeColor()
+                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                if (showResetConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showResetConfirm = false },
+                        containerColor = scheme.surface,
+                        title = {
+                            Text(
+                                "Reset settings?",
+                                color = scheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Text(
+                                "All settings return to their defaults. Scan history and learned packages are not affected.",
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 13.sp
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                haptics(AppHaptic.DESTRUCTIVE)
+                                showResetConfirm = false
+                                onResetSettings()
+                            }) {
+                                Text(
+                                    "Reset settings",
+                                    color = orangeColor(),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showResetConfirm = false }) {
+                                Text(
+                                    "Cancel",
+                                    color = scheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    )
+                }
             }
         }
 
+        }
         Spacer(Modifier.height(18.dp))
+        if (sectionVisible("reference capability matrix engine about version")) {
         SectionLabel("Reference")
         Spacer(Modifier.height(10.dp))
         var showCapabilityMatrix by remember { mutableStateOf(false) }
@@ -808,7 +888,9 @@ fun SettingsContent(
             CapabilityMatrixDialog(onDismiss = { showCapabilityMatrix = false })
         }
 
+        }
         Spacer(Modifier.height(18.dp))
+        if (sectionVisible("signing keystore fingerprint backup p12 password")) {
         SectionLabel("Signing keystore")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
@@ -899,7 +981,9 @@ fun SettingsContent(
             }
         }
 
+        }
         Spacer(Modifier.height(18.dp))
+        if (sectionVisible("storage cache clear files")) {
         SectionLabel("Storage")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
@@ -919,6 +1003,7 @@ fun SettingsContent(
             }
         }
 
+        }
         Spacer(Modifier.height(18.dp))
         Text(
             "ApkPatcher $appVersion",
@@ -943,6 +1028,78 @@ private fun PreferenceDivider() {
             .padding(horizontal = 18.dp)
             .height(1.dp)
             .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    )
+}
+
+@Composable
+fun SplitPickerDialog(
+    splits: List<com.apkpatcher.util.SplitChoice>,
+    onToggleSplit: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val included = splits.count { !it.excluded }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surface,
+        title = { Text("Choose splits", color = scheme.onSurface, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                Text(
+                    "Base APK is always included. Excluded splits are skipped by scanning and patching; changing the selection clears the current scan.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                splits.forEach { split ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onToggleSplit(split.name, !split.excluded)
+                            }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = !split.excluded,
+                            onCheckedChange = { checked ->
+                                onToggleSplit(split.name, !checked)
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                split.name,
+                                color = scheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                android.text.format.Formatter.formatShortFileSize(
+                                    context, split.sizeBytes
+                                ),
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "$included of ${splits.size} splits included.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.close), color = scheme.primary, fontWeight = FontWeight.Bold)
+            }
+        }
     )
 }
 

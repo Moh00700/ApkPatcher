@@ -12,6 +12,7 @@ import org.jf.dexlib2.iface.reference.StringReference
 import java.io.File
 import java.util.zip.ZipFile
 
+@kotlinx.serialization.Serializable
 data class TamperRisk(
     val kind: Kind,
     val severity: Severity,

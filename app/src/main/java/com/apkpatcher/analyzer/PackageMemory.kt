@@ -17,6 +17,7 @@ package com.apkpatcher.analyzer
  * The memory is stored on-device only (SharedPreferences JSON) and can be
  * forgotten from Settings.
  */
+@kotlinx.serialization.Serializable
 data class PackageMemoryEntry(
     val applied: MutableMap<String, Int> = mutableMapOf(),
     val skipped: MutableMap<String, Int> = mutableMapOf()

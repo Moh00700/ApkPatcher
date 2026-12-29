@@ -5,15 +5,28 @@ import java.io.FileOutputStream
 import java.util.Locale
 import java.util.zip.ZipFile
 
+/** One selectable split in the split picker. */
+data class SplitChoice(
+    val name: String,
+    val sizeBytes: Long,
+    val excluded: Boolean
+)
+
 /** A validated APK or an extracted split-APK bundle. */
 data class ApkBundle(
     val source: File,
     val isContainer: Boolean,
     val base: File,
     val splits: List<File>,
-    val workDir: File
+    val workDir: File,
+    /** Split file names deselected in the split picker; excluded from scans/patches. */
+    val excludedSplitNames: Set<String> = emptySet()
 ) {
-    val allApks: List<File> get() = listOf(base) + splits
+    /** Splits currently included by the picker (base is always included). */
+    val activeSplits: List<File>
+        get() = splits.filter { it.name !in excludedSplitNames }
+
+    val allApks: List<File> get() = listOf(base) + activeSplits
 }
 
 /**

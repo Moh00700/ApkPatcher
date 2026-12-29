@@ -6,6 +6,7 @@ package com.apkpatcher
  * a history record carries, plus live-session extras (selections, rename
  * inputs, patched output, interrupted-scan flags).
  */
+@kotlinx.serialization.Serializable
 internal data class SessionSnapshot(
     val sourcePath: String? = null,
     val sourceUri: String? = null,
@@ -35,5 +36,7 @@ internal data class SessionSnapshot(
      * an update, so snapshots with a different version are discarded on
      * restore and the user rescans fresh.
      */
-    val analyzerVersion: Int = 0
+    val analyzerVersion: Int = 0,
+    /** Split APK file names the user excluded in the split picker. */
+    val excludedSplitNames: List<String> = emptyList()
 )

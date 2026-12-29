@@ -6,11 +6,13 @@ import java.io.File
 import java.util.Locale
 import java.util.zip.ZipFile
 
+@kotlinx.serialization.Serializable
 data class EngineWorkflow(
     val files: List<EngineFile> = emptyList(),
     val commands: List<String> = emptyList(),
     val steps: List<String> = emptyList()
 ) {
+    @kotlinx.serialization.Serializable
     data class EngineFile(
         val role: String = "",
         val path: String = "",
@@ -19,6 +21,7 @@ data class EngineWorkflow(
     )
 }
 
+@kotlinx.serialization.Serializable
 data class AppProfile(
     val engine: Engine,
     val label: String,

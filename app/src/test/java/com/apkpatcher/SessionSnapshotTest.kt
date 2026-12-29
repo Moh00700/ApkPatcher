@@ -1,6 +1,8 @@
 package com.apkpatcher
 
-import com.google.gson.Gson
+import com.apkpatcher.util.AppJson
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -8,14 +10,13 @@ import org.junit.Test
 
 /**
  * The on-disk session snapshot is the only thing standing between a
- * background process kill and a full reset to zero, so its Gson shape
+ * background process kill and a full reset to zero, so its JSON shape
  * must round-trip exactly (findings selections, interrupted flags).
  * (Persist/restore orchestration itself is Android-bound and covered
  * by manual smoke testing per RELEASE_CHECKLIST.md.)
  */
 class SessionSnapshotTest {
 
-    private val gson = Gson()
 
     @Test
     fun roundTripsAllFields() {
@@ -40,14 +41,14 @@ class SessionSnapshotTest {
             historyView = false,
             currentHistoryUri = null
         )
-        val restored = gson.fromJson(gson.toJson(snapshot), SessionSnapshot::class.java)
+        val restored = AppJson.json.decodeFromString<SessionSnapshot>(AppJson.encode(snapshot))
         assertNotNull(restored)
         assertEquals(snapshot, restored)
     }
 
     @Test
     fun emptySnapshotRoundTrips() {
-        val restored = gson.fromJson(gson.toJson(SessionSnapshot()), SessionSnapshot::class.java)
+        val restored = AppJson.json.decodeFromString<SessionSnapshot>(AppJson.encode(SessionSnapshot()))
         assertNotNull(restored)
         assertEquals(null, restored.sourcePath)
         assertTrue(restored.pendingInstallPaths.isNullOrEmpty())
@@ -60,7 +61,7 @@ class SessionSnapshotTest {
         // malformed input actually throws instead of returning partials.
         var threw = false
         try {
-            gson.fromJson("{not json", SessionSnapshot::class.java)
+            AppJson.json.decodeFromString<SessionSnapshot>("{not json")
         } catch (_: Throwable) {
             threw = true
         }

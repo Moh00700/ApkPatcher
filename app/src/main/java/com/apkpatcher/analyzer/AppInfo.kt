@@ -11,6 +11,7 @@ import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+@kotlinx.serialization.Serializable
 data class AppInfo(
     val label: String? = null,
     val packageName: String? = null,
@@ -20,7 +21,7 @@ data class AppInfo(
     val targetSdk: Int? = null,
     val apkSizeBytes: Long = 0L,
     val splitCount: Int = 0,
-    @field:Transient val icon: Bitmap? = null
+    @kotlinx.serialization.Transient val icon: Bitmap? = null
 )
 
 /** Reads package label, icon, version and SDK levels straight from the APK archive. */
