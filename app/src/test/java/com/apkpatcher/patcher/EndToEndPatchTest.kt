@@ -611,6 +611,25 @@ class EndToEndPatchTest {
     }
 
     @Test
+    fun uiShowPredicatesAreNeverForceTrueGates() {
+        // Easy Notes: BaseActivity.showLock() returns
+        // isVip() && isLockOn() && appSwitchEnabled. As a "delegate" it was
+        // force-true patched, so the lock screen appeared on every launch.
+        // Boolean show*/shouldShow*/isShowing*/display* predicates mean
+        // "display this UI" — true is the opposite of unlocking.
+        assertTrue(ApkAnalyzer.isUiShowPredicateName("showLock"))
+        assertTrue(ApkAnalyzer.isUiShowPredicateName("showPaywall"))
+        assertTrue(ApkAnalyzer.isUiShowPredicateName("shouldShowAds"))
+        assertTrue(ApkAnalyzer.isUiShowPredicateName("canShowLock"))
+        assertTrue(ApkAnalyzer.isUiShowPredicateName("isShowingBanner"))
+        assertTrue(ApkAnalyzer.isUiShowPredicateName("displayUpgradeDialog"))
+        assertTrue(!ApkAnalyzer.isUiShowPredicateName("isVip"))
+        assertTrue(!ApkAnalyzer.isUiShowPredicateName("isPremium"))
+        assertTrue(!ApkAnalyzer.isUiShowPredicateName("hasUnlockedFeature"))
+        assertTrue(!ApkAnalyzer.isUiShowPredicateName("p"))
+    }
+
+    @Test
     fun premiumPackageContextCoversObfuscatedClasses() {
         assertTrue(
             ApkAnalyzer.hasPremiumPackageContext("com.example.store.billing.a")

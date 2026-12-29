@@ -1312,6 +1312,28 @@ object ApkAnalyzer {
                         // Inverted delegates (xor with 1, e.g. shouldShowAds =
                         // !purchased) must not be force-true patched.
                         instructions.none { it.opcode.name.startsWith("xor") } &&
+                        // No boolean-combining arithmetic: a delegate passes
+                        // the premium result through (possibly branchily,
+                        // e.g. `super.H() || trialActive`), it does not
+                        // compute a new value from several flags with
+                        // and/or/not ops.
+                        instructions.none {
+                            val op = it.opcode.name
+                            op.startsWith("and-") || op.startsWith("or-") ||
+                                op.startsWith("not-")
+                        } &&
+                        // UI-display predicates (showLock, shouldShowPaywall,
+                        // isShowingAd): true means "display it", so a
+                        // force-true rewrite does the opposite of unlocking.
+                        // Easy Notes' showLock is
+                        // `isVip() && isLockOn() && appSwitchEnabled` — the
+                        // VIP delegate is a finding itself (App.isVip);
+                        // forcing the combined predicate showed the lock
+                        // screen on every launch. Branchy OR wrappers like
+                        // EditorFormat.H (`super.H() || trial`) stay eligible:
+                        // their name carries no display semantics and forcing
+                        // true is the intended unlock.
+                        !isUiShowPredicateName(methodName) &&
                         methodName !in LIFECYCLE_NAMES &&
                         methodName != "<init>" && methodName != "<clinit>" &&
                         instructions.size in 2..16
@@ -3287,6 +3309,22 @@ object ApkAnalyzer {
         return null
     }
 
+    /**
+     * Boolean methods named like UI-display predicates (`showLock`,
+     * `shouldShowPaywall`, `isShowingAd`, `displayBanner`): returning true
+     * means "show this UI", so force-true patching would display lock
+     * screens, paywalls and ads instead of unlocking anything. They are
+     * never delegate gates and never auto-selected.
+     */
+    internal fun isUiShowPredicateName(name: String): Boolean {
+        val lower = name.lowercase()
+        // "show" anywhere (showLock, shouldShowAds, canShowLock,
+        // isShowingPaywall) marks display semantics; so does a leading
+        // "display" (displayBanner). Conservative by design: such a
+        // boolean is at most left unchecked for manual review.
+        return lower.contains("show") || lower.startsWith("display")
+    }
+
     private fun strongNameMatch(name: String, returnType: String): Boolean {
         for (pattern in STRONG_NAMES) {
             if (name.equals(pattern, ignoreCase = true)) return true
@@ -3847,6 +3885,10 @@ object ApkAnalyzer {
         // it, use a preset, or Select-all). Risky and server-enforced findings
         // are never auto-selected.
         val autoSelect = patchable && !candidate.riskyGetter && !serverEnforced &&
+            // Force-true on a "should show" predicate displays the UI it
+            // names (lock/paywall/ad) instead of unlocking; never default it.
+            !(isBooleanReturn(candidate.returnType) &&
+                isUiShowPredicateName(candidate.methodName)) &&
             (!thirdParty || callerPatchable) &&
             (callerPatchable || branchFlip || fieldPatch ||
                 candidate.expiryGate || candidate.adShowGate || candidate.jsonDefaultFlip ||
