@@ -48,3 +48,43 @@ fun resolvedBackgroundEffect(
     dayOfMonth: Int
 ): BackgroundEffect =
     if (effect == BackgroundEffect.SEASONAL) seasonalEffectFor(month, dayOfMonth) else effect
+
+/** Battery state snapshot used by the battery-aware particle policy. */
+data class BatterySnapshot(
+    val levelPercent: Int,
+    val charging: Boolean,
+    val powerSave: Boolean
+)
+
+/**
+ * How aggressively ambient particles may render under battery pressure:
+ * [densityScale] thins the particle count, [glowScale] dims the soft
+ * glow falloff, and [enabled] false pauses the effect entirely.
+ */
+data class ParticleBatteryPolicy(
+    val densityScale: Float,
+    val glowScale: Float,
+    val enabled: Boolean
+) {
+    companion object {
+        val FULL = ParticleBatteryPolicy(1f, 1f, true)
+    }
+}
+
+/**
+ * Battery-aware particle policy. With [batteryAware] off the effect is
+ * always full. Otherwise: power-save mode pauses particles, charging
+ * always runs full, and on battery the density/glow taper down as the
+ * level falls (≤35% reduced, ≤20% sparse without glow, ≤10% minimal).
+ */
+fun particleBatteryPolicy(snapshot: BatterySnapshot, batteryAware: Boolean): ParticleBatteryPolicy {
+    if (!batteryAware) return ParticleBatteryPolicy.FULL
+    if (snapshot.powerSave) return ParticleBatteryPolicy(0f, 0f, enabled = false)
+    if (snapshot.charging) return ParticleBatteryPolicy.FULL
+    return when {
+        snapshot.levelPercent <= 10 -> ParticleBatteryPolicy(0.15f, 0f, enabled = true)
+        snapshot.levelPercent <= 20 -> ParticleBatteryPolicy(0.4f, 0.5f, enabled = true)
+        snapshot.levelPercent <= 35 -> ParticleBatteryPolicy(0.7f, 0.75f, enabled = true)
+        else -> ParticleBatteryPolicy.FULL
+    }
+}

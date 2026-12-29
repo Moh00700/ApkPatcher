@@ -454,6 +454,11 @@ fun SettingsContent(
     saveHistory: Boolean,
     learnPerPackage: Boolean = true,
     learnedPackageCount: Int = 0,
+    batteryAwareParticles: Boolean = true,
+    batteryLevelPercent: Int = 100,
+    batteryCharging: Boolean = false,
+    powerSaveMode: Boolean = false,
+    hapticsEnabled: Boolean = true,
     confettiEnabled: Boolean = true,
     includeThirdParty: Boolean = false,
     appVersion: String,
@@ -473,6 +478,9 @@ fun SettingsContent(
     onSaveHistoryChange: (Boolean) -> Unit,
     onLearnPerPackageChange: (Boolean) -> Unit = {},
     onClearPackageMemory: () -> Unit = {},
+    onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
+    onHapticsChange: (Boolean) -> Unit = {},
+    onExportDiagnostics: () -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit,
@@ -486,6 +494,7 @@ fun SettingsContent(
     onClearKeystore: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptics = rememberAppHaptics(hapticsEnabled)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -524,7 +533,7 @@ fun SettingsContent(
                         ThemeChoice(
                             option = mode,
                             current = themeMode,
-                            onSelect = onThemeModeChange,
+                            onSelect = { mode -> haptics(AppHaptic.SELECT); onThemeModeChange(mode) },
                             modifier = Modifier.width(68.dp)
                         )
                     }
@@ -561,19 +570,19 @@ fun SettingsContent(
                     ThemeStyleChoice(
                         option = ThemeStyle.DARK,
                         current = themeStyle,
-                        onSelect = onThemeStyleChange,
+                        onSelect = { style -> haptics(AppHaptic.SELECT); onThemeStyleChange(style) },
                         modifier = Modifier.weight(1f)
                     )
                     ThemeStyleChoice(
                         option = ThemeStyle.LIGHT,
                         current = themeStyle,
-                        onSelect = onThemeStyleChange,
+                        onSelect = { style -> haptics(AppHaptic.SELECT); onThemeStyleChange(style) },
                         modifier = Modifier.weight(1f)
                     )
                     ThemeStyleChoice(
                         option = ThemeStyle.SYSTEM,
                         current = themeStyle,
-                        onSelect = onThemeStyleChange,
+                        onSelect = { style -> haptics(AppHaptic.SELECT); onThemeStyleChange(style) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -591,6 +600,7 @@ fun SettingsContent(
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
                     title = "Ambient background",
                     subtitle = "Animated Live FX-style particles behind the app screens.",
                     checked = confettiEnabled,
@@ -620,7 +630,7 @@ fun SettingsContent(
                                 EffectChoice(
                                     option = option,
                                     current = backgroundEffect,
-                                    onSelect = onBackgroundEffectChange,
+                                    onSelect = { effect -> haptics(AppHaptic.SELECT); onBackgroundEffectChange(effect) },
                                     modifier = Modifier.width(78.dp)
                                 )
                             }
@@ -674,6 +684,7 @@ fun SettingsContent(
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
                     title = "Dynamic color",
                     subtitle = "Use wallpaper colors (Android 12+); overrides the palette themes above.",
                     checked = dynamicColor,
@@ -682,6 +693,7 @@ fun SettingsContent(
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
                     title = "Include third-party classes",
                     subtitle = "Off by default. Shows SDK/library findings for analysis only; they are never auto-patched. Rescan to include them.",
                     checked = includeThirdParty,
@@ -690,6 +702,7 @@ fun SettingsContent(
                 ) { SearchIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
                     title = "Auto-select patchable findings",
                     subtitle = "Pre-check only high-confidence gates; review the rest manually.",
                     checked = autoSelectAll,
@@ -698,6 +711,7 @@ fun SettingsContent(
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
                     title = "Save scan history",
                     subtitle = "Keep recent scans in the local database on this device.",
                     checked = saveHistory,
@@ -706,6 +720,7 @@ fun SettingsContent(
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
                     title = "Learn per package",
                     subtitle = "Remember gates you applied for each app package and pre-check them next scan. Stored only on this device.",
                     checked = learnPerPackage,
@@ -722,6 +737,37 @@ fun SettingsContent(
                         accent = orangeColor()
                     ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 }
+                PreferenceDivider()
+                PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
+                    title = "Battery-aware particles",
+                    subtitle = batteryParticlesSubtitle(
+                        batteryLevelPercent, batteryCharging, powerSaveMode
+                    ),
+                    checked = batteryAwareParticles,
+                    onChange = onBatteryAwareParticlesChange,
+                    accent = tealColor()
+                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceRow(
+                    hapticsEnabled = true,
+                    title = "Haptics",
+                    subtitle = "Consistent tap feedback: tab and selection ticks, a stronger buzz for confirm and destructive actions.",
+                    checked = hapticsEnabled,
+                    onChange = onHapticsChange,
+                    accent = blueColor()
+                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceActionRow(
+                    title = "Export diagnostics",
+                    subtitle = "App/device versions, settings, scan statistics and the last patch report as a text file for bug reports.",
+                    actionLabel = "Export",
+                    onClick = {
+                        haptics(AppHaptic.CONFIRM)
+                        onExportDiagnostics()
+                    },
+                    accent = purpleColor()
+                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
                     title = "Install permission",
@@ -896,15 +942,38 @@ private fun PreferenceDivider() {
 }
 
 @Composable
+private fun batteryParticlesSubtitle(
+    levelPercent: Int,
+    charging: Boolean,
+    powerSave: Boolean
+): String {
+    val policy = particleBatteryPolicy(
+        BatterySnapshot(levelPercent, charging, powerSave), batteryAware = true
+    )
+    val state = when {
+        powerSave -> "Power saver is on — particles paused."
+        charging -> "Charging — particles at full intensity."
+        !policy.enabled -> "Particles paused."
+        policy.densityScale <= 0.15f ->
+            "Battery at $levelPercent% — particles minimal to save power."
+        policy.densityScale < 1f ->
+            "Battery at $levelPercent% — particles reduced to save power."
+        else -> "Battery at $levelPercent% — particles full."
+    }
+    return "$state Thins and dims the ambient effects as the battery drains."
+}
+
 private fun PreferenceRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     accent: Color,
+    hapticsEnabled: Boolean = true,
     icon: @Composable (Color) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptics = rememberAppHaptics(hapticsEnabled)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -929,7 +998,10 @@ private fun PreferenceRow(
         Spacer(Modifier.width(10.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = { value ->
+                haptics(AppHaptic.SELECT)
+                onChange(value)
+            },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = scheme.onPrimary,
                 checkedTrackColor = scheme.primary,

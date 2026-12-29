@@ -338,12 +338,15 @@ private val AuroraLight = paletteScheme(
     onSurface = Color(0xFF1E1548), onVariant = Color(0xFF554E7A), dark = false
 )
 
+// Expressive shape scale: rounder surfaces than the M3 baseline
+// (small 12 / medium 16 / large 24 / extra-large 28), matching the
+// pill buttons and 24dp cards used across the app.
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp)
 )
 
 private val SpaceGroteskFontFamily = FontFamily(

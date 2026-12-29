@@ -58,6 +58,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            viewModel.refreshBatteryState()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -73,6 +79,18 @@ class MainActivity : ComponentActivity() {
             IntentFilter(ACTION_INSTALL_RESULT),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        // Battery-aware particles + diagnostics: keep the snapshot fresh
+        // on level/charging/power-save changes.
+        ContextCompat.registerReceiver(
+            this,
+            batteryReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(Intent.ACTION_POWER_SAVE_MODE_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        viewModel.refreshBatteryState()
 
         viewModel.bindLaunchers(
             exportReport = { exportReportLauncher.launch(it) },
@@ -121,6 +139,12 @@ class MainActivity : ComponentActivity() {
                     saveHistory = viewModel.saveHistory.value,
                     learnPerPackage = viewModel.learnPerPackage.value,
                     learnedPackageCount = viewModel.learnedPackageCount.value,
+                    scanProgress = viewModel.scanProgress.floatValue,
+                    batteryAwareParticles = viewModel.batteryAwareParticles.value,
+                    batteryLevelPercent = viewModel.batteryLevelPercent.intValue,
+                    batteryCharging = viewModel.batteryCharging.value,
+                    powerSaveMode = viewModel.powerSaveMode.value,
+                    hapticsEnabled = viewModel.hapticsEnabled.value,
                     confettiEnabled = viewModel.confettiEnabled.value,
                     backgroundEffect = viewModel.backgroundEffectState.value,
                     particleSizeScale = viewModel.particleSizeScale.floatValue,
@@ -163,6 +187,9 @@ class MainActivity : ComponentActivity() {
                     onSaveHistoryChange = viewModel::onSaveHistoryChange,
                     onLearnPerPackageChange = viewModel::onLearnPerPackageChange,
                     onClearPackageMemory = viewModel::clearPackageMemory,
+                    onBatteryAwareParticlesChange = viewModel::onBatteryAwareParticlesChange,
+                    onHapticsChange = viewModel::onHapticsChange,
+                    onExportDiagnostics = viewModel::exportDiagnostics,
                     onConfettiChange = viewModel::onConfettiChange,
                     onBackgroundEffectChange = viewModel::onBackgroundEffectChange,
                     onParticleSizeChange = viewModel::onParticleSizeChange,

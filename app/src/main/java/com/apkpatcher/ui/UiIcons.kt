@@ -483,11 +483,12 @@ fun AmbientBackground(
     enabled: Boolean = true,
     effect: BackgroundEffect = BackgroundEffect.CONFETTI,
     sizeScale: Float = 1f,
-    glowScale: Float = 1f
+    glowScale: Float = 1f,
+    batteryPolicy: ParticleBatteryPolicy = ParticleBatteryPolicy.FULL
 ) {
-    if (!enabled) return
+    if (!enabled || !batteryPolicy.enabled) return
     val safeSizeScale = sizeScale.coerceIn(0.25f, 3f)
-    val safeGlowScale = glowScale.coerceIn(0f, 2.5f)
+    val safeGlowScale = (glowScale * batteryPolicy.glowScale).coerceIn(0f, 2.5f)
     val accent = accentColor()
     val teal = tealColor()
     val purple = purpleColor()
@@ -501,7 +502,12 @@ fun AmbientBackground(
         calendar.get(Calendar.MONTH),
         calendar.get(Calendar.DAY_OF_MONTH)
     )
-    val particles = remember(resolved, palette) { buildAmbientParticles(resolved, palette) }
+    val particles = remember(resolved, palette, batteryPolicy.densityScale) {
+        val all = buildAmbientParticles(resolved, palette)
+        val count = (all.size * batteryPolicy.densityScale)
+            .toInt().coerceIn(0, all.size)
+        all.take(count)
+    }
     val unitStar = remember {
         Path().apply {
             moveTo(0f, -1f)

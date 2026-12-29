@@ -161,6 +161,12 @@ fun ScannerScreen(
     scanKey: Long = 0,
     scanElapsedMs: Long = 0,
     scanPhase: String = "",
+    scanProgress: Float = 0f,
+    batteryAwareParticles: Boolean = true,
+    batteryLevelPercent: Int = 100,
+    batteryCharging: Boolean = false,
+    powerSaveMode: Boolean = false,
+    hapticsEnabled: Boolean = true,
     selectedFindings: MutableMap<String, Boolean>,
     isHistoryView: Boolean = false,
     canReloadHistory: Boolean = false,
@@ -195,6 +201,9 @@ fun ScannerScreen(
     onSaveHistoryChange: (Boolean) -> Unit = {},
     onLearnPerPackageChange: (Boolean) -> Unit = {},
     onClearPackageMemory: () -> Unit = {},
+    onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
+    onHapticsChange: (Boolean) -> Unit = {},
+    onExportDiagnostics: () -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
     onParticleSizeChange: (Float) -> Unit = {},
@@ -231,6 +240,15 @@ fun ScannerScreen(
     // Selection lives in the ViewModel (survives rotation); the ViewModel
     // clears it whenever scanKey advances for a new scan/session.
     val selected: MutableMap<String, Boolean> = selectedFindings
+    val appHaptics = rememberAppHaptics(hapticsEnabled)
+    val batteryPolicy = remember(
+        batteryAwareParticles, batteryLevelPercent, batteryCharging, powerSaveMode
+    ) {
+        particleBatteryPolicy(
+            BatterySnapshot(batteryLevelPercent, batteryCharging, powerSaveMode),
+            batteryAwareParticles
+        )
+    }
 
     fun isChosen(r: AnalysisResult): Boolean =
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
@@ -399,7 +417,8 @@ fun ScannerScreen(
                 enabled = confettiEnabled,
                 effect = backgroundEffect,
                 sizeScale = particleSizeScale,
-                glowScale = particleGlowScale
+                glowScale = particleGlowScale,
+                batteryPolicy = batteryPolicy
             )
             Column(
                 modifier = Modifier
@@ -430,6 +449,11 @@ fun ScannerScreen(
                         saveHistory = saveHistory,
                         learnPerPackage = learnPerPackage,
                         learnedPackageCount = learnedPackageCount,
+                        batteryAwareParticles = batteryAwareParticles,
+                        batteryLevelPercent = batteryLevelPercent,
+                        batteryCharging = batteryCharging,
+                        powerSaveMode = powerSaveMode,
+                        hapticsEnabled = hapticsEnabled,
                         confettiEnabled = confettiEnabled,
                         backgroundEffect = backgroundEffect,
                         particleSizeScale = particleSizeScale,
@@ -446,6 +470,9 @@ fun ScannerScreen(
                         onSaveHistoryChange = onSaveHistoryChange,
                         onLearnPerPackageChange = onLearnPerPackageChange,
                         onClearPackageMemory = onClearPackageMemory,
+                        onBatteryAwareParticlesChange = onBatteryAwareParticlesChange,
+                        onHapticsChange = onHapticsChange,
+                        onExportDiagnostics = onExportDiagnostics,
                         onConfettiChange = onConfettiChange,
                         onBackgroundEffectChange = onBackgroundEffectChange,
                         onParticleSizeChange = onParticleSizeChange,
@@ -514,7 +541,10 @@ fun ScannerScreen(
                             onSpoofInstallSourceChange = onSpoofInstallSourceChange,
                             installerTarget = installerTarget,
                             onInstallerTargetChange = onInstallerTargetChange,
-                            onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
+                            onToggleSelect = { r ->
+                            appHaptics(AppHaptic.SELECT)
+                            selected[r.methodSignature] = !isChosen(r)
+                        },
                             onSelectAll = { include ->
                                 // Clear must also turn the install-source
                                 // master switch off: those findings count as
@@ -587,6 +617,8 @@ fun ScannerScreen(
                         scanKey = scanKey,
                         scanElapsedMs = scanElapsedMs,
                         scanPhase = scanPhase,
+                        scanProgress = scanProgress,
+                        hapticsEnabled = hapticsEnabled,
                         findSignal = findSignal,
                         isHistoryView = isHistoryView,
                         canReloadHistory = canReloadHistory,
@@ -594,7 +626,10 @@ fun ScannerScreen(
                         onPickApk = onPickApk,
                         onScan = onScan,
                         onCancelScan = onCancelScan,
-                        onToggleSelect = { r -> selected[r.methodSignature] = !isChosen(r) },
+                        onToggleSelect = { r ->
+                            appHaptics(AppHaptic.SELECT)
+                            selected[r.methodSignature] = !isChosen(r)
+                        },
                         onOpenPatch = { currentTab = BottomTab.PATCH },
                         onCustomRvaPatch = applyCustomRva,
                         onReset = resetToStart,
@@ -631,6 +666,7 @@ fun ScannerScreen(
             newPackage = pendingPackage,
             spoofInstallSource = spoofInstallSource,
             onConfirm = {
+                appHaptics(AppHaptic.CONFIRM)
                 pendingPatch = null
                 onAutoPatch(chosen, pendingRename, pendingPackage, pendingInstallerTarget ?: installerTarget)
                 pendingRename = null
@@ -1398,17 +1434,21 @@ private fun ScanActionCard(
     profile: AppProfile?,
     scanElapsedMs: Long = 0,
     scanPhase: String = "",
+    scanProgress: Float = 0f,
+    hapticsEnabled: Boolean = true,
     onPickApk: () -> Unit,
     onScan: () -> Unit,
     onCancelScan: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptics = rememberAppHaptics(hapticsEnabled)
     val statusText = when {
         isImporting -> "Loading app info from the picked file\u2026"
         !hasApp -> "No app loaded yet. Pick an APK or bundle to load its info, then scan it."
         isScanning -> {
             val phase = scanPhase.ifBlank { "Scanning" }.removeSuffix("\u2026")
-            "$phase \u00b7 ${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} finding(s) so far"
+            "$phase \u00b7 ${ScanProgressLogic.percent(scanProgress)}% \u00b7 " +
+                "${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} finding(s) so far"
         }
         isHistoryView -> "Saved scan opened from history. Reload the APK below to scan it again."
         hasScanned -> "Scan complete in ${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} finding(s) \u00b7 ${results.count { isAutoPatchable(it, profile) }} patchable"
@@ -1438,6 +1478,7 @@ private fun ScanActionCard(
             if (isScanning || isImporting) {
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
+                    progress = { scanProgress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
                     color = scheme.primary,
                     trackColor = scheme.surfaceVariant
@@ -1465,7 +1506,7 @@ private fun ScanActionCard(
                         Text("Loading app info\u2026", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     !hasApp -> Button(
-                        onClick = onPickApk,
+                        onClick = { haptics(AppHaptic.SELECT); onPickApk() },
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -1476,7 +1517,7 @@ private fun ScanActionCard(
                         Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     isScanning -> Button(
-                        onClick = onCancelScan,
+                        onClick = { haptics(AppHaptic.DESTRUCTIVE); onCancelScan() },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -1487,7 +1528,7 @@ private fun ScanActionCard(
                         Text("Stop scan", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                     else -> Button(
-                        onClick = onScan,
+                        onClick = { haptics(AppHaptic.CONFIRM); onScan() },
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -1530,6 +1571,8 @@ private fun ResultsContent(
     scanKey: Long,
     scanElapsedMs: Long = 0,
     scanPhase: String = "",
+    scanProgress: Float = 0f,
+    hapticsEnabled: Boolean = true,
     findSignal: Int,
     isHistoryView: Boolean,
     canReloadHistory: Boolean,
@@ -1592,6 +1635,7 @@ private fun ResultsContent(
         (if (errorMessage != null) 1 else 0) +
         (if (isHistoryView) 1 else 0) +
         (if (tamperRisks.isNotEmpty()) 1 else 0) +
+        (if (hasScanned && results.isNotEmpty()) 1 else 0) +
         (if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             1 + if (profile.workflow != null) 1 else 0
         } else {
@@ -1623,6 +1667,8 @@ private fun ResultsContent(
             profile = profile,
             scanElapsedMs = scanElapsedMs,
             scanPhase = scanPhase,
+            scanProgress = scanProgress,
+            hapticsEnabled = hapticsEnabled,
             onPickApk = onPickApk,
             onScan = onScan,
             onCancelScan = onCancelScan
@@ -1677,6 +1723,9 @@ private fun ResultsContent(
         }
         if (tamperRisks.isNotEmpty()) {
             item { TamperCard(tamperRisks) }
+        }
+        if (hasScanned && results.isNotEmpty()) {
+            item { RiskSummaryCard(riskSummary(results, tamperRisks)) }
         }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             item { ProfileBanner(profile) }
@@ -1794,7 +1843,7 @@ private fun ResultsContent(
                     )
                     Text(
                         if (isScanning) {
-                            "${scanPhase.ifBlank { "Scanning" }} \u00b7 ${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} found"
+                            "${scanPhase.ifBlank { "Scanning" }} \u00b7 ${ScanProgressLogic.percent(scanProgress)}% \u00b7 ${formatScanDuration(scanElapsedMs)} \u00b7 ${results.size} found"
                         } else if (scanElapsedMs > 0) {
                             "${filtered.size} of ${results.size} \u00b7 finished in ${formatScanDuration(scanElapsedMs)} \u00b7 showing ${quickFilter.label().lowercase()} \u00b7 sorted by ${sortMode.label()}"
                         } else {

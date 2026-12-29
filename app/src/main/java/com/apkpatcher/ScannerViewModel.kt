@@ -4,13 +4,17 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -44,9 +48,11 @@ import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
 import com.apkpatcher.ui.BackgroundEffect
+import com.apkpatcher.ui.ScanProgressLogic
 import com.apkpatcher.ui.ThemeMode
 import com.apkpatcher.ui.ThemeStyle
 import com.apkpatcher.ui.isAutoPatchable
+import com.apkpatcher.ui.isRecommendedGate
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
@@ -102,6 +108,8 @@ private const val KEY_CONFETTI = "confetti_enabled"
 private const val KEY_BACKGROUND_EFFECT = "background_effect"
 private const val KEY_PARTICLE_SIZE = "particle_size_scale"
 private const val KEY_PARTICLE_GLOW = "particle_glow_scale"
+private const val KEY_BATTERY_AWARE_PARTICLES = "battery_aware_particles"
+private const val KEY_HAPTICS = "haptics_enabled"
 private const val KEY_INCLUDE_THIRD_PARTY = "include_third_party"
 private const val KEY_INSTALLER_TARGET = "installer_target_package"
 private const val KEY_KEYSTORE_LABEL = "keystore_file_label"
@@ -182,6 +190,16 @@ class ScannerViewModel @Inject constructor(
     val scanElapsedMs = mutableLongStateOf(0L)
     /** Current scan phase label shown in the UI ("" when idle). */
     val scanPhase = mutableStateOf("")
+    /** Determinate scan progress 0..1 derived from phase events (see [ScanProgressLogic]). */
+    val scanProgress = mutableFloatStateOf(0f)
+    /** Battery-aware particles toggle (Settings). */
+    val batteryAwareParticles = mutableStateOf(true)
+    /** Consistent haptics master toggle (Settings). */
+    val hapticsEnabled = mutableStateOf(true)
+    /** Latest battery snapshot for the particle policy and diagnostics. */
+    val batteryLevelPercent = mutableIntStateOf(100)
+    val batteryCharging = mutableStateOf(false)
+    val powerSaveMode = mutableStateOf(false)
     val selectedFindings = mutableStateMapOf<String, Boolean>()
     private val prefs: android.content.SharedPreferences by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -228,6 +246,9 @@ class ScannerViewModel @Inject constructor(
             prefs.getFloat(KEY_PARTICLE_SIZE, 1f).coerceIn(0.5f, 2f)
         particleGlowScale.floatValue =
             prefs.getFloat(KEY_PARTICLE_GLOW, 1f).coerceIn(0f, 2f)
+        batteryAwareParticles.value =
+            prefs.getBoolean(KEY_BATTERY_AWARE_PARTICLES, true)
+        hapticsEnabled.value = prefs.getBoolean(KEY_HAPTICS, true)
         includeThirdParty.value = prefs.getBoolean(KEY_INCLUDE_THIRD_PARTY, false)
         themeModeState.value = try {
             ThemeMode.valueOf(
@@ -711,6 +732,49 @@ class ScannerViewModel @Inject constructor(
         prefs.edit { putBoolean(KEY_CONFETTI, enabled) }
     }
 
+    fun onBatteryAwareParticlesChange(enabled: Boolean) {
+        batteryAwareParticles.value = enabled
+        prefs.edit { putBoolean(KEY_BATTERY_AWARE_PARTICLES, enabled) }
+    }
+
+    fun onHapticsChange(enabled: Boolean) {
+        hapticsEnabled.value = enabled
+        prefs.edit { putBoolean(KEY_HAPTICS, enabled) }
+    }
+
+    /**
+     * Refreshes the battery snapshot from the sticky battery intent and
+     * PowerManager. Called on start and on system battery broadcasts.
+     */
+    fun refreshBatteryState() {
+        val intent = try {
+            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Throwable) {
+            null
+        }
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        if (level >= 0 && scale > 0) {
+            batteryLevelPercent.intValue = (level * 100 / scale).coerceIn(0, 100)
+        }
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        batteryCharging.value = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val powerManager =
+            appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        powerSaveMode.value = powerManager?.isPowerSaveMode == true
+    }
+
+    /** Sets the scan phase label and advances determinate progress monotonically. */
+    private fun setScanPhase(phase: String) {
+        scanPhase.value = phase
+        if (phase.isNotEmpty()) {
+            scanProgress.floatValue = ScanProgressLogic.forPhase(
+                phase, scanProgress.floatValue
+            )
+        }
+    }
+
     fun onBackgroundEffectChange(effect: BackgroundEffect) {
         backgroundEffectState.value = effect
         prefs.edit { putString(KEY_BACKGROUND_EFFECT, effect.name) }
@@ -1115,7 +1179,8 @@ class ScannerViewModel @Inject constructor(
         selectedFindings.clear()
         scanStartedAtMs = System.currentTimeMillis()
         scanElapsedMs.longValue = 0L
-        scanPhase.value = "Scanning code…"
+        scanProgress.floatValue = 0f
+        setScanPhase("Scanning code…")
         scanTickerJob?.cancel()
         scanTickerJob = viewModelScope.launch {
             while (true) {
@@ -1158,7 +1223,7 @@ class ScannerViewModel @Inject constructor(
                     if (currentJob === thisJob) results.toList() else emptyList()
                 }
                 if (currentJob !== thisJob) return@launch
-                scanPhase.value = "Preparing patch previews…"
+                setScanPhase("Preparing patch previews…")
                 val planned = try {
                     ApkPatcher.plan(appContext, bundle.base, snapshot, bundle.splits, installerTarget.value)
                 } catch (t: CancellationException) {
@@ -1171,6 +1236,7 @@ class ScannerViewModel @Inject constructor(
                     if (currentJob === thisJob) {
                         plans.value = planned.associateBy { it.signature }
                         hasScanned.value = true
+                        scanProgress.floatValue = 1f
                         persistSession()
                     }
                 }
@@ -1269,7 +1335,7 @@ class ScannerViewModel @Inject constructor(
     }
 
     private suspend fun analyzeAssets(apk: File, job: Job?) {
-        scanPhase.value = "Scanning assets…"
+        setScanPhase("Scanning assets…")
         try {
             val findings = AssetGateScanner.scan(apk)
             if (findings.isNotEmpty()) {
@@ -1289,7 +1355,7 @@ class ScannerViewModel @Inject constructor(
     }
 
     private suspend fun analyzeNativeResources(apks: List<File>, job: Job?) {
-        scanPhase.value = "Scanning libraries & resources…"
+        setScanPhase("Scanning libraries & resources…")
         try {
             val findings = NativeResourceScanner.scan(apks)
             if (findings.isNotEmpty()) {
@@ -1310,7 +1376,7 @@ class ScannerViewModel @Inject constructor(
         engine: AppProfile.Engine,
         job: Job?
     ) {
-        scanPhase.value = "Scanning engine files…"
+        setScanPhase("Scanning engine files…")
         try {
             val findings = EngineWorkflowScanner.scan(apks, engine)
             if (findings.isNotEmpty()) {
@@ -1331,11 +1397,11 @@ class ScannerViewModel @Inject constructor(
      * base + splits so cross-APK caller-side patching is detected.
      */
     private suspend fun analyzeDexBundle(apks: List<File>, job: Job?) {
-        scanPhase.value = "Scanning code…"
+        setScanPhase("Scanning code…")
         try {
             ApkAnalyzer.scanBundle(
                 apks, includeThirdParty.value,
-                onProgress = { phase -> if (currentJob === job) scanPhase.value = phase }
+                onProgress = { phase -> if (currentJob === job) setScanPhase(phase) }
             ) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
                     if (currentJob === job) {
@@ -1374,7 +1440,7 @@ class ScannerViewModel @Inject constructor(
     }
 
     private suspend fun analyzeAux(apk: File, job: Job?, manifestApk: File = apk) {
-        scanPhase.value = "Checking protection…"
+        setScanPhase("Checking protection…")
         try {
             PairIpDisabler.scan(apk) { result ->
                 viewModelScope.launch(Dispatchers.Main) {
@@ -1607,6 +1673,68 @@ class ScannerViewModel @Inject constructor(
                 pendingReportExport = null
                 errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
             }
+    }
+
+    fun exportDiagnostics() {
+        pendingReportExport = buildDiagnostics()
+        runCatching { exportReportLauncher?.invoke(diagnosticsFileName()) }
+            .onFailure {
+                pendingReportExport = null
+                errorMessage.value = "Export failed: ${it.message ?: it.toString()}"
+            }
+    }
+
+    private fun diagnosticsFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return "apkpatcher-diagnostics-$stamp.txt"
+    }
+
+    /**
+     * Plain-text diagnostics bundle for bug reports: app/device versions,
+     * settings snapshot, current scan statistics, learned-memory counts
+     * and the last patch report. No keystore material or file contents.
+     */
+    fun buildDiagnostics(): String = buildString {
+        appendLine("ApkPatcher diagnostics")
+        appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
+        appendLine("App version: ${selfVersionString()}")
+        appendLine(
+            "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), " +
+                "${Build.MANUFACTURER} ${Build.MODEL}"
+        )
+        appendLine(
+            "Battery: ${batteryLevelPercent.intValue}% " +
+                if (batteryCharging.value) "(charging)" else "(on battery)" +
+                if (powerSaveMode.value) ", power saver on" else ""
+        )
+        appendLine()
+        appendLine("Settings")
+        appendLine("  theme: ${themeModeState.value} / ${themeStyleState.value}, dynamicColor=${dynamicColorState.value}")
+        appendLine("  particles: effect=${backgroundEffectState.value}, enabled=${confettiEnabled.value}, batteryAware=${batteryAwareParticles.value}, sizeScale=${particleSizeScale.floatValue}, glowScale=${particleGlowScale.floatValue}")
+        appendLine("  haptics: ${hapticsEnabled.value}")
+        appendLine("  autoSelectAll: ${autoSelectAll.value}, spoofInstallSource: ${spoofInstallSource.value}, includeThirdParty: ${includeThirdParty.value}, saveHistory: ${saveHistory.value}")
+        appendLine("  learnPerPackage: ${learnPerPackage.value} (${learnedPackageCount.value} package(s) remembered)")
+        appendLine("  keystore imported: ${keystoreActive.value}")
+        keystoreFingerprint.value?.let { appendLine("  keystore SHA-256 fingerprint: $it") }
+        appendLine()
+        appendLine("Current scan")
+        appendLine("  target: ${targetName.value ?: "(none)"}")
+        appendLine("  package: ${appInfoState.value?.packageName ?: "(none)"} ${appInfoState.value?.versionName ?: ""}")
+        appendLine("  findings: ${results.size}, patchable: ${results.count { it.patchable }}, recommended: ${results.count { isRecommendedGate(it) }}")
+        appendLine("  by type: ${results.groupingBy { it.type }.eachCount().entries.sortedBy { it.key.name }.joinToString { "${it.key}=${it.value}" }}")
+        appendLine("  tamper risks: ${tamperRisks.value.groupingBy { it.kind }.eachCount().entries.sortedBy { it.key.name }.joinToString { "${it.key}=${it.value}" }.ifBlank { "(none)" }}")
+        appendLine("  server-enforced: ${results.count { it.serverEnforced }}, risky: ${results.count { it.risky }}, third-party: ${results.count { it.thirdParty }}")
+        appendLine("  scan phase: ${scanPhase.value.ifBlank { "(idle)" }}, progress: ${(scanProgress.floatValue * 100).toInt()}%, elapsedMs: ${scanElapsedMs.longValue}")
+        appendLine("  learned memory: ${packageMemory.values.sumOf { e -> e.applied.values.sum() }} applied outcome(s), ${packageMemory.values.sumOf { e -> e.skipped.values.sum() }} skipped outcome(s)")
+        errorMessage.value?.let { appendLine("  last error: $it") }
+        appendLine()
+        val report = patchReport.value
+        if (report != null) {
+            appendLine("Last patch report")
+            appendLine(report.toText())
+        } else {
+            appendLine("Last patch report: (none this session)")
+        }
     }
 
     fun exportPatchReportJson() {

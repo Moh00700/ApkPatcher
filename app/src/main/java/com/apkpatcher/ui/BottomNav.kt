@@ -129,6 +129,9 @@ private fun BottomNavItem(
         modifier = modifier
             .clip(RoundedCornerShape(50.dp))
             .background(pillColor)
+            // Expressive press state replaces the suppressed ripple:
+            // the pill springs down slightly while pressed.
+            .expressivePress(interactionSource)
             // No ripple indication: the default ripple flashed as an
             // unclipped square over the pill on tap.
             .selectable(
@@ -222,13 +225,17 @@ private fun SideNavRailItem(
 ) {
     val scheme = MaterialTheme.colorScheme
     val selected = tab == selectedTab
+    val haptics = LocalHapticFeedback.current
     val iconColor by animateColorAsState(
         if (selected) scheme.primary else scheme.onSurfaceVariant,
         label = "railIcon"
     )
     NavigationRailItem(
         selected = selected,
-        onClick = onClick,
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         icon = {
             Box(contentAlignment = Alignment.Center) {
                 icon(iconColor)
