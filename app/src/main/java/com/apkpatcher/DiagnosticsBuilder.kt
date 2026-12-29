@@ -2,6 +2,7 @@ package com.apkpatcher
 
 import android.os.Build
 import com.apkpatcher.ui.isRecommendedGate
+import com.apkpatcher.util.AppLog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale

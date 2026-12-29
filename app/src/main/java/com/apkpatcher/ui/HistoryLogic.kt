@@ -4,7 +4,7 @@ import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.data.local.ScanRecord
 
 /** Result of comparing two saved scans finding-by-finding. */
-internal data class HistoryDiff(
+data class HistoryDiff(
     val added: List<AnalysisResult>,
     val removed: List<AnalysisResult>,
     /** (before, after) pairs present in both scans but with a changed type/confidence/patchable flag. */
