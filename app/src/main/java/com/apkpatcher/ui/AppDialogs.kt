@@ -941,7 +941,6 @@ private fun PreferenceDivider() {
     )
 }
 
-@Composable
 private fun batteryParticlesSubtitle(
     levelPercent: Int,
     charging: Boolean,
@@ -963,6 +962,7 @@ private fun batteryParticlesSubtitle(
     return "$state Thins and dims the ambient effects as the battery drains."
 }
 
+@Composable
 private fun PreferenceRow(
     title: String,
     subtitle: String,

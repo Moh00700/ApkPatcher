@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -86,7 +87,7 @@ class MainActivity : ComponentActivity() {
             batteryReceiver,
             IntentFilter().apply {
                 addAction(Intent.ACTION_BATTERY_CHANGED)
-                addAction(Intent.ACTION_POWER_SAVE_MODE_CHANGED)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
