@@ -1335,7 +1335,7 @@ class ScannerViewModel @Inject constructor(
                 }
 
                 if (shouldSaveHistory && currentJob === thisJob &&
-                    thisJob.isActive && appInfo != null
+                    thisJob?.isActive == true && appInfo != null
                 ) {
                     val record = ScanRecord(
                         fileName = bundle.source.name,
