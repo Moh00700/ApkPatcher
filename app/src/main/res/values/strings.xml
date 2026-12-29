@@ -39,7 +39,10 @@
     <string name="setting_learn_per_package">Learn per package</string>
     <string name="setting_learn_per_package_sub">Remember gates you applied for each app package and pre-check them next scan. Stored only on this device.</string>
     <string name="setting_forget_learned">Forget learned packages</string>
-    <string name="setting_forget_learned_sub">%1$d package(s) with applied gates remembered.</string>
+    <plurals name="setting_forget_learned_sub">
+        <item quantity="one">%1$d package with applied gates remembered.</item>
+        <item quantity="other">%1$d packages with applied gates remembered.</item>
+    </plurals>
     <string name="setting_battery_aware_particles">Battery-aware particles</string>
     <string name="setting_haptics">Haptics</string>
     <string name="setting_haptics_sub">Consistent tap feedback: tab and selection ticks, a stronger buzz for confirm and destructive actions.</string>

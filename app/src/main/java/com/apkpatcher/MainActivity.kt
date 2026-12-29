@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
                     installerTarget = viewModel.installerTarget.value,
                     saveHistory = viewModel.saveHistory.value,
                     learnPerPackage = viewModel.learnPerPackage.value,
-                    learnedPackageCount = viewModel.learnedPackageCount.value,
+                    learnedPackageCount = viewModel.learnedPackageCount.intValue,
                     scanProgress = viewModel.scanProgress.floatValue,
                     batteryAwareParticles = viewModel.batteryAwareParticles.value,
                     batteryLevelPercent = viewModel.batteryLevelPercent.intValue,

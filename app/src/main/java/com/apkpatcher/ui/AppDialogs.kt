@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.apkpatcher.R
 import androidx.compose.material3.AlertDialog
@@ -733,7 +734,9 @@ fun SettingsContent(
                     PreferenceDivider()
                     PreferenceActionRow(
                         title = stringResource(R.string.setting_forget_learned),
-                        subtitle = stringResource(R.string.setting_forget_learned_sub, learnedPackageCount),
+                        subtitle = pluralStringResource(
+                            R.plurals.setting_forget_learned_sub, learnedPackageCount, learnedPackageCount
+                        ),
                         actionLabel = stringResource(R.string.action_clear),
                         onClick = onClearPackageMemory,
                         accent = orangeColor()

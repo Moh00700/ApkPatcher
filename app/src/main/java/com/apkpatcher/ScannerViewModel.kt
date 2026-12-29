@@ -169,7 +169,7 @@ class ScannerViewModel @Inject constructor(
     val autoSelectAll = mutableStateOf(true)
     val learnPerPackage = mutableStateOf(true)
     /** Packages with at least one applied signature in the learned memory. */
-    val learnedPackageCount = mutableStateOf(0)
+    val learnedPackageCount = mutableIntStateOf(0)
     private var packageMemory: MutableMap<String, PackageMemoryEntry> = mutableMapOf()
     val spoofInstallSource = mutableStateOf(false)
     val installerTarget = mutableStateOf("com.android.vending")
@@ -685,7 +685,7 @@ class ScannerViewModel @Inject constructor(
 
     fun clearPackageMemory() {
         packageMemory = mutableMapOf()
-        learnedPackageCount.value = 0
+        learnedPackageCount.intValue = 0
         prefs.edit { remove(KEY_PACKAGE_MEMORY) }
     }
 
@@ -699,13 +699,13 @@ class ScannerViewModel @Inject constructor(
                 null
             }
         packageMemory = parsed ?: mutableMapOf()
-        learnedPackageCount.value =
+        learnedPackageCount.intValue =
             packageMemory.values.count { e -> e.applied.values.any { it > 0 } }
     }
 
     private fun persistPackageMemory() {
         prefs.edit { putString(KEY_PACKAGE_MEMORY, gson.toJson(packageMemory)) }
-        learnedPackageCount.value =
+        learnedPackageCount.intValue =
             packageMemory.values.count { e -> e.applied.values.any { it > 0 } }
     }
 
@@ -1806,7 +1806,7 @@ class ScannerViewModel @Inject constructor(
         appendLine("  particles: effect=${backgroundEffectState.value}, enabled=${confettiEnabled.value}, batteryAware=${batteryAwareParticles.value}, sizeScale=${particleSizeScale.floatValue}, glowScale=${particleGlowScale.floatValue}")
         appendLine("  haptics: ${hapticsEnabled.value}")
         appendLine("  autoSelectAll: ${autoSelectAll.value}, spoofInstallSource: ${spoofInstallSource.value}, includeThirdParty: ${includeThirdParty.value}, saveHistory: ${saveHistory.value}")
-        appendLine("  learnPerPackage: ${learnPerPackage.value} (${learnedPackageCount.value} package(s) remembered)")
+        appendLine("  learnPerPackage: ${learnPerPackage.value} (${learnedPackageCount.intValue} package(s) remembered)")
         appendLine("  keystore imported: ${keystoreActive.value}")
         keystoreFingerprint.value?.let { appendLine("  keystore SHA-256 fingerprint: $it") }
         appendLine()
