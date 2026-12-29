@@ -1,13 +1,15 @@
 # Hand-authored baseline profile for cold start. Regenerate with
 # :macrobenchmark:generateReleaseBaselineProfile on a device/emulator;
 # generated profiles land in app/src/release/generated/baselineProfiles/.
-HSPLcom/apkpatcher/MainActivity;
+# Format: class rules are plain L<descriptor>; lines, method rules
+# carry HSPL flags (class rules reject HSP flags at compile time).
+Lcom/apkpatcher/MainActivity;
 HSPLcom/apkpatcher/MainActivity;->onCreate(Landroid/os/Bundle;)V
-HSPLcom/apkpatcher/ApkPatcherApp;
-HSPLcom/apkpatcher/ScannerViewModel;
-HSPLcom/apkpatcher/ui/ScannerScreenKt;
-HSPLcom/apkpatcher/ui/ThemeKt;
-HSPLcom/apkpatcher/ui/BottomNavKt;
-HSPLcom/apkpatcher/ui/UiIconsKt;
-HSPLcom/apkpatcher/analyzer/ApkAnalyzer;
-HSPLcom/apkpatcher/patcher/ApkPatcher;
+Lcom/apkpatcher/ApkPatcherApp;
+Lcom/apkpatcher/ScannerViewModel;
+Lcom/apkpatcher/ui/ScannerScreenKt;
+Lcom/apkpatcher/ui/ThemeKt;
+Lcom/apkpatcher/ui/BottomNavKt;
+Lcom/apkpatcher/ui/UiIconsKt;
+Lcom/apkpatcher/analyzer/ApkAnalyzer;
+Lcom/apkpatcher/patcher/ApkPatcher;
