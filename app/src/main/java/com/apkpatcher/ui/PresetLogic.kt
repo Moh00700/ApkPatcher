@@ -78,3 +78,30 @@ internal fun presetSelection(
         (preset.types == null || r.type in preset.types) &&
         isPatchable(r)
 }.map { it.methodSignature }.toSet()
+
+/**
+ * A user-defined patch preset: findings whose type is in [types],
+ * optionally restricted to analyzer-recommended gates
+ * ([recommendedOnly]). Persisted as JSON in DataStore settings and
+ * applied like a built-in preset (never risky, never install-source).
+ */
+@kotlinx.serialization.Serializable
+data class UserPreset(
+    val name: String,
+    val types: List<String>,
+    val recommendedOnly: Boolean = true
+)
+
+/** Signatures selected by a [UserPreset] over [findings]. */
+internal fun userPresetSelection(
+    preset: UserPreset,
+    findings: List<AnalysisResult>,
+    isPatchable: (AnalysisResult) -> Boolean,
+    isRecommended: (AnalysisResult) -> Boolean
+): Set<String> = findings.filter { r ->
+    !r.risky &&
+        r.type != AnalysisResult.Type.INSTALL_SOURCE &&
+        r.type.name in preset.types &&
+        isPatchable(r) &&
+        (!preset.recommendedOnly || isRecommended(r))
+}.map { it.methodSignature }.toSet()

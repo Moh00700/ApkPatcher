@@ -967,34 +967,14 @@ private fun ResultCard(
                             if (plan.before.isNotBlank() && plan.after.isNotBlank()) {
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "Before",
+                                    "Before / after",
                                     color = pColor,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
                                     letterSpacing = 0.5.sp
                                 )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    plan.before,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "After",
-                                    color = pColor,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.5.sp
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    plan.after,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp
-                                )
+                                Spacer(Modifier.height(4.dp))
+                                BeforeAfterDiff(before = plan.before, after = plan.after)
                             }
                         }
                     }

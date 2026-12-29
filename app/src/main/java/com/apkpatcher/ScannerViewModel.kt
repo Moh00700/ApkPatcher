@@ -152,6 +152,23 @@ class ScannerViewModel @Inject constructor(
     /** Latest scan-vs-scan comparison, when the user opened Diff. */
     val scanDiff = mutableStateOf<com.apkpatcher.ui.HistoryDiff?>(null)
     val scanDiffTitle = mutableStateOf<String?>(null)
+    /** Check-for-updates toggle (Settings); checked on launch when on. */
+    val checkUpdatesOnLaunch = mutableStateOf(true)
+    /** User-defined patch presets persisted in DataStore. */
+    val userPresets = mutableStateListOf<UserPreset>()
+    /** Latest available ApkPatcher release, when newer than this build. */
+    val availableUpdate = mutableStateOf<AvailableUpdate?>(null)
+    val updateCheckStatus = mutableStateOf<String?>(null)
+    /** Watched packages whose installed version outdates the last scan. */
+    val updateWatchAlerts = mutableStateListOf<UpdateAlert>()
+    /** Batch queue items (scan + auto-patch recommended gates, sequentially). */
+    val batchItems = mutableStateListOf<BatchItem>()
+    val batchRunning = mutableStateOf(false)
+    private val batchFiles = mutableMapOf<String, File>()
+    private var batchJob: Job? = null
+    private var updateCheckInFlight = false
+    /** Set by share-target one-tap patch; consumed when the scan lands. */
+    private var sharePatchPending = false
     val profileState = mutableStateOf<AppProfile?>(null)
     val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
     val appInfoState = mutableStateOf<AppInfo?>(null)
@@ -301,6 +318,7 @@ class ScannerViewModel @Inject constructor(
             historyDao.observeRecent().collect { records ->
                 historyState.clear()
                 historyState.addAll(records)
+                refreshUpdateWatch()
             }
         }
 
@@ -337,9 +355,15 @@ class ScannerViewModel @Inject constructor(
             ThemeStyle.DARK
         }
         dynamicColorState.value = s.dynamicColor
+        checkUpdatesOnLaunch.value = s.checkUpdatesOnLaunch
+        userPresets.clear()
+        AppJson.decodeOrNull<List<UserPreset>>(s.userPresetsJson)?.let { userPresets.addAll(it) }
         val storedKeystore = File(appContext.filesDir, "keystores/imported.p12")
         if (storedKeystore.isFile) {
             keystoreFileName.value = s.keystoreLabel ?: storedKeystore.name
+        }
+        if (s.checkUpdatesOnLaunch) {
+            checkForUpdates(manual = false)
         }
     }
 
@@ -403,6 +427,238 @@ class ScannerViewModel @Inject constructor(
             runCatching { settingsRepository.migrateLegacyIfNeeded(legacyPrefs) }
         }
         AppLog.info("settings", "reset to defaults")
+    }
+
+    fun onCheckUpdatesOnLaunchChange(enabled: Boolean) {
+        checkUpdatesOnLaunch.value = enabled
+        persistSetting { settingsRepository.set(SettingsKeys.CHECK_UPDATES_ON_LAUNCH, enabled) }
+    }
+
+    fun saveUserPreset(name: String, types: Set<AnalysisResult.Type>, recommendedOnly: Boolean) {
+        val clean = name.trim().takeIf { it.isNotEmpty() } ?: return
+        userPresets.removeAll { it.name.equals(clean, ignoreCase = true) }
+        userPresets.add(
+            UserPreset(clean, types.map { it.name }.sorted(), recommendedOnly)
+        )
+        persistUserPresets()
+        AppLog.info("presets", "saved", mapOf("name" to clean))
+    }
+
+    fun deleteUserPreset(name: String) {
+        userPresets.removeAll { it.name == name }
+        persistUserPresets()
+    }
+
+    private fun persistUserPresets() {
+        val json = AppJson.encode(userPresets.toList())
+        persistSetting { settingsRepository.set(SettingsKeys.USER_PRESETS, json) }
+    }
+
+    /**
+     * Checks GitHub for the latest ApkPatcher release and publishes
+     * [availableUpdate] when newer than this build. Manual checks
+     * report status text; launch checks stay silent on failure.
+     */
+    fun checkForUpdates(manual: Boolean) {
+        if (updateCheckInFlight) return
+        if (!manual && !checkUpdatesOnLaunch.value) return
+        updateCheckInFlight = true
+        updateCheckStatus.value = "Checking for updates…"
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val connection = (URL(
+                    "https://api.github.com/repos/Moh00700/ApkPatcher/releases/latest"
+                ).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "ApkPatcher")
+                }
+                val body = connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                val update = parseLatestRelease(body, selfVersionString())
+                withContext(Dispatchers.Main) {
+                    availableUpdate.value = update
+                    updateCheckStatus.value = update?.let { "Update available: v${it.version}" }
+                        ?: "You're up to date (v${selfVersionString()})"
+                    AppLog.info(
+                        "updates", "check finished",
+                        mapOf("available" to (update != null).toString())
+                    )
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    updateCheckStatus.value =
+                        if (manual) "Update check failed: ${t.message ?: "network error"}"
+                        else "Update check failed (offline?)"
+                    AppLog.warn("updates", "check failed", mapOf("error" to (t.message ?: "?")))
+                }
+            } finally {
+                updateCheckInFlight = false
+            }
+        }
+    }
+
+    /** Recomputes update-watch alerts from history vs installed versions. */
+    fun refreshUpdateWatch() {
+        val records = historyState.toList()
+        if (records.isEmpty()) {
+            updateWatchAlerts.clear()
+            return
+        }
+        val pm = appContext.packageManager
+        val installed = records.mapNotNull { it.packageName }.distinct().mapNotNull { pkg ->
+            try {
+                val info = pm.getPackageInfo(pkg, 0)
+                val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    info.versionCode.toLong()
+                }
+                pkg to (code to info.versionName)
+            } catch (_: Throwable) {
+                null
+            }
+        }.toMap()
+        val alerts = findAvailableUpdates(records, installed)
+        updateWatchAlerts.clear()
+        updateWatchAlerts.addAll(alerts)
+    }
+
+    // ---- Batch queue (scan + patch recommended gates, sequentially) ----
+
+    fun enqueueBatch(uris: List<Uri>, autoRun: Boolean = false) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (uri in uris) {
+                val id = UUID.randomUUID().toString()
+                val reject = FileUtil.rejectReason(uri, appContext)
+                val file = if (reject == null) {
+                    runCatching {
+                        FileUtil.copyUriToCache(uri, appContext)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                withContext(Dispatchers.Main) {
+                    if (file != null) {
+                        batchFiles[id] = file
+                        batchItems.add(BatchItem(id, file.name))
+                    } else {
+                        batchItems.add(
+                            BatchItem(
+                                id,
+                                uri.lastPathSegment?.substringAfterLast('/') ?: "file",
+                                BatchItemStatus.FAILED,
+                                reject ?: "Could not read file"
+                            )
+                        )
+                    }
+                }
+            }
+            AppLog.info("batch", "enqueued", mapOf("count" to uris.size.toString()))
+            if (autoRun) {
+                withContext(Dispatchers.Main) { runBatchQueue() }
+            }
+        }
+    }
+
+    fun removeBatchItem(id: String) {
+        if (batchItems.firstOrNull { it.id == id }?.status == BatchItemStatus.RUNNING) return
+        batchItems.removeAll { it.id == id }
+        batchFiles.remove(id)?.delete()
+    }
+
+    fun clearBatchQueue() {
+        if (batchRunning.value) return
+        batchFiles.values.forEach { it.delete() }
+        batchFiles.clear()
+        batchItems.clear()
+    }
+
+    fun cancelBatchQueue() {
+        batchJob?.cancel()
+    }
+
+    fun runBatchQueue() {
+        if (batchRunning.value) return
+        val queued = batchItems.filter { it.status == BatchItemStatus.QUEUED }
+        if (queued.isEmpty()) return
+        batchRunning.value = true
+        batchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                for (item in queued) {
+                    processBatchItem(item.id)
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) { batchRunning.value = false }
+            }
+        }
+    }
+
+    private suspend fun setBatchItem(id: String, status: BatchItemStatus, detail: String?, outputPath: String? = null) {
+        withContext(NonCancellable + Dispatchers.Main) {
+            val index = batchItems.indexOfFirst { it.id == id }
+            if (index >= 0) {
+                batchItems[index] = batchItems[index].copy(
+                    status = status, detail = detail, outputPath = outputPath
+                )
+            }
+        }
+    }
+
+    private suspend fun processBatchItem(id: String) {
+        val file = batchFiles[id] ?: return
+        setBatchItem(id, BatchItemStatus.RUNNING, "Scanning…")
+        try {
+            val bundle = ApkContainer.open(file, appContext.cacheDir)
+            val profile = AppProfiler.profile(bundle.allApks)
+            val findings = mutableListOf<AnalysisResult>()
+            ApkAnalyzer.scanBundle(bundle.allApks, includeThirdParty.value) { findings.add(it) }
+            val recommended = findings.filter {
+                isAutoPatchable(it, profile) && isRecommendedGate(it)
+            }
+            if (recommended.isEmpty()) {
+                setBatchItem(id, BatchItemStatus.SKIPPED, "No recommended gates to patch")
+                return
+            }
+            val outDir = File(
+                appContext.getExternalFilesDir(null) ?: appContext.filesDir, "patched"
+            ).apply { mkdirs() }
+            val stem = file.nameWithoutExtension.ifBlank { "patched" }
+            if (bundle.activeSplits.isEmpty()) {
+                val out = File(
+                    outDir,
+                    ApkPatcher.patchedOutputName(stem, System.currentTimeMillis(), "apk")
+                )
+                val report = ApkPatcher.patch(
+                    appContext, bundle.base, out, recommended, null, null, installerTarget.value
+                ) { }
+                setBatchItem(
+                    id, BatchItemStatus.DONE,
+                    "Patched ${report.applied.size} · skipped ${report.skipped.size}",
+                    out.absolutePath
+                )
+            } else {
+                val bundleReport = ApkPatcher.patchBundle(
+                    appContext, bundle.base, bundle.activeSplits, outDir,
+                    recommended, null, null, installerTarget.value, outputStem = stem
+                ) { }
+                setBatchItem(
+                    id, BatchItemStatus.DONE,
+                    "Patched ${bundleReport.report.applied.size} · " +
+                        "skipped ${bundleReport.report.skipped.size}",
+                    bundleReport.archive.absolutePath
+                )
+            }
+            AppLog.info("batch", "item done", mapOf("file" to file.name))
+        } catch (t: CancellationException) {
+            setBatchItem(id, BatchItemStatus.QUEUED, "Cancelled")
+            throw t
+        } catch (t: Throwable) {
+            setBatchItem(id, BatchItemStatus.FAILED, t.message ?: t.toString())
+            AppLog.error("batch", "item failed", mapOf("file" to file.name, "error" to t.toString()))
+        }
     }
 
     private fun sessionFile(): File = File(appContext.filesDir, "session.json")
@@ -734,16 +990,38 @@ class ScannerViewModel @Inject constructor(
         }
     }
 
-    /** Opens an APK handed over via "Open with" or the share sheet. */
+    /**
+     * Opens an APK handed over via "Open with" or the share sheet.
+     * ACTION_SEND is the one-tap share target: import, scan, then
+     * auto-patch the recommended gates when the scan lands.
+     * ACTION_SEND_MULTIPLE enqueues a batch and runs it.
+     */
     fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        val uri = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND ->
-                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            else -> null
-        } ?: return
-        processUri(uri, unreadableMessage = "Could not open the shared file")
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                processUri(uri, unreadableMessage = "Could not open the shared file")
+            }
+            Intent.ACTION_SEND -> {
+                val uri = IntentCompat.getParcelableExtra(
+                    intent, Intent.EXTRA_STREAM, Uri::class.java
+                ) ?: return
+                sharePatchPending = true
+                AppLog.info("share", "one-tap patch received")
+                processUri(
+                    uri,
+                    unreadableMessage = "Could not open the shared file",
+                    autoScan = true
+                )
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = IntentCompat.getParcelableArrayListExtra(
+                    intent, Intent.EXTRA_STREAM, Uri::class.java
+                ) ?: return
+                if (uris.isNotEmpty()) enqueueBatch(uris, autoRun = true)
+            }
+        }
     }
 
     fun clearError() {
@@ -1438,6 +1716,23 @@ class ScannerViewModel @Inject constructor(
                         hasScanned.value = true
                         scanProgress.floatValue = 1f
                         persistSession()
+                        // Share-target one-tap patch: apply the
+                        // recommended gates now that the scan landed.
+                        if (sharePatchPending) {
+                            sharePatchPending = false
+                            val recommended = results.filter {
+                                isAutoPatchable(it, profileState.value) && isRecommendedGate(it)
+                            }
+                            if (recommended.isNotEmpty()) {
+                                AppLog.info(
+                                    "share", "auto-patching recommended gates",
+                                    mapOf("count" to recommended.size.toString())
+                                )
+                                autoPatch(recommended, null, null, installerTarget.value)
+                            } else {
+                                AppLog.info("share", "no recommended gates to auto-patch")
+                            }
+                        }
                     }
                 }
 

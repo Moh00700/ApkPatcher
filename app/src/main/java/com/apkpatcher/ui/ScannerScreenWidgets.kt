@@ -43,6 +43,50 @@ import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+
+/**
+ * Unified before/after diff view for a planned patch: removed lines
+ * (before only) are tinted red, added lines (after only) green, and
+ * unchanged context lines stay dim. Backed by the pure
+ * [patchDiffLines] LCS diff.
+ */
+@Composable
+fun BeforeAfterDiff(before: String, after: String, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val lines = patchDiffLines(before, after)
+    if (lines.isEmpty()) return
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(vertical = 6.dp)
+    ) {
+        lines.forEach { line ->
+            val (prefix, bg, fg) = when (line.kind) {
+                PatchDiffLineKind.ADDED ->
+                    Triple("+", greenColor().copy(alpha = 0.16f), scheme.onSurface)
+                PatchDiffLineKind.REMOVED ->
+                    Triple("−", redColor().copy(alpha = 0.16f), scheme.onSurface)
+                PatchDiffLineKind.UNCHANGED ->
+                    Triple(" ", Color.Transparent, scheme.onSurfaceVariant)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(bg)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    "$prefix ${line.text}",
+                    color = fg,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp
+                )
+            }
+        }
+    }
+}
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
 

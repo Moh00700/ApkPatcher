@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,6 +129,10 @@ internal fun PatchContent(
     onSelectAll: (Boolean) -> Unit,
     onToggleGroup: (List<AnalysisResult>) -> Unit,
     onApplyPreset: (PatchPreset) -> Unit = {},
+    userPresets: List<UserPreset> = emptyList(),
+    onSaveUserPreset: (String, Set<AnalysisResult.Type>, Boolean) -> Unit = { _, _, _ -> },
+    onDeleteUserPreset: (String) -> Unit = {},
+    onApplyUserPreset: (UserPreset) -> Unit = {},
     onRequestPatch: (List<AnalysisResult>) -> Unit,
     onInstall: () -> Unit,
     onShareReport: () -> Unit,
@@ -141,6 +147,10 @@ internal fun PatchContent(
 ) {
     val scheme = MaterialTheme.colorScheme
     var patchQuery by rememberSaveable { mutableStateOf("") }
+    var showSavePreset by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
+    var presetRecommendedOnly by remember { mutableStateOf(true) }
+    var expandedDiffSig by rememberSaveable { mutableStateOf<String?>(null) }
     val patchableAll = results.filter { isAutoPatchable(it, profile) }
     val patchable = if (patchQuery.isBlank()) {
         patchableAll
@@ -602,6 +612,119 @@ internal fun PatchContent(
                     ) { if (canEdit) onApplyPreset(preset) }
                 }
             }
+            if (userPresets.isNotEmpty() || chosen.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Your presets · tap to apply",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    userPresets.forEachIndexed { index, preset ->
+                        if (index > 0) Spacer(Modifier.width(6.dp))
+                        FilterChipBox(
+                            label = preset.name,
+                            color = accentColor(),
+                            active = false
+                        ) { if (canEdit) onApplyUserPreset(preset) }
+                    }
+                    if (userPresets.isNotEmpty()) Spacer(Modifier.width(6.dp))
+                    FilterChipBox(
+                        label = "+ Save current",
+                        color = scheme.primary,
+                        active = false
+                    ) { if (canEdit) { presetName = ""; showSavePreset = true } }
+                }
+                if (showSavePreset) {
+                    AlertDialog(
+                        onDismissRequest = { showSavePreset = false },
+                        containerColor = scheme.surface,
+                        title = {
+                            Text("Save preset", color = scheme.onSurface, fontWeight = FontWeight.Bold)
+                        },
+                        text = {
+                            Column {
+                                Text(
+                                    "Captures the finding types in your current selection.",
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = presetName,
+                                    onValueChange = { presetName = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    placeholder = { Text("Preset name", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Recommended gates only",
+                                        color = scheme.onSurface,
+                                        fontSize = 12.5.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = presetRecommendedOnly,
+                                        onCheckedChange = { presetRecommendedOnly = it }
+                                    )
+                                }
+                                if (userPresets.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        "Existing presets",
+                                        color = scheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                    userPresets.forEach { existing ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                existing.name,
+                                                color = scheme.onSurface,
+                                                fontSize = 12.5.sp,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(onClick = { onDeleteUserPreset(existing.name) }) {
+                                                Text("Delete", color = redColor(), fontSize = 11.5.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    val types = chosen.map { it.type }.toSet()
+                                    if (presetName.isNotBlank() && types.isNotEmpty()) {
+                                        onSaveUserPreset(
+                                            presetName.trim(), types, presetRecommendedOnly
+                                        )
+                                    }
+                                    showSavePreset = false
+                                }
+                            ) {
+                                Text("Save", color = scheme.primary, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showSavePreset = false }) {
+                                Text("Cancel", color = scheme.onSurfaceVariant)
+                            }
+                        }
+                    )
+                }
+            }
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = patchQuery,
@@ -701,6 +824,37 @@ internal fun PatchContent(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (planned != null && planned.applicable &&
+                                    planned.before.isNotBlank() && planned.after.isNotBlank()
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            expandedDiffSig =
+                                                if (expandedDiffSig == r.methodSignature) {
+                                                    null
+                                                } else {
+                                                    r.methodSignature
+                                                }
+                                        }
+                                    ) {
+                                        Text(
+                                            if (expandedDiffSig == r.methodSignature) {
+                                                "Hide diff"
+                                            } else {
+                                                "Before/after diff"
+                                            },
+                                            color = scheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (expandedDiffSig == r.methodSignature) {
+                                        BeforeAfterDiff(
+                                            before = planned.before,
+                                            after = planned.after
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

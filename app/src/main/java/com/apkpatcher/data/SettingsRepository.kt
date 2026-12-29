@@ -37,6 +37,8 @@ object SettingsKeys {
     val INCLUDE_THIRD_PARTY = booleanPreferencesKey("include_third_party")
     val INSTALLER_TARGET = stringPreferencesKey("installer_target_package")
     val KEYSTORE_LABEL = stringPreferencesKey("keystore_file_label")
+    val CHECK_UPDATES_ON_LAUNCH = booleanPreferencesKey("check_updates_on_launch")
+    val USER_PRESETS = stringPreferencesKey("user_presets_json")
     val MIGRATED_FROM_LEGACY = booleanPreferencesKey("migrated_from_legacy_prefs")
 }
 
@@ -58,7 +60,9 @@ data class TypedSettings(
     val themeMode: String? = null,
     val themeStyle: String? = null,
     val dynamicColor: Boolean = false,
-    val keystoreLabel: String? = null
+    val keystoreLabel: String? = null,
+    val checkUpdatesOnLaunch: Boolean = true,
+    val userPresetsJson: String? = null
 )
 
 /**
@@ -89,7 +93,9 @@ class SettingsRepository(context: Context) {
             themeMode = prefs[SettingsKeys.THEME_MODE],
             themeStyle = prefs[SettingsKeys.THEME_STYLE],
             dynamicColor = prefs[SettingsKeys.DYNAMIC_COLOR] ?: false,
-            keystoreLabel = prefs[SettingsKeys.KEYSTORE_LABEL]
+            keystoreLabel = prefs[SettingsKeys.KEYSTORE_LABEL],
+            checkUpdatesOnLaunch = prefs[SettingsKeys.CHECK_UPDATES_ON_LAUNCH] ?: true,
+            userPresetsJson = prefs[SettingsKeys.USER_PRESETS]
         )
     }
 

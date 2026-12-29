@@ -537,6 +537,11 @@ fun SettingsContent(
     onHapticsChange: (Boolean) -> Unit = {},
     onExportDiagnostics: () -> Unit = {},
     onResetSettings: () -> Unit = {},
+    checkUpdatesOnLaunch: Boolean = true,
+    updateCheckStatus: String? = null,
+    availableUpdateVersion: String? = null,
+    onCheckUpdatesOnLaunchChange: (Boolean) -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onIncludeThirdPartyChange: (Boolean) -> Unit = {},
     onOpenInstallSettings: () -> Unit,
@@ -857,6 +862,25 @@ fun SettingsContent(
                         onExportDiagnostics()
                     },
                     accent = purpleColor()
+                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
+                    title = "Check for updates on launch",
+                    subtitle = updateCheckStatus
+                        ?: availableUpdateVersion?.let { "v$it is available — see the Start tab." }
+                        ?: "Look up the latest ApkPatcher release on GitHub when the app starts.",
+                    checked = checkUpdatesOnLaunch,
+                    onChange = onCheckUpdatesOnLaunchChange,
+                    accent = greenColor()
+                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                PreferenceActionRow(
+                    title = "Check for updates now",
+                    subtitle = updateCheckStatus ?: "Contact GitHub for the latest release.",
+                    actionLabel = "Check",
+                    onClick = onCheckUpdates,
+                    accent = tealColor()
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(

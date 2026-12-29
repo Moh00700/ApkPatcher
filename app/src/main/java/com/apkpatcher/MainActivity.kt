@@ -45,6 +45,12 @@ class MainActivity : ComponentActivity() {
         viewModel.onApkPicked(uri)
     }
 
+    private val pickBatchFiles = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) viewModel.enqueueBatch(uris)
+    }
+
     private val pickKeystore = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         viewModel.onKeystoreFilePicked(uri)
     }
@@ -198,6 +204,22 @@ class MainActivity : ComponentActivity() {
                     scanDiffTitle = viewModel.scanDiffTitle.value,
                     onCompareHistory = viewModel::compareHistoryRecord,
                     onDismissScanDiff = viewModel::dismissScanDiff,
+                    batchItems = viewModel.batchItems,
+                    batchRunning = viewModel.batchRunning.value,
+                    onPickBatchFiles = { pickBatchFiles.launch(arrayOf("*/*")) },
+                    onRunBatch = viewModel::runBatchQueue,
+                    onCancelBatch = viewModel::cancelBatchQueue,
+                    onRemoveBatchItem = viewModel::removeBatchItem,
+                    onClearBatch = viewModel::clearBatchQueue,
+                    updateWatchAlerts = viewModel.updateWatchAlerts,
+                    availableUpdate = viewModel.availableUpdate.value,
+                    checkUpdatesOnLaunch = viewModel.checkUpdatesOnLaunch.value,
+                    updateCheckStatus = viewModel.updateCheckStatus.value,
+                    onCheckUpdatesOnLaunchChange = viewModel::onCheckUpdatesOnLaunchChange,
+                    onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                    userPresets = viewModel.userPresets,
+                    onSaveUserPreset = viewModel::saveUserPreset,
+                    onDeleteUserPreset = viewModel::deleteUserPreset,
                     onConfettiChange = viewModel::onConfettiChange,
                     onBackgroundEffectChange = viewModel::onBackgroundEffectChange,
                     onParticleSizeChange = viewModel::onParticleSizeChange,

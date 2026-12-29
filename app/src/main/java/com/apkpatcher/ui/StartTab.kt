@@ -59,6 +59,124 @@ import com.apkpatcher.analyzer.AppProfile
 import java.util.Locale
 
 @Composable
+private fun BatchQueueCard(
+    items: List<BatchItem>,
+    running: Boolean,
+    onPickFiles: () -> Unit,
+    onRun: () -> Unit,
+    onCancel: () -> Unit,
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Batch queue",
+                    color = scheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onPickFiles, enabled = !running) {
+                    Text("Add files", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+            if (items.isEmpty()) {
+                Text(
+                    "Queue APKs or bundles to scan and auto-patch their recommended gates one after another.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            } else {
+                items.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val (label, statusColor) = when (item.status) {
+                            BatchItemStatus.QUEUED -> "Queued" to scheme.onSurfaceVariant
+                            BatchItemStatus.RUNNING -> "Running" to scheme.primary
+                            BatchItemStatus.DONE -> "Done" to greenColor()
+                            BatchItemStatus.FAILED -> "Failed" to redColor()
+                            BatchItemStatus.SKIPPED -> "Skipped" to orangeColor()
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                item.fileName,
+                                color = scheme.onSurface,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                listOfNotNull(label, item.detail).joinToString(" · "),
+                                color = statusColor,
+                                fontSize = 11.sp
+                            )
+                        }
+                        if (item.status != BatchItemStatus.RUNNING) {
+                            TextButton(onClick = { onRemove(item.id) }) {
+                                Text("✕", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (running) {
+                        Button(
+                            onClick = onCancel,
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(28.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = scheme.errorContainer,
+                                contentColor = scheme.error
+                            )
+                        ) {
+                            Text("Stop batch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                    } else {
+                        Button(
+                            onClick = onRun,
+                            enabled = items.any { it.status == BatchItemStatus.QUEUED },
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(28.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = scheme.primary,
+                                contentColor = scheme.onPrimary
+                            )
+                        ) {
+                            Text("Run batch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onClear,
+                        enabled = !running && items.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(28.dp)
+                    ) {
+                        Text("Clear", fontSize = 12.5.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun StartContent(
     targetName: String?,
     isImporting: Boolean,
@@ -77,7 +195,17 @@ internal fun StartContent(
     onLoadInstalledApps: () -> Unit = {},
     onPickInstalledApp: (String) -> Unit = {},
     splits: List<com.apkpatcher.util.SplitChoice> = emptyList(),
-    onToggleSplit: (String, Boolean) -> Unit = { _, _ -> }
+    onToggleSplit: (String, Boolean) -> Unit = { _, _ -> },
+    batchItems: List<BatchItem> = emptyList(),
+    batchRunning: Boolean = false,
+    onPickBatchFiles: () -> Unit = {},
+    onRunBatch: () -> Unit = {},
+    onCancelBatch: () -> Unit = {},
+    onRemoveBatchItem: (String) -> Unit = {},
+    onClearBatch: () -> Unit = {},
+    updateWatchAlerts: List<UpdateAlert> = emptyList(),
+    availableUpdate: AvailableUpdate? = null,
+    appVersion: String = ""
 ) {
     var showInstalledPicker by rememberSaveable { mutableStateOf(false) }
     var showSplitPicker by rememberSaveable { mutableStateOf(false) }
@@ -127,6 +255,93 @@ internal fun StartContent(
                 )
             }
         }
+        if (availableUpdate != null) {
+            Spacer(Modifier.height(12.dp))
+            val updateContext = androidx.compose.ui.platform.LocalContext.current
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, greenColor().copy(alpha = 0.5f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "ApkPatcher v${availableUpdate.version} is available",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            "You have v$appVersion. Tap to open the release page.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    TextButton(onClick = {
+                        availableUpdate.url?.let { url ->
+                            updateContext.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(url)
+                                )
+                            )
+                        }
+                    }) {
+                        Text("Open", color = greenColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        if (updateWatchAlerts.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, orangeColor().copy(alpha = 0.5f)),
+                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        "Updates available",
+                        color = orangeColor(),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    updateWatchAlerts.forEach { alert ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${alert.label ?: alert.packageName} v${alert.savedVersionName ?: alert.savedVersionCode} → v${alert.installedVersionName}",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onPickInstalledApp(alert.packageName) }) {
+                                Text("Open", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        BatchQueueCard(
+            items = batchItems,
+            running = batchRunning,
+            onPickFiles = onPickBatchFiles,
+            onRun = onRunBatch,
+            onCancel = onCancelBatch,
+            onRemove = onRemoveBatchItem,
+            onClear = onClearBatch
+        )
         Spacer(Modifier.height(22.dp))
         SectionLabel("What it does")
         Spacer(Modifier.height(10.dp))

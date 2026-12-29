@@ -163,6 +163,22 @@ fun ScannerScreen(
     scanDiffTitle: String? = null,
     onCompareHistory: (ScanRecord) -> Unit = {},
     onDismissScanDiff: () -> Unit = {},
+    batchItems: List<BatchItem> = emptyList(),
+    batchRunning: Boolean = false,
+    onPickBatchFiles: () -> Unit = {},
+    onRunBatch: () -> Unit = {},
+    onCancelBatch: () -> Unit = {},
+    onRemoveBatchItem: (String) -> Unit = {},
+    onClearBatch: () -> Unit = {},
+    updateWatchAlerts: List<UpdateAlert> = emptyList(),
+    availableUpdate: AvailableUpdate? = null,
+    checkUpdatesOnLaunch: Boolean = true,
+    updateCheckStatus: String? = null,
+    onCheckUpdatesOnLaunchChange: (Boolean) -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    userPresets: List<UserPreset> = emptyList(),
+    onSaveUserPreset: (String, Set<AnalysisResult.Type>, Boolean) -> Unit = { _, _, _ -> },
+    onDeleteUserPreset: (String) -> Unit = {},
     onConfettiChange: (Boolean) -> Unit = {},
     onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
     onParticleSizeChange: (Float) -> Unit = {},
@@ -276,6 +292,18 @@ fun ScannerScreen(
                 selected[r.methodSignature] = r.methodSignature in sigs
             }
         }
+    }
+
+    val applyUserPreset: (UserPreset) -> Unit = { preset ->
+        val sigs = userPresetSelection(preset, results, { isAutoPatchable(it, profile) }) {
+            isRecommendedGate(it)
+        }
+        results.forEach { r ->
+            if (isAutoPatchable(r, profile) && r.type != AnalysisResult.Type.INSTALL_SOURCE) {
+                selected[r.methodSignature] = r.methodSignature in sigs
+            }
+        }
+        appHaptics(AppHaptic.CONFIRM)
     }
 
     val hasLoaded = targetName != null || results.isNotEmpty() || isScanning || isImporting ||
@@ -433,6 +461,11 @@ fun ScannerScreen(
                         onHapticsChange = onHapticsChange,
                         onExportDiagnostics = onExportDiagnostics,
                         onResetSettings = onResetSettings,
+                        checkUpdatesOnLaunch = checkUpdatesOnLaunch,
+                        updateCheckStatus = updateCheckStatus,
+                        availableUpdateVersion = availableUpdate?.version,
+                        onCheckUpdatesOnLaunchChange = onCheckUpdatesOnLaunchChange,
+                        onCheckUpdates = onCheckUpdates,
                         onConfettiChange = onConfettiChange,
                         onBackgroundEffectChange = onBackgroundEffectChange,
                         onParticleSizeChange = onParticleSizeChange,
@@ -466,7 +499,17 @@ fun ScannerScreen(
                         onLoadInstalledApps = onLoadInstalledApps,
                         onPickInstalledApp = onPickInstalledApp,
                         splits = splits,
-                        onToggleSplit = onToggleSplit
+                        onToggleSplit = onToggleSplit,
+                        batchItems = batchItems,
+                        batchRunning = batchRunning,
+                        onPickBatchFiles = onPickBatchFiles,
+                        onRunBatch = onRunBatch,
+                        onCancelBatch = onCancelBatch,
+                        onRemoveBatchItem = onRemoveBatchItem,
+                        onClearBatch = onClearBatch,
+                        updateWatchAlerts = updateWatchAlerts,
+                        availableUpdate = availableUpdate,
+                        appVersion = appVersion
                     )
                     currentTab == BottomTab.PATCH -> if (noScan) {
                         NoScanContent(
@@ -520,6 +563,10 @@ fun ScannerScreen(
                             },
                             onToggleGroup = toggleGroup,
                             onApplyPreset = applyPreset,
+                            userPresets = userPresets,
+                            onSaveUserPreset = onSaveUserPreset,
+                            onDeleteUserPreset = onDeleteUserPreset,
+                            onApplyUserPreset = applyUserPreset,
                             onRequestPatch = requestPatch,
                             onInstall = onInstall,
                             onShareReport = onShareReport,
