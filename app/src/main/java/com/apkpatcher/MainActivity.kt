@@ -262,6 +262,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(installReceiver) }
+        runCatching { unregisterReceiver(batteryReceiver) }
         super.onDestroy()
     }
 }

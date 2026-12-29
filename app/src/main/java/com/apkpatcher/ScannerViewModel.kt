@@ -176,6 +176,7 @@ class ScannerViewModel @Inject constructor(
     val batchRunning = mutableStateOf(false)
     private val batchFiles = mutableMapOf<String, File>()
     private var batchJob: Job? = null
+    @Volatile
     private var updateCheckInFlight = false
     /** Set by share-target one-tap patch; consumed when the scan lands. */
     private var sharePatchPending = false
@@ -475,8 +476,9 @@ class ScannerViewModel @Inject constructor(
         updateCheckInFlight = true
         updateCheckStatus.value = "Checking for updates…"
         viewModelScope.launch(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = (URL(
+                connection = (URL(
                     "https://api.github.com/repos/Moh00700/ApkPatcher/releases/latest"
                 ).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8000
@@ -503,6 +505,7 @@ class ScannerViewModel @Inject constructor(
                     AppLog.warn("updates", "check failed", mapOf("error" to (t.message ?: "?")))
                 }
             } finally {
+                runCatching { connection?.disconnect() }
                 updateCheckInFlight = false
             }
         }
@@ -689,38 +692,61 @@ class ScannerViewModel @Inject constructor(
             }
             return
         }
+        // Copy mutable state on the caller (main) thread, then encode
+        // and write on the session IO thread: persistSession is called
+        // from onStop and patch completion, and encoding thousands of
+        // findings inline used to jank (or worse) the UI thread.
         val info = appInfoState.value
-        val snapshot = SessionSnapshot(
-            sourcePath = bundle?.source?.absolutePath,
-            sourceUri = activeSourceUri,
-            targetName = targetName.value,
-            appInfoJson = info?.let { AppJson.encode(it) },
-            profileJson = profileState.value?.let { AppJson.encode(it) },
-            findingsJson = AppJson.encode(results.toList()),
-            tamperJson = AppJson.encode(tamperRisks.value),
-            iconPng = encodeAppIconBase64(info?.icon),
-            selectedJson = AppJson.encode(selectedFindings.toMap()),
-            hasScanned = hasScanned.value,
-            wasScanning = isScanning.value,
-            wasImporting = isImporting.value,
-            renameLabel = renameLabel.value,
-            packageId = packageId.value,
-            patchedPath = patchedApk.value?.absolutePath,
-            pendingInstallPaths = pendingInstall.map { it.absolutePath },
-            reportJson = patchReport.value?.let { AppJson.encode(it) },
-            scanElapsedMs = scanElapsedMs.longValue,
-            historyView = historyView.value,
-            currentHistoryUri = currentHistoryUri.value,
-            generation = sessionGeneration.incrementAndGet(),
-            analyzerVersion = SESSION_ANALYZER_VERSION,
-            excludedSplitNames = excludedSplitNames.value.toList()
-        )
-        val json = try {
-            AppJson.encode(snapshot)
-        } catch (_: Throwable) {
-            return
-        }
+        val profileCopy = profileState.value
+        val resultsCopy = results.toList()
+        val tamperCopy = tamperRisks.value
+        val selectedCopy = selectedFindings.toMap()
+        val reportCopy = patchReport.value
+        val sourceUriCopy = activeSourceUri
+        val targetNameCopy = targetName.value
+        val hasScannedCopy = hasScanned.value
+        val wasScanningCopy = isScanning.value
+        val wasImportingCopy = isImporting.value
+        val renameLabelCopy = renameLabel.value
+        val packageIdCopy = packageId.value
+        val patchedPathCopy = patchedApk.value?.absolutePath
+        val pendingPathsCopy = pendingInstall.map { it.absolutePath }
+        val scanElapsedCopy = scanElapsedMs.longValue
+        val historyViewCopy = historyView.value
+        val currentHistoryUriCopy = currentHistoryUri.value
+        val excludedCopy = excludedSplitNames.value.toList()
+        val generation = sessionGeneration.incrementAndGet()
         sessionScopeLaunch {
+            val snapshot = SessionSnapshot(
+                sourcePath = bundle?.source?.absolutePath,
+                sourceUri = sourceUriCopy,
+                targetName = targetNameCopy,
+                appInfoJson = info?.let { AppJson.encode(it) },
+                profileJson = profileCopy?.let { AppJson.encode(it) },
+                findingsJson = AppJson.encode(resultsCopy),
+                tamperJson = AppJson.encode(tamperCopy),
+                iconPng = encodeAppIconBase64(info?.icon),
+                selectedJson = AppJson.encode(selectedCopy),
+                hasScanned = hasScannedCopy,
+                wasScanning = wasScanningCopy,
+                wasImporting = wasImportingCopy,
+                renameLabel = renameLabelCopy,
+                packageId = packageIdCopy,
+                patchedPath = patchedPathCopy,
+                pendingInstallPaths = pendingPathsCopy,
+                reportJson = reportCopy?.let { AppJson.encode(it) },
+                scanElapsedMs = scanElapsedCopy,
+                historyView = historyViewCopy,
+                currentHistoryUri = currentHistoryUriCopy,
+                generation = generation,
+                analyzerVersion = SESSION_ANALYZER_VERSION,
+                excludedSplitNames = excludedCopy
+            )
+            val json = try {
+                AppJson.encode(snapshot)
+            } catch (_: Throwable) {
+                return@sessionScopeLaunch
+            }
             runCatching {
                 // Atomic publish: write temp file, then rename over the old one.
                 val tmp = File(appContext.filesDir, "session.json.tmp")
@@ -1481,6 +1507,9 @@ class ScannerViewModel @Inject constructor(
         currentJob = null
         patchJob?.cancel()
         patchJob = null
+        batchJob?.cancel()
+        batchJob = null
+        batchRunning.value = false
         results.clear()
         patchedApk.value = null
         patchReport.value = null
@@ -2467,6 +2496,15 @@ class ScannerViewModel @Inject constructor(
         currentJob = null
         patchJob?.cancel()
         patchJob = null
+        batchJob?.cancel()
+        batchJob = null
+        batchRunning.value = false
+        scanTickerJob?.cancel()
+        scanTickerJob = null
+        excludedSplitNames.value = emptySet()
+        scanDiff.value = null
+        scanDiffTitle.value = null
+        lastError.value = null
         results.clear()
         patchedApk.value = null
         patchReport.value = null

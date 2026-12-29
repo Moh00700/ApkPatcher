@@ -22,7 +22,10 @@ object DatabaseModule {
     fun provideDatabase(@dagger.hilt.android.qualifiers.ApplicationContext app: android.content.Context): AnalysisDatabase {
         return Room.databaseBuilder(app, AnalysisDatabase::class.java, "analysis.db")
             .addMigrations(AnalysisDatabase.MIGRATION_4_5)
-            .fallbackToDestructiveMigration(true)
+            // Upgrade paths must be explicit migrations (see schemas/
+            // exported by Room); only downgrades may fall back to a
+            // destructive rebuild instead of crashing.
+            .fallbackToDestructiveMigrationOnDowngrade(true)
             .build()
     }
 

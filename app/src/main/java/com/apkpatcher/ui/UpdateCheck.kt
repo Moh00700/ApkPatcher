@@ -53,5 +53,13 @@ fun parseLatestRelease(json: String, currentVersion: String): AvailableUpdate? {
     val release = AppJson.decodeOrNull<GitHubRelease>(json) ?: return null
     val tag = release.tag_name?.trim().orEmpty()
     if (tag.isEmpty() || !isNewerVersion(tag, currentVersion)) return null
-    return AvailableUpdate(version = tag.removePrefix("v").removePrefix("V"), url = release.html_url)
+    // Only ever offer links into this repo's own release pages; a
+    // malformed or hostile payload must not get a clickable URL.
+    val safeUrl = release.html_url?.takeIf {
+        it.startsWith("https://github.com/Moh00700/ApkPatcher/releases/")
+    }
+    return AvailableUpdate(
+        version = tag.removePrefix("v").removePrefix("V"),
+        url = safeUrl
+    )
 }

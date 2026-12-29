@@ -26,7 +26,7 @@ internal val TASK_STATE_NAME = Regex(
         "(?i)^(isRunning|isCancelled|isCanceled|isDone|isComplete|isCompleted|isFinished|isLoading|isBusy)$"
     )
 
-internal val AD_SHOW_NAME = Regex("(?i)(show.*ads)")
+internal val AD_SHOW_NAME = Regex("(?i)(show.*(ads|interstitial))")
 
 internal val SIGNATURE_CHECK_NAME = Regex(
         "(?i)(signature|signing|certificate|cert\\b|integrity|tamper|trusted|apk.?sig)"
@@ -112,6 +112,8 @@ internal val STRONG_NAMES = listOf(
         "hasSubscription", "hasPremium", "hasPro", "hasUnlocked", "hasEntitlement",
         "checkLicense", "verifyPurchase", "verifyLicense", "checkBilling",
         "getSubscriptionStatus", "isTrialExpired", "isFeatureEnabled",
+        "isInTrialPeriod", "isTrialActive", "hasActiveTrial", "isOnTrial",
+        "hasPremiumAccess", "canAccessPremium", "isMember", "hasMembership",
         "getEntitlementState", "getSubscriptionState", "getUserTier",
         "getAccountTier", "isPlus", "hasPlus", "isGold", "hasGold",
         "isPremiumUser", "isProUser", "isVipUser", "isPremiumMember", "isProMember",

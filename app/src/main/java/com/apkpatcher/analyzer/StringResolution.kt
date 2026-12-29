@@ -1,6 +1,7 @@
 package com.apkpatcher.analyzer
 
 import org.jf.dexlib2.Opcode
+import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
@@ -8,6 +9,10 @@ import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.StringReference
+import org.jf.dexlib2.iface.value.AnnotationEncodedValue
+import org.jf.dexlib2.iface.value.ArrayEncodedValue
+import org.jf.dexlib2.iface.value.EncodedValue
+import org.jf.dexlib2.iface.value.StringEncodedValue
 
 /**
  * String resolution for obfuscated keys: direct const-strings, move
@@ -16,6 +21,45 @@ import org.jf.dexlib2.iface.reference.StringReference
  * from ApkAnalyzer (god-file split); behavior is unchanged.
  */
 internal object StringResolution {
+
+    /**
+     * All string values carried by a method's annotations (annotation
+     * type names included), recursing into nested annotations/arrays.
+     * This surfaces Room `@Query("SELECT is_premium …")`, Retrofit
+     * `@GET("premium/status")` and similar declaration-site signals
+     * that never appear as instructions in the method body.
+     */
+    internal fun annotationStrings(method: Method): List<String> {
+        val out = ArrayList<String>()
+        for (annotation in method.annotations) {
+            out.add(annotation.type)
+            for (element in annotation.elements) {
+                collectAnnotationStrings(element.value, out, depth = 0)
+            }
+        }
+        return out
+    }
+
+    private fun collectAnnotationStrings(value: EncodedValue?, out: MutableList<String>, depth: Int) {
+        if (value == null || depth > 3) return
+        when (value) {
+            is StringEncodedValue -> out.add(value.value)
+            is AnnotationEncodedValue -> {
+                out.add(value.type)
+                for (element in value.elements) {
+                    collectAnnotationStrings(element.value, out, depth + 1)
+                }
+            }
+            is ArrayEncodedValue -> {
+                for (item in value.value) collectAnnotationStrings(item, out, depth + 1)
+            }
+            else -> Unit
+        }
+    }
+
+    /** True when the method carries an `@JavascriptInterface` annotation. */
+    internal fun hasJavascriptInterfaceAnnotation(method: Method): Boolean =
+        method.annotations.any { it.type.contains("JavascriptInterface") }
 
 internal fun stringKeyBefore(
     instructions: List<Instruction>,

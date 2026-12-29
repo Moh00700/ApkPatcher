@@ -47,6 +47,13 @@ kotlin {
     }
 }
 
+// Room exports its schema here (exportSchema = true) so future
+// migrations are written against a committed v5 baseline instead of
+// guessing. The first CI build generates app/schemas/5.json.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.apkpatcher"
     compileSdk = 35

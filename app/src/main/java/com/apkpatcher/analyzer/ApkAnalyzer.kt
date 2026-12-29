@@ -143,6 +143,9 @@ data class AnalysisResult(
      * merely somewhere in a possibly large method body.
      */
     val windowedGate: Boolean = false,
+    /** True when a premium signal was found in the method's annotations
+     *  (Room @Query SQL, Retrofit path, @JavascriptInterface bridge). */
+    val annotationGate: Boolean = false,
     /** Per-package learning: times this signature was applied for this package. */
     val learnedApplied: Int = 0,
     /** Per-package learning: times this signature was skipped/deselected. */
@@ -378,7 +381,8 @@ object ApkAnalyzer {
         val branchTakeTarget: Boolean = false,
         val storageBackend: String? = null,
         val sdkName: String? = null,
-        val windowedGate: Boolean = false
+        val windowedGate: Boolean = false,
+        val annotationGate: Boolean = false
     )
 
     private data class Body(
@@ -1246,6 +1250,33 @@ object ApkAnalyzer {
                         evidence.add("reactive premium holder forced false")
                     }
 
+                    // Annotation-carried premium signals: Room @Query SQL,
+                    // Retrofit paths, and @JavascriptInterface bridges
+                    // whose premium meaning lives in annotations rather
+                    // than in the method body instructions.
+                    val annotationHit = if (impl != null &&
+                        (isBoolRet || returnTypeName == "Ljava/lang/Object;")
+                    ) {
+                        StringResolution.annotationStrings(method)
+                            .firstOrNull { PREMIUM_FIELD.containsMatchIn(it) }
+                    } else {
+                        null
+                    }
+                    val jsBridgeGate = impl != null && isBoolRet &&
+                        StringResolution.hasJavascriptInterfaceAnnotation(method) &&
+                        (strong || effectiveContext || stringHit)
+                    val annotationGate = (annotationHit != null || jsBridgeGate) &&
+                        !isUiShowPredicateName(methodName)
+                    if (annotationGate && evidence.size < 6) {
+                        evidence.add(
+                            when {
+                                annotationHit != null ->
+                                    "annotation premium signal \"${annotationHit.take(48)}\""
+                                else -> "@JavascriptInterface bridge gate"
+                            }
+                        )
+                    }
+
                     // Feature-flag / remote-config SDK boolean wrapper over a premium key.
                     val featureFlagKey = if (couldFeatureFlagSdk && hasFeatureFlagCall) {
                         detectFeatureFlagSdkWrapper(method, instructions)
@@ -1660,7 +1691,7 @@ object ApkAnalyzer {
                     }
 
                     if (!strong && !structural && !taskStateGetter && !mapPremiumGate &&
-                        !purchaseMapGate &&
+                        !purchaseMapGate && !annotationGate &&
                         !fieldGate && !licenseGate && !cryptoGate && !coroutineGate &&
                         !tamperCheck && !installerSpoof && !trackerInit &&
                         !signatureHash && !delegateGate && !promotedGetter &&
@@ -1677,7 +1708,7 @@ object ApkAnalyzer {
                     val directEvidence = strong || fieldGate || licenseGate ||
                         cryptoGate || coroutineGate || tamperCheck || installerSpoof ||
                         trackerInit || signatureHash || delegateGate || promotedGetter ||
-                        purchaseMapGate || mapPremiumGate || enumStateGate || entitlementFlag || featureGate || setterForce ||
+                        purchaseMapGate || annotationGate || mapPremiumGate || enumStateGate || entitlementFlag || featureGate || setterForce ||
                         prefWrite || expiryGate || adShowGate || jsonDefaultFlip ||
                         featureFlagSdk || prefReadDefaultFlip || prefWrapperGate ||
                         flowGate || tierSwitchGate ||
@@ -1764,7 +1795,8 @@ object ApkAnalyzer {
                         branchTakeTarget = body.branchTakeTarget,
                         storageBackend = storageBackend,
                         sdkName = sdkName,
-                        windowedGate = windowedGate
+                        windowedGate = windowedGate,
+                        annotationGate = annotationGate
                     )
                 }
             }
@@ -1989,6 +2021,7 @@ object ApkAnalyzer {
                 c.enumStateGate ||
                 c.mapPremiumGate ||
                 c.purchaseMapGate ||
+                c.annotationGate ||
                 c.entitlementFlag ||
                 c.featureGate ||
                 c.setterForce ||
@@ -2089,6 +2122,7 @@ object ApkAnalyzer {
             if (c.enumStateGate) bonus(18, "enum-state gate")
             if (c.mapPremiumGate) bonus(18, "storage-map premium key")
             if (c.purchaseMapGate) bonus(18, "purchase-map lookup")
+            if (c.annotationGate) bonus(18, "annotation premium signal")
             if (c.windowedGate) bonus(18, "premium key beside storage/SDK call (windowed)")
             if (c.entitlementFlag) bonus(18, "entitlement-flag getter")
             if (c.featureGate) bonus(18, "feature-set membership gate")
@@ -2135,7 +2169,7 @@ object ApkAnalyzer {
         val phaseB = phaseBBase + cheapScored.filter { cs ->
             val c = cs.candidate
             (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate ||
-                c.purchaseMapGate || c.delegateGate || c.setterForce) &&
+                c.purchaseMapGate || c.annotationGate || c.delegateGate || c.setterForce) &&
                 phaseBBase.none { it.candidate.signature == c.signature }
         }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore, cheapBreakdown) ->
@@ -2190,7 +2224,7 @@ object ApkAnalyzer {
                 it.confidence >= MIN_CONFIDENCE ||
                     it.candidate.tierSwitchGate || it.candidate.enumSourceGate ||
                     it.candidate.mapPremiumGate || it.candidate.purchaseMapGate ||
-                    it.candidate.delegateGate || it.candidate.setterForce
+                    it.candidate.annotationGate || it.candidate.delegateGate || it.candidate.setterForce
             }
             .sortedWith(
                 compareBy<Scored> { it.tier }
@@ -2213,7 +2247,7 @@ object ApkAnalyzer {
         for (s in unique) {
             if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate ||
                     s.candidate.mapPremiumGate || s.candidate.purchaseMapGate ||
-                    s.candidate.delegateGate || s.candidate.setterForce) &&
+                    s.candidate.annotationGate || s.candidate.delegateGate || s.candidate.setterForce) &&
                 topSigs.add(s.candidate.signature)
             ) {
                 top.add(s)
@@ -3534,7 +3568,7 @@ object ApkAnalyzer {
             candidate.signatureHash -> AnalysisResult.Type.TAMPER_CHECK
             candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
             isRoot -> AnalysisResult.Type.ROOT_GATE
-            candidate.delegateGate -> AnalysisResult.Type.PREMIUM_CHECK
+            candidate.delegateGate || candidate.annotationGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
             candidate.enumStateGate -> AnalysisResult.Type.BILLING_GATE
             candidate.mapPremiumGate -> AnalysisResult.Type.BILLING_GATE
@@ -3839,6 +3873,7 @@ object ApkAnalyzer {
                 candidate.featureFlagSdk ||
                 candidate.prefReadDefaultFlip ||
                 candidate.purchaseMapGate ||
+                (candidate.annotationGate && isBooleanReturn(candidate.returnType)) ||
                 candidate.setterForce ||
                 candidate.longExpiryGate ||
                 candidate.reactiveAccessor ||
@@ -3872,6 +3907,7 @@ object ApkAnalyzer {
                 candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
                 candidate.enumStateGate || candidate.mapPremiumGate ||
                 candidate.purchaseMapGate ||
+                (candidate.annotationGate && isBooleanReturn(candidate.returnType)) ||
                 (candidate.windowedGate && isBooleanReturn(candidate.returnType)) ||
                 (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
                 candidate.flowGate || candidate.tierSwitchGate ||
@@ -3957,6 +3993,7 @@ object ApkAnalyzer {
             featureFlagSdk = candidate.featureFlagSdk,
             prefReadDefaultFlip = candidate.prefReadDefaultFlip,
             purchaseMapGate = candidate.purchaseMapGate,
+            annotationGate = candidate.annotationGate,
             longExpiryGate = candidate.longExpiryGate,
             reactiveAccessor = candidate.reactiveAccessor,
             reactiveFlip = candidate.reactiveFlip,

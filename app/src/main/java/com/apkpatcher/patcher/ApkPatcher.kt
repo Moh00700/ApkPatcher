@@ -4799,8 +4799,25 @@ object ApkPatcher {
         val crc: Long,
         val compressedSize: Long,
         val size: Long,
+        /** Original DOS time/date for unmodified entries (1980-01-01 default). */
+        val dosTime: Int = 0,
+        val dosDate: Int = 0x21,
         val open: () -> InputStream
     )
+
+    /** DOS date/time pair from an epoch-millis zip entry time (1980-01-01 fallback). */
+    private fun dosTimeDateFromMillis(timeMs: Long): Pair<Int, Int> {
+        if (timeMs <= 0L) return 0 to 0x21
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = timeMs }
+        val year = cal.get(java.util.Calendar.YEAR).coerceIn(1980, 2107)
+        val dosDate = ((year - 1980) shl 9) or
+            ((cal.get(java.util.Calendar.MONTH) + 1) shl 5) or
+            cal.get(java.util.Calendar.DAY_OF_MONTH)
+        val dosTime = (cal.get(java.util.Calendar.HOUR_OF_DAY) shl 11) or
+            (cal.get(java.util.Calendar.MINUTE) shl 5) or
+            (cal.get(java.util.Calendar.SECOND) / 2)
+        return dosTime to dosDate
+    }
 
     private fun repack(
         inputApk: File,
@@ -4835,8 +4852,9 @@ object ApkPatcher {
                 }
 
                 if (entry.isDirectory) {
+                    val (dirTime, dirDate) = dosTimeDateFromMillis(entry.time)
                     entries.add(
-                        OutEntry(name, ZipEntry.STORED, 4, 0, 0, 0) {
+                        OutEntry(name, ZipEntry.STORED, 4, 0, 0, 0, dosTime = dirTime, dosDate = dirDate) {
                             ByteArrayInputStream(ByteArray(0))
                         }
                     )
@@ -4853,8 +4871,12 @@ object ApkPatcher {
                     // 16 KB alignment keeps native libraries loadable on both
                     // 4 KB and 16 KB page-size Android devices.
                     val alignment = if (name.endsWith(".so")) 16384 else 4
+                    val (storedTime, storedDate) = dosTimeDateFromMillis(entry.time)
                     entries.add(
-                        OutEntry(name, ZipEntry.STORED, alignment, entry.crc, entry.size, entry.size) {
+                        OutEntry(
+                            name, ZipEntry.STORED, alignment, entry.crc, entry.size, entry.size,
+                            dosTime = storedTime, dosDate = storedDate
+                        ) {
                             zip.getInputStream(entry)
                         }
                     )
@@ -4884,8 +4906,12 @@ object ApkPatcher {
                         }
                     }
 
+                    val (deflatedTime, deflatedDate) = dosTimeDateFromMillis(entry.time)
                     entries.add(
-                        OutEntry(name, ZipEntry.DEFLATED, 0, crc.value, tmp.length(), size) {
+                        OutEntry(
+                            name, ZipEntry.DEFLATED, 0, crc.value, tmp.length(), size,
+                            dosTime = deflatedTime, dosDate = deflatedDate
+                        ) {
                             tmp.inputStream()
                         }
                     )
@@ -4897,6 +4923,11 @@ object ApkPatcher {
     }
 
     private fun writeZip(outFile: File, entries: List<OutEntry>) {
+        // The non-Zip64 central directory stores counts in 16 bits;
+        // fail loudly instead of silently truncating on huge APKs.
+        require(entries.size <= 0xFFFF) {
+            "APK has too many entries (${entries.size}) for the non-Zip64 repacker (max 65535)."
+        }
         outFile.parentFile?.mkdirs()
 
         RandomAccessFile(outFile, "rw").use { raf ->
@@ -4908,7 +4939,11 @@ object ApkPatcher {
                 val crc: Long,
                 val compressedSize: Long,
                 val size: Long,
-                val localOffset: Long
+                val localOffset: Long,
+                val flags: Int,
+                val versionNeeded: Int,
+                val dosTime: Int,
+                val dosDate: Int
             )
 
             val records = ArrayList<CdRecord>()
@@ -4931,12 +4966,17 @@ object ApkPatcher {
                     extra[5] = ((e.alignment ushr 8) and 0xFF).toByte()
                 }
 
+                // Bit 11 (0x0800): entry name is UTF-8. Set it only when
+                // the name actually needs it; version needed rises to
+                // 63 (Zip 6.3) for flagged entries, per spec.
+                val utf8Flag = if (nameBytes.any { it < 0 }) 0x0800 else 0
+                val versionNeeded = if (utf8Flag != 0) 63 else 20
                 raf.writeU32(0x04034b50L)   // local file header
-                raf.writeU16(20)            // version needed
-                raf.writeU16(0)             // flags
+                raf.writeU16(versionNeeded) // version needed
+                raf.writeU16(utf8Flag)      // flags
                 raf.writeU16(e.method)
-                raf.writeU16(0)             // time
-                raf.writeU16(0x21)          // date (1980-01-01)
+                raf.writeU16(e.dosTime)     // time
+                raf.writeU16(e.dosDate)     // date
                 raf.writeU32(e.crc)
                 raf.writeU32(e.compressedSize)
                 raf.writeU32(e.size)
@@ -4954,18 +4994,23 @@ object ApkPatcher {
                     }
                 }
 
-                records.add(CdRecord(nameBytes, e.method, e.crc, e.compressedSize, e.size, localOffset))
+                records.add(
+                    CdRecord(
+                        nameBytes, e.method, e.crc, e.compressedSize, e.size, localOffset,
+                        utf8Flag, versionNeeded, e.dosTime, e.dosDate
+                    )
+                )
             }
 
             val cdStart = raf.filePointer
             for (r in records) {
                 raf.writeU32(0x02014b50L)   // central directory header
                 raf.writeU16(20)            // version made by
-                raf.writeU16(20)            // version needed
-                raf.writeU16(0)             // flags
+                raf.writeU16(r.versionNeeded) // version needed
+                raf.writeU16(r.flags)       // flags
                 raf.writeU16(r.method)
-                raf.writeU16(0)             // time
-                raf.writeU16(0x21)          // date
+                raf.writeU16(r.dosTime)     // time
+                raf.writeU16(r.dosDate)     // date
                 raf.writeU32(r.crc)
                 raf.writeU32(r.compressedSize)
                 raf.writeU32(r.size)

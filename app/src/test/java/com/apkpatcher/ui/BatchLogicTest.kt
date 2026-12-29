@@ -23,16 +23,26 @@ class BatchLogicTest {
     @Test
     fun parseLatestReleaseOnlyNewer() {
         val newer = parseLatestRelease(
-            """{"tag_name":"v1.2.0","html_url":"https://example.test/r"}""",
+            """{"tag_name":"v1.2.0","html_url":"https://github.com/Moh00700/ApkPatcher/releases/tag/v1.2.0"}""",
             currentVersion = "1.1.0"
         )
         assertEquals("1.2.0", newer?.version)
-        assertEquals("https://example.test/r", newer?.url)
+        assertEquals(
+            "https://github.com/Moh00700/ApkPatcher/releases/tag/v1.2.0",
+            newer?.url
+        )
         assertEquals(
             null,
             parseLatestRelease("""{"tag_name":"v1.0.0"}""", currentVersion = "1.1.0")
         )
         assertEquals(null, parseLatestRelease("not json", currentVersion = "1.0"))
+        // Hostile/off-repo release URLs are stripped, never offered.
+        val hostile = parseLatestRelease(
+            """{"tag_name":"v9.9.9","html_url":"https://example.test/evil.apk"}""",
+            currentVersion = "1.0"
+        )
+        assertEquals("9.9.9", hostile?.version)
+        assertEquals(null, hostile?.url)
     }
 
     @Test

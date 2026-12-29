@@ -5,7 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [ScanRecord::class], version = 5, exportSchema = false)
+@Database(entities = [ScanRecord::class], version = 5, exportSchema = true)
 public abstract class AnalysisDatabase : RoomDatabase() {
     abstract fun scanHistoryDao(): ScanHistoryDao
 

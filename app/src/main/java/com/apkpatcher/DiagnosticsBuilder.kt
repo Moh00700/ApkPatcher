@@ -24,8 +24,8 @@ fun build(vm: ScannerViewModel): String = buildString {
     )
     appendLine(
         "Battery: ${vm.batteryLevelPercent.intValue}% " +
-            if (vm.batteryCharging.value) "(charging)" else "(on battery)" +
-            if (vm.powerSaveMode.value) ", power saver on" else ""
+            (if (vm.batteryCharging.value) "(charging)" else "(on battery)") +
+            (if (vm.powerSaveMode.value) ", power saver on" else "")
     )
     appendLine()
     appendLine("Settings")
