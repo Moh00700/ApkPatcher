@@ -1,5 +1,6 @@
 package com.apkpatcher
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Context
@@ -56,6 +57,8 @@ import com.apkpatcher.ui.isRecommendedGate
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
+import com.apkpatcher.util.MemoryWatchdogLogic
+import com.apkpatcher.util.ScanCacheKey
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -64,8 +67,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -197,6 +204,8 @@ class ScannerViewModel @Inject constructor(
     /** Consistent haptics master toggle (Settings). */
     val hapticsEnabled = mutableStateOf(true)
     /** Latest battery snapshot for the particle policy and diagnostics. */
+    /** Times the memory watchdog stopped a scan early this session. */
+    val memoryWatchdogTrips = mutableIntStateOf(0)
     val batteryLevelPercent = mutableIntStateOf(100)
     val batteryCharging = mutableStateOf(false)
     val powerSaveMode = mutableStateOf(false)
@@ -727,6 +736,41 @@ class ScannerViewModel @Inject constructor(
         persistPackageMemory()
     }
 
+    private fun scanCacheDir(): File =
+        File(appContext.filesDir, "scan-cache").apply { mkdirs() }
+
+    private fun loadScanCache(key: String): List<AnalysisResult>? {
+        val file = File(scanCacheDir(), "$key.json")
+        if (!file.isFile) return null
+        return try {
+            gson.fromJson<List<AnalysisResult>>(file.readText(Charsets.UTF_8), findingsListType)
+                ?.map {
+                    it.copy(
+                        steps = it.steps.orEmpty(),
+                        evidence = it.evidence.orEmpty(),
+                        scoreBreakdown = it.scoreBreakdown.orEmpty(),
+                        callerSignatures = it.callerSignatures.orEmpty()
+                    )
+                }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun saveScanCache(key: String, findings: List<AnalysisResult>) {
+        try {
+            val dir = scanCacheDir()
+            File(dir, "$key.json").writeText(gson.toJson(findings), Charsets.UTF_8)
+            // Keep the cache bounded: newest three entries only.
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+            files.drop(3).forEach { it.delete() }
+        } catch (_: Throwable) {
+            // Cache is best-effort; never fail a scan over it.
+        }
+    }
+
     fun onConfettiChange(enabled: Boolean) {
         confettiEnabled.value = enabled
         prefs.edit { putBoolean(KEY_CONFETTI, enabled) }
@@ -1186,6 +1230,26 @@ class ScannerViewModel @Inject constructor(
             while (true) {
                 delay(250)
                 scanElapsedMs.longValue = System.currentTimeMillis() - scanStartedAtMs
+                // Memory watchdog: stop the scan gracefully under memory
+                // pressure instead of being killed (partial findings are
+                // already checkpointed via persistSession).
+                val runtime = Runtime.getRuntime()
+                val usedHeap = runtime.totalMemory() - runtime.freeMemory()
+                val availInfo = ActivityManager.MemoryInfo()
+                val activityManager =
+                    appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                activityManager?.getMemoryInfo(availInfo)
+                if (MemoryWatchdogLogic.shouldStop(
+                        usedHeap, runtime.maxMemory(), availInfo.availMem
+                    )
+                ) {
+                    memoryWatchdogTrips.intValue++
+                    errorMessage.value =
+                        "Scan stopped early: device memory pressure (watchdog). " +
+                            "Partial findings are kept — try a smaller bundle or free RAM first."
+                    currentJob?.cancel()
+                    break
+                }
             }
         }
         ScanForegroundService.setStatus("Scanning app…")
@@ -1204,23 +1268,52 @@ class ScannerViewModel @Inject constructor(
                     "ApkPatcher",
                     "Scanning ${bundle.base.name} (+${bundle.splits.size} splits), engine=$engine"
                 )
-                analyzeDexBundle(bundle.allApks, thisJob)
-                persistSession()
-                for (apk in bundle.allApks) {
-                    analyzeAux(apk, thisJob, bundle.base)
+                // Incremental rescan cache: the exact same bundle with the
+                // same options reuses the previous findings instead of
+                // re-running every pass.
+                val cacheKey = try {
+                    ScanCacheKey.compute(
+                        bundle.allApks, SESSION_ANALYZER_VERSION, includeThirdParty.value
+                    )
+                } catch (_: Throwable) {
+                    null
                 }
-                persistSession()
-                for (apk in bundle.allApks) {
-                    analyzeAssets(apk, thisJob)
-                }
-                persistSession()
-                analyzeNativeResources(bundle.allApks, thisJob)
-                persistSession()
-                analyzeEngine(bundle.allApks, engine, thisJob)
-                if (currentJob !== thisJob || thisJob?.isActive != true) return@launch
-
-                val snapshot = withContext(Dispatchers.Main) {
-                    if (currentJob === thisJob) results.toList() else emptyList()
+                val cachedFindings = cacheKey?.let { loadScanCache(it) }
+                val snapshot: List<AnalysisResult>
+                if (cachedFindings != null) {
+                    withContext(Dispatchers.Main) {
+                        if (currentJob === thisJob) {
+                            results.clear()
+                            results.addAll(cachedFindings)
+                        }
+                    }
+                    snapshot = cachedFindings
+                } else {
+                    analyzeDexBundle(bundle.allApks, thisJob)
+                    persistSession()
+                    if (currentJob !== thisJob || thisJob?.isActive != true) return@launch
+                    // Auxiliary phases run in parallel: per-file PairIP and
+                    // asset scans are mostly IO, native/engine scans read
+                    // disjoint files, and every helper appends results on
+                    // the Main thread, so ordering stays deterministic.
+                    setScanPhase("Scanning assets…")
+                    coroutineScope {
+                        val jobs = mutableListOf<Deferred<Unit>>()
+                        for (apk in bundle.allApks) {
+                            jobs += async { analyzeAux(apk, thisJob, bundle.base) }
+                            jobs += async { analyzeAssets(apk, thisJob) }
+                        }
+                        jobs += async { analyzeNativeResources(bundle.allApks, thisJob) }
+                        jobs += async { analyzeEngine(bundle.allApks, engine, thisJob) }
+                        jobs.awaitAll()
+                    }
+                    persistSession()
+                    if (currentJob !== thisJob || thisJob?.isActive != true) return@launch
+                    val fresh = withContext(Dispatchers.Main) {
+                        if (currentJob === thisJob) results.toList() else emptyList()
+                    }
+                    if (cacheKey != null) saveScanCache(cacheKey, fresh)
+                    snapshot = fresh
                 }
                 if (currentJob !== thisJob) return@launch
                 setScanPhase("Preparing patch previews…")
@@ -1726,6 +1819,8 @@ class ScannerViewModel @Inject constructor(
         appendLine("  server-enforced: ${results.count { it.serverEnforced }}, risky: ${results.count { it.risky }}, third-party: ${results.count { it.thirdParty }}")
         appendLine("  scan phase: ${scanPhase.value.ifBlank { "(idle)" }}, progress: ${(scanProgress.floatValue * 100).toInt()}%, elapsedMs: ${scanElapsedMs.longValue}")
         appendLine("  learned memory: ${packageMemory.values.sumOf { e -> e.applied.values.sum() }} applied outcome(s), ${packageMemory.values.sumOf { e -> e.skipped.values.sum() }} skipped outcome(s)")
+        appendLine("  memory watchdog trips: ${memoryWatchdogTrips.intValue}")
+        appendLine("  scan cache entries: ${scanCacheDir().listFiles()?.count { it.name.endsWith(".json") } ?: 0}")
         errorMessage.value?.let { appendLine("  last error: $it") }
         appendLine()
         val report = patchReport.value

@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "ApkPatcher"
 include(":app")
+include(":macrobenchmark")

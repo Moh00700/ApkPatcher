@@ -21,6 +21,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.apkpatcher.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,12 +44,12 @@ fun RiskSummaryCard(summary: RiskSummary) {
         RiskLevel.LOW -> greenColor()
     }
     val segments = listOf(
-        "Signature checks" to summary.signatureChecks,
-        "Integrity checks" to summary.integrityChecks,
-        "Server-enforced" to summary.serverEnforced,
-        "Risky getters" to summary.riskyGetters,
-        "Manual-only SDK" to summary.manualOnlySdk,
-        "PairIP guards" to summary.pairIpGuards
+        stringResource(R.string.risk_signature_checks) to summary.signatureChecks,
+        stringResource(R.string.risk_integrity_checks) to summary.integrityChecks,
+        stringResource(R.string.risk_server_enforced) to summary.serverEnforced,
+        stringResource(R.string.risk_risky_getters) to summary.riskyGetters,
+        stringResource(R.string.risk_manual_only_sdk) to summary.manualOnlySdk,
+        stringResource(R.string.risk_pairip_guards) to summary.pairIpGuards
     )
     val segmentColors = listOf(
         redColor(), purpleColor(), orangeColor(),
@@ -63,7 +67,8 @@ fun RiskSummaryCard(summary: RiskSummary) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Risk summary",
+                    stringResource(R.string.risk_summary),
+                    modifier = Modifier.semantics { heading() },
                     color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -141,7 +146,7 @@ fun RiskSummaryCard(summary: RiskSummary) {
             if (summary.total == 0) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "No signature, integrity, server-enforcement or risky-getter signals were detected in this scan.",
+                    stringResource(R.string.risk_none_detected),
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp

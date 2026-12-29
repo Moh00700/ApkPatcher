@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import com.apkpatcher.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,21 +69,21 @@ internal fun BottomNav(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.START,
                 selectedTab = selected,
-                label = "Start",
+                label = stringResource(R.string.nav_start),
                 onClick = onStart
             ) { color -> HomeIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.SCAN,
                 selectedTab = selected,
-                label = "Scan",
+                label = stringResource(R.string.nav_scan),
                 onClick = onScanTab
             ) { color -> SearchIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.PATCH,
                 selectedTab = selected,
-                label = "Patch",
+                label = stringResource(R.string.nav_patch),
                 badgeCount = patchCount,
                 onClick = onPatch
             ) { color -> WrenchIcon(color = color, modifier = Modifier.size(23.dp)) }
@@ -89,14 +91,14 @@ internal fun BottomNav(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.HISTORY,
                 selectedTab = selected,
-                label = "History",
+                label = stringResource(R.string.nav_history),
                 onClick = onHistory
             ) { color -> ClockIcon(color = color, modifier = Modifier.size(23.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.SETTINGS,
                 selectedTab = selected,
-                label = "Settings",
+                label = stringResource(R.string.nav_settings),
                 onClick = onSettings
             ) { color -> GearIcon(color = color, modifier = Modifier.size(23.dp)) }
         }
@@ -172,8 +174,7 @@ private fun BottomNavItem(
             label,
             color = if (selected) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.85f),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 11.sp,
-            maxLines = 1
+            fontSize = 11.sp
         )
     }
 }
@@ -195,20 +196,20 @@ internal fun SideNavRail(
         modifier = modifier,
         containerColor = scheme.surfaceVariant
     ) {
-        SideNavRailItem(BottomTab.START, selected, "Start", onStart) { color ->
+        SideNavRailItem(BottomTab.START, selected, stringResource(R.string.nav_start), onStart) { color ->
             HomeIcon(color = color, modifier = Modifier.size(23.dp))
         }
-        SideNavRailItem(BottomTab.SCAN, selected, "Scan", onScanTab) { color ->
+        SideNavRailItem(BottomTab.SCAN, selected, stringResource(R.string.nav_scan), onScanTab) { color ->
             SearchIcon(color = color, modifier = Modifier.size(23.dp))
         }
-        SideNavRailItem(BottomTab.PATCH, selected, "Patch", onPatch, patchCount) { color ->
+        SideNavRailItem(BottomTab.PATCH, selected, stringResource(R.string.nav_patch), onPatch, patchCount) { color ->
             WrenchIcon(color = color, modifier = Modifier.size(23.dp))
         }
-        SideNavRailItem(BottomTab.HISTORY, selected, "History", onHistory) { color ->
+        SideNavRailItem(BottomTab.HISTORY, selected, stringResource(R.string.nav_history), onHistory) { color ->
             ClockIcon(color = color, modifier = Modifier.size(23.dp))
         }
         Spacer(Modifier.weight(1f))
-        SideNavRailItem(BottomTab.SETTINGS, selected, "Settings", onSettings) { color ->
+        SideNavRailItem(BottomTab.SETTINGS, selected, stringResource(R.string.nav_settings), onSettings) { color ->
             GearIcon(color = color, modifier = Modifier.size(23.dp))
         }
     }
@@ -262,8 +263,7 @@ private fun SideNavRailItem(
             Text(
                 label,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 11.sp,
-                maxLines = 1
+                fontSize = 11.sp
             )
         }
     )

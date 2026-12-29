@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.res.stringResource
+import com.apkpatcher.R
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -694,8 +696,8 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Include third-party classes",
-                    subtitle = "Off by default. Shows SDK/library findings for analysis only; they are never auto-patched. Rescan to include them.",
+                    title = stringResource(R.string.setting_include_third_party),
+                    subtitle = stringResource(R.string.setting_include_third_party_sub),
                     checked = includeThirdParty,
                     onChange = onIncludeThirdPartyChange,
                     accent = blueColor()
@@ -703,8 +705,8 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Auto-select patchable findings",
-                    subtitle = "Pre-check only high-confidence gates; review the rest manually.",
+                    title = stringResource(R.string.setting_auto_select),
+                    subtitle = stringResource(R.string.setting_auto_select_sub),
                     checked = autoSelectAll,
                     onChange = onAutoSelectAllChange,
                     accent = greenColor()
@@ -712,8 +714,8 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Save scan history",
-                    subtitle = "Keep recent scans in the local database on this device.",
+                    title = stringResource(R.string.setting_save_history),
+                    subtitle = stringResource(R.string.setting_save_history_sub),
                     checked = saveHistory,
                     onChange = onSaveHistoryChange,
                     accent = orangeColor()
@@ -721,8 +723,8 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Learn per package",
-                    subtitle = "Remember gates you applied for each app package and pre-check them next scan. Stored only on this device.",
+                    title = stringResource(R.string.setting_learn_per_package),
+                    subtitle = stringResource(R.string.setting_learn_per_package_sub),
                     checked = learnPerPackage,
                     onChange = onLearnPerPackageChange,
                     accent = greenColor()
@@ -730,9 +732,9 @@ fun SettingsContent(
                 if (learnedPackageCount > 0) {
                     PreferenceDivider()
                     PreferenceActionRow(
-                        title = "Forget learned packages",
-                        subtitle = "$learnedPackageCount package(s) with applied gates remembered.",
-                        actionLabel = "Clear",
+                        title = stringResource(R.string.setting_forget_learned),
+                        subtitle = stringResource(R.string.setting_forget_learned_sub, learnedPackageCount),
+                        actionLabel = stringResource(R.string.action_clear),
                         onClick = onClearPackageMemory,
                         accent = orangeColor()
                     ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
@@ -740,7 +742,7 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Battery-aware particles",
+                    title = stringResource(R.string.setting_battery_aware_particles),
                     subtitle = batteryParticlesSubtitle(
                         batteryLevelPercent, batteryCharging, powerSaveMode
                     ),
@@ -751,17 +753,17 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = true,
-                    title = "Haptics",
-                    subtitle = "Consistent tap feedback: tab and selection ticks, a stronger buzz for confirm and destructive actions.",
+                    title = stringResource(R.string.setting_haptics),
+                    subtitle = stringResource(R.string.setting_haptics_sub),
                     checked = hapticsEnabled,
                     onChange = onHapticsChange,
                     accent = blueColor()
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
-                    title = "Export diagnostics",
-                    subtitle = "App/device versions, settings, scan statistics and the last patch report as a text file for bug reports.",
-                    actionLabel = "Export",
+                    title = stringResource(R.string.setting_export_diagnostics),
+                    subtitle = stringResource(R.string.setting_export_diagnostics_sub),
+                    actionLabel = stringResource(R.string.action_export),
                     onClick = {
                         haptics(AppHaptic.CONFIRM)
                         onExportDiagnostics()
@@ -770,9 +772,9 @@ fun SettingsContent(
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
-                    title = "Install permission",
-                    subtitle = "Allow ApkPatcher to install patched APKs.",
-                    actionLabel = "Open",
+                    title = stringResource(R.string.setting_install_permission),
+                    subtitle = stringResource(R.string.setting_install_permission_sub),
+                    actionLabel = stringResource(R.string.action_open),
                     onClick = onOpenInstallSettings,
                     accent = tealColor()
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
@@ -907,7 +909,7 @@ fun SettingsContent(
                 PreferenceActionRow(
                     title = "Cache",
                     subtitle = "Imported APK copies, extracted bundles and patcher work files currently use $cacheSizeLabel. Clearing also unloads the currently imported app; saved history and settings are kept.",
-                    actionLabel = "Clear",
+                    actionLabel = stringResource(R.string.action_clear),
                     onClick = onClearCache,
                     accent = purpleColor()
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }

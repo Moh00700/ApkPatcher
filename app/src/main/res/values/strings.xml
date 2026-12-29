@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ApkPatcher</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_start">Start</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_patch">Patch</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Primary scan actions -->
+    <string name="scan_analyze">Scan &amp; analyze</string>
+    <string name="scan_analyze_again">Scan &amp; analyze again</string>
+    <string name="choose_apk_or_bundle">Choose APK or bundle</string>
+    <string name="stop_scan">Stop scan</string>
+    <string name="new_scan">New scan</string>
+    <string name="loading_app_info">Loading app info\u2026</string>
+    <string name="findings">Findings</string>
+    <string name="close">Close</string>
+
+    <!-- Risk summary -->
+    <string name="risk_summary">Risk summary</string>
+    <string name="risk_signature_checks">Signature checks</string>
+    <string name="risk_integrity_checks">Integrity checks</string>
+    <string name="risk_server_enforced">Server-enforced</string>
+    <string name="risk_risky_getters">Risky getters</string>
+    <string name="risk_manual_only_sdk">Manual-only SDK</string>
+    <string name="risk_pairip_guards">PairIP guards</string>
+    <string name="risk_none_detected">No signature, integrity, server-enforcement or risky-getter signals were detected in this scan.</string>
+
+    <!-- Settings rows -->
+    <string name="setting_include_third_party">Include third-party classes</string>
+    <string name="setting_include_third_party_sub">Off by default. Shows SDK/library findings for analysis only; they are never auto-patched. Rescan to include them.</string>
+    <string name="setting_auto_select">Auto-select patchable findings</string>
+    <string name="setting_auto_select_sub">Pre-check only high-confidence gates; review the rest manually.</string>
+    <string name="setting_save_history">Save scan history</string>
+    <string name="setting_save_history_sub">Keep recent scans in the local database on this device.</string>
+    <string name="setting_learn_per_package">Learn per package</string>
+    <string name="setting_learn_per_package_sub">Remember gates you applied for each app package and pre-check them next scan. Stored only on this device.</string>
+    <string name="setting_forget_learned">Forget learned packages</string>
+    <string name="setting_forget_learned_sub">%1$d package(s) with applied gates remembered.</string>
+    <string name="setting_battery_aware_particles">Battery-aware particles</string>
+    <string name="setting_haptics">Haptics</string>
+    <string name="setting_haptics_sub">Consistent tap feedback: tab and selection ticks, a stronger buzz for confirm and destructive actions.</string>
+    <string name="setting_export_diagnostics">Export diagnostics</string>
+    <string name="setting_export_diagnostics_sub">App/device versions, settings, scan statistics and the last patch report as a text file for bug reports.</string>
+    <string name="setting_install_permission">Install permission</string>
+    <string name="setting_install_permission_sub">Allow ApkPatcher to install patched APKs.</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_open">Open</string>
+    <string name="action_export">Export</string>
+</resources>

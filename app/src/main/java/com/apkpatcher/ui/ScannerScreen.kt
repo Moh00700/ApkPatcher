@@ -70,7 +70,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
@@ -82,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.InstalledAppItem
+import androidx.compose.ui.res.stringResource
 import com.apkpatcher.R
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.AppInfo
@@ -801,6 +805,7 @@ private fun CompactHeader(title: String) {
 fun SectionLabel(text: String) {
     Text(
         text,
+        modifier = Modifier.semantics { heading() },
         color = MaterialTheme.colorScheme.onSurface,
         style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold)
     )
@@ -950,12 +955,12 @@ private fun NoScanContent(
                         contentColor = scheme.onPrimary
                     )
                 ) {
-                    Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onOpenStart,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(28.dp)
                 ) {
                     Text(
@@ -1010,14 +1015,14 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
                     contentColor = scheme.onPrimary
                 )
             ) {
-                Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
             }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onPickInstalled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(28.dp)
             ) {
                 Text("Pick installed app", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
@@ -1334,7 +1339,7 @@ private fun LoadedAppInfoCard(
             Button(
                 onClick = onOpenCurrent,
                 enabled = canOpen,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(28.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = scheme.primary,
@@ -1462,7 +1467,7 @@ private fun ScanActionCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text(
-                "Scan & analyze",
+                stringResource(R.string.scan_analyze),
                 color = scheme.onSurfaceVariant,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
@@ -1471,6 +1476,7 @@ private fun ScanActionCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 statusText,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = scheme.onSurfaceVariant,
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp
@@ -1490,7 +1496,7 @@ private fun ScanActionCard(
                     isImporting -> Button(
                         onClick = {},
                         enabled = false,
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = scheme.primary,
@@ -1503,33 +1509,33 @@ private fun ScanActionCard(
                             color = scheme.onPrimary
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Loading app info\u2026", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(stringResource(R.string.loading_app_info), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     !hasApp -> Button(
                         onClick = { haptics(AppHaptic.SELECT); onPickApk() },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = scheme.primary,
                             contentColor = scheme.onPrimary
                         )
                     ) {
-                        Text("Choose APK or bundle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     isScanning -> Button(
                         onClick = { haptics(AppHaptic.DESTRUCTIVE); onCancelScan() },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = scheme.errorContainer,
                             contentColor = scheme.error
                         )
                     ) {
-                        Text("Stop scan", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text(stringResource(R.string.stop_scan), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                     else -> Button(
                         onClick = { haptics(AppHaptic.CONFIRM); onScan() },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = scheme.primary,
@@ -1537,7 +1543,7 @@ private fun ScanActionCard(
                         )
                     ) {
                         Text(
-                            if (hasScanned) "Scan & analyze again" else "Scan & analyze",
+                            if (hasScanned) stringResource(R.string.scan_analyze_again) else stringResource(R.string.scan_analyze),
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
@@ -1743,7 +1749,7 @@ private fun ResultsContent(
                     Button(
                         onClick = onOpenPatch,
                         enabled = canPatch && !isScanning && selectedRunnable,
-                        modifier = Modifier.weight(1f).height(50.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
                     ) {
@@ -1761,7 +1767,7 @@ private fun ResultsContent(
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = onReset,
-                        modifier = Modifier.height(50.dp),
+                        modifier = Modifier.heightIn(min = 50.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
                         Text("New", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
@@ -1835,7 +1841,8 @@ private fun ResultsContent(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Findings",
+                        stringResource(R.string.findings),
+                        modifier = Modifier.semantics { heading() },
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontSize = 22.sp, fontWeight = FontWeight.Bold
@@ -1855,7 +1862,7 @@ private fun ResultsContent(
                 }
                 TextButton(onClick = if (isScanning) onCancelScan else onReset) {
                     Text(
-                        if (isScanning) "+ Stop scan" else "+ New scan",
+                        if (isScanning) "+ " + stringResource(R.string.stop_scan) else "+ " + stringResource(R.string.new_scan),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
@@ -2512,7 +2519,7 @@ private fun PatchContent(
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = onOpenScan,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = scheme.primary,
@@ -2782,7 +2789,7 @@ private fun PatchContent(
                 enabled = !isPatching
             ) {
                 Text(
-                    if (isScanning) "Stop scan" else "New scan",
+                    stringResource(if (isScanning) R.string.stop_scan else R.string.new_scan),
                     color = scheme.primary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
@@ -3239,7 +3246,7 @@ private fun ResultCard(
                                 onCustomRvaPatch(r, rvaText.trim(), rvaBytesText.trim())
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
                         Text("Apply RVA patch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
