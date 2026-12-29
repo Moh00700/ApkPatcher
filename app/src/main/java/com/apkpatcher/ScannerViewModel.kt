@@ -73,6 +73,14 @@ import javax.inject.Inject
 internal const val ACTION_INSTALL_RESULT = "com.apkpatcher.INSTALL_RESULT"
 
 private const val PREFS_NAME = "apkpatcher_settings"
+
+/**
+ * Bump whenever analyzer detection logic changes materially: session
+ * snapshots from older versions are discarded on restore so stale
+ * findings can never be patched as if they were freshly scanned.
+ * (v1: purchase-map supplementary pass + confidence-floor exemption.)
+ */
+private const val SESSION_ANALYZER_VERSION = 1
 private const val KEY_AUTO_SELECT = "auto_select_all"
 private const val KEY_SPOOF_INSTALL_SOURCE = "spoof_install_source"
 private const val KEY_SAVE_HISTORY = "save_history"
@@ -282,7 +290,8 @@ class ScannerViewModel @Inject constructor(
             scanElapsedMs = scanElapsedMs.longValue,
             historyView = historyView.value,
             currentHistoryUri = currentHistoryUri.value,
-            generation = sessionGeneration.incrementAndGet()
+            generation = sessionGeneration.incrementAndGet(),
+            analyzerVersion = SESSION_ANALYZER_VERSION
         )
         val json = try {
             gson.toJson(snapshot)
@@ -317,6 +326,13 @@ class ScannerViewModel @Inject constructor(
             } catch (_: Throwable) {
                 null
             } ?: return@launch
+            if (snap.analyzerVersion != SESSION_ANALYZER_VERSION) {
+                // Findings were produced by an older analyzer build; discard
+                // the stale snapshot so the user rescans with current logic
+                // instead of patching from outdated results.
+                runCatching { file.delete() }
+                return@launch
+            }
 
             val findings: List<AnalysisResult> = try {
                 snap.findingsJson?.let { gson.fromJson(it, findingsListType) } ?: emptyList()

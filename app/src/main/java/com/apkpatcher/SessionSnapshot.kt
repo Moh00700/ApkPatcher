@@ -28,5 +28,12 @@ internal data class SessionSnapshot(
     val scanElapsedMs: Long = 0,
     val historyView: Boolean = false,
     val currentHistoryUri: String? = null,
-    val generation: Int = 0
+    val generation: Int = 0,
+    /**
+     * Analyzer version that produced [findingsJson]. Restoring findings
+     * from an older analyzer silently reuses stale detection results after
+     * an update, so snapshots with a different version are discarded on
+     * restore and the user rescans fresh.
+     */
+    val analyzerVersion: Int = 0
 )
