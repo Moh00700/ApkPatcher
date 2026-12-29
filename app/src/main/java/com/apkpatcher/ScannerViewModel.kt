@@ -78,9 +78,12 @@ private const val PREFS_NAME = "apkpatcher_settings"
  * Bump whenever analyzer detection logic changes materially: session
  * snapshots from older versions are discarded on restore so stale
  * findings can never be patched as if they were freshly scanned.
- * (v1: purchase-map supplementary pass + confidence-floor exemption.)
+ * (v1: purchase-map supplementary pass + confidence-floor exemption.
+ *  v2: app roots include the real manifest package — a bundled library
+ *  package used to outvote it and hide readable app classes, e.g.
+ *  EZ Notes' BillingActivity.)
  */
-private const val SESSION_ANALYZER_VERSION = 1
+private const val SESSION_ANALYZER_VERSION = 2
 private const val KEY_AUTO_SELECT = "auto_select_all"
 private const val KEY_SPOOF_INSTALL_SOURCE = "spoof_install_source"
 private const val KEY_SAVE_HISTORY = "save_history"

@@ -2205,6 +2205,18 @@ object ApkAnalyzer {
 
     internal fun detectAppRoots(apk: File, classTypes: List<String>): List<String> {
         val manifestStrings = readManifestStrings(apk)
+        // The manifest `package` attribute is the app's own root, read
+        // directly from the <manifest> element. Guessing it from the string
+        // pool by class count is unreliable: a bundled library whose
+        // components/permissions appear in the manifest (e.g. the
+        // DynamicBilling vendor package in EZ Notes, 238 classes) outcounts
+        // the app's own package (171 classes), and every readable app class
+        // is then misclassified as third-party and dropped from the scan.
+        val manifestRoot = readManifestPackage(apk)
+            ?.split('.')
+            ?.takeIf { it.size >= 2 }
+            ?.take(2)
+            ?.joinToString("/")
         if (manifestStrings.isNotEmpty()) {
             val best = manifestStrings
                 .filter { it.length in 4..100 && MANIFEST_PACKAGE.matches(it) && !isKnownLibraryPackage(it) }
@@ -2241,8 +2253,14 @@ object ApkAnalyzer {
                 } else {
                     best.first.replace('.', '/')
                 }
-                return listOf(root)
+                // Union: the real manifest package root always counts as
+                // app-own, and the count winner stays included for apps
+                // whose code lives under a vendor package (Lumii-style)
+                // and for integral billing libraries (DynamicBilling
+                // gates are findings in their own right).
+                return listOfNotNull(manifestRoot, root).distinct()
             }
+            if (manifestRoot != null) return listOf(manifestRoot)
         }
 
         // Fallback: dominant non-library two-segment package cluster.
@@ -2406,6 +2424,78 @@ object ApkAnalyzer {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * Reads the `package` attribute of the `<manifest>` element from the
+     * binary AndroidManifest, or null when it cannot be located. This is
+     * the one string in the pool that unambiguously identifies the app's
+     * own package; component class names and permission names of bundled
+     * libraries share the pool and must not outvote it.
+     */
+    private fun readManifestPackage(apk: File): String? {
+        return try {
+            ZipFile(apk).use { zip ->
+                val entry = zip.getEntry("AndroidManifest.xml") ?: return null
+                val data = zip.getInputStream(entry).use { it.readBytes() }
+                parseManifestPackage(data, parseStringPool(data))
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseManifestPackage(data: ByteArray, strings: List<String>): String? {
+        fun u8(o: Int) = data[o].toInt() and 0xFF
+        fun u16(o: Int) = u8(o) or (u8(o + 1) shl 8)
+        fun u32(o: Int): Long = u16(o).toLong() or (u16(o + 2).toLong() shl 16)
+
+        if (data.size < 8 || strings.isEmpty()) return null
+        if (u16(0) != 0x0003) return null // must be a binary XML document
+
+        var offset = u16(2)
+        if (offset < 8) offset = 8
+        while (offset + 8 <= data.size) {
+            val type = u16(offset)
+            val chunkSize = u32(offset + 4).toInt()
+            if (chunkSize <= 0 || offset + chunkSize > data.size) break
+
+            if (type == 0x0102) { // RES_XML_START_ELEMENT_TYPE
+                // ResXMLTree_node (16 bytes), then ResXMLTree_attrExt:
+                // ns(4) name(4) attributeStart(2) attributeSize(2)
+                // attributeCount(2) ...
+                val ext = offset + 16
+                if (ext + 16 <= data.size) {
+                    val nameIdx = u32(ext + 4).toInt()
+                    if (strings.getOrNull(nameIdx) == "manifest") {
+                        val attrStart = u16(ext + 8)
+                        val attrSize = u16(ext + 10)
+                        val attrCount = u16(ext + 12)
+                        val attrsBase = ext + attrStart
+                        if (attrSize >= 20 && attrsBase in 0 until data.size) {
+                            for (i in 0 until attrCount) {
+                                val a = attrsBase + i * attrSize
+                                if (a + 20 > data.size) break
+                                val attrNameIdx = u32(a + 4).toInt()
+                                if (strings.getOrNull(attrNameIdx) != "package") continue
+                                val raw = u32(a + 8)
+                                if (raw != 0xFFFFFFFFL) {
+                                    return strings.getOrNull(raw.toInt())
+                                }
+                                // Typed value: dataType 0x03 = string index.
+                                if (u8(a + 15) == 0x03) {
+                                    return strings.getOrNull(u32(a + 16).toInt())
+                                }
+                                return null
+                            }
+                        }
+                        return null
+                    }
+                }
+            }
+            offset += chunkSize
+        }
+        return null
     }
 
     private fun parseStringPool(data: ByteArray): List<String> {

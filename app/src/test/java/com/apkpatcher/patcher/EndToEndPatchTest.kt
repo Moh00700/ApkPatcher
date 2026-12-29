@@ -538,6 +538,58 @@ class EndToEndPatchTest {
     }
 
     @Test
+    fun appRootsIncludeManifestPackageWhenLibraryOutcountsIt() {
+        // EZ Notes shape: the bundled DynamicBilling vendor package has
+        // more classes than the app's own package, and its component
+        // names appear in the manifest. Picking roots by class count
+        // alone selected only com/pranavpandey, so readable app classes
+        // (BillingActivity) were classified as third-party and dropped.
+        // The real <manifest package=...> root must always be included.
+        val dir = Files.createTempDirectory("approots-eznotes").toFile()
+        try {
+            val apk = File(dir, "eznotes.apk")
+            ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zip.write(
+                    minimalBinaryManifest(
+                        "com.pristineusa.android.speechtotext",
+                        extraStrings = listOf(
+                            "com.pranavpandey.android.dynamic.billing.BillingActivity",
+                            "com.pranavpandey.theme"
+                        )
+                    )
+                )
+                zip.closeEntry()
+            }
+            val classTypes = List(30) { i ->
+                "Lcom/pranavpandey/android/dynamic/billing/model/X$i;"
+            } + List(16) { i ->
+                "Lcom/pristineusa/android/speechtotext/ui/X$i;"
+            } + listOf(
+                "Lcom/pristineusa/android/speechtotext/dynamic/billing/BillingActivity;"
+            )
+            val roots = ApkAnalyzer.detectAppRoots(apk, classTypes)
+            assertTrue(
+                "manifest package root missing: $roots",
+                roots.contains("com/pristineusa")
+            )
+            assertTrue(
+                "vendor (billing library) root missing: $roots",
+                roots.contains("com/pranavpandey")
+            )
+            assertTrue(
+                "BillingActivity not app-own: $roots",
+                ApkAnalyzer.isAppOwn(
+                    "Lcom/pristineusa/android/speechtotext/dynamic/billing/BillingActivity;",
+                    roots
+                )
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun appRootsFallbackSkipsAdSdkPackages() {
         // With no usable manifest strings, the dominant-cluster fallback
         // must not pick a large ad-mediation SDK (com/iab) over app code.
@@ -1300,8 +1352,11 @@ class EndToEndPatchTest {
     /** Minimal valid binary AndroidManifest (UTF-16 string pool). */
     private fun minimalBinaryManifest(
         packageName: String,
-        minSdkVersion: Int = 26
+        minSdkVersion: Int = 26,
+        extraStrings: List<String> = emptyList()
     ): ByteArray {
+        // Extra strings are appended after the fixed indices above so the
+        // hardcoded name/resource indices below stay valid.
         val strings = listOf(
             "android",
             "http://schemas.android.com/apk/res/android",
@@ -1314,7 +1369,7 @@ class EndToEndPatchTest {
             "versionCode",
             "versionName",
             "1.0"
-        )
+        ) + extraStrings
         fun u16(out: ByteArrayOutputStream, v: Int) {
             out.write(v and 0xFF); out.write((v ushr 8) and 0xFF)
         }
