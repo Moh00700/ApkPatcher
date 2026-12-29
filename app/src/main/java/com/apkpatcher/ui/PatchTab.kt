@@ -1,0 +1,815 @@
+package com.apkpatcher.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.apkpatcher.R
+import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppInfo
+import com.apkpatcher.analyzer.AppProfile
+import com.apkpatcher.patcher.ApkPatcher
+import com.apkpatcher.patcher.ManifestRenamer
+import com.apkpatcher.ui.PatchGroup
+
+@Composable
+private fun presetColor(preset: PatchPreset): Color = when (preset) {
+    PatchPreset.UNLOCK_PREMIUM -> purpleColor()
+    PatchPreset.REMOVE_ADS -> blueColor()
+    PatchPreset.BYPASS_PROTECTIONS -> redColor()
+    PatchPreset.EVERYTHING -> accentColor()
+}
+
+@Composable
+private fun currentPatchGroups(): List<PatchGroup> = listOf(
+    PatchGroup(
+        "PairIP",
+        purpleColor(),
+        setOf(AnalysisResult.Type.PAIRIP_GUARD, AnalysisResult.Type.PAIRIP_NATIVE)
+    ),
+    PatchGroup("License", blueColor(), setOf(AnalysisResult.Type.LICENSE_GATE)),
+    PatchGroup("Tamper / signature", redColor(), setOf(AnalysisResult.Type.TAMPER_CHECK)),
+    PatchGroup("Install source", tealColor(), setOf(AnalysisResult.Type.INSTALL_SOURCE)),
+    PatchGroup(
+        "Trackers / ads",
+        indigoColor(),
+        setOf(AnalysisResult.Type.TRACKER_CALL, AnalysisResult.Type.PROMOTED_CONTENT)
+    ),
+    PatchGroup(
+        "Premium gates",
+        goldColor(),
+        setOf(
+            AnalysisResult.Type.ROOT_GATE,
+            AnalysisResult.Type.BILLING_GATE,
+            AnalysisResult.Type.PREMIUM_CHECK,
+            AnalysisResult.Type.PREF_GATE,
+            AnalysisResult.Type.FLAG_TOGGLE,
+            AnalysisResult.Type.BRANCH_GATE,
+            AnalysisResult.Type.NETWORK_VERIFY,
+            AnalysisResult.Type.COROUTINE_GATE,
+            AnalysisResult.Type.ENCRYPTED_CONFIG,
+            AnalysisResult.Type.OBSCURED_LOGIC
+        )
+    )
+)
+
+@Composable
+internal fun PatchContent(
+    results: List<AnalysisResult>,
+    plan: Map<String, ApkPatcher.PlannedPatch>,
+    selected: Map<String, Boolean>,
+    autoSelectAll: Boolean,
+    spoofInstallSource: Boolean,
+    profile: AppProfile?,
+    appInfo: AppInfo?,
+    targetName: String?,
+    isImporting: Boolean,
+    isScanning: Boolean,
+    hasScanned: Boolean,
+    renameLabel: String,
+    packageId: String,
+    isPatching: Boolean,
+    patchStatus: String?,
+    patchedApkPath: String?,
+    patchReport: ApkPatcher.PatchReport?,
+    errorMessage: String?,
+    isHistoryView: Boolean,
+    onRenameLabelChange: (String) -> Unit,
+    onPackageIdChange: (String) -> Unit,
+    onSpoofInstallSourceChange: (Boolean) -> Unit,
+    installerTarget: String,
+    onInstallerTargetChange: (String) -> Unit,
+    onToggleSelect: (AnalysisResult) -> Unit,
+    onSelectAll: (Boolean) -> Unit,
+    onToggleGroup: (List<AnalysisResult>) -> Unit,
+    onApplyPreset: (PatchPreset) -> Unit = {},
+    onRequestPatch: (List<AnalysisResult>) -> Unit,
+    onInstall: () -> Unit,
+    onShareReport: () -> Unit,
+    onExportReport: () -> Unit,
+    onExportReportJson: () -> Unit = {},
+    onShareApk: () -> Unit,
+    onExportApk: () -> Unit,
+    onCancelScan: () -> Unit,
+    onReset: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenScan: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    var patchQuery by rememberSaveable { mutableStateOf("") }
+    val patchableAll = results.filter { isAutoPatchable(it, profile) }
+    val patchable = if (patchQuery.isBlank()) {
+        patchableAll
+    } else {
+        val q = patchQuery.trim()
+        patchableAll.filter { r ->
+            r.location.contains(q, ignoreCase = true) ||
+                r.method.contains(q, ignoreCase = true) ||
+                typeLabel(r.type).contains(q, ignoreCase = true) ||
+                r.description.contains(q, ignoreCase = true) ||
+                r.evidence.any { it.contains(q, ignoreCase = true) }
+        }
+    }
+    val installerFindings = patchableAll.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
+    val manual = results.size - patchableAll.size
+    fun isSelected(r: AnalysisResult): Boolean =
+        isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
+    val chosen = patchableAll.filter { isSelected(it) }
+    // Group the patchable findings by category so the user can select a whole
+    // defense layer (PairIP, license, tamper checks, …) with one tap instead of
+    // ticking every individual card.
+    val patchGroups = currentPatchGroups()
+        .map { group -> group to patchable.filter { it.type in group.types } }
+        .filter { it.second.isNotEmpty() }
+    val chosenRunnable = chosen.isNotEmpty() && chosen.all { isAutoPatchable(it, profile) }
+    val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
+    val trimmedRename = renameLabel.trim()
+    val renameActive = trimmedRename.isNotEmpty() && trimmedRename != currentLabel
+    val currentPackage = appInfo?.packageName
+    val trimmedPackage = packageId.trim()
+    val packageActive = trimmedPackage.isNotEmpty() && trimmedPackage != currentPackage
+    val packageError = if (trimmedPackage.isEmpty()) null else ManifestRenamer.packageNameError(trimmedPackage)
+    val canEdit = !isHistoryView && appInfo != null && !isImporting && !isScanning && !isPatching
+    var renameExpanded by remember { mutableStateOf(true) }
+    var packageExpanded by remember { mutableStateOf(true) }
+    val canPatchNow = canEdit && packageError == null && (
+        chosenRunnable ||
+            (chosen.isEmpty() && (renameActive || packageActive))
+        )
+
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(
+        state = rememberLazyListState(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+        Spacer(Modifier.height(8.dp))
+        SectionLabel("Applied patches")
+        Spacer(Modifier.height(8.dp))
+        if (patchedApkPath != null) {
+            PatchedCard(patchedApkPath, onInstall, onShareApk, onExportApk)
+            Spacer(Modifier.height(10.dp))
+        }
+        if (isPatching) {
+            PatchProgress(patchStatus ?: "Patching…")
+            if (patchReport != null) {
+                Spacer(Modifier.height(8.dp))
+                PatchReportCard(
+                    report = patchReport,
+                    onShare = onShareReport,
+                    onExport = onExportReport,
+                    onExportJson = onExportReportJson
+                )
+            }
+        } else if (patchReport != null) {
+            PatchReportCard(
+                report = patchReport,
+                onShare = onShareReport,
+                onExport = onExportReport,
+                onExportJson = onExportReportJson
+            )
+        } else {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        "No patches applied yet",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (isHistoryView) {
+                            "History view only shows the saved scan, not applied patches."
+                        } else {
+                            "Tick findings above, then tap Patch app."
+                        },
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        }
+        }
+        val serverCount = results.count { it.serverEnforced }
+        if (serverCount > 0) {
+            item { ServerGateCard(serverCount) }
+        }
+        item {
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Rename app")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Optional · change the name shown in the launcher.",
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "New app name",
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Current name: ${currentLabel ?: "unknown"}",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = { renameExpanded = !renameExpanded }) {
+                        Text(
+                            if (renameExpanded) "Collapse" else "Expand",
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                if (renameExpanded) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = renameLabel,
+                    onValueChange = onRenameLabelChange,
+                    enabled = canEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            currentLabel ?: "New app name",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.5.sp
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                        disabledBorderColor = scheme.outline.copy(alpha = 0.35f),
+                        cursorColor = scheme.primary,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent
+                    )
+                )
+                if (isHistoryView) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "History view · reload the APK to rename it.",
+                        color = orangeColor(),
+                        fontSize = 11.sp
+                    )
+                } else if (appInfo == null && !isImporting) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Import an APK first to rename it.",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                if (trimmedRename.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (renameActive) {
+                            "Will rename to \"$trimmedRename\"."
+                        } else {
+                            "Same as the current name."
+                        },
+                        color = if (renameActive) tealColor() else scheme.onSurfaceVariant,
+                        fontWeight = if (renameActive) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 11.sp
+                    )
+                }
+                } // if (renameExpanded)
+            }
+        }
+
+        }
+        item {
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Change package ID")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Optional · installs alongside the original under a new ID, with fresh app data. Some features may break.",
+            color = scheme.onSurfaceVariant,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "New package ID",
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Current package: ${currentPackage ?: "unknown"}",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = { packageExpanded = !packageExpanded }) {
+                        Text(
+                            if (packageExpanded) "Collapse" else "Expand",
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                if (packageExpanded) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = packageId,
+                    onValueChange = onPackageIdChange,
+                    enabled = canEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            "com.example.yourname.app",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.5.sp
+                        )
+                    },
+                    singleLine = true,
+                    isError = packageError != null,
+                    shape = RoundedCornerShape(14.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                        disabledBorderColor = scheme.outline.copy(alpha = 0.35f),
+                        errorBorderColor = redColor(),
+                        cursorColor = scheme.primary,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent
+                    )
+                )
+                if (isHistoryView) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "History view · reload the APK to change the package ID.",
+                        color = orangeColor(),
+                        fontSize = 11.sp
+                    )
+                } else if (appInfo == null && !isImporting) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Import an APK first to change its package ID.",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                if (packageError != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(packageError, color = redColor(), fontSize = 11.sp)
+                } else if (trimmedPackage.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (packageActive) {
+                            "Will change the package to $trimmedPackage. Install may fail if splits depend on the old ID."
+                        } else {
+                            "Same as the current package ID."
+                        },
+                        color = if (packageActive) orangeColor() else scheme.onSurfaceVariant,
+                        fontWeight = if (packageActive) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                } // if (packageExpanded)
+            }
+        }
+
+        }
+        item {
+        Spacer(Modifier.height(18.dp))
+        InstallSourceCard(
+            checked = spoofInstallSource,
+            detected = installerFindings.size,
+            canEdit = canEdit,
+            targetPackage = installerTarget,
+            onTargetChange = onInstallerTargetChange,
+            onChange = onSpoofInstallSourceChange
+        )
+
+        }
+        item {
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Patch app")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Uninstall the original app before installing the patched build.",
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp
+        )
+        }
+        if (isImporting) {
+            item { PatchProgress("Loading app info…") }
+        } else if (isScanning) {
+            item { PatchProgress(patchStatus ?: "Scanning APK…") }
+        } else if (!hasScanned && !isHistoryView) {
+            item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        "App not scanned yet",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Run Scan & analyze first. Findings will appear here so you can choose what to patch.",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenScan,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary
+                        )
+                    ) {
+                        Text("Go to Scan", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+            }
+        } else if (patchable.isEmpty()) {
+            item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        "Nothing to auto-patch",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        when {
+                            isHistoryView -> "History view is read-only. Reload the APK from Scan to patch or rename it."
+                            results.isEmpty() -> "No premium gate findings were detected in this scan. You can still rename the app above and tap the button below."
+                            else -> "This scan has $manual finding(s), but none can be rewritten automatically. Follow the manual steps in the Scan tab."
+                        },
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+            }
+        } else {
+            item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (patchQuery.isBlank()) "${patchableAll.size} patchable finding(s)" else "${patchable.size} of ${patchableAll.size} patchable finding(s)",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { onSelectAll(true) }, enabled = canEdit) {
+                    Text("Select all", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                }
+                TextButton(onClick = { onSelectAll(false) }, enabled = canEdit) {
+                    Text("Clear", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Presets · tap to select a whole bundle, then patch",
+                color = scheme.onSurfaceVariant,
+                fontSize = 11.5.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PatchPreset.entries.forEachIndexed { index, preset ->
+                    if (index > 0) Spacer(Modifier.width(6.dp))
+                    val presetActive = presetSelection(preset, patchableAll) { true }.let { sigs ->
+                        sigs.isNotEmpty() &&
+                            patchableAll
+                                .filter { it.type != AnalysisResult.Type.INSTALL_SOURCE }
+                                .all { isSelected(it) == (it.methodSignature in sigs) }
+                    }
+                    FilterChipBox(
+                        label = preset.label,
+                        color = presetColor(preset),
+                        active = presetActive
+                    ) { if (canEdit) onApplyPreset(preset) }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = patchQuery,
+                onValueChange = { patchQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = {
+                    Text("Filter patch findings…", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 12.5.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = scheme.primary,
+                    unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
+                    cursorColor = scheme.primary,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent
+                )
+            )
+            if (patchGroups.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Quick groups · tap to select a whole layer, then patch",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    patchGroups.forEach { (group, findings) ->
+                        PatchGroupChip(
+                            label = group.label,
+                            color = group.color,
+                            total = findings.size,
+                            selectedCount = findings.count { isSelected(it) },
+                            enabled = canEdit,
+                            onClick = { onToggleGroup(findings) }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+            }
+            } // patch-controls item
+            items(patchable, key = { it.methodSignature }) { r ->
+                    val planned = plan[r.methodSignature]
+                    val checked = isSelected(r)
+                    val color = typeColor(r.type)
+                    OutlinedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = canEdit) { onToggleSelect(r) },
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (checked) color.copy(alpha = 0.55f) else scheme.outline.copy(alpha = 0.40f)
+                        ),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = scheme.surface
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = null,
+                                enabled = canEdit,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = color,
+                                    checkmarkColor = contrastingContentColor(color),
+                                    uncheckedColor = scheme.onSurfaceVariant
+                                )
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    r.description,
+                                    color = scheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                val planLine = when {
+                                    planned == null -> r.location
+                                    planned.applicable -> "Will rewrite: ${planned.detail}"
+                                    else -> "Needs manual edit: ${planned.detail}"
+                                }
+                                Text(
+                                    planLine,
+                                    color = if (planned != null && !planned.applicable) orangeColor() else scheme.onSurfaceVariant,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            if (manual > 0) {
+                item {
+                Text(
+                    "$manual finding(s) need manual steps. See the Scan tab.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp
+                )
+                }
+            }
+        }
+
+        if (isHistoryView) {
+            item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                colors = CardDefaults.outlinedCardColors(containerColor = orangeColor().copy(alpha = 0.10f))
+            ) {
+                Text(
+                    "HISTORY VIEW · The APK is not loaded. Reload or rescan it from Scan before patching.",
+                    color = orangeColor(),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp)
+                )
+            }
+            }
+        }
+        if (profile != null && !profile.dexPatchable && !chosenRunnable) {
+            item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                colors = CardDefaults.outlinedCardColors(containerColor = orangeColor().copy(alpha = 0.08f))
+            ) {
+                Text(
+                    "${profile.label}: dex auto-patching does not apply to this app. Engine-patchable findings (such as managed .NET gate methods) and app rename can still be applied; other findings need the manual steps from the Scan tab.",
+                    color = orangeColor(),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp)
+                )
+            }
+            }
+        }
+
+        if (errorMessage != null) {
+            item { ErrorCard(errorMessage, onDismissError) }
+        }
+        // Reserve room for the sticky footer below (button + links row).
+        item { Spacer(Modifier.height(144.dp)) }
+    }
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .background(scheme.background)
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+        Button(
+            onClick = { onRequestPatch(chosen) },
+            enabled = canPatchNow,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(28.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
+        ) {
+            Text(
+                when {
+                    isPatching -> "Patching…"
+                    isHistoryView -> "History view"
+                    chosen.isNotEmpty() && renameActive && packageActive -> "Patch app (${chosen.size}) + rename + new ID"
+                    chosen.isNotEmpty() && renameActive -> "Patch app (${chosen.size}) + rename"
+                    chosen.isNotEmpty() && packageActive -> "Patch app (${chosen.size}) + new ID"
+                    chosen.isNotEmpty() -> "Patch app (${chosen.size})"
+                    renameActive && packageActive -> "Rename + change package ID"
+                    renameActive -> "Rename app"
+                    packageActive -> "Change package ID"
+                    else -> "Patch app"
+                },
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onOpenScan) {
+                Text("← Back to Scan", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+            TextButton(
+                onClick = if (isScanning) onCancelScan else onReset,
+                enabled = !isPatching
+            ) {
+                Text(
+                    stringResource(if (isScanning) R.string.stop_scan else R.string.new_scan),
+                    color = scheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        }
+    }
+    } // outer Box
+}

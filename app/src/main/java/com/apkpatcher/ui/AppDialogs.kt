@@ -80,7 +80,8 @@ fun HistoryContent(
     onOpen: (ScanRecord) -> Unit,
     onRescan: (ScanRecord) -> Unit = {},
     onDelete: (Long) -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onCompareRecord: (ScanRecord) -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -207,6 +208,7 @@ fun HistoryContent(
                                 onRescan = { onRescan(rec) },
                                 onDelete = { onDelete(rec.id) },
                                 isCompareBaseline = compareBaselineId == rec.id,
+                                onDiffCurrent = { onCompareRecord(rec) },
                                 onToggleCompare = {
                                     val baselineId = compareBaselineId
                                     when {
@@ -305,6 +307,51 @@ fun HistoryContent(
 }
 
 @Composable
+fun ScanDiffDialog(title: String, diff: HistoryDiff, onDismiss: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Scan diff: $title") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "${diff.added.size} added · ${diff.removed.size} removed · ${diff.changed.size} changed",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                DiffSection("Added", greenColor(), diff.added.map { it.location })
+                DiffSection("Removed", redColor(), diff.removed.map { it.location })
+                DiffSection(
+                    "Changed",
+                    goldColor(),
+                    diff.changed.map { (old, new) ->
+                        "${new.location}: ${old.confidence}%/${old.type} → ${new.confidence}%/${new.type}"
+                    }
+                )
+                if (diff.added.isEmpty() && diff.removed.isEmpty() && diff.changed.isEmpty()) {
+                    Text(
+                        "No finding differences between these scans.",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
 private fun DiffSection(title: String, color: Color, lines: List<String>) {
     if (lines.isEmpty()) return
     Text(title, color = color, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.5.sp)
@@ -338,6 +385,7 @@ private fun HistoryRow(
     onRescan: () -> Unit,
     onDelete: () -> Unit,
     isCompareBaseline: Boolean = false,
+    onDiffCurrent: () -> Unit = {},
     onToggleCompare: () -> Unit = {}
 ) {
     OutlinedCard(
@@ -416,6 +464,14 @@ private fun HistoryRow(
                 modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.End
             ) {
+                TextButton(onClick = onDiffCurrent) {
+                    Text(
+                        "Diff vs current",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 TextButton(onClick = onToggleCompare) {
                     Text(
                         if (isCompareBaseline) "Selected" else "Compare",

@@ -1,0 +1,672 @@
+package com.apkpatcher.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.apkpatcher.InstalledAppItem
+import androidx.compose.ui.res.stringResource
+import com.apkpatcher.R
+import com.apkpatcher.analyzer.AnalysisResult
+import com.apkpatcher.analyzer.AppInfo
+import com.apkpatcher.analyzer.AppProfile
+import java.util.Locale
+
+@Composable
+internal fun StartContent(
+    targetName: String?,
+    isImporting: Boolean,
+    isScanning: Boolean,
+    hasScanned: Boolean,
+    errorMessage: String?,
+    appInfo: AppInfo?,
+    results: List<AnalysisResult>,
+    profile: AppProfile?,
+    isHistoryView: Boolean,
+    onPickApk: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenCurrent: () -> Unit,
+    installedApps: List<InstalledAppItem> = emptyList(),
+    isLoadingInstalledApps: Boolean = false,
+    onLoadInstalledApps: () -> Unit = {},
+    onPickInstalledApp: (String) -> Unit = {},
+    splits: List<com.apkpatcher.util.SplitChoice> = emptyList(),
+    onToggleSplit: (String, Boolean) -> Unit = { _, _ -> }
+) {
+    var showInstalledPicker by rememberSaveable { mutableStateOf(false) }
+    var showSplitPicker by rememberSaveable { mutableStateOf(false) }
+    val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
+        isImporting || isScanning || isHistoryView
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        ImportCard(
+            onPickApk = onPickApk,
+            onPickInstalled = {
+                showInstalledPicker = true
+                onLoadInstalledApps()
+            }
+        )
+        if (errorMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            ErrorCard(errorMessage, onDismissError)
+        }
+        Spacer(Modifier.height(16.dp))
+        LoadedAppInfoCard(
+            targetName = targetName,
+            isImporting = isImporting,
+            isScanning = isScanning,
+            hasScanned = hasScanned,
+            appInfo = appInfo,
+            results = results,
+            profile = profile,
+            isHistoryView = isHistoryView,
+            hasCurrent = hasCurrent,
+            onOpenCurrent = onOpenCurrent
+        )
+        if (splits.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showSplitPicker = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(28.dp)
+            ) {
+                Text(
+                    "Choose splits (${splits.count { !it.excluded }} of ${splits.size} included)",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+        SectionLabel("What it does")
+        Spacer(Modifier.height(10.dp))
+        CapabilitiesCard()
+        Spacer(Modifier.height(24.dp))
+    }
+    if (showSplitPicker) {
+        SplitPickerDialog(
+            splits = splits,
+            onToggleSplit = onToggleSplit,
+            onDismiss = { showSplitPicker = false }
+        )
+    }
+    if (showInstalledPicker) {
+        InstalledAppPickerDialog(
+            apps = installedApps,
+            loading = isLoadingInstalledApps,
+            onDismiss = { showInstalledPicker = false },
+            onPick = { pkg ->
+                showInstalledPicker = false
+                onPickInstalledApp(pkg)
+            }
+        )
+    }
+}
+
+@Composable
+internal fun NoScanContent(
+    title: String,
+    message: String,
+    onPickApk: () -> Unit,
+    onOpenStart: () -> Unit,
+    errorMessage: String? = null,
+    onDismissError: () -> Unit = {}
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Text(
+                    title,
+                    color = scheme.onSurface,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold
+                    )
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    message,
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onPickApk,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary
+                    )
+                ) {
+                    Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenStart,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(28.dp)
+                ) {
+                    Text(
+                        "Go to Start",
+                        color = scheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+                if (errorMessage != null) {
+                    Spacer(Modifier.height(12.dp))
+                    ErrorCard(errorMessage, onDismissError)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Text(
+                "Import from APK",
+                color = scheme.onSurface,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold
+                )
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Pick the app's .apk, .apks, .xapk or .apkm. Its app info loads first; then scan it for premium gates.",
+                color = scheme.onSurfaceVariant,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onPickApk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary
+                )
+            ) {
+                Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onPickInstalled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(28.dp)
+            ) {
+                Text("Pick installed app", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledAppPickerDialog(
+    apps: List<InstalledAppItem>,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val visible = apps.filter { app ->
+        val q = query.trim().lowercase()
+        q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q)
+    }
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Pick installed app") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Search label or package…", fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    trailingIcon = searchClearIcon(query) { query = "" }
+                )
+                Spacer(Modifier.height(10.dp))
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Loading installed apps…",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                } else if (visible.isEmpty()) {
+                    Text(
+                        if (apps.isEmpty()) {
+                            "No launchable apps were found on this device."
+                        } else {
+                            "No installed apps match \"$query\"."
+                        },
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(visible, key = { it.packageName }) { app ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onPick(app.packageName) }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(scheme.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        app.label.take(1).uppercase(java.util.Locale.getDefault()),
+                                        color = scheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        app.label,
+                                        color = scheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        app.packageName,
+                                        color = scheme.onSurfaceVariant,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    workflowSizeLabel(app.sizeBytes),
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun LoadedAppInfoCard(
+    targetName: String?,
+    isImporting: Boolean,
+    isScanning: Boolean,
+    hasScanned: Boolean,
+    appInfo: AppInfo?,
+    results: List<AnalysisResult>,
+    profile: AppProfile?,
+    isHistoryView: Boolean,
+    hasCurrent: Boolean,
+    onOpenCurrent: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val showCurrent = hasCurrent || isImporting
+    val title = when {
+        isImporting -> targetName?.takeIf { it.isNotBlank() } ?: "Loading APK info\u2026"
+        hasCurrent -> appInfo?.label?.takeIf { it.isNotBlank() }
+            ?: targetName
+            ?: if (isScanning) "Scanning APK\u2026" else "Loaded APK"
+        else -> "No app loaded yet"
+    }
+    val iconBitmap = remember(showCurrent, appInfo?.icon) {
+        (if (showCurrent) appInfo?.icon else null)?.asImageBitmap()
+    }
+    val canOpen = !isImporting && hasCurrent
+    val packageName = if (showCurrent) appInfo?.packageName else null
+    val versionName = if (showCurrent) appInfo?.versionName else null
+    val versionCode = if (showCurrent) appInfo?.versionCode else null
+    val versionText = versionName?.let { v ->
+        versionCode?.let { c -> "v$v ($c)" } ?: "v$v"
+    }
+    val minSdk = appInfo?.minSdk?.toString() ?: "?"
+    val targetSdk = appInfo?.targetSdk?.toString() ?: "?"
+    val apiText = if (showCurrent && (appInfo?.minSdk != null || appInfo?.targetSdk != null)) {
+        "SDK $minSdk\u2192$targetSdk"
+    } else {
+        null
+    }
+    val splitCount = appInfo?.splitCount ?: 0
+    val splitText = if (showCurrent && splitCount > 0) "$splitCount splits" else null
+    val metaParts = listOfNotNull(versionText, apiText, splitText).joinToString(" · ")
+    val findingCount = if (hasCurrent) results.size else 0
+    val patchableCount = if (hasCurrent) results.count { isAutoPatchable(it, profile) } else 0
+    val statsText = when {
+        isImporting -> "Loading app info\u2026"
+        isScanning -> "Scanning\u2026 $findingCount findings so far"
+        hasCurrent && isHistoryView -> "$findingCount findings · $patchableCount patchable · history view"
+        hasCurrent && !hasScanned -> "Info loaded · scan to look for gates"
+        hasCurrent -> "$findingCount findings · $patchableCount patchable"
+        else -> "Import an APK above to see its info here."
+    }
+    val fileName = if (showCurrent) targetName else null
+
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Loaded app info",
+                    color = scheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isImporting || isScanning) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = scheme.primary
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isImporting) "LOADING" else "SCANNING",
+                        color = scheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(scheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (canOpen) {
+                            Text(
+                                title.take(1).uppercase(Locale.getDefault()),
+                                color = scheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp
+                            )
+                        } else {
+                            ShieldIcon(color = scheme.primary, ok = true, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!packageName.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            packageName,
+                            color = scheme.onSurfaceVariant,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (metaParts.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            metaParts,
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        statsText,
+                        color = when {
+                            isImporting || isScanning -> scheme.primary
+                            hasScanned && patchableCount > 0 -> greenColor()
+                            else -> scheme.onSurfaceVariant
+                        },
+                        fontWeight = if (canOpen) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 12.sp
+                    )
+                    if (hasCurrent && profile != null && profile.engine != AppProfile.Engine.ANDROID) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "${profile.label} · ${profile.summary}",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 10.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!fileName.isNullOrBlank() && fileName != title) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            fileName,
+                            color = scheme.onSurfaceVariant,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onOpenCurrent,
+                enabled = canOpen,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                    disabledContainerColor = scheme.surfaceVariant.copy(alpha = 0.35f),
+                    disabledContentColor = scheme.onSurfaceVariant
+                )
+            ) {
+                Text("Open", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapabilitiesCard() {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            CapabilityRow("Gate tracing", "Finds premium, billing and VIP gates, with evidence", greenColor()) {
+                SearchIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+            CapabilityDivider()
+            CapabilityRow("Many app types", "Android, React Native, Unity, Flutter, .NET and more. Full matrix in Settings.", tealColor()) {
+                GearIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+            CapabilityDivider()
+            CapabilityRow("Step-by-step fixes", "Exact steps for findings that cannot be auto-patched", blueColor()) {
+                ListIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+            CapabilityDivider()
+            CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patches gates, renames, changes package ID, signs and installs", purpleColor()) {
+                WrenchIcon(color = it, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapabilityRow(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    icon: @Composable (Color) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            icon(accent)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = scheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

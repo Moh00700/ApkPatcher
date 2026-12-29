@@ -205,14 +205,6 @@ object ApkAnalyzer {
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
 
     /** InstallSourceInfo getters that expose an install-source signal. */
-    private val INSTALL_SOURCE_INFO_GETTERS = setOf(
-        "getInstallingPackageName",
-        "getInitiatingPackageName",
-        "getOriginatingPackageName",
-        "getOriginalInstallerPackageName",
-        "getUpdateOwnerPackageName",
-        "getPackageSource"
-    )
 
     /** Field names that are strong evidence of a premium flag (mIsVip, isPremium, isPro…). */
     internal val PREMIUM_FIELD = Regex(
@@ -222,75 +214,30 @@ object ApkAnalyzer {
     )
 
     /** Generic boolean field names accepted only inside a premium-named class. */
-    private val GENERIC_GATE_FIELD = Regex(
-        "(?i)^(m_?|_)?(is|has)?_?(enabled|active|valid|unlocked|owned|full|granted)$"
-    )
 
     /** Method names that suggest a gate when combined with coroutine / crypto evidence. */
-    private val GATE_NAME_HINT = Regex(
-        "(?i)(premium|vip|\\bpro\\b|subscri|licen[cs]|purchas|unlock|paywall|" +
-            "trial|entitle|billing|upgrade|access|feature|gate|entitled|active|hideads)"
-    )
 
     /** Async/task state getters: forcing true corrupts job/state logic, never a gate. */
-    private val TASK_STATE_NAME = Regex(
-        "(?i)^(isRunning|isCancelled|isCanceled|isDone|isComplete|isCompleted|isFinished|isLoading|isBusy)$"
-    )
 
     /** Boolean methods whose true value means "show an ad" (force the false side). */
-    private val AD_SHOW_NAME = Regex("(?i)(show.*ads)")
 
     /** Method names that suggest a signature / integrity check. */
-    private val SIGNATURE_CHECK_NAME = Regex(
-        "(?i)(signature|signing|certificate|cert\\b|integrity|tamper|trusted|apk.?sig)"
-    )
 
     /** String literals that suggest a signature / certificate comparison. */
-    private val SIGNATURE_LITERAL = Regex(
-        "(?i)(signature|signing cert|certificate|sha-?256|sha-?1|message ?digest|apk ?sig)"
-    )
 
     /** Method names whose boolean means "something is wrong", so forcing true is unsafe. */
-    private val NEGATIVE_CHECK_NAME = Regex(
-        "(?i)(invalid|mismatch|different|modified|tampered|hacked|untrusted|failed|failure|bad|wrong|" +
-            "debug|rooted|emulator|frida|xposed|hook)"
-    )
 
     /** Negative install-source check names (e.g. isSideloaded), where forcing true would be wrong. */
-    private val NEGATIVE_INSTALLER_NAME = Regex(
-        "(?i)(side.?load|not.?from|not.?install|not.?play|non.?play|unknown|untrusted|unofficial|" +
-            "third.?party|warn|invalid|block|error|fail|bad)"
-    )
 
     /** JSONObject.optBoolean / optInt default-value calls on premium keys. */
-    private val JSON_OPT_METHOD = Regex("(?i)^(optBoolean|optInt)$")
 
     /** R8/ProGuard class name tokenizer for premium package/class context. */
-    private val CLASS_TOKEN_NAME = Regex("[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+")
 
     /** Dex entry ordering key (classes.dex, classes2.dex, ...). */
-    private val DEX_NUMBER = Regex("""classes(\d*)\.dex$""")
 
     /** Manifest package attribute shape for app-root detection. */
-    private val MANIFEST_PACKAGE = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 
     /** Well-known SDK/framework packages excluded as app roots. */
-    private val NON_APP_PACKAGES = listOf(
-        "android.", "androidx.", "com.android.", "com.google.", "kotlin.", "kotlinx.",
-        "java.", "javax.", "dalvik.", "sun.", "org.json.", "org.apache.", "org.jetbrains.",
-        "org.slf4j.", "okhttp3.", "okio.", "retrofit2.", "com.squareup.", "com.facebook.",
-        "com.mbridge.", "com.unity3d.", "com.unity.", "com.epicgames.", "com.cocos2dx.",
-        "com.libgdx.", "com.badlogic.", "com.applovin.", "com.ironsource.", "com.vungle.",
-        "com.chartboost.", "com.inmobi.", "com.tapjoy.", "com.adcolony.", "com.mopub.",
-        "com.fyber.", "com.startapp.", "com.smaato.", "com.mintegral.", "com.bytedance.",
-        "io.bidmachine.", "com.moloco.", "com.ogury.", "com.teads.",
-        "com.pangle.", "com.tencent.", "com.adjust.", "com.appsflyer.", "com.onesignal.",
-        "com.amplitude.", "com.mixpanel.", "com.segment.", "com.braze.", "com.clevertap.",
-        "com.sentry.", "io.sentry.", "com.bugsnag.", "com.crashlytics.", "com.flurry.",
-        "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.", "com.github.",
-        "com.iab.", "com.bykv.", "com.pgl.", "com.apm.", "org.chromium.",
-        "dagger.", "io.reactivex.", "org.reactivestreams.", "org.greenrobot."
-    )
 
     /** Feature-flag / remote-config SDK packages whose String-keyed boolean getter is a premium gate. */
     internal val FEATURE_FLAG_SDK = setOf(
@@ -317,161 +264,45 @@ object ApkAnalyzer {
      * call into these can be neutralised (body -> return-void) to deactivate
      * Firebase Analytics / Performance, ad SDKs and event trackers.
      */
-    private val TRACKER_PREFIXES = listOf(
-        "Lcom/google/firebase/analytics/",
-        "Lcom/google/firebase/perf/",
-        "Lcom/google/android/gms/ads/",
-        "Lcom/google/android/gms/analytics/",
-        "Lcom/google/android/gms/measurement/",
-        "Lcom/google/android/gms/tagmanager/",
-        "Lcom/facebook/ads/",
-        "Lcom/applovin/",
-        "Lcom/unity3d/ads/",
-        "Lcom/unity3d/services/",
-        "Lcom/ironsource/",
-        "Lcom/adjust/sdk/",
-        "Lcom/appsflyer/",
-        "Lcom/onesignal/",
-        "Lcom/amplitude/",
-        "Lcom/mixpanel/",
-        "Lcom/segment/",
-        "Lcom/mopub/",
-        "Lcom/chartboost/",
-        "Lcom/vungle/",
-        "Lcom/inmobi/",
-        "Lcom/startapp/",
-        "Lio/bidmachine/",
-        "Lcom/moloco/",
-        "Lcom/ogury/",
-        "Lcom/teads/"
-    )
 
     /** Android / lifecycle entry points never neutralised as tracker wrappers. */
-    private val LIFECYCLE_NAMES = setOf(
-        "onCreate", "onStart", "onResume", "onPause", "onStop", "onDestroy",
-        "onAttach", "onDetach", "onCreateView", "onViewCreated", "onActivityCreated",
-        "onClick", "onReceive", "onBind", "onStartCommand", "attachBaseContext",
-        "onStartLoading", "onStopLoading"
-    )
 
-    private val STRONG_NAMES = listOf(
-        "isPremium", "isVip", "isPro", "isSubscribed", "isPurchased", "isPaid",
-        "hasSubscription", "hasPremium", "hasPro", "hasUnlocked", "hasEntitlement",
-        "checkLicense", "verifyPurchase", "verifyLicense", "checkBilling",
-        "getSubscriptionStatus", "isTrialExpired", "isFeatureEnabled",
-        "getEntitlementState", "getSubscriptionState", "getUserTier",
-        "getAccountTier", "isPlus", "hasPlus", "isGold", "hasGold",
-        "isPremiumUser", "isProUser", "isVipUser", "isPremiumMember", "isProMember",
-        "getIsPremium", "getIsPro", "getIsVip", "userIsPremium", "userIsPro",
-        "isUnlocked", "isSubscribedUser", "isPaidUser", "isPurchased", "hasPurchased",
-        "isEntitled", "isAdFree", "hasNoAds", "getHideAds",
-        "isPremiumUnlocked", "isProUnlocked",
-        "isSubscriptionActive", "isLicenseValid", "isLicenseVerified", "validateLicense",
-        "verifyLicenseKey", "checkLicenseValid", "isTrialActive", "getPremiumStatus",
-        "getPurchaseState", "getIsSubscribed", "isUserPremium", "isUserPro", "isUserVip",
-        "hasActiveSubscription", "isSubscriber", "isProVersion", "isPremiumVersion",
-        "isPremiumActive", "isProActive", "isVipActive", "isFullVersion", "isFullUnlocked",
-        "checkEntitlement", "hasFeatureAccess", "canAccessPremium", "isMonetizedUser"
-    )
 
-    private val CONTEXT_TOKENS = setOf(
-        "premium", "vip", "subscription", "subscriptions", "subscribed", "subscribe", "subs",
-        "license", "licence", "licensing", "billing", "purchase", "purchases",
-        "purchased", "entitlement", "entitlements", "paywall", "iap", "unlock",
-        "unlocked", "pro", "sku", "capability", "capabilities"
-    )
 
     /** UI/entry class markers that make a premium-sounding class name a false positive. */
-    private val UI_CLASS_MARKERS = listOf(
-        "Activity", "Fragment", "Service", "Application", "Receiver", "Provider",
-        "View", "Adapter", "Dialog", "BottomSheet", "Popup", "Window", "Widget", "Layout"
-    )
 
     /** Companion nullable state (expiry/token) that a forced boolean getter may dereference. */
-    private val RISKY_COMPANION_FIELD = Regex(
-        "(?i)(expir|valid.?until|valid.?to|end.?date|renew|purchase.?token|token|" +
-            "receipt|entitlement.?token|subscri.*(?:date|expir))"
-    )
 
-    private val NEWSLETTER_HINT = Regex("(?i)news ?letter")
 
     /** String getter names that mark an item as promoted/sponsored content. */
-    private val PROMOTED_GETTER_NAME = Regex("(?i)(promoted|sponsored)")
 
     /** Enum constant names that represent the paid entitlement exactly. */
-    private val PREMIUM_ENUM_CONSTANT = Regex(
-        "(?i)^(premium|pro|plus|paid|subscribed|gold|vip|full|unlocked|patron|lifetime|ultimate|elite)$"
-    )
 
     /** Enum constant names that look like a paid tier when not exact. */
-    private val PREMIUM_ENUM_HINT = Regex(
-        "(?i)(premium|plus|paid|subscribed|gold|vip|unlocked|patron|lifetime|ultimate)"
-    )
 
     /** Names suggesting an entitlement/subscription state holder or getter. */
-    private val STATE_NAME_HINT = Regex(
-        "(?i)(entitle|premium|subscri|plus|tier|plan|access|state|status)"
-    )
 
     /** Class-name markers for entitlement/billing state holders. */
-    private val ENTITLEMENT_CLASS = Regex("(?i)(entitle|premium|subscription|billing)")
 
     /** Method names meaning "this entitlement has ended" (force the false side). */
-    private val NEGATIVE_EXPIRY_NAME = Regex("(?i)(expired|expir)")
-    private val LONG_EXPIRY_NAME = Regex("(?i)(expir|valid.?until|valid.?to|end.?date|renewal|subscription.?end)")
 
     /**
      * Long getter names that return a duration/period, not an expiry timestamp
      * (e.g. `getExpirationPeriodInseconds()` returning 60). Forcing a far-future
      * timestamp into a duration field can overflow downstream date math.
      */
-    private val DURATION_GETTER_NAME = Regex("(?i)(period|duration|interval|timeout|seconds|millis|left|remaining|ttl)")
 
     /** Boolean preference-loader wrapper names (`loadSavedPreferencesBoolean`, `getBoolean`, ...). */
-    private val PREF_WRAPPER_NAME = Regex("(?i)(load|get|read)[a-z0-9_]*boolean")
 
     /** Config-style getter prefixes excluded from the entitlement-flag rule. */
-    private val CONFIG_GETTER_NAME = Regex("(?i)^(getCheck|getShow|isCheck|getEnable)")
 
     /** Parameter types that look like capability/feature/entitlement keys. */
-    private val PARAM_CONTEXT_NAME = Regex(
-        "(?i)(capab|feature|permission|entitle|privilege|tier|plan|gate|access|role|product|sku|subscription|premium|vip|pro\\b)"
-    )
 
     /** Class-name markers that identify UI / process entry points. */
-    private val ENTRY_CLASS_MARKERS = listOf(
-        "Activity", "Fragment", "Service", "Application", "Receiver", "Provider"
-    )
 
     /** Literals in the dex that are strong evidence of a paid gate. */
-    private val PREMIUM_STRING = Regex(
-        "(premium|vip|subscri|licen[cs]|purchase|entitlement|paywall|unlock|in-?app|\\btrial\\b|upgrade|billing|\\bsku\\b|temp_?pro)",
-        RegexOption.IGNORE_CASE
-    )
 
     /** Third-party SDKs that must never be reported as app gates. */
-    private val LIBRARY_PREFIXES = listOf(
-        "Landroid/", "Landroidx/", "Lkotlin/", "Lkotlinx/", "Ljava/", "Ljavax/",
-        "Ldalvik/", "Lsun/", "Lorg/json/", "Lorg/apache/", "Lorg/slf4j/",
-        "Lorg/jetbrains/", "Lokhttp3/", "Lokio/", "Lretrofit2/",
-        "Lcom/google/", "Lcom/squareup/", "Lcom/android/", "Lcom/facebook/",
-        "Lcom/mbridge/", "Lcom/unity3d/", "Lcom/unity/", "Lcom/epicgames/",
-        "Lcom/cocos2dx/", "Lcom/libgdx/", "Lcom/badlogic/", "Lcom/applovin/",
-        "Lcom/ironsource/", "Lcom/vungle/", "Lcom/chartboost/", "Lcom/inmobi/",
-        "Lcom/tapjoy/", "Lcom/adcolony/", "Lcom/mopub/", "Lcom/fyber/",
-        "Lcom/startapp/", "Lcom/smaato/", "Lcom/mintegral/", "Lcom/bytedance/",
-        "Lcom/pangle/", "Lcom/tencent/", "Lcom/adjust/", "Lcom/appsflyer/",
-        "Lcom/onesignal/", "Lcom/amplitude/", "Lcom/mixpanel/", "Lcom/segment/",
-        "Lcom/braze/", "Lcom/clevertap/", "Lcom/sentry/", "Lio/sentry/",
-        "Lcom/bugsnag/", "Lcom/crashlytics/", "Lcom/flurry/", "Lcom/huawei/",
-        "Lcom/bumptech/", "Lcom/airbnb/", "Lcom/jakewharton/", "Lcom/github/",
-        "Ldagger/", "Lio/reactivex/", "Lorg/reactivestreams/", "Lorg/greenrobot/",
-        // Large ad-mediation / measurement SDKs whose class counts can rival
-        // the app's own code (e.g. Lumii ships ~425 com/iab classes vs ~472
-        // app classes): never app code, and must not win root detection.
-        "Lcom/iab/", "Lcom/bykv/", "Lcom/pgl/", "Lcom/apm/", "Lorg/chromium/",
-        "Lio/bidmachine/", "Lcom/moloco/", "Lcom/ogury/", "Lcom/teads/"
-    )
 
     private data class BooleanFieldWrite(
         val constIndex: Int,
@@ -920,7 +751,7 @@ object ApkAnalyzer {
                                     // Deobfuscation-lite: Base64-encoded and
                                     // split-concatenated premium strings
                                     // ("aXNfcHJlbWl1bQ==", "is_" + "premium").
-                                    val decoded = decodeBase64TextOrNull(s)
+                                    val decoded = StringResolution.decodeBase64TextOrNull(s)
                                     val joined = lastConstString?.let { it + s }
                                         ?.takeIf { it.length <= 120 }
                                     val deobfuscated = listOfNotNull(decoded, joined)
@@ -1233,7 +1064,7 @@ object ApkAnalyzer {
                                 (isBooleanReturn(wRef.returnType.toString()) &&
                                     strongNameMatch(wRef.name, wRef.returnType.toString()))
                             if (!interesting) continue
-                            val hits = windowPremiumStrings(instructions, wIndex, 12)
+                            val hits = StringResolution.windowPremiumStrings(instructions, wIndex, 12)
                                 .filter { isPremiumString(it) || PREMIUM_FIELD.containsMatchIn(it) }
                             if (hits.isNotEmpty()) {
                                 windowedGate = true
@@ -1395,7 +1226,7 @@ object ApkAnalyzer {
 
                     // Boolean accessor delegating to a reactive value holder.
                     val reactiveAccessor = if (isBoolRet && hasReactiveGetter) {
-                        detectReactiveBooleanAccessor(
+                        ReactiveDetectors.detectReactiveBooleanAccessor(
                             method, instructions, strong, effectiveContext, classPremiumEvidence
                         )
                     } else {
@@ -1407,7 +1238,7 @@ object ApkAnalyzer {
 
                     // Reactive premium holder initialized/set to false.
                     val reactiveFlip = if (hasReactiveSite) {
-                        detectReactiveFlip(instructions, classContext, stringHit)
+                        ReactiveDetectors.detectReactiveFlip(instructions, classContext, stringHit)
                     } else {
                         false
                     }
@@ -2917,107 +2748,8 @@ object ApkAnalyzer {
      * android/util/Base64 or java.util.Base64 call just before use.
      * Returns null when the register's first write is none of those.
      */
-    private fun stringKeyBefore(
-        instructions: List<Instruction>,
-        invokeIndex: Int,
-        keyRegister: Int
-    ): String? = resolvedStringBefore(instructions, invokeIndex, keyRegister, 0)
-
-    private fun resolvedStringBefore(
-        instructions: List<Instruction>,
-        invokeIndex: Int,
-        keyRegister: Int,
-        depth: Int
-    ): String? {
-        if (depth > 3) return null
-        var reg = keyRegister
-        var cursor = invokeIndex
-        repeat(4) {
-            var moved = false
-            var j = cursor - 1
-            val floor = maxOf(0, cursor - 28)
-            while (j >= floor) {
-                val ins = instructions[j]
-                if (ins is OneRegisterInstruction && ins.registerA == reg) {
-                    when {
-                        ins.opcode == Opcode.CONST_STRING ||
-                            ins.opcode == Opcode.CONST_STRING_JUMBO -> {
-                            val ref = (ins as? ReferenceInstruction)?.reference
-                                as? StringReference ?: return null
-                            return ref.string
-                        }
-                        ins.opcode.name.startsWith("move-result-object") -> {
-                            return reconstructStringFromProducer(instructions, j - 1, depth)
-                        }
-                        ins.opcode.name.startsWith("move-object") -> {
-                            val two = ins as? TwoRegisterInstruction ?: return null
-                            reg = two.registerB
-                            cursor = j
-                            moved = true
-                        }
-                        else -> return null
-                    }
-                    break
-                }
-                j--
-            }
-            if (!moved) return null
-        }
-        return null
-    }
 
     /** Rebuilds a string produced by the invoke at [producerIndex]. */
-    private fun reconstructStringFromProducer(
-        instructions: List<Instruction>,
-        producerIndex: Int,
-        depth: Int
-    ): String? {
-        val ins = instructions.getOrNull(producerIndex) ?: return null
-        val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
-            ?: return null
-        val five = ins as? FiveRegisterInstruction ?: return null
-        return when {
-            ref.definingClass == "Ljava/lang/StringBuilder;" && ref.name == "toString" -> {
-                val builderReg = five.registerC
-                val parts = ArrayList<String>()
-                var k = producerIndex - 1
-                val floor = maxOf(0, producerIndex - 40)
-                while (k >= floor) {
-                    val surr = (instructions[k] as? ReferenceInstruction)?.reference
-                        as? MethodReference
-                    val sfive = instructions[k] as? FiveRegisterInstruction
-                    if (surr != null && sfive != null && sfive.registerC == builderReg) {
-                        val firstParam = surr.parameterTypes.firstOrNull()?.toString()
-                        if (surr.name == "append" &&
-                            (firstParam == "Ljava/lang/String;" ||
-                                firstParam == "Ljava/lang/CharSequence;")
-                        ) {
-                            val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
-                            if (frag != null) parts.add(frag)
-                        } else if (surr.name == "<init>" && firstParam == "Ljava/lang/String;") {
-                            val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
-                            if (frag != null) parts.add(frag)
-                            break
-                        }
-                    }
-                    k--
-                }
-                parts.asReversed().joinToString("").takeIf { it.isNotEmpty() }
-            }
-            ref.definingClass == "Ljava/lang/String;" && ref.name == "concat" -> {
-                val recv = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
-                val arg = resolvedStringBefore(instructions, producerIndex, five.registerD, depth + 1)
-                if (recv == null || arg == null) null else recv + arg
-            }
-            ref.name == "decode" && ref.definingClass.contains("Base64") -> {
-                // android.util.Base64.decode(String, int) is static: the
-                // encoded text is the first argument register (C).
-                val encoded = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
-                encoded?.let { decodeBase64TextOrNull(it) }
-            }
-            else -> null
-        }
-    }
 
     /**
      * Decodes a Base64 literal to text when it is well-formed and decodes
@@ -3025,72 +2757,12 @@ object ApkAnalyzer {
      * so it behaves identically on device and in JVM tests. Accepts the
      * standard and URL-safe alphabets, with or without padding.
      */
-    internal fun decodeBase64TextOrNull(value: String): String? {
-        val s = value.trim()
-        if (s.length < 8 || s.length > 512) return null
-        val sextets = ArrayList<Int>(s.length)
-        for (ch in s) {
-            when (ch) {
-                '=' -> break
-                in 'A'..'Z' -> sextets.add(ch - 'A')
-                in 'a'..'z' -> sextets.add(ch - 'a' + 26)
-                in '0'..'9' -> sextets.add(ch - '0' + 52)
-                '+', '-' -> sextets.add(62)
-                '/', '_' -> sextets.add(63)
-                '\n', '\r', ' ' -> continue
-                else -> return null
-            }
-        }
-        if (sextets.size < 6) return null
-        val bytes = ArrayList<Byte>(sextets.size * 3 / 4 + 3)
-        var acc = 0
-        var bits = 0
-        for (v in sextets) {
-            acc = (acc shl 6) or v
-            bits += 6
-            if (bits >= 8) {
-                bits -= 8
-                bytes.add(((acc shr bits) and 0xFF).toByte())
-            }
-        }
-        if (bytes.isEmpty()) return null
-        val text = String(bytes.toByteArray(), Charsets.UTF_8)
-        return if (text.all { it.code in 32..126 || it == '\t' }) text else null
-    }
 
     /**
      * Distinct string values near [centerIndex] (±[radius] instructions):
      * raw const-strings, their Base64 decodings, and adjacent-fragment
      * joins — the local evidence windowed detection attributes calls to.
      */
-    private fun windowPremiumStrings(
-        instructions: List<Instruction>,
-        centerIndex: Int,
-        radius: Int
-    ): List<String> {
-        val from = maxOf(0, centerIndex - radius)
-        val to = minOf(instructions.lastIndex, centerIndex + radius)
-        val consts = ArrayList<String>()
-        for (j in from..to) {
-            val ins = instructions[j]
-            if (ins.opcode != Opcode.CONST_STRING && ins.opcode != Opcode.CONST_STRING_JUMBO) {
-                continue
-            }
-            val ref = (ins as? ReferenceInstruction)?.reference as? StringReference
-                ?: continue
-            consts.add(ref.string)
-        }
-        val out = LinkedHashSet<String>()
-        for (s in consts) {
-            out.add(s)
-            decodeBase64TextOrNull(s)?.let { out.add(it) }
-        }
-        for (i in 0 until consts.lastIndex) {
-            val joined = consts[i] + consts[i + 1]
-            if (joined.length <= 160) out.add(joined)
-        }
-        return out.toList()
-    }
 
     /**
      * Literal-false SharedPreferences write under a premium-looking key:
@@ -3153,7 +2825,7 @@ object ApkAnalyzer {
             if (!isMapLookup && !isPrefsContains) continue
             val five = ins as? FiveRegisterInstruction ?: continue
             if (five.registerCount < 2) continue
-            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
             if (PREMIUM_FIELD.containsMatchIn(key)) return key
         }
         return null
@@ -3271,7 +2943,7 @@ object ApkAnalyzer {
             val regs = intArrayOf(
                 five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
             )
-            val key = stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
+            val key = StringResolution.stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             if (i == 0) continue
             val valueReg = regs[valueSlot]
@@ -3396,7 +3068,7 @@ object ApkAnalyzer {
                 if (!isPrefsPut && !isMmkvEncode) continue
                 val five = ins as? FiveRegisterInstruction ?: continue
                 if (five.registerCount < 3 || five.registerE != paramRegister) continue
-                val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+                val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
                 if (!PREMIUM_FIELD.containsMatchIn(key)) continue
                 val backend = if (isMmkvEncode) "MMKV" else "SharedPreferences"
                 return SetterInfo(i, paramRegister, key, "$backend.$key", true)
@@ -3423,7 +3095,7 @@ object ApkAnalyzer {
             }
             val five = ins as? FiveRegisterInstruction ?: continue
             if (five.registerCount < 3) continue
-            val key = stringKeyBefore(instructions, i, five.registerD) ?: continue
+            val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             // The default-value register is registerE (the third invoke
             // argument: receiver, key, default), the same layout as
@@ -3485,7 +3157,7 @@ object ApkAnalyzer {
             val regs = intArrayOf(
                 five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
             )
-            val key = stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
+            val key = StringResolution.stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             if (i == 0) continue
             val defaultReg = regs[defaultSlot]
@@ -3525,7 +3197,7 @@ object ApkAnalyzer {
                 else -> intArrayOf(five.registerC, five.registerD, five.registerE)
             }
             for (reg in regs) {
-                val key = stringKeyBefore(instructions, i, reg) ?: continue
+                val key = StringResolution.stringKeyBefore(instructions, i, reg) ?: continue
                 if (PREMIUM_FIELD.containsMatchIn(key)) return key
             }
         }
@@ -3533,19 +3205,6 @@ object ApkAnalyzer {
     }
 
     /** Reactive value-holder types whose getValue() exposes a boolean state. */
-    private val REACTIVE_VALUE_TYPES = listOf(
-        "Lkotlinx/coroutines/flow/StateFlow",
-        "Lkotlinx/coroutines/flow/MutableStateFlow",
-        "Landroidx/lifecycle/LiveData",
-        "Landroidx/lifecycle/MutableLiveData",
-        "Lio/reactivex/subjects/BehaviorSubject",
-        "Lio/reactivex/subjects/ReplaySubject",
-        "Lio/reactivex/rxjava3/subjects/BehaviorSubject",
-        "Lio/reactivex/rxjava3/subjects/ReplaySubject",
-        // Jetpack Compose state holders: State<Boolean>/MutableState<Boolean>.
-        "Landroidx/compose/runtime/State",
-        "Landroidx/compose/runtime/MutableState"
-    )
 
     /**
      * Boolean accessor delegating to a reactive holder: returns Z/boxed and
@@ -3553,58 +3212,6 @@ object ApkAnalyzer {
      * strategies already force such accessors true; this flag mainly ensures
      * candidacy/scoring and describes the finding accurately.
      */
-    private fun detectReactiveBooleanAccessor(
-        method: Method,
-        instructions: List<Instruction>,
-        strong: Boolean,
-        classContext: Boolean,
-        classPremium: Boolean = false
-    ): Boolean {
-        val ret = method.returnType.toString()
-        if (ret != "Z" && ret != BOXED_BOOLEAN) return false
-        if (!strong && !classContext && !classPremium) return false
-        var getValues = 0
-        var booleanUnbox = false
-        for (ins in instructions) {
-            if (ins.opcode == Opcode.CHECK_CAST && ins is ReferenceInstruction &&
-                (ins.reference as? org.jf.dexlib2.iface.reference.TypeReference)
-                    ?.type == BOXED_BOOLEAN
-            ) {
-                booleanUnbox = true
-            }
-            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference ?: continue
-            if (ref.name == "getValue" &&
-                (REACTIVE_VALUE_TYPES.any { ref.definingClass.startsWith(it) } ||
-                    // Obfuscated flow implementations (e.g. a renamed
-                    // MutableStateFlowImpl): generic getValue() returning
-                    // Object, gated by class premium context/evidence.
-                    ((classPremium || classContext) &&
-                        ref.returnType.toString() == "Ljava/lang/Object;"))
-            ) {
-                getValues++
-            }
-            if (ref.name == "get" &&
-                ((ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
-                    ref.returnType.toString() == "Z") ||
-                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
-                        ref.returnType.toString() == "Ljava/lang/Object;"))
-            ) {
-                getValues++
-            }
-            if (ref.name == "booleanValue" && ref.definingClass == BOXED_BOOLEAN) {
-                booleanUnbox = true
-            }
-        }
-        if (getValues == 0) return false
-        // With only pooled class evidence (no strong name / class context),
-        // require the classic delegate shape: a Boolean unbox of the holder
-        // value, or a derived gate combining several holders
-        // (e.g. `vipType != 0 || isTempPro`).
-        if (!strong && !classContext) {
-            return booleanUnbox || getValues >= 2
-        }
-        return true
-    }
 
     /**
      * Reactive premium holder forced false at a specific site:
@@ -3612,135 +3219,8 @@ object ApkAnalyzer {
      * `liveData.setValue/postValue(false)` on a premium-named field, or
      * `subject.onNext(Boolean.FALSE)` on a premium-named subject field.
      */
-    private fun detectReactiveFlip(
-        instructions: List<Instruction>,
-        classContext: Boolean,
-        stringHit: Boolean = false
-    ): Boolean {
-        for (i in instructions.indices) {
-            val ins = instructions[i]
-            if (ins !is ReferenceInstruction) continue
-            val ref = ins.reference as? MethodReference ?: continue
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 2) continue
-            val params = ref.parameterTypes.map { it.toString() }
-            // Erased generics: StateFlow<Boolean>/LiveData<Boolean> take the
-            // boxed Boolean as Object (sget FALSE), primitive Z forms take a
-            // const 0. Both shapes are gated false sites.
-            val isStateFlowInit = ref.name == "<init>" &&
-                ref.definingClass.contains("StateFlow") &&
-                (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
-            // A premium string literal in the same method (SKU, prefs key,
-            // log tag) is context enough for obfuscated holder classes.
-            if (isStateFlowInit && (classContext || stringHit)) {
-                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
-                    return true
-                }
-                if (params == listOf("Ljava/lang/Object;") &&
-                    prevSgetFalseInto(instructions, i, five.registerD)
-                ) {
-                    return true
-                }
-            }
-            val isLiveDataSet = (ref.definingClass == "Landroidx/lifecycle/LiveData;" ||
-                ref.definingClass == "Landroidx/lifecycle/MutableLiveData;") &&
-                (ref.name == "setValue" || ref.name == "postValue") &&
-                (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
-            if (isLiveDataSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
-                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
-                    return true
-                }
-                if (params == listOf("Ljava/lang/Object;") &&
-                    prevSgetFalseInto(instructions, i, five.registerD)
-                ) {
-                    return true
-                }
-            }
-            val isRxOnNext = ref.name == "onNext" &&
-                (ref.definingClass.contains("subjects/BehaviorSubject") ||
-                    ref.definingClass.contains("subjects/ReplaySubject"))
-            if (isRxOnNext && prevSgetFalseInto(instructions, i, five.registerD) &&
-                receiverFieldIsPremium(instructions, i, five.registerC)
-            ) {
-                return true
-            }
-            // Thread-safe holders: AtomicBoolean(false) / AtomicReference<Boolean>(false)
-            // and set(false) / lazySet(false) on a premium-named field.
-            val isAtomicInit = ref.name == "<init>" && (
-                (ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
-                    params == listOf("Z")) ||
-                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
-                        params == listOf("Ljava/lang/Object;"))
-                )
-            if (isAtomicInit && storedIntoPremiumField(instructions, i, five.registerC)) {
-                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
-                    return true
-                }
-                if (params == listOf("Ljava/lang/Object;") &&
-                    prevSgetFalseInto(instructions, i, five.registerD)
-                ) {
-                    return true
-                }
-            }
-            val isAtomicSet = (ref.name == "set" || ref.name == "lazySet") && (
-                (ref.definingClass == "Ljava/util/concurrent/atomic/AtomicBoolean;" &&
-                    params == listOf("Z")) ||
-                    (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
-                        params == listOf("Ljava/lang/Object;"))
-                )
-            if (isAtomicSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
-                if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
-                    return true
-                }
-                if (params == listOf("Ljava/lang/Object;") &&
-                    prevSgetFalseInto(instructions, i, five.registerD)
-                ) {
-                    return true
-                }
-            }
-            // Jetpack Compose mutableStateOf(false) stored into a
-            // premium-named field (`var isPremium by mutableStateOf(false)`
-            // and ViewModel state holders): static factory, Boolean.FALSE
-            // is the single argument register (C), the result lands in a
-            // field via move-result-object + iput-object.
-            val isMutableStateOf = ref.name == "mutableStateOf" &&
-                ref.definingClass.contains("compose/runtime") &&
-                params == listOf("Ljava/lang/Object;")
-            if (isMutableStateOf && prevSgetFalseInto(instructions, i, five.registerC) &&
-                mutableStateOfStoredPremium(instructions, i)
-            ) {
-                return true
-            }
-            // Jetpack Compose MutableState.value = false on a premium-named field.
-            val isComposeSet = ref.definingClass == "Landroidx/compose/runtime/MutableState;" &&
-                ref.name == "setValue" && params == listOf("Ljava/lang/Object;")
-            if (isComposeSet && receiverFieldIsPremium(instructions, i, five.registerC) &&
-                prevSgetFalseInto(instructions, i, five.registerD)
-            ) {
-                return true
-            }
-        }
-        return false
-    }
 
-    private fun prevConstZeroInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
-        if (index <= 0) return false
-        val prev = instructions[index - 1]
-        val one = prev as? OneRegisterInstruction ?: return false
-        val narrow = prev as? NarrowLiteralInstruction ?: return false
-        return one.registerA == register &&
-            (prev.opcode == Opcode.CONST_4 || prev.opcode == Opcode.CONST_16) &&
-            narrow.narrowLiteral == 0
-    }
 
-    private fun prevSgetFalseInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
-        if (index <= 0) return false
-        val prev = instructions[index - 1]
-        val one = prev as? OneRegisterInstruction ?: return false
-        if (one.registerA != register || prev.opcode != Opcode.SGET_OBJECT) return false
-        val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
-        return ref.definingClass == BOXED_BOOLEAN && ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
-    }
 
     /**
      * True when the holder constructed at [invokeIndex] (receiver register
@@ -3748,68 +3228,15 @@ object ApkAnalyzer {
      * instructions. Atomic constructors in SDK internals (Firebase/Okio
      * guards) store into obfuscated fields and must never be flipped.
      */
-    private fun storedIntoPremiumField(
-        instructions: List<Instruction>,
-        invokeIndex: Int,
-        register: Int
-    ): Boolean {
-        for (j in (invokeIndex + 1)..minOf(instructions.lastIndex, invokeIndex + 6)) {
-            val ins = instructions[j]
-            if (ins.opcode != Opcode.IPUT_OBJECT && ins.opcode != Opcode.SPUT_OBJECT) continue
-            val one = ins as? OneRegisterInstruction ?: continue
-            if (one.registerA != register) continue
-            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: continue
-            if (PREMIUM_FIELD.containsMatchIn(ref.name)) return true
-        }
-        return false
-    }
 
     /**
      * True when the `mutableStateOf` result produced at [invokeIndex] is
      * moved into a register that is stored into a premium-named field
      * within the next few instructions.
      */
-    private fun mutableStateOfStoredPremium(
-        instructions: List<Instruction>,
-        invokeIndex: Int
-    ): Boolean {
-        var holderReg = -1
-        for (j in (invokeIndex + 1)..minOf(instructions.lastIndex, invokeIndex + 4)) {
-            val ins = instructions[j]
-            if (holderReg < 0) {
-                if (ins.opcode.name.startsWith("move-result-object") &&
-                    ins is OneRegisterInstruction
-                ) {
-                    holderReg = ins.registerA
-                }
-                continue
-            }
-            if (ins.opcode != Opcode.IPUT_OBJECT && ins.opcode != Opcode.SPUT_OBJECT) continue
-            val one = ins as? OneRegisterInstruction ?: continue
-            if (one.registerA != holderReg) continue
-            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference
-                ?: continue
-            if (PREMIUM_FIELD.containsMatchIn(ref.name)) return true
-        }
-        return false
-    }
 
-    private fun receiverFieldIsPremium(instructions: List<Instruction>, invokeIndex: Int, register: Int): Boolean {
-        val name = receiverFieldNameBefore(instructions, invokeIndex, register) ?: return false
-        return PREMIUM_FIELD.containsMatchIn(name)
-    }
 
     /** Field name loaded into [register] by the nearest preceding iget/sget-object, if that is its first touch. */
-    private fun receiverFieldNameBefore(instructions: List<Instruction>, invokeIndex: Int, register: Int): String? {
-        for (j in invokeIndex - 1 downTo maxOf(0, invokeIndex - 8)) {
-            val ins = instructions[j]
-            if (ins !is OneRegisterInstruction || ins.registerA != register) continue
-            if (ins.opcode != Opcode.IGET_OBJECT && ins.opcode != Opcode.SGET_OBJECT) return null
-            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: return null
-            return ref.name
-        }
-        return null
-    }
 
     /**
      * Detects a String-keyed boolean wrapper over a feature-flag / remote-config SDK
@@ -3840,7 +3267,7 @@ object ApkAnalyzer {
             // The key register is whichever of C/D/E carries the String argument.
             var key: String? = null
             for (reg in intArrayOf(five.registerC, five.registerD, five.registerE)) {
-                key = stringKeyBefore(instructions, i, reg)
+                key = StringResolution.stringKeyBefore(instructions, i, reg)
                 if (key != null) break
             }
             if (key == null) continue
@@ -3857,6 +3284,10 @@ object ApkAnalyzer {
      * screens, paywalls and ads instead of unlocking anything. They are
      * never delegate gates and never auto-selected.
      */
+    /** Delegates to [StringResolution.decodeBase64TextOrNull] (kept for callers/tests). */
+    internal fun decodeBase64TextOrNull(value: String): String? =
+        StringResolution.decodeBase64TextOrNull(value)
+
     internal fun isUiShowPredicateName(name: String): Boolean {
         val lower = name.lowercase()
         // "show" anywhere (showLock, shouldShowAds, canShowLock,

@@ -66,6 +66,7 @@ import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
 import com.apkpatcher.util.MemoryWatchdogLogic
 import com.apkpatcher.util.ScanCacheKey
+import com.apkpatcher.util.ScanCacheStore
 import com.apkpatcher.util.SplitChoice
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -148,6 +149,9 @@ class ScannerViewModel @Inject constructor(
     val errorMessage = mutableStateOf<String?>(null)
     /** Latest failure as a sealed [AppError] (message shown via [errorMessage]). */
     val lastError = mutableStateOf<AppError?>(null)
+    /** Latest scan-vs-scan comparison, when the user opened Diff. */
+    val scanDiff = mutableStateOf<com.apkpatcher.ui.HistoryDiff?>(null)
+    val scanDiffTitle = mutableStateOf<String?>(null)
     val profileState = mutableStateOf<AppProfile?>(null)
     val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
     val appInfoState = mutableStateOf<AppInfo?>(null)
@@ -157,7 +161,7 @@ class ScannerViewModel @Inject constructor(
     val learnPerPackage = mutableStateOf(true)
     /** Packages with at least one applied signature in the learned memory. */
     val learnedPackageCount = mutableIntStateOf(0)
-    private var packageMemory: MutableMap<String, PackageMemoryEntry> = mutableMapOf()
+    internal var packageMemory: MutableMap<String, PackageMemoryEntry> = mutableMapOf()
     val spoofInstallSource = mutableStateOf(false)
     val installerTarget = mutableStateOf("com.android.vending")
     val cacheSizeBytes = mutableLongStateOf(0L)
@@ -337,6 +341,57 @@ class ScannerViewModel @Inject constructor(
         if (storedKeystore.isFile) {
             keystoreFileName.value = s.keystoreLabel ?: storedKeystore.name
         }
+    }
+
+    /**
+     * Compares a history record's findings against the current scan
+     * (or, with no current scan, against the previous record for the
+     * same package) and publishes the diff for the dialog.
+     */
+    fun compareHistoryRecord(record: ScanRecord) {
+        val recordFindings: List<AnalysisResult> =
+            AppJson.decodeOrNull<List<AnalysisResult>>(record.findingsJson)
+                ?.map {
+                    it.copy(
+                        steps = it.steps.orEmpty(),
+                        evidence = it.evidence.orEmpty(),
+                        scoreBreakdown = it.scoreBreakdown.orEmpty(),
+                        callerSignatures = it.callerSignatures.orEmpty()
+                    )
+                } ?: emptyList()
+        val current = results.toList()
+        val (before, after, title) = if (current.isNotEmpty()) {
+            Triple(
+                recordFindings,
+                current,
+                "${record.appLabel ?: record.fileName} → current scan"
+            )
+        } else {
+            val previous = historyState.firstOrNull {
+                it.packageName == record.packageName && it.id != record.id
+            }
+            val previousFindings: List<AnalysisResult> = previous?.let {
+                AppJson.decodeOrNull<List<AnalysisResult>>(it.findingsJson) ?: emptyList()
+            } ?: emptyList()
+            Triple(
+                previousFindings,
+                recordFindings,
+                if (previous != null) "previous scan → ${record.appLabel ?: record.fileName}"
+                else "${record.appLabel ?: record.fileName} (no comparison available)"
+            )
+        }
+        val diff = com.apkpatcher.ui.diffFindings(before, after)
+        scanDiff.value = diff
+        scanDiffTitle.value = title
+        AppLog.info(
+            "scan-diff", "compared",
+            mapOf("title" to title, "added" to diff.added.size.toString())
+        )
+    }
+
+    fun dismissScanDiff() {
+        scanDiff.value = null
+        scanDiffTitle.value = null
     }
 
     /** Resets every setting to its default in state, DataStore and legacy prefs. */
@@ -767,7 +822,8 @@ class ScannerViewModel @Inject constructor(
         appliedEntries: List<String>,
         skippedEntries: List<String>,
         knownSignatures: Set<String>,
-        explicitlySkipped: Set<String>
+        explicitlySkipped: Set<String>,
+        findingsBySignature: Map<String, AnalysisResult> = emptyMap()
     ) {
         if (!learnPerPackage.value) return
         val pkg = appInfoState.value?.packageName?.takeIf { it.isNotBlank() } ?: return
@@ -776,48 +832,39 @@ class ScannerViewModel @Inject constructor(
             val cand = head.substringAfterLast(": ").trim()
             return cand.takeIf { it in knownSignatures }
         }
-        val applied = appliedEntries.mapNotNull { sigOf(it) }
+        fun strategyOf(entry: String): String? {
+            val detail = entry.substringAfter(" —", "").substringBefore(" ·").trim()
+            return detail.takeIf { it.isNotBlank() && !it.contains(' ') }
+        }
+        val appliedPairs = appliedEntries.mapNotNull { e ->
+            sigOf(e)?.let { it to strategyOf(e) }
+        }
+        val applied = appliedPairs.map { it.first }
         val skipped = skippedEntries.mapNotNull { sigOf(it) } + explicitlySkipped
         if (applied.isEmpty() && skipped.isEmpty()) return
         val entry = packageMemory.getOrPut(pkg) { PackageMemoryEntry() }
         PackageMemoryLogic.record(entry, applied, skipped)
+        // Cross-version recipes keyed by class+method (params ignored).
+        val version = appInfoState.value?.versionName
+        for ((sig, strategy) in appliedPairs) {
+            val finding = findingsBySignature[sig] ?: continue
+            PackageMemoryLogic.recordRecipe(
+                entry, finding.classType, finding.method, true, version, strategy
+            )
+        }
+        for (sig in skipped) {
+            val finding = findingsBySignature[sig] ?: continue
+            PackageMemoryLogic.recordRecipe(
+                entry, finding.classType, finding.method, false, version, null
+            )
+        }
         persistPackageMemory()
     }
 
-    private fun scanCacheDir(): File =
+    internal fun scanCacheDir(): File =
         File(appContext.filesDir, "scan-cache").apply { mkdirs() }
 
-    private fun loadScanCache(key: String): List<AnalysisResult>? {
-        val file = File(scanCacheDir(), "$key.json")
-        if (!file.isFile) return null
-        return try {
-            AppJson.decodeOrNull<List<AnalysisResult>>(file.readText(Charsets.UTF_8))
-                ?.map {
-                    it.copy(
-                        steps = it.steps.orEmpty(),
-                        evidence = it.evidence.orEmpty(),
-                        scoreBreakdown = it.scoreBreakdown.orEmpty(),
-                        callerSignatures = it.callerSignatures.orEmpty()
-                    )
-                }
-        } catch (_: Throwable) {
-            null
-        }
-    }
 
-    private fun saveScanCache(key: String, findings: List<AnalysisResult>) {
-        try {
-            val dir = scanCacheDir()
-            File(dir, "$key.json").writeText(AppJson.encode(findings), Charsets.UTF_8)
-            // Keep the cache bounded: newest three entries only.
-            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
-                ?.sortedByDescending { it.lastModified() }
-                .orEmpty()
-            files.drop(3).forEach { it.delete() }
-        } catch (_: Throwable) {
-            // Cache is best-effort; never fail a scan over it.
-        }
-    }
 
     fun onConfettiChange(enabled: Boolean) {
         confettiEnabled.value = enabled
@@ -1330,7 +1377,7 @@ class ScannerViewModel @Inject constructor(
                 } catch (_: Throwable) {
                     null
                 }
-                val cachedFindings = cacheKey?.let { loadScanCache(it) }
+                val cachedFindings = cacheKey?.let { ScanCacheStore.load(scanCacheDir(), it) }
                 val snapshot: List<AnalysisResult>
                 if (cachedFindings != null) {
                     withContext(Dispatchers.Main) {
@@ -1365,7 +1412,7 @@ class ScannerViewModel @Inject constructor(
                     val fresh = withContext(Dispatchers.Main) {
                         if (currentJob === thisJob) results.toList() else emptyList()
                     }
-                    if (cacheKey != null) saveScanCache(cacheKey, fresh)
+                    if (cacheKey != null) ScanCacheStore.save(scanCacheDir(), cacheKey, fresh)
                     snapshot = fresh
                 }
                 if (currentJob !== thisJob) return@launch
@@ -1706,7 +1753,7 @@ class ScannerViewModel @Inject constructor(
                             )
                             recordPackageMemory(
                                 report.report.applied, report.report.skipped,
-                                knownSigs, explicitlySkipped
+                                knownSigs, explicitlySkipped, findings.associateBy { it.methodSignature }
                             )
                             persistSession()
                         }
@@ -1748,7 +1795,7 @@ class ScannerViewModel @Inject constructor(
                             )
                             recordPackageMemory(
                                 report.applied, report.skipped,
-                                knownSigs, explicitlySkipped
+                                knownSigs, explicitlySkipped, findings.associateBy { it.methodSignature }
                             )
                             persistSession()
                         }
@@ -1842,6 +1889,8 @@ class ScannerViewModel @Inject constructor(
             }
     }
 
+    fun buildDiagnostics(): String = DiagnosticsBuilder.build(this)
+
     fun exportDiagnostics() {
         pendingReportExport = buildDiagnostics()
         runCatching { exportReportLauncher?.invoke(diagnosticsFileName()) }
@@ -1861,58 +1910,6 @@ class ScannerViewModel @Inject constructor(
      * settings snapshot, current scan statistics, learned-memory counts
      * and the last patch report. No keystore material or file contents.
      */
-    fun buildDiagnostics(): String = buildString {
-        appendLine("ApkPatcher diagnostics")
-        appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
-        appendLine("App version: ${selfVersionString()}")
-        appendLine(
-            "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), " +
-                "${Build.MANUFACTURER} ${Build.MODEL}"
-        )
-        appendLine(
-            "Battery: ${batteryLevelPercent.intValue}% " +
-                if (batteryCharging.value) "(charging)" else "(on battery)" +
-                if (powerSaveMode.value) ", power saver on" else ""
-        )
-        appendLine()
-        appendLine("Settings")
-        appendLine("  theme: ${themeModeState.value} / ${themeStyleState.value}, dynamicColor=${dynamicColorState.value}")
-        appendLine("  particles: effect=${backgroundEffectState.value}, enabled=${confettiEnabled.value}, batteryAware=${batteryAwareParticles.value}, sizeScale=${particleSizeScale.floatValue}, glowScale=${particleGlowScale.floatValue}")
-        appendLine("  haptics: ${hapticsEnabled.value}")
-        appendLine("  autoSelectAll: ${autoSelectAll.value}, spoofInstallSource: ${spoofInstallSource.value}, includeThirdParty: ${includeThirdParty.value}, saveHistory: ${saveHistory.value}")
-        appendLine("  learnPerPackage: ${learnPerPackage.value} (${learnedPackageCount.intValue} package(s) remembered)")
-        appendLine("  keystore imported: ${keystoreActive.value}")
-        keystoreFingerprint.value?.let { appendLine("  keystore SHA-256 fingerprint: $it") }
-        appendLine()
-        appendLine("Current scan")
-        appendLine("  target: ${targetName.value ?: "(none)"}")
-        appendLine("  package: ${appInfoState.value?.packageName ?: "(none)"} ${appInfoState.value?.versionName ?: ""}")
-        appendLine("  findings: ${results.size}, patchable: ${results.count { it.patchable }}, recommended: ${results.count { isRecommendedGate(it) }}")
-        appendLine("  by type: ${results.groupingBy { it.type }.eachCount().entries.sortedBy { it.key.name }.joinToString { "${it.key}=${it.value}" }}")
-        appendLine("  tamper risks: ${tamperRisks.value.groupingBy { it.kind }.eachCount().entries.sortedBy { it.key.name }.joinToString { "${it.key}=${it.value}" }.ifBlank { "(none)" }}")
-        appendLine("  server-enforced: ${results.count { it.serverEnforced }}, risky: ${results.count { it.risky }}, third-party: ${results.count { it.thirdParty }}")
-        appendLine("  scan phase: ${scanPhase.value.ifBlank { "(idle)" }}, progress: ${(scanProgress.floatValue * 100).toInt()}%, elapsedMs: ${scanElapsedMs.longValue}")
-        appendLine("  learned memory: ${packageMemory.values.sumOf { e -> e.applied.values.sum() }} applied outcome(s), ${packageMemory.values.sumOf { e -> e.skipped.values.sum() }} skipped outcome(s)")
-        appendLine("  memory watchdog trips: ${memoryWatchdogTrips.intValue}")
-        appendLine("  scan cache entries: ${scanCacheDir().listFiles()?.count { it.name.endsWith(".json") } ?: 0}")
-        errorMessage.value?.let { appendLine("  last error: $it") }
-        lastError.value?.let {
-            appendLine(
-                "  last sealed error: ${it::class.simpleName} cause=${it.causeMessage}"
-            )
-        }
-        appendLine()
-        appendLine("Recent structured log")
-        appendLine(AppLog.exportText(limit = 100).ifBlank { "(empty)" })
-        appendLine()
-        val report = patchReport.value
-        if (report != null) {
-            appendLine("Last patch report")
-            appendLine(report.toText())
-        } else {
-            appendLine("Last patch report: (none this session)")
-        }
-    }
 
     fun exportPatchReportJson() {
         val report = patchReport.value

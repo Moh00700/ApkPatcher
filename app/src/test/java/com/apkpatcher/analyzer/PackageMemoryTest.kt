@@ -86,6 +86,51 @@ class PackageMemoryTest {
     }
 
     @Test
+    fun recipeAppliesAcrossVersionsAtHalfStrength() {
+        // Same class+method, different params (signature drifted between
+        // app versions): the recipe still applies, at half adjustment.
+        val entry = PackageMemoryEntry()
+        PackageMemoryLogic.recordRecipe(
+            entry, "Lcom/example/Billing;", "isPremium",
+            applied = true, appVersion = "1.0", strategy = "RETURN_OVERRIDE"
+        )
+        PackageMemoryLogic.recordRecipe(
+            entry, "Lcom/example/Billing;", "isPremium",
+            applied = true, appVersion = "1.1", strategy = "RETURN_OVERRIDE"
+        )
+        val drifted = result().copy(
+            classType = "Lcom/example/Billing;",
+            methodSignature = "Lcom/example/Billing;->isPremium(I)Z",
+            returnType = "Z"
+        )
+        val learned = PackageMemoryLogic.applyTo(drifted, entry)
+        // adjustment(2,0)=12, recipe scale 0.5 -> +6
+        assertEquals(56, learned.confidence)
+        assertTrue(learned.autoSelect)
+        assertTrue(learned.evidence.any { it.contains("patch recipe") })
+        assertTrue(learned.scoreBreakdown.any { it.contains("patch recipe +6") })
+        assertEquals("1.1", entry.recipes.values.single().lastAppVersion)
+        assertEquals(listOf("RETURN_OVERRIDE"), entry.recipes.values.single().strategies)
+    }
+
+    @Test
+    fun exactSignatureWinsOverRecipe() {
+        val entry = PackageMemoryEntry(
+            applied = mutableMapOf("Lcom/example/Billing;->isPremium()Z" to 1)
+        )
+        PackageMemoryLogic.recordRecipe(
+            entry, "Lcom/example/Billing;", "isPremium",
+            applied = true, appVersion = "9.9", strategy = null
+        )
+        val learned = PackageMemoryLogic.applyTo(
+            result().copy(classType = "Lcom/example/Billing;"), entry
+        )
+        // Exact path: +6 (not recipe halving of a different count)
+        assertEquals(56, learned.confidence)
+        assertTrue(learned.scoreBreakdown.any { it.contains("package memory +6") })
+    }
+
+    @Test
     fun base64PremiumStringDecodes() {
         assertEquals("is_premium", ApkAnalyzer.decodeBase64TextOrNull("aXNfcHJlbWl1bQ=="))
         assertEquals("has_subscribe", ApkAnalyzer.decodeBase64TextOrNull("aGFzX3N1YnNjcmliZQ=="))
