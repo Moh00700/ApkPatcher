@@ -461,8 +461,8 @@ fun EyeIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(22.dp)) {
         val outline = Path().apply {
             moveTo(fx(0.08f), fy(0.50f))
-            quadraticCurveTo(fx(0.50f), fy(0.14f), fx(0.92f), fy(0.50f))
-            quadraticCurveTo(fx(0.50f), fy(0.86f), fx(0.08f), fy(0.50f))
+            quadraticTo(fx(0.50f), fy(0.14f), fx(0.92f), fy(0.50f))
+            quadraticTo(fx(0.50f), fy(0.86f), fx(0.08f), fy(0.50f))
             close()
         }
         drawPath(outline, color, style = stroke(0.09f))
@@ -475,8 +475,8 @@ fun EyeOffIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(22.dp)) {
         val outline = Path().apply {
             moveTo(fx(0.08f), fy(0.50f))
-            quadraticCurveTo(fx(0.50f), fy(0.14f), fx(0.92f), fy(0.50f))
-            quadraticCurveTo(fx(0.50f), fy(0.86f), fx(0.08f), fy(0.50f))
+            quadraticTo(fx(0.50f), fy(0.14f), fx(0.92f), fy(0.50f))
+            quadraticTo(fx(0.50f), fy(0.86f), fx(0.08f), fy(0.50f))
             close()
         }
         drawPath(outline, color, style = stroke(0.09f))

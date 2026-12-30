@@ -447,8 +447,8 @@ internal fun ResultsContent(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                         cursorColor = MaterialTheme.colorScheme.primary,
-                        focusedContainerColor = scheme.surface,
-                        unfocusedContainerColor = scheme.surface
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
                     )
                 )
                 Spacer(Modifier.width(8.dp))
