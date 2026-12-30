@@ -4752,15 +4752,38 @@ object ApkPatcher {
      * parse — such an APK would not install anyway.
      */
     private fun verifyManifestParses(context: Context, apk: File, verification: MutableList<String>) {
+        // Check if the APK file exists and is readable
+        if (!apk.exists() || !apk.canRead() || apk.length() == 0L) {
+            throw IllegalStateException(
+                "APK file is corrupted or cannot be read: ${apk.name}"
+            )
+        }
+        
+        // Check if it's a valid APK (contains AndroidManifest.xml)
+        if (!ApkContainer.isApk(apk)) {
+            throw IllegalStateException(
+                "APK is invalid or corrupted: ${apk.name}. " +
+                "The file may be damaged or not a valid Android APK."
+            )
+        }
+        
         val info = try {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
         } catch (t: Throwable) {
             throw IllegalStateException(
-                "Signed APK manifest does not parse: ${t.message ?: t.toString()}"
+                "Signed APK manifest does not parse: ${t.message ?: t.toString()}\n\n" +
+                "This may indicate:\n" +
+                "• Corrupted APK file\n" +
+                "• Invalid package name in manifest\n" +
+                "• Missing or damaged AndroidManifest.xml"
             )
         } ?: throw IllegalStateException(
-            "Signed APK manifest does not parse (PackageManager returned no info for ${apk.name})."
+            "Signed APK manifest does not parse (PackageManager returned no info for ${apk.name}).\n\n" +
+            "Possible causes:\n" +
+            "• APK file is corrupted or incomplete\n" +
+            "• Package name is invalid or empty\n" +
+            "• Manifest file is missing or malformed"
         )
         verification.add("manifest parses: ${info.packageName}")
     }
