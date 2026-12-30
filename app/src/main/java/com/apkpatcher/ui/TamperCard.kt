@@ -203,7 +203,7 @@ fun ServerGateCard(serverCount: Int) {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Local patches unlock on-device features — effects, limits and paywall UI. " +
+                "Local patches unlock on-device features (effects, limits and paywall UI). " +
                     "Anything the server meters (subscription label, AI credits, download quotas) " +
                     "may stay Free no matter what is patched here. Guest mode still gets every " +
                     "on-device unlock.",

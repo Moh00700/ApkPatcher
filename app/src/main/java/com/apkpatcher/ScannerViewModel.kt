@@ -213,7 +213,7 @@ class ScannerViewModel @Inject constructor(
     val themeStyleState = mutableStateOf(ThemeStyle.DARK)
     val dynamicColorState = mutableStateOf(false)
     val saveHistory = mutableStateOf(true)
-    val confettiEnabled = mutableStateOf(true)
+    val confettiEnabled = mutableStateOf(false)
     val backgroundEffectState = mutableStateOf(BackgroundEffect.CONFETTI)
     val particleSizeScale = mutableFloatStateOf(1f)
     val particleGlowScale = mutableFloatStateOf(1f)

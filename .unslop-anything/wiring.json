@@ -1,0 +1,380 @@
+{
+  "version": 1,
+  "targets": [
+    "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt",
+    "app/src/main/java/com/apkpatcher/ui/StartTab.kt",
+    "app/src/main/java/com/apkpatcher/ui/UiIcons.kt",
+    "app/src/main/java/com/apkpatcher/ui/ScanTab.kt",
+    "app/src/main/java/com/apkpatcher/ui/TamperCard.kt",
+    "app/src/main/java/com/apkpatcher/ScannerViewModel.kt",
+    "app/src/main/java/com/apkpatcher/data/SettingsRepository.kt"
+  ],
+  "items": [
+    {
+      "kind": "file",
+      "value": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt",
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showClearConfirm",
+      "line": 129,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick outcomeFilter",
+      "line": 152,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showClearConfirm",
+      "line": 243,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showClearConfirm",
+      "line": 252,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick diffPair",
+      "line": 303,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onDismiss",
+      "line": 349,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onOpen",
+      "line": 392,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onDiffCurrent",
+      "line": 467,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onToggleCompare",
+      "line": 475,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onRescan",
+      "line": 489,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onDelete",
+      "line": 496,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onClearPackageMemory",
+      "line": 834,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick haptics",
+      "line": 872,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onCheckUpdates",
+      "line": 898,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onOpenInstallSettings",
+      "line": 906,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showResetConfirm",
+      "line": 914,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick haptics",
+      "line": 936,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showResetConfirm",
+      "line": 949,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showCapabilityMatrix",
+      "line": 979,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onPickKeystoreFile",
+      "line": 1057,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onUnlockKeystore",
+      "line": 1064,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onClearKeystore",
+      "line": 1074,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onExportKeystore",
+      "line": 1110,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onGeneratePortableKey",
+      "line": 1135,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onClearCache",
+      "line": 1173,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onDismiss",
+      "line": 1272,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onClick",
+      "line": 1382,
+      "file": "app/src/main/java/com/apkpatcher/ui/AppDialogs.kt"
+    },
+    {
+      "kind": "file",
+      "value": "app/src/main/java/com/apkpatcher/ui/StartTab.kt",
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onPickFiles",
+      "line": 92,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onRemove",
+      "line": 132,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onCancel",
+      "line": 142,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onRun",
+      "line": 154,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onClear",
+      "line": 167,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showSplitPicker",
+      "line": 248,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick availableUpdate.url.let",
+      "line": 285,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onPickInstalledApp",
+      "line": 328,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onPickApk",
+      "line": 411,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onOpenStart",
+      "line": 423,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onPickApk",
+      "line": 469,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onPickInstalled",
+      "line": 483,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onDismiss",
+      "line": 609,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onOpenCurrent",
+      "line": 801,
+      "file": "app/src/main/java/com/apkpatcher/ui/StartTab.kt"
+    },
+    {
+      "kind": "file",
+      "value": "app/src/main/java/com/apkpatcher/ui/UiIcons.kt",
+      "file": "app/src/main/java/com/apkpatcher/ui/UiIcons.kt",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt",
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "onClick haptics",
+      "line": 169,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick haptics",
+      "line": 180,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick haptics",
+      "line": 191,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onOpenPatch",
+      "line": 404,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onReset",
+      "line": 423,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onCycleSort",
+      "line": 455,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick if",
+      "line": 517,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick showDetails",
+      "line": 642,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick expanded",
+      "line": 647,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick val",
+      "line": 1059,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick clipboardScope.launch",
+      "line": 1105,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick clipboardScope.launch",
+      "line": 1121,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick val",
+      "line": 1187,
+      "file": "app/src/main/java/com/apkpatcher/ui/ScanTab.kt"
+    },
+    {
+      "kind": "file",
+      "value": "app/src/main/java/com/apkpatcher/ui/TamperCard.kt",
+      "file": "app/src/main/java/com/apkpatcher/ui/TamperCard.kt",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "app/src/main/java/com/apkpatcher/ScannerViewModel.kt",
+      "file": "app/src/main/java/com/apkpatcher/ScannerViewModel.kt",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "app/src/main/java/com/apkpatcher/data/SettingsRepository.kt",
+      "file": "app/src/main/java/com/apkpatcher/data/SettingsRepository.kt",
+      "line": 1
+    }
+  ]
+}

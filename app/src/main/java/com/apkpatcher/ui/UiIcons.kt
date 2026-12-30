@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import java.util.Random
@@ -201,6 +202,55 @@ fun SparklesIcon(color: Color, modifier: Modifier = Modifier) {
             color = color,
             radius = size.minDimension * 0.045f,
             center = Offset(fx(0.84f), fy(0.74f))
+        )
+    }
+}
+
+@Composable
+fun BatteryIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val body = Path().apply {
+            moveTo(fx(0.10f), fy(0.33f))
+            lineTo(fx(0.76f), fy(0.33f))
+            lineTo(fx(0.76f), fy(0.67f))
+            lineTo(fx(0.10f), fy(0.67f))
+            close()
+        }
+        drawPath(body, color, style = stroke(0.085f))
+        drawLine(
+            color = color,
+            start = Offset(fx(0.84f), fy(0.43f)),
+            end = Offset(fx(0.84f), fy(0.57f)),
+            strokeWidth = size.minDimension * 0.11f,
+            cap = StrokeCap.Round
+        )
+        drawRect(
+            color = color,
+            topLeft = Offset(fx(0.18f), fy(0.42f)),
+            size = Size(fx(0.32f), fy(0.16f))
+        )
+    }
+}
+
+@Composable
+fun PaletteIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val center = Offset(fx(0.50f), fy(0.50f))
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.37f,
+            center = center,
+            style = stroke(0.085f)
+        )
+        val dotRadius = size.minDimension * 0.07f
+        drawCircle(color, radius = dotRadius, center = Offset(fx(0.32f), fy(0.35f)))
+        drawCircle(color, radius = dotRadius, center = Offset(fx(0.50f), fy(0.27f)))
+        drawCircle(color, radius = dotRadius, center = Offset(fx(0.68f), fy(0.37f)))
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.085f,
+            center = Offset(fx(0.63f), fy(0.64f)),
+            style = stroke(0.07f)
         )
     }
 }
@@ -577,8 +627,11 @@ fun AmbientBackground(
         label = "ambient-phase"
     )
     // When "Remove animations" is on, hold the particles at their start pose
-    // instead of following the loop.
-    val phase = if (animationsEnabled) animatedPhase else 0f
+    // instead of following the loop. Also hold still while the window is
+    // unfocused: not reading animatedPhase stops the infinite transition
+    // from invalidating this Canvas every frame in the background.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val phase = if (animationsEnabled && windowFocused) animatedPhase else 0f
     Canvas(modifier) {
         val w = size.width
         val h = size.height

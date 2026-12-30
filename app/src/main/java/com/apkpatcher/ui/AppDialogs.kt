@@ -561,16 +561,21 @@ fun SettingsContent(
     var settingsQuery by rememberSaveable { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
     var redactDiagnostics by remember { mutableStateOf(true) }
+    var keystorePassword by remember { mutableStateOf("") }
+    var exportPassword by remember { mutableStateOf("") }
+    var portablePassword by remember { mutableStateOf("") }
+    var showCapabilityMatrix by remember { mutableStateOf(false) }
+    var showClearCacheConfirm by remember { mutableStateOf(false) }
     fun sectionVisible(words: String): Boolean {
         val q = settingsQuery.trim().lowercase()
         return q.isEmpty() || words.split(' ').any { it.contains(q) }
     }
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
+        item {
         OutlinedTextField(
             value = settingsQuery,
             onValueChange = { settingsQuery = it },
@@ -682,6 +687,8 @@ fun SettingsContent(
         }
 
         }
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         if (sectionVisible("particles confetti snow rain sakura leaves effect size glow background seasonal")) {
         SectionLabel("Particles")
@@ -699,7 +706,7 @@ fun SettingsContent(
                     subtitle = "Animated Live FX-style particles behind the app screens.",
                     checked = confettiEnabled,
                     onChange = onConfettiChange,
-                    accent = accentColor()
+                    accent = scheme.primary
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
                 if (confettiEnabled) {
                     Column(
@@ -768,6 +775,8 @@ fun SettingsContent(
         }
 
         }
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         if (sectionVisible("preferences detection third party auto-select history learn package haptics battery diagnostics install permission spoof reset defaults")) {
         SectionLabel("Preferences")
@@ -785,8 +794,8 @@ fun SettingsContent(
                     subtitle = "Use wallpaper colors (Android 12+); overrides the palette themes above.",
                     checked = dynamicColor,
                     onChange = onDynamicColorChange,
-                    accent = purpleColor()
-                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                    accent = scheme.primary
+                ) { PaletteIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
@@ -794,7 +803,7 @@ fun SettingsContent(
                     subtitle = stringResource(R.string.setting_include_third_party_sub),
                     checked = includeThirdParty,
                     onChange = onIncludeThirdPartyChange,
-                    accent = blueColor()
+                    accent = scheme.primary
                 ) { SearchIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -803,7 +812,7 @@ fun SettingsContent(
                     subtitle = stringResource(R.string.setting_auto_select_sub),
                     checked = autoSelectAll,
                     onChange = onAutoSelectAllChange,
-                    accent = greenColor()
+                    accent = scheme.primary
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -812,7 +821,7 @@ fun SettingsContent(
                     subtitle = stringResource(R.string.setting_save_history_sub),
                     checked = saveHistory,
                     onChange = onSaveHistoryChange,
-                    accent = orangeColor()
+                    accent = scheme.primary
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -821,7 +830,7 @@ fun SettingsContent(
                     subtitle = stringResource(R.string.setting_learn_per_package_sub),
                     checked = learnPerPackage,
                     onChange = onLearnPerPackageChange,
-                    accent = greenColor()
+                    accent = scheme.primary
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 if (learnedPackageCount > 0) {
                     PreferenceDivider()
@@ -832,7 +841,7 @@ fun SettingsContent(
                         ),
                         actionLabel = stringResource(R.string.action_clear),
                         onClick = onClearPackageMemory,
-                        accent = orangeColor()
+                        accent = scheme.primary
                     ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 }
                 PreferenceDivider()
@@ -844,8 +853,8 @@ fun SettingsContent(
                     ),
                     checked = batteryAwareParticles,
                     onChange = onBatteryAwareParticlesChange,
-                    accent = tealColor()
-                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                    accent = scheme.primary
+                ) { BatteryIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = true,
@@ -853,7 +862,7 @@ fun SettingsContent(
                     subtitle = stringResource(R.string.setting_haptics_sub),
                     checked = hapticsEnabled,
                     onChange = onHapticsChange,
-                    accent = blueColor()
+                    accent = scheme.primary
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -862,7 +871,7 @@ fun SettingsContent(
                     subtitle = "Replace the target package/file name, keystore fingerprint and absolute paths in diagnostics exports. Unredacted exports identify the scanned apps and files.",
                     checked = redactDiagnostics,
                     onChange = { redactDiagnostics = it },
-                    accent = purpleColor()
+                    accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
@@ -873,7 +882,7 @@ fun SettingsContent(
                         haptics(AppHaptic.CONFIRM)
                         onExportDiagnostics(redactDiagnostics)
                     },
-                    accent = purpleColor()
+                    accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
@@ -888,7 +897,7 @@ fun SettingsContent(
                         },
                     checked = checkUpdatesOnLaunch,
                     onChange = onCheckUpdatesOnLaunchChange,
-                    accent = greenColor()
+                    accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
@@ -896,7 +905,7 @@ fun SettingsContent(
                     subtitle = updateCheckStatus ?: "Contact GitHub for the latest release.",
                     actionLabel = "Check",
                     onClick = onCheckUpdates,
-                    accent = tealColor()
+                    accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
@@ -904,7 +913,7 @@ fun SettingsContent(
                     subtitle = stringResource(R.string.setting_install_permission_sub),
                     actionLabel = stringResource(R.string.action_open),
                     onClick = onOpenInstallSettings,
-                    accent = tealColor()
+                    accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
@@ -912,7 +921,7 @@ fun SettingsContent(
                     subtitle = "Restore theme, particles, haptics, battery-aware particles, learning and detection defaults. History and learned packages are kept.",
                     actionLabel = "Reset",
                     onClick = { showResetConfirm = true },
-                    accent = orangeColor()
+                    accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 if (showResetConfirm) {
                     AlertDialog(
@@ -960,11 +969,12 @@ fun SettingsContent(
         }
 
         }
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         if (sectionVisible("reference capability matrix engine about version")) {
         SectionLabel("Reference")
         Spacer(Modifier.height(10.dp))
-        var showCapabilityMatrix by remember { mutableStateOf(false) }
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -977,7 +987,7 @@ fun SettingsContent(
                     subtitle = "Which engines auto-patch, and which need manual steps.",
                     actionLabel = "View",
                     onClick = { showCapabilityMatrix = true },
-                    accent = tealColor()
+                    accent = scheme.primary
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }
@@ -986,6 +996,8 @@ fun SettingsContent(
         }
 
         }
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         if (sectionVisible("signing keystore fingerprint backup p12 password")) {
         SectionLabel("Signing keystore")
@@ -1040,7 +1052,6 @@ fun SettingsContent(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                var keystorePassword by remember { mutableStateOf("") }
                 OutlinedTextField(
                     value = keystorePassword,
                     onValueChange = { keystorePassword = it },
@@ -1094,7 +1105,6 @@ fun SettingsContent(
                 )
                 if (keystoreActive) {
                     Spacer(Modifier.height(10.dp))
-                    var exportPassword by remember { mutableStateOf("") }
                     OutlinedTextField(
                         value = exportPassword,
                         onValueChange = { exportPassword = it },
@@ -1119,7 +1129,6 @@ fun SettingsContent(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                var portablePassword by remember { mutableStateOf("") }
                 OutlinedTextField(
                     value = portablePassword,
                     onValueChange = { portablePassword = it },
@@ -1155,6 +1164,8 @@ fun SettingsContent(
         }
 
         }
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         if (sectionVisible("storage cache clear files")) {
         SectionLabel("Storage")
@@ -1170,13 +1181,43 @@ fun SettingsContent(
                     title = "Cache",
                     subtitle = "Imported APK copies, extracted bundles and patcher work files currently use $cacheSizeLabel. Clearing also unloads the currently imported app; saved history and settings are kept.",
                     actionLabel = stringResource(R.string.action_clear),
-                    onClick = onClearCache,
-                    accent = purpleColor()
+                    onClick = { showClearCacheConfirm = true },
+                    accent = scheme.primary
                 ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }
-
+        if (showClearCacheConfirm) {
+            AlertDialog(
+                onDismissRequest = { showClearCacheConfirm = false },
+                shape = RoundedCornerShape(24.dp),
+                title = { Text("Clear cache?") },
+                text = {
+                    Text(
+                        "Imported APK copies, extracted bundles and patcher work files will be " +
+                            "deleted, and the currently imported app will be unloaded. " +
+                            "Saved history and settings are kept."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showClearCacheConfirm = false
+                            onClearCache()
+                        }
+                    ) {
+                        Text("Clear cache", color = redColor(), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearCacheConfirm = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
+        }
+        }
+        item {
         Spacer(Modifier.height(18.dp))
         Text(
             "ApkPatcher $appVersion",
@@ -1190,6 +1231,7 @@ fun SettingsContent(
             fontSize = 10.5.sp
         )
         Spacer(Modifier.height(24.dp))
+        }
     }
 }
 

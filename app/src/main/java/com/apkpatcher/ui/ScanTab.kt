@@ -1153,7 +1153,7 @@ private fun ResultCard(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Write raw bytes at a virtual address in ${r.assetPath} (for example from Ghidra). Bytes are applied as-is when you patch — double-check the target instruction.",
+                        "Write raw bytes at a virtual address in ${r.assetPath} (for example from Ghidra). Bytes are applied as-is when you patch. Double-check the target instruction.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp

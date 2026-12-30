@@ -212,12 +212,12 @@ internal fun StartContent(
     var showSplitPicker by rememberSaveable { mutableStateOf(false) }
     val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
         isImporting || isScanning || isHistoryView
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
+        item {
         ImportCard(
             onPickApk = onPickApk,
             onPickInstalled = {
@@ -229,6 +229,8 @@ internal fun StartContent(
             Spacer(Modifier.height(10.dp))
             ErrorCard(errorMessage, onDismissError)
         }
+        }
+        item {
         Spacer(Modifier.height(16.dp))
         LoadedAppInfoCard(
             targetName = targetName,
@@ -256,6 +258,8 @@ internal fun StartContent(
                 )
             }
         }
+        }
+        item {
         if (availableUpdate != null) {
             Spacer(Modifier.height(12.dp))
             val updateContext = androidx.compose.ui.platform.LocalContext.current
@@ -297,6 +301,8 @@ internal fun StartContent(
                 }
             }
         }
+        }
+        item {
         if (updateWatchAlerts.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             OutlinedCard(
@@ -333,6 +339,8 @@ internal fun StartContent(
                 }
             }
         }
+        }
+        item {
         Spacer(Modifier.height(12.dp))
         BatchQueueCard(
             items = batchItems,
@@ -343,11 +351,14 @@ internal fun StartContent(
             onRemove = onRemoveBatchItem,
             onClear = onClearBatch
         )
+        }
+        item {
         Spacer(Modifier.height(22.dp))
         SectionLabel("What it does")
         Spacer(Modifier.height(10.dp))
         CapabilitiesCard()
         Spacer(Modifier.height(24.dp))
+        }
     }
     if (showSplitPicker) {
         SplitPickerDialog(
