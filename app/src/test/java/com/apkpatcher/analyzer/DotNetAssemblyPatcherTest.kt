@@ -9,8 +9,7 @@ import org.junit.Test
 
 /**
  * Pure-JVM regression tests for [DotNetAssemblyPatcher] backed by the tiny
- * hand-built PE/CLI fixture at `src/test/resources/dotnet/gate-assembly.dll`
- * (regenerate with `python3 regression/make_dotnet_fixture.py`).
+ * hand-built PE/CLI fixture at `src/test/resources/dotnet/gate-assembly.dll`.
  */
 class DotNetAssemblyPatcherTest {
 

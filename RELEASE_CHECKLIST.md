@@ -108,30 +108,13 @@ shrinking is ever enabled.
 - [ ] Reset / NEW during an active scan does not leave the spinner stuck.
 - [ ] App still installs and runs on a clean device without crashes.
 
-## Regression fixtures (synthetic APKs, no SDK needed)
+## Regression fixtures (synthetic, built in-code)
 
-`regression/make_regression_apks.py` builds tiny zip-based APKs carrying a
-synthetic `assets/index.android.bundle`:
-
-```bash
-python3 regression/make_regression_apks.py regression-apks
-```
-
-Expected on device:
-
-- `regression-hermes-v94.apk` — `HERMES BYTECODE` findings for `isPremium`
-  (string #0) and `isVip` (string #3); candidate functions list the fixture
-  functions embedding the 32-bit string-id operand, ranked by hit count.
-- `regression-hermes-v99.apk` — same idea on the 12-byte-header layout,
-  including a UTF-16 string and an identifier-kind gate string.
-- `regression-hermes-delta.apk` — inverted (delta) magic: header is readable
-  but the string table is not parsed, so the finding comes from the raw
-  Hermes fallback and is marked manual-only.
-- `regression-plain-js.apk` — plain-JS bundle + `assets/www/app.js` produce
-  auto-patchable JS findings (no Hermes badge).
-
-Re-run the generator after any change to `HermesBytecode`/`AssetGateScanner`
-layout assumptions and re-scan the fixtures before tagging.
+Synthetic fixtures are built in-code by the unit tests — no SDK or generator
+scripts needed: `HermesBytecodeTest` builds HBC files byte-for-byte in temp
+files (v94 16-byte headers, v99 12-byte headers + UTF-16 string, delta magic,
+plain-JS bundle), and the .NET fixture is committed at
+`app/src/test/resources/dotnet/gate-assembly.dll`.
 
 ## Known limitations
 

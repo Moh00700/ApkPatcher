@@ -15,8 +15,8 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Pure-JVM regression tests for [HermesBytecode]. Fixtures are synthetic HBC
- * files built byte-for-byte the way the parser expects them (mirrors
- * regression/make_regression_apks.py), so they run without a device or SDK.
+ * files built byte-for-byte the way the parser expects them, so they run
+ * without a device or SDK.
  */
 class HermesBytecodeTest {
 

@@ -66,7 +66,6 @@ app/src/main/java/com/apkpatcher/
   ui/         Compose screens, theme, dialogs, widgets
   util/       APK container, file utilities
 app/src/test/ unit tests and synthetic fixtures
-regression/   scripts that build the test fixtures
 ```
 
 ## Tests
@@ -75,8 +74,8 @@ regression/   scripts that build the test fixtures
 built in the tests, one per engine: Android dex (direct and caller-side
 gates), bundle / split APKs, React Native JS and Hermes, Lua, Unity IL2CPP,
 Unity Mono, Flutter, Xamarin, Godot, Unreal and Cordova. The committed .NET
-fixture is `app/src/test/resources/dotnet/gate-assembly.dll` (built with
-`regression/make_dotnet_fixture.py`).
+fixture is `app/src/test/resources/dotnet/gate-assembly.dll` (a hand-built
+synthetic PE/CLI assembly).
 
 ## Limitations
 
