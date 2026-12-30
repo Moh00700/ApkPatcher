@@ -41,6 +41,12 @@ class MainActivity : ComponentActivity() {
         viewModel.onExportApkResult(uri)
     }
 
+    private val exportKeystoreLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-pkcs12")
+    ) { uri: Uri? ->
+        viewModel.onExportKeystoreResult(uri)
+    }
+
     private val pickApk = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         viewModel.onApkPicked(uri)
     }
@@ -102,6 +108,7 @@ class MainActivity : ComponentActivity() {
         viewModel.bindLaunchers(
             exportReport = { exportReportLauncher.launch(it) },
             exportApk = { exportApkLauncher.launch(it) },
+            exportKeystore = { exportKeystoreLauncher.launch(it) },
             requestNotification = {
                 // Literal permission string avoids InlinedApi when minSdk < 33;
                 // ScannerViewModel calls this only on Android 13+.
@@ -240,7 +247,9 @@ class MainActivity : ComponentActivity() {
                         pickKeystore.launch(arrayOf("application/x-pkcs12", "application/octet-stream", "*/*"))
                     },
                     onUnlockKeystore = viewModel::importKeystoreWithPassword,
-                    onClearKeystore = viewModel::clearImportedKeystore
+                    onClearKeystore = viewModel::clearImportedKeystore,
+                    onExportKeystore = viewModel::exportKeystoreWithPassword,
+                    onGeneratePortableKey = viewModel::generatePortableKeystore
                 )
             }
         }

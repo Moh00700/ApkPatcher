@@ -535,9 +535,9 @@ fun SettingsContent(
     onClearPackageMemory: () -> Unit = {},
     onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
-    onExportDiagnostics: () -> Unit = {},
+    onExportDiagnostics: (Boolean) -> Unit = {},
     onResetSettings: () -> Unit = {},
-    checkUpdatesOnLaunch: Boolean = true,
+    checkUpdatesOnLaunch: Boolean = false,
     updateCheckStatus: String? = null,
     availableUpdateVersion: String? = null,
     onCheckUpdatesOnLaunchChange: (Boolean) -> Unit = {},
@@ -552,12 +552,15 @@ fun SettingsContent(
     keystoreFingerprint: String? = null,
     onPickKeystoreFile: () -> Unit = {},
     onUnlockKeystore: (String) -> Unit = {},
-    onClearKeystore: () -> Unit = {}
+    onClearKeystore: () -> Unit = {},
+    onExportKeystore: (String) -> Unit = {},
+    onGeneratePortableKey: (String) -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberAppHaptics(hapticsEnabled)
     var settingsQuery by rememberSaveable { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var redactDiagnostics by remember { mutableStateOf(true) }
     fun sectionVisible(words: String): Boolean {
         val q = settingsQuery.trim().lowercase()
         return q.isEmpty() || words.split(' ').any { it.contains(q) }
@@ -853,13 +856,22 @@ fun SettingsContent(
                     accent = blueColor()
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
+                PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
+                    title = "Redact private details in diagnostics",
+                    subtitle = "Replace the target package/file name, keystore fingerprint and absolute paths in diagnostics exports. Unredacted exports identify the scanned apps and files.",
+                    checked = redactDiagnostics,
+                    onChange = { redactDiagnostics = it },
+                    accent = purpleColor()
+                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
                 PreferenceActionRow(
                     title = stringResource(R.string.setting_export_diagnostics),
                     subtitle = stringResource(R.string.setting_export_diagnostics_sub),
                     actionLabel = stringResource(R.string.action_export),
                     onClick = {
                         haptics(AppHaptic.CONFIRM)
-                        onExportDiagnostics()
+                        onExportDiagnostics(redactDiagnostics)
                     },
                     accent = purpleColor()
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
@@ -869,7 +881,11 @@ fun SettingsContent(
                     title = "Check for updates on launch",
                     subtitle = updateCheckStatus
                         ?: availableUpdateVersion?.let { "v$it is available — see the Start tab." }
-                        ?: "Look up the latest ApkPatcher release on GitHub when the app starts.",
+                        ?: if (checkUpdatesOnLaunch) {
+                            "Sends a GitHub release lookup (no account data) when the app starts."
+                        } else {
+                            "Off by default: no network call on launch. Enable to check GitHub at startup."
+                        },
                     checked = checkUpdatesOnLaunch,
                     onChange = onCheckUpdatesOnLaunchChange,
                     accent = greenColor()
@@ -1059,6 +1075,82 @@ fun SettingsContent(
                         Text("Stop using imported keystore (use device key)", fontSize = 12.sp)
                     }
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Backup & portable signing key",
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "The built-in device key never leaves Android Keystore, so it cannot be " +
+                        "exported: lose it (reinstall, data clear) and APKs it signed can never " +
+                        "be updated. Export the unlocked key below, or create a portable key " +
+                        "whose .p12 you can back up anywhere and import on any install.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                )
+                if (keystoreActive) {
+                    Spacer(Modifier.height(10.dp))
+                    var exportPassword by remember { mutableStateOf("") }
+                    OutlinedTextField(
+                        value = exportPassword,
+                        onValueChange = { exportPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Export password (min 8 chars)", fontSize = 12.sp) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            onExportKeystore(exportPassword)
+                            exportPassword = ""
+                        },
+                        enabled = exportPassword.length >= 8,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(28.dp)
+                    ) {
+                        Text("Export unlocked key (.p12 backup)", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                var portablePassword by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    value = portablePassword,
+                    onValueChange = { portablePassword = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("New portable key password (min 8 chars)", fontSize = 12.sp) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        onGeneratePortableKey(portablePassword)
+                        portablePassword = ""
+                    },
+                    enabled = portablePassword.length >= 8,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(28.dp)
+                ) {
+                    Text("Create & use portable signing key", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Creating a portable key switches signing to a new identity: apps already " +
+                        "signed with the device or imported key will need a fresh install " +
+                        "(uninstall first) before they can be updated with it.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
             }
         }
 

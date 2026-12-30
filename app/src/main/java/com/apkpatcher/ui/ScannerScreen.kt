@@ -155,7 +155,9 @@ fun ScannerScreen(
     onClearPackageMemory: () -> Unit = {},
     onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
-    onExportDiagnostics: () -> Unit = {},
+    onExportDiagnostics: (Boolean) -> Unit = {},
+    onExportKeystore: (String) -> Unit = {},
+    onGeneratePortableKey: (String) -> Unit = {},
     onResetSettings: () -> Unit = {},
     splits: List<com.apkpatcher.util.SplitChoice> = emptyList(),
     onToggleSplit: (String, Boolean) -> Unit = { _, _ -> },
@@ -172,7 +174,7 @@ fun ScannerScreen(
     onClearBatch: () -> Unit = {},
     updateWatchAlerts: List<UpdateAlert> = emptyList(),
     availableUpdate: AvailableUpdate? = null,
-    checkUpdatesOnLaunch: Boolean = true,
+    checkUpdatesOnLaunch: Boolean = false,
     updateCheckStatus: String? = null,
     onCheckUpdatesOnLaunchChange: (Boolean) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
@@ -479,7 +481,9 @@ fun ScannerScreen(
                         keystoreFingerprint = keystoreFingerprint,
                         onPickKeystoreFile = onPickKeystoreFile,
                         onUnlockKeystore = onUnlockKeystore,
-                        onClearKeystore = onClearKeystore
+                        onClearKeystore = onClearKeystore,
+                        onExportKeystore = onExportKeystore,
+                        onGeneratePortableKey = onGeneratePortableKey
                     )
                     currentTab == BottomTab.START -> StartContent(
                         targetName = targetName,

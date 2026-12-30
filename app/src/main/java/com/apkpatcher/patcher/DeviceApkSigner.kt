@@ -69,6 +69,56 @@ internal object DeviceApkSigner {
     }
 
     /**
+     * Re-encrypts the currently unlocked imported key (private key + chain)
+     * into a fresh PKCS12 protected by [newPassword] and returns its bytes.
+     * This is the backup path that survives reinstalls/factory resets: the
+     * built-in Android-Keystore device key itself is non-exportable by
+     * design (its private key never leaves the Keystore), so only imported
+     * or portable keys can be exported.
+     */
+    fun exportImportedPkcs12(newPassword: String): ByteArray {
+        val imported = importedSigner
+            ?: error("Unlock an imported or portable keystore first, then export it.")
+        return buildPkcs12(imported.alias, imported.privateKey, imported.certificates, newPassword)
+    }
+
+    /**
+     * Generates a fresh portable (software, file-based) signing identity:
+     * an RSA-2048 keypair with a self-signed certificate, packed into a
+     * password-protected PKCS12. Returns the alias and the PKCS12 bytes;
+     * callers persist the bytes (wrapped, see KeystoreVault) and activate
+     * them via [importPkcs12]. Unlike the device key this identity is
+     * exportable, so patched APKs stay updatable after reinstall.
+     */
+    fun createPortableKeystore(password: String): Pair<String, ByteArray> {
+        val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+            .generateKeyPair()
+        val now = System.currentTimeMillis()
+        val certificate = PortableCertificate.createSelfSigned(
+            keyPair,
+            "ApkPatcher Portable Signing",
+            now - 86_400_000L,
+            now + 30L * 365L * 86_400_000L
+        )
+        val alias = "apkpatcher-portable"
+        return alias to buildPkcs12(alias, keyPair.private, listOf(certificate), password)
+    }
+
+    private fun buildPkcs12(
+        alias: String,
+        privateKey: PrivateKey,
+        certificates: List<X509Certificate>,
+        password: String
+    ): ByteArray {
+        val ks = KeyStore.getInstance("PKCS12")
+        ks.load(null, null)
+        ks.setKeyEntry(alias, privateKey, password.toCharArray(), certificates.toTypedArray())
+        val out = java.io.ByteArrayOutputStream()
+        ks.store(out, password.toCharArray())
+        return out.toByteArray()
+    }
+
+    /**
      * SHA-256 fingerprint (colon-separated hex) of the active signing
      * certificate, or null when unavailable. Shown in Settings so users can
      * verify which key signed their patched APKs (and back the .p12 up).

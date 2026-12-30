@@ -47,7 +47,7 @@
     <string name="setting_haptics">Haptics</string>
     <string name="setting_haptics_sub">Consistent tap feedback: tab and selection ticks, a stronger buzz for confirm and destructive actions.</string>
     <string name="setting_export_diagnostics">Export diagnostics</string>
-    <string name="setting_export_diagnostics_sub">App/device versions, settings, scan statistics and the last patch report as a text file for bug reports.</string>
+    <string name="setting_export_diagnostics_sub">App/device versions, settings, scan statistics and the last patch report as a text file for bug reports. Includes package names, file paths, device model and the keystore fingerprint unless you turn on redaction above.</string>
     <string name="setting_install_permission">Install permission</string>
     <string name="setting_install_permission_sub">Allow ApkPatcher to install patched APKs.</string>
     <string name="action_clear">Clear</string>

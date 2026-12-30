@@ -273,6 +273,7 @@ object ApkPatcher {
         installerTarget: String = INSTALLER_PACKAGE,
         onProgress: (String) -> Unit
     ): PatchReport {
+        requireFreeSpaceForPatch(outputApk, inputApk.length())
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
@@ -299,6 +300,7 @@ object ApkPatcher {
         outputStem: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
+        requireFreeSpaceForPatch(outputDir, baseApk.length() + splits.sumOf { it.length() })
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
@@ -4792,6 +4794,25 @@ object ApkPatcher {
     // APK repacking (aligned zip writer)
     // ---------------------------------------------------------------------
 
+    /**
+     * Fails fast when the output directory is nearly full: patching needs the
+     * base APK plus per-entry compressed temp files plus the signed output —
+     * about 3x the input. Callers turn this into a user-facing message.
+     */
+    private fun requireFreeSpaceForPatch(outputDir: File, inputBytes: Long) {
+        val required = inputBytes * 3L + 64L * 1024 * 1024
+        val dir = outputDir.takeIf { it.isDirectory } ?: outputDir.parentFile ?: File(".")
+        val free = dir.freeSpace
+        if (free < required) {
+            throw IllegalStateException(
+                "Not enough free space: patching needs about " +
+                    "${required / (1024 * 1024)} MB (the APK plus its re-compressed copy, " +
+                    "temps and signed output) but only ${free / (1024 * 1024)} MB is free. " +
+                    "Clear some space in the output folder and try again."
+            )
+        }
+    }
+
     private class OutEntry(
         val name: String,
         val method: Int,
@@ -4830,9 +4851,13 @@ object ApkPatcher {
             val entries = ArrayList<OutEntry>()
             var counter = 0
 
+            // Bundles carry a handful of duplicates (e.g. stale drawable copies);
+            // keep the first occurrence so entries are never written twice.
+            val seenNames = HashSet<String>()
             for (entry in zip.entries()) {
                 val name = entry.name
                 if (isSignatureFile(name)) continue
+                if (!seenNames.add(name)) continue
 
                 val patched = patchedDex[name] ?: patchedAssets[name]
                 if (patched != null) {

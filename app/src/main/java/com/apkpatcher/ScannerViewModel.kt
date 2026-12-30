@@ -10,6 +10,8 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
@@ -33,6 +35,7 @@ import com.apkpatcher.analyzer.AppInfoReader
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.AppProfiler
 import com.apkpatcher.analyzer.AssetGateScanner
+import com.apkpatcher.analyzer.CertificateReader
 import com.apkpatcher.analyzer.EngineWorkflowScanner
 import com.apkpatcher.analyzer.NativeResourceScanner
 import com.apkpatcher.analyzer.PackageMemoryEntry
@@ -71,6 +74,7 @@ import com.apkpatcher.util.AppLog
 import com.apkpatcher.util.ApkBundle
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
+import com.apkpatcher.util.ignoringFailure
 import com.apkpatcher.util.MemoryWatchdogLogic
 import com.apkpatcher.util.ScanCacheKey
 import com.apkpatcher.util.ScanCacheStore
@@ -163,7 +167,7 @@ class ScannerViewModel @Inject constructor(
     val scanDiff = mutableStateOf<com.apkpatcher.ui.HistoryDiff?>(null)
     val scanDiffTitle = mutableStateOf<String?>(null)
     /** Check-for-updates toggle (Settings); checked on launch when on. */
-    val checkUpdatesOnLaunch = mutableStateOf(true)
+    val checkUpdatesOnLaunch = mutableStateOf(false)
     /** User-defined patch presets persisted in DataStore. */
     val userPresets = mutableStateListOf<UserPreset>()
     /** Latest available ApkPatcher release, when newer than this build. */
@@ -269,7 +273,7 @@ class ScannerViewModel @Inject constructor(
     }
 
     private fun persistSetting(block: suspend () -> Unit) {
-        viewModelScope.launch { runCatching { block() } }
+        viewModelScope.launch { ignoringFailure { block() } }
     }
 
     /** Records a sealed error: UI message, structured log, diagnostics. */
@@ -295,6 +299,8 @@ class ScannerViewModel @Inject constructor(
     private var pendingInstall: List<File> = emptyList()
     private var pendingReportExport: String? = null
     private var pendingApkExport: File? = null
+    private var pendingKeystoreExport: ByteArray? = null
+    private var installSessionCallback: PackageInstaller.SessionCallback? = null
     private var currentJob: Job? = null
     private var scanTickerJob: Job? = null
     private var scanStartedAtMs = 0L
@@ -307,6 +313,8 @@ class ScannerViewModel @Inject constructor(
             try {
                 settingsRepository.migrateLegacyIfNeeded(legacyPrefs)
                 applySettingsSnapshot(settingsRepository.snapshot())
+            } catch (t: CancellationException) {
+                throw t
             } catch (_: Throwable) {
                 // Keep in-memory defaults; settings persist best-effort.
             }
@@ -316,11 +324,10 @@ class ScannerViewModel @Inject constructor(
             cacheSizeBytes.longValue = FileUtil.directorySizeBytes(appContext.cacheDir)
         }
 
-        val storedKeystore = File(appContext.filesDir, "keystores/imported.p12")
-        if (storedKeystore.isFile) {
+        if (com.apkpatcher.patcher.KeystoreVault.hasStoredKeystore(appContext.filesDir)) {
             // Label is applied from the settings snapshot when it loads;
             // fall back to the file name until then.
-            keystoreFileName.value = storedKeystore.name
+            keystoreFileName.value = com.apkpatcher.patcher.KeystoreVault.LEGACY_FILE_NAME
         }
         keystoreActive.value = DeviceApkSigner.isImportedActive
         refreshKeystoreFingerprint()
@@ -369,9 +376,9 @@ class ScannerViewModel @Inject constructor(
         checkUpdatesOnLaunch.value = s.checkUpdatesOnLaunch
         userPresets.clear()
         AppJson.decodeOrNull<List<UserPreset>>(s.userPresetsJson)?.let { userPresets.addAll(it) }
-        val storedKeystore = File(appContext.filesDir, "keystores/imported.p12")
-        if (storedKeystore.isFile) {
-            keystoreFileName.value = s.keystoreLabel ?: storedKeystore.name
+        if (com.apkpatcher.patcher.KeystoreVault.hasStoredKeystore(appContext.filesDir)) {
+            keystoreFileName.value = s.keystoreLabel
+                ?: com.apkpatcher.patcher.KeystoreVault.LEGACY_FILE_NAME
         }
         if (s.checkUpdatesOnLaunch) {
             checkForUpdates(manual = false)
@@ -434,8 +441,8 @@ class ScannerViewModel @Inject constructor(
         applySettingsSnapshot(TypedSettings())
         legacyPrefs.edit { clear() }
         viewModelScope.launch {
-            runCatching { settingsRepository.clearAll() }
-            runCatching { settingsRepository.migrateLegacyIfNeeded(legacyPrefs) }
+            ignoringFailure { settingsRepository.clearAll() }
+            ignoringFailure { settingsRepository.migrateLegacyIfNeeded(legacyPrefs) }
         }
         AppLog.info("settings", "reset to defaults")
     }
@@ -898,15 +905,18 @@ class ScannerViewModel @Inject constructor(
     // bound here so export operations can trigger them.
     private var exportReportLauncher: ((String) -> Unit)? = null
     private var exportApkLauncher: ((String) -> Unit)? = null
+    private var exportKeystoreLauncher: ((String) -> Unit)? = null
 
     fun bindLaunchers(
         exportReport: (String) -> Unit,
         exportApk: (String) -> Unit,
-        requestNotification: (() -> Unit)? = null
+        requestNotification: (() -> Unit)? = null,
+        exportKeystore: ((String) -> Unit)? = null
     ) {
         exportReportLauncher = exportReport
         exportApkLauncher = exportApk
         notificationRequester = requestNotification
+        exportKeystoreLauncher = exportKeystore
     }
 
     private var notificationRequester: (() -> Unit)? = null
@@ -1021,7 +1031,16 @@ class ScannerViewModel @Inject constructor(
             PackageInstaller.STATUS_SUCCESS -> patchStatus.value = null
             else -> {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                errorMessage.value = "Install failed: ${msg ?: "status $status"}"
+                errorMessage.value = when (status) {
+                    PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
+                    PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                        "Install failed: the installed app has a different signature. " +
+                            "Patched APKs are signed with the ApkPatcher key, so uninstall " +
+                            "the original (or previous patched) copy first, then install again. " +
+                            "(${msg ?: "status $status"})"
+                    }
+                    else -> "Install failed: ${msg ?: "status $status"}"
+                }
             }
         }
     }
@@ -1302,24 +1321,28 @@ class ScannerViewModel @Inject constructor(
 
     /**
      * Copies a picked .p12/.pfx into private storage (filesDir/keystores, so
-     * cache cleanup cannot delete it). Signing only happens after
+     * cache cleanup cannot delete it), wrapped with an Android-Keystore
+     * AES-GCM key so the file at rest needs both this device and the
+     * keystore password. Signing only happens after
      * [importKeystoreWithPassword] unlocks it in memory.
      */
     fun onKeystoreFilePicked(uri: Uri?) {
         if (uri == null) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val dir = File(appContext.filesDir, "keystores").apply { mkdirs() }
-                val dest = File(dir, "imported.p12")
                 val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("Could not open the selected keystore file")
-                dest.writeBytes(bytes)
+                val dest = com.apkpatcher.patcher.KeystoreVault.writeStoredPkcs12(
+                    appContext.filesDir, bytes
+                )
                 val label = displayNameOf(uri) ?: dest.name
                 withContext(Dispatchers.Main) {
                     pendingKeystoreFile = dest
                     keystoreFileName.value = label
                     persistSetting { settingsRepository.set(SettingsKeys.KEYSTORE_LABEL, label) }
                 }
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
                     errorMessage.value = "Keystore import failed: ${t.message ?: t.toString()}"
@@ -1330,22 +1353,137 @@ class ScannerViewModel @Inject constructor(
 
     /** Unlocks the stored/picked PKCS12 with [password] as the active signer. */
     fun importKeystoreWithPassword(password: String) {
-        val file = pendingKeystoreFile ?: File(appContext.filesDir, "keystores/imported.p12")
-        if (!file.isFile) {
+        val hasStored = pendingKeystoreFile?.isFile == true ||
+            com.apkpatcher.patcher.KeystoreVault.hasStoredKeystore(appContext.filesDir)
+        if (!hasStored) {
             errorMessage.value = "Pick a .p12/.pfx keystore file first."
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                DeviceApkSigner.importPkcs12(file.readBytes(), password)
+                val (pkcs12Bytes, wasLegacy) =
+                    com.apkpatcher.patcher.KeystoreVault.readStoredPkcs12(
+                        appContext.filesDir, pendingKeystoreFile
+                    )
+                DeviceApkSigner.importPkcs12(pkcs12Bytes, password)
+                if (wasLegacy) {
+                    // One-time migration: replace the plaintext legacy file
+                    // with the Keystore-wrapped copy.
+                    runCatching {
+                        com.apkpatcher.patcher.KeystoreVault.writeStoredPkcs12(
+                            appContext.filesDir, pkcs12Bytes
+                        )
+                    }
+                }
                 withContext(Dispatchers.Main) {
                     keystoreActive.value = true
                     refreshKeystoreFingerprint()
                     errorMessage.value = null
                 }
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
                     errorMessage.value = "Keystore unlock failed: ${t.message ?: t.toString()}"
+                }
+            }
+        }
+    }
+
+    /**
+     * Exports the currently unlocked imported/portable key as a fresh,
+     * password-protected .p12 the user can back up anywhere. The built-in
+     * Android-Keystore device key cannot be exported (by platform design);
+     * import or generate a portable key to have a backupable identity.
+     */
+    fun exportKeystoreWithPassword(password: String) {
+        if (!DeviceApkSigner.isImportedActive) {
+            errorMessage.value = "Unlock an imported or portable keystore first."
+            return
+        }
+        if (password.length < 8) {
+            errorMessage.value = "Use at least 8 characters for the export password."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                pendingKeystoreExport = DeviceApkSigner.exportImportedPkcs12(password)
+                withContext(Dispatchers.Main) {
+                    runCatching {
+                        exportKeystoreLauncher?.invoke("apkpatcher-signing-key.p12")
+                    }.onFailure {
+                        pendingKeystoreExport = null
+                        setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
+                    }
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    errorMessage.value = "Keystore export failed: ${t.message ?: t.toString()}"
+                }
+            }
+        }
+    }
+
+    /** Writes the pending keystore export when the picker returns a URI. */
+    fun onExportKeystoreResult(uri: Uri?) {
+        val bytes = pendingKeystoreExport
+        pendingKeystoreExport = null
+        if (uri == null || bytes == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                } ?: error("Could not open the selected file")
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    Toast.makeText(appContext, "Signing key exported — keep it safe", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    setError(AppError.ExportError(it.message ?: it.toString(), it.toString()))
+                }
+            }
+        }
+    }
+
+    /**
+     * Creates a fresh portable signing identity (software RSA key + self-
+     * signed certificate in a password-protected .p12), stores it wrapped,
+     * and activates it. Portable keys survive reinstalls because the user
+     * can export/import the .p12; the built-in device key cannot be exported.
+     */
+    fun generatePortableKeystore(password: String) {
+        if (password.length < 8) {
+            errorMessage.value = "Use at least 8 characters for the new keystore password."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val (alias, pkcs12Bytes) = DeviceApkSigner.createPortableKeystore(password)
+                val dest = com.apkpatcher.patcher.KeystoreVault.writeStoredPkcs12(
+                    appContext.filesDir, pkcs12Bytes
+                )
+                DeviceApkSigner.importPkcs12(pkcs12Bytes, password)
+                val label = "Portable signing key"
+                withContext(Dispatchers.Main) {
+                    pendingKeystoreFile = dest
+                    keystoreFileName.value = label
+                    keystoreActive.value = true
+                    refreshKeystoreFingerprint()
+                    errorMessage.value = null
+                    persistSetting { settingsRepository.set(SettingsKeys.KEYSTORE_LABEL, label) }
+                    Toast.makeText(
+                        appContext,
+                        "Portable signing key created (alias $alias) — export a backup .p12",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    errorMessage.value = "Portable key creation failed: ${t.message ?: t.toString()}"
                 }
             }
         }
@@ -2223,10 +2361,10 @@ class ScannerViewModel @Inject constructor(
             }
     }
 
-    fun buildDiagnostics(): String = DiagnosticsBuilder.build(this)
+    fun buildDiagnostics(redact: Boolean = true): String = DiagnosticsBuilder.build(this, redact)
 
-    fun exportDiagnostics() {
-        pendingReportExport = buildDiagnostics()
+    fun exportDiagnostics(redact: Boolean = true) {
+        pendingReportExport = buildDiagnostics(redact)
         runCatching { exportReportLauncher?.invoke(diagnosticsFileName()) }
             .onFailure {
                 pendingReportExport = null
@@ -2441,19 +2579,93 @@ class ScannerViewModel @Inject constructor(
             return
         }
 
-        if (apks.size == 1) {
-            val file = apks.first()
-            val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Pre-flight signature check: patched APKs are signed with the
+        // ApkPatcher key, so installing over the original (different
+        // signature) fails inside the system installer with an opaque
+        // INSTALL_FAILED_UPDATE_INCOMPATIBLE. Compare the installed
+        // package's certificate with the patched file's up front and
+        // tell the user to uninstall first. Fail-open: any check error
+        // proceeds to the installer, which surfaces its own message.
+        viewModelScope.launch(Dispatchers.IO) {
+            val mismatch = signatureMismatchDetail(apks.firstOrNull())
+            withContext(Dispatchers.Main) {
+                if (mismatch != null) {
+                    errorMessage.value = mismatch
+                    return@withContext
+                }
+                if (apks.size == 1) {
+                    val file = apks.first()
+                    val uri = FileProvider.getUriForFile(
+                        appContext, "${appContext.packageName}.fileprovider", file
+                    )
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    appContext.startActivity(intent)
+                } else {
+                    installSplits(apks)
+                }
             }
-            appContext.startActivity(intent)
-        } else {
-            installSplits(apks)
         }
     }
+
+    /**
+     * Returns a user-facing explanation when [patchedFile]'s package is
+     * already installed with a different signing certificate than the
+     * patched file's, else null (not installed, same signature, or the
+     * check could not be completed).
+     */
+    private fun signatureMismatchDetail(patchedFile: File?): String? {
+        if (patchedFile == null || !patchedFile.isFile) return null
+        return try {
+            val pm = appContext.packageManager
+            @Suppress("DEPRECATION")
+            val archiveInfo = pm.getPackageArchiveInfo(patchedFile.absolutePath, 0)
+                ?: return null
+            val pkg = archiveInfo.packageName?.takeIf { it.isNotBlank() } ?: return null
+            val installedInfo = try {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(
+                    pkg,
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    } else {
+                        android.content.pm.PackageManager.GET_SIGNATURES
+                    }
+                )
+            } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                return null // Not installed: installer will do a fresh install.
+            }
+            val installedDigests: List<String> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val signingInfo = installedInfo.signingInfo ?: return null
+                val certs = signingInfo.signingCertificateHistory?.toList()
+                    ?: signingInfo.apkContentsSigners?.toList().orEmpty()
+                certs.map { sha256Hex(it.toByteArray()) }
+            } else {
+                @Suppress("DEPRECATION")
+                installedInfo.signatures?.map { sha256Hex(it.toByteArray()) }.orEmpty()
+            }
+            if (installedDigests.isEmpty()) return null
+            val patchedDigest = CertificateReader.read(patchedFile)?.sha256 ?: return null
+            if (patchedDigest.lowercase() in installedDigests.map { it.lowercase() }) {
+                null
+            } else {
+                "An app with package $pkg is already installed, but it was signed with a " +
+                    "different key than this patched copy. Uninstall the installed app " +
+                    "first (its data will be cleared), then install the patched APK."
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
 
     private fun installSplits(apks: List<File>) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -2463,6 +2675,31 @@ class ScannerViewModel @Inject constructor(
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setSize(apks.sumOf { it.length() })
                 sessionId = installer.createSession(params)
+                // Real install progress (system writes + verification) via
+                // SessionCallback; unregistered on finish or failure.
+                val progressCallback = object : PackageInstaller.SessionCallback() {
+                    override fun onProgressChanged(id: Int, progress: Float) {
+                        val text = "Installing… ${(progress * 100).toInt()}%"
+                        patchStatus.value = text
+                        ScanForegroundService.setStatus(text)
+                    }
+
+                    override fun onFinished(id: Int, success: Boolean) {
+                        patchStatus.value = null
+                        runCatching { installer.unregisterSessionCallback(this) }
+                        if (installSessionCallback === this) installSessionCallback = null
+                    }
+                }
+                installSessionCallback = progressCallback
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        installer.registerSessionCallback(
+                            progressCallback, Handler(Looper.getMainLooper())
+                        )
+                    } else {
+                        installer.registerSessionCallback(progressCallback)
+                    }
+                }
                 val session = installer.openSession(sessionId)
                 try {
                     apks.forEachIndexed { index, apk ->
@@ -2480,10 +2717,23 @@ class ScannerViewModel @Inject constructor(
                 } finally {
                     session.close()
                 }
+            } catch (t: CancellationException) {
+                if (sessionId != -1) {
+                    runCatching { installer.abandonSession(sessionId) }
+                }
+                installSessionCallback?.let { cb ->
+                    runCatching { installer.unregisterSessionCallback(cb) }
+                }
+                installSessionCallback = null
+                throw t
             } catch (t: Throwable) {
                 if (sessionId != -1) {
                     runCatching { installer.abandonSession(sessionId) }
                 }
+                installSessionCallback?.let { cb ->
+                    runCatching { installer.unregisterSessionCallback(cb) }
+                }
+                installSessionCallback = null
                 withContext(Dispatchers.Main) {
                     errorMessage.value = "Could not start split install: ${t.message ?: t.toString()}"
                 }

@@ -61,7 +61,7 @@ data class TypedSettings(
     val themeStyle: String? = null,
     val dynamicColor: Boolean = false,
     val keystoreLabel: String? = null,
-    val checkUpdatesOnLaunch: Boolean = true,
+    val checkUpdatesOnLaunch: Boolean = false,
     val userPresetsJson: String? = null
 )
 
@@ -94,7 +94,7 @@ class SettingsRepository(context: Context) {
             themeStyle = prefs[SettingsKeys.THEME_STYLE],
             dynamicColor = prefs[SettingsKeys.DYNAMIC_COLOR] ?: false,
             keystoreLabel = prefs[SettingsKeys.KEYSTORE_LABEL],
-            checkUpdatesOnLaunch = prefs[SettingsKeys.CHECK_UPDATES_ON_LAUNCH] ?: true,
+            checkUpdatesOnLaunch = prefs[SettingsKeys.CHECK_UPDATES_ON_LAUNCH] ?: false,
             userPresetsJson = prefs[SettingsKeys.USER_PRESETS]
         )
     }

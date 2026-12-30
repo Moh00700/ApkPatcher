@@ -14,7 +14,8 @@ import java.util.Locale
  */
 internal object DiagnosticsBuilder {
 
-fun build(vm: ScannerViewModel): String = buildString {
+fun build(vm: ScannerViewModel, redact: Boolean = true): String {
+    val raw = buildString {
     appendLine("ApkPatcher diagnostics")
     appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
     appendLine("App version: ${vm.selfVersionString()}")
@@ -65,5 +66,29 @@ fun build(vm: ScannerViewModel): String = buildString {
     } else {
         appendLine("Last patch report: (none this session)")
     }
+    }
+    return if (redact) redact(vm, raw) else raw
+}
+
+/**
+ * Strips identifying details (target package/file, keystore fingerprint and
+ * absolute paths) from the diagnostics text. Applied by default; the user
+ * can turn it off for fuller bug reports. Device model and versions stay —
+ * they are what make the export useful for triage.
+ */
+fun redact(vm: ScannerViewModel, text: String): String {
+    var out = text
+    val replacements = listOfNotNull(
+        vm.appInfoState.value?.packageName?.takeIf { it.isNotBlank() },
+        vm.targetName.value?.takeIf { it.isNotBlank() },
+        vm.keystoreFingerprint.value?.takeIf { it.isNotBlank() },
+        vm.keystoreFileName.value?.takeIf { it.isNotBlank() }
+    )
+    for (value in replacements) {
+        out = out.replace(value, "<redacted>")
+    }
+    // Absolute paths anywhere in the text (logs, patch report).
+    out = Regex("""/(?:[\w.\-]+/)+[\w.\-]*""").replace(out, "<path>")
+    return out
 }
 }

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import com.apkpatcher.data.local.AnalysisDatabase
 import com.apkpatcher.data.local.ScanHistoryDao
+import com.apkpatcher.util.FileUtil
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -12,7 +13,16 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
 @HiltAndroidApp
-class ApkPatcherApp : Application()
+class ApkPatcherApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // Reap crash-orphaned patcher temp dirs and stale cache picks at
+        // process start (previously this only ran on the next import).
+        Thread {
+            runCatching { FileUtil.cleanStaleCache(cacheDir) }
+        }.start()
+    }
+}
 
 @Module
 @InstallIn(SingletonComponent::class)
