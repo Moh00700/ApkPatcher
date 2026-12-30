@@ -326,7 +326,7 @@ internal fun StartContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                stringResource(R.string.start_update_line, alert.label ?: alert.packageName, alert.savedVersionName ?: alert.savedVersionCode, alert.installedVersionName),
+                                stringResource(R.string.start_update_line, alert.label ?: alert.packageName, alert.savedVersionName ?: alert.savedVersionCode?.toString() ?: "—", alert.installedVersionName ?: "—"),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 12.5.sp,
                                 modifier = Modifier.weight(1f)

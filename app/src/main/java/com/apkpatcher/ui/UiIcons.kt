@@ -848,8 +848,8 @@ fun AmbientBackground(
     val petalPath = remember {
         Path().apply {
             moveTo(0f, -1f)
-            quadTo(0.85f, -0.25f, 0f, 1f)
-            quadTo(-0.85f, -0.25f, 0f, -1f)
+            quadraticTo(0.85f, -0.25f, 0f, 1f)
+            quadraticTo(-0.85f, -0.25f, 0f, -1f)
             close()
         }
     }
@@ -858,8 +858,8 @@ fun AmbientBackground(
         Path().apply {
             moveTo(0f, -0.78f)
             lineTo(0.20f, -1f)
-            quadTo(0.88f, -0.30f, 0f, 1f)
-            quadTo(-0.88f, -0.30f, -0.20f, -1f)
+            quadraticTo(0.88f, -0.30f, 0f, 1f)
+            quadraticTo(-0.88f, -0.30f, -0.20f, -1f)
             close()
         }
     }
@@ -874,8 +874,8 @@ fun AmbientBackground(
     val featherPath = remember {
         Path().apply {
             moveTo(0f, -1f)
-            quadTo(0.45f, -0.30f, 0f, 1f)
-            quadTo(-0.45f, -0.30f, 0f, -1f)
+            quadraticTo(0.45f, -0.30f, 0f, 1f)
+            quadraticTo(-0.45f, -0.30f, 0f, -1f)
             close()
         }
     }
