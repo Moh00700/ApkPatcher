@@ -2,20 +2,18 @@ package com.apkpatcher.ui
 
 import android.graphics.Bitmap as AndroidBitmap
 import android.graphics.Canvas as AndroidCanvas
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -26,6 +24,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -407,10 +406,32 @@ private class ParticleSprites(
     val feather: Map<Int, ImageBitmap>
 )
 
-private fun bakeSprite(sizePx: Int, draw: (AndroidCanvas) -> Unit): ImageBitmap {
+/** Baked sprite bitmap edge in pixels. */
+internal const val SPRITE_PX = 64
+
+/** Unit-space extent of confetti and petal/heart/feather shapes. */
+internal const val CONFETTI_RADIUS = 0.5f
+internal const val SHAPE_RADIUS = 1f
+/** The heart Bézier reaches ±1.05, so give it a hair more room. */
+internal const val HEART_RADIUS = 1.05f
+
+/** Scale applied while baking a [-r, r] shape into a [SPRITE_PX] bitmap. */
+internal fun spriteBakeScale(radius: Float): Float = SPRITE_PX / (2f * radius)
+
+/** Scale applied while drawing that bitmap back into a [-r, r] local space. */
+internal fun spriteLocalScale(radius: Float): Float = 2f * radius / SPRITE_PX
+
+private fun bakeSprite(
+    sizePx: Int,
+    radius: Float,
+    draw: (AndroidCanvas) -> Unit
+): ImageBitmap {
     val bmp = AndroidBitmap.createBitmap(sizePx, sizePx, AndroidBitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
-    canvas.scale(sizePx.toFloat(), sizePx.toFloat())
+    // Map [-radius, radius] onto the full bitmap so shapes are neither
+    // squashed into the middle nor clipped at the edges.
+    canvas.scale(spriteBakeScale(radius), spriteBakeScale(radius))
+    canvas.translate(radius, radius)
     draw(canvas)
     return bmp.asImageBitmap()
 }
@@ -434,7 +455,8 @@ private fun fract01(value: Float): Float {
 
 private fun buildAmbientParticles(
     effect: BackgroundEffect,
-    palette: List<Color>
+    palette: List<Color>,
+    softWhite: Color
 ): List<AmbientParticle> {
     val rnd = Random(20241219L + effect.ordinal * 7919L)
 
@@ -484,7 +506,8 @@ private fun buildAmbientParticles(
             make(
                 size = 0.010f + rnd.nextFloat() * 0.016f,
                 color = pick(palette).copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
-                speed = 0.025f + rnd.nextFloat() * 0.035f,
+                // Cycles per 16 s: fall all the way down, not just bob in place.
+                speed = 0.45f + rnd.nextFloat() * 0.55f,
                 sway = 0.008f + rnd.nextFloat() * 0.014f,
                 shape = rnd.nextInt(3)
             )
@@ -494,7 +517,7 @@ private fun buildAmbientParticles(
             val depth = rnd.nextFloat()
             make(
                 size = 0.0035f + depth * 0.0095f,
-                color = Color.White.copy(alpha = 0.25f + depth * 0.65f),
+                color = softWhite.copy(alpha = 0.25f + depth * 0.65f),
                 speed = 0.30f + depth * 0.70f,
                 sway = 0.006f + rnd.nextFloat() * 0.016f
             )
@@ -537,7 +560,7 @@ private fun buildAmbientParticles(
             val depth = rnd.nextFloat()
             make(
                 size = 0.007f + depth * 0.015f,
-                color = Color.White.copy(alpha = 0.22f + depth * 0.40f),
+                color = softWhite.copy(alpha = 0.22f + depth * 0.40f),
                 speed = 0.30f + depth * 0.60f,
                 sway = 0.010f + rnd.nextFloat() * 0.022f
             )
@@ -565,7 +588,7 @@ private fun buildAmbientParticles(
         BackgroundEffect.TWINKLE -> List(70) {
             make(
                 size = 0.006f + rnd.nextFloat() * 0.010f,
-                color = pick(palette + Color.White)
+                color = pick(palette + softWhite)
                     .copy(alpha = 0.35f + rnd.nextFloat() * 0.50f),
                 speed = 0f,
                 sway = 0f
@@ -591,7 +614,7 @@ private fun buildAmbientParticles(
         BackgroundEffect.SHOOTING_STARS -> List(5) {
             make(
                 size = 0.010f,
-                color = Color.White,
+                color = softWhite,
                 speed = 0f,
                 sway = 0f,
                 x = 0.35f + rnd.nextFloat() * 0.60f,
@@ -625,7 +648,7 @@ private fun buildAmbientParticles(
             val depth = rnd.nextFloat()
             make(
                 size = 0.012f + depth * 0.013f,
-                color = Color.White.copy(alpha = 0.35f + depth * 0.33f),
+                color = softWhite.copy(alpha = 0.35f + depth * 0.33f),
                 speed = 0.16f + depth * 0.26f,
                 sway = 0.030f + rnd.nextFloat() * 0.040f
             )
@@ -638,8 +661,8 @@ private fun glintPhaseOf(glint: Float): Int =
     (((glint + 1f) / 2f) * 4.99f).toInt().coerceIn(0, 4)
 
 /** Bakes the sprite tables for the current theme palette. */
-private fun buildParticleSprites(palette: List<Color>): ParticleSprites {
-    val px = 64
+private fun buildParticleSprites(palette: List<Color>, softWhite: Color): ParticleSprites {
+    val px = SPRITE_PX
     val confetti = HashMap<Triple<Int, Int, Int>, ImageBitmap>()
     palette.forEachIndexed { ci, base ->
         for (phaseIdx in 0..4) {
@@ -648,7 +671,7 @@ private fun buildParticleSprites(palette: List<Color>): ParticleSprites {
             val shaded = colorMix(base, Color.Black, (-g).coerceAtLeast(0f) * 0.30f)
             val paint = spritePaint(argbOf(base))
             for (shape in 0..2) {
-                confetti[Triple(shape, ci, phaseIdx)] = bakeSprite(px) { c ->
+                confetti[Triple(shape, ci, phaseIdx)] = bakeSprite(px, CONFETTI_RADIUS) { c ->
                     val shader = android.graphics.LinearGradient(
                         0f, -0.6f, 0f, 0.6f,
                         intArrayOf(argbOf(lit), argbOf(base), argbOf(shaded)),
@@ -656,7 +679,6 @@ private fun buildParticleSprites(palette: List<Color>): ParticleSprites {
                         android.graphics.Shader.TileMode.CLAMP
                     )
                     paint.shader = shader
-                    c.translate(0.5f, 0.5f)
                     when (shape) {
                         0 -> c.drawRect(-0.5f, -0.5f, 0.5f, 0.5f, paint)
                         1 -> {
@@ -682,8 +704,7 @@ private fun buildParticleSprites(palette: List<Color>): ParticleSprites {
         }
     }
     fun petalSprite(path: android.graphics.Path, base: Color, deepColor: Color): ImageBitmap =
-        bakeSprite(px) { c ->
-            c.translate(0.5f, 0.5f)
+        bakeSprite(px, SHAPE_RADIUS) { c ->
             val shader = android.graphics.LinearGradient(
                 0f, -1f, 0f, 1f,
                 intArrayOf(
@@ -700,8 +721,7 @@ private fun buildParticleSprites(palette: List<Color>): ParticleSprites {
             }
             c.drawPath(path, paint)
         }
-    fun heartSprite(base: Color): ImageBitmap = bakeSprite(px) { c ->
-        c.translate(0.5f, 0.5f)
+    fun heartSprite(base: Color): ImageBitmap = bakeSprite(px, HEART_RADIUS) { c ->
         val shader = android.graphics.LinearGradient(
             0f, -0.8f, 0f, 0.9f,
             intArrayOf(
@@ -724,8 +744,7 @@ private fun buildParticleSprites(palette: List<Color>): ParticleSprites {
         }
         c.drawPath(path, paint)
     }
-    fun featherSprite(base: Color): ImageBitmap = bakeSprite(px) { c ->
-        c.translate(0.5f, 0.5f)
+    fun featherSprite(base: Color): ImageBitmap = bakeSprite(px, SHAPE_RADIUS) { c ->
         val shader = android.graphics.LinearGradient(
             0f, -1f, 0f, 1f,
             intArrayOf(
@@ -775,7 +794,7 @@ private fun buildParticleSprites(palette: List<Color>): ParticleSprites {
             i to petalSprite(petalPath, c, colorMix(c, Color(0xFF7C2D12), 0.40f))
         },
         heart = heartColors.withIndex().associate { (i, c) -> i to heartSprite(c) },
-        feather = mapOf(0 to featherSprite(Color.White))
+        feather = mapOf(0 to featherSprite(softWhite))
     )
 }
 
@@ -803,6 +822,10 @@ fun AmbientBackground(
     val palette = remember(accent, teal, purple, gold) {
         listOf(teal, purple, accent, gold)
     }
+    // Pure white snow/bubbles/feathers disappear on light schemes: tint
+    // them gently toward the scheme's accent there, keep white on dark.
+    val lightBackground = MaterialTheme.colorScheme.background.luminance() > 0.45f
+    val softWhite = if (lightBackground) colorMix(Color.White, accent, 0.34f) else Color.White
     // Seasonal picks depend on the date; re-read it (at most) once a day so
     // a long-running process does not keep yesterday's effect forever.
     var seasonDay by remember { mutableStateOf(-1) }
@@ -825,8 +848,8 @@ fun AmbientBackground(
         calendar.get(Calendar.MONTH),
         calendar.get(Calendar.DAY_OF_MONTH)
     )
-    val particles = remember(resolved, palette, batteryPolicy.densityScale) {
-        val all = buildAmbientParticles(resolved, palette)
+    val particles = remember(resolved, palette, softWhite, batteryPolicy.densityScale) {
+        val all = buildAmbientParticles(resolved, palette, softWhite)
         val count = (all.size * batteryPolicy.densityScale)
             .toInt().coerceIn(0, all.size)
         all.take(count)
@@ -880,19 +903,10 @@ fun AmbientBackground(
     }
     // Honor the system "Remove animations" setting (shared gate).
     val animationsEnabled = rememberMotionEnabled()
-    val transition = rememberInfiniteTransition(label = "ambient")
-    val animatedPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing)
-        ),
-        label = "ambient-phase"
-    )
-    // Pause the loop unless the lifecycle is RESUMED (not reading the phase
-    // stops the infinite transition from invalidating this Canvas every
-    // frame while covered or backgrounded), while the window is
-    // unfocused, or when "Remove animations" is on (hold the start pose).
+    // Pause the clock unless the lifecycle is RESUMED, the window is
+    // focused, and "Remove animations" is off. Holding the last elapsed
+    // time (rather than resetting to zero) keeps poses continuous when a
+    // dialog opens or the app is briefly backgrounded.
     val lifecycleOwner = LocalLifecycleOwner.current
     var lifecycleResumed by remember(lifecycleOwner) {
         mutableStateOf(
@@ -912,23 +926,33 @@ fun AmbientBackground(
     }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val loopActive = animationsEnabled && windowFocused && lifecycleResumed
-    // Cap the redraw rate at ~33 ms steps (~30 fps): the particles are
-    // slow-moving chrome, and recomputing on every vsync (90/120 Hz)
-    // wastes battery for nothing visible. The running transition itself
-    // still advances smoothly in time; only the sampled phase is quantized,
-    // so the motion stays correct, just re-sampled at ~30 Hz.
-    val cappedPhase = if (!loopActive) {
-        0f
-    } else {
-        val stepMs = 33
-        val totalMs = (animatedPhase * 16000f).toInt().coerceAtLeast(0)
-        ((totalMs / stepMs) * stepMs).toFloat() / 16000f
+
+    // Monotonic elapsed animation time from withFrameNanos, quantized to
+    // ~33 ms steps (~30 fps) to match the previous redraw cap. Only the
+    // Canvas reads this state, so advancing it invalidates draw without
+    // recomposing the whole composable on every frame.
+    val elapsedNanos = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(loopActive) {
+        if (!loopActive) return@LaunchedEffect
+        val stepNanos = 33_000_000L
+        var pending = 0L
+        var prevFrame = 0L
+        withFrameNanos { frameNanos ->
+            if (prevFrame != 0L) {
+                pending += (frameNanos - prevFrame).coerceIn(0L, 50_000_000L)
+            }
+            prevFrame = frameNanos
+            val steps = pending / stepNanos
+            if (steps > 0L) {
+                pending -= steps * stepNanos
+                elapsedNanos.longValue += steps * stepNanos
+            }
+        }
     }
-    val phase = cappedPhase
 
     // Sprite tables keyed by palette color index: rebuilt only when the
     // palette/theme changes, never per frame.
-    val sprites = remember(palette) { buildParticleSprites(palette) }
+    val sprites = remember(palette, softWhite) { buildParticleSprites(palette, softWhite) }
     val sakuraColors = remember {
         listOf(Color(0xFFFFBCD9), Color(0xFFFF9EC7), Color(0xFFFFD1E8))
     }
@@ -938,7 +962,7 @@ fun AmbientBackground(
     val heartColors = remember {
         listOf(Color(0xFFFF6B9D), Color(0xFFFF4757), Color(0xFFFF8FA3))
     }
-    val featherColors = remember { listOf(Color.White) }
+    val featherColors = remember(softWhite) { listOf(softWhite) }
     fun colorIndexOf(c: Color, colors: List<Color>): Int {
         val i = colors.indexOfFirst { it.red == c.red && it.green == c.green && it.blue == c.blue }
         return if (i >= 0) i else 0
@@ -949,7 +973,21 @@ fun AmbientBackground(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
         val minSide = size.minDimension
+        // Elapsed animation time in 16-second cycles: monotonic (no restart
+        // jump) and identical speed units to the previous 16 s phase.
+        val phase = elapsedNanos.longValue / 16_000_000_000f
         val cycle = phase.toDouble() * 2.0 * PI
+
+        /** Draws a baked [-radius, radius] sprite at its intended local size. */
+        fun drawSprite(sprite: ImageBitmap, radius: Float, alpha: Float) {
+            withTransform({ scale(spriteLocalScale(radius), pivot = Offset.Zero) }) {
+                drawImage(
+                    sprite,
+                    topLeft = Offset(-SPRITE_PX / 2f, -SPRITE_PX / 2f),
+                    alpha = alpha.coerceIn(0f, 1f)
+                )
+            }
+        }
         // Slow global wind gust shared by the falling effects.
         val wind = sin(cycle * 0.5).toFloat()
 
@@ -964,8 +1002,8 @@ fun AmbientBackground(
                     colorStops = arrayOf(
                         0f to color.copy(alpha = peak),
                         0.20f to color.copy(alpha = peak * 0.64f),
-                        0.68f to color.copy(alpha = peak * 0.36f),
-                        1f to color.copy(alpha = peak * 0.16f)
+                        0.68f to color.copy(alpha = peak * 0.28f),
+                        1f to color.copy(alpha = 0f)
                     ),
                     center = center,
                     radius = radius
@@ -981,9 +1019,8 @@ fun AmbientBackground(
             when (resolved) {
                 BackgroundEffect.CONFETTI, BackgroundEffect.SEASONAL -> {
                     val cx = (p.x + sin(t).toFloat() * p.sway) * w
-                    val yy = p.y * (1f - 2f * p.speed) + p.speed +
-                        cos(t).toFloat() * p.speed
-                    val angle = p.baseAngle + phase * 360f * p.spin
+                    val yy = fract01(p.y + phase * p.speed)
+                    val angle = p.baseAngle + fract01(phase * p.spin) * 360f
                     // Foil glint: brightness swings as the piece turns.
                     val glint = sin(t * 2.2 + p.phase * 20.0).toFloat()
                     val sprite = sprites.confetti[
@@ -995,11 +1032,7 @@ fun AmbientBackground(
                             rotate(angle, pivot = Offset.Zero)
                             scale(s, s, pivot = Offset.Zero)
                         }) {
-                            drawImage(
-                                sprite,
-                                topLeft = Offset(-0.5f, -0.5f),
-                                alpha = p.color.alpha.coerceIn(0f, 1f)
-                            )
+                            drawSprite(sprite, CONFETTI_RADIUS, p.color.alpha)
                         }
                     }
                 }
@@ -1012,7 +1045,7 @@ fun AmbientBackground(
                     softCircle(
                         center,
                         s * 0.95f,
-                        Color.White.copy(alpha = p.color.alpha * twinkle * 0.8f)
+                        softWhite.copy(alpha = p.color.alpha * twinkle * 0.8f)
                     )
                     // Near flakes catch a sparkle glint.
                     if (p.seed > 0.72f) {
@@ -1021,13 +1054,13 @@ fun AmbientBackground(
                             .coerceIn(0f, 1f)
                         val gl = s * 1.6f
                         drawLine(
-                            Color.White.copy(alpha = ga),
+                            softWhite.copy(alpha = ga),
                             start = Offset(center.x - gl, center.y),
                             end = Offset(center.x + gl, center.y),
                             strokeWidth = 1.1f, cap = StrokeCap.Round
                         )
                         drawLine(
-                            Color.White.copy(alpha = ga),
+                            softWhite.copy(alpha = ga),
                             start = Offset(center.x, center.y - gl),
                             end = Offset(center.x, center.y + gl),
                             strokeWidth = 1.1f, cap = StrokeCap.Round
@@ -1093,11 +1126,7 @@ fun AmbientBackground(
                         scale(s * flip, s, pivot = Offset.Zero)
                     }) {
                         if (sprite != null) {
-                            drawImage(
-                                sprite,
-                                topLeft = Offset(-1f, -1f),
-                                alpha = p.color.alpha.coerceIn(0f, 1f)
-                            )
+                            drawSprite(sprite, SHAPE_RADIUS, p.color.alpha)
                         } else {
                             drawPath(if (isSakura) sakuraPath else petalPath, deep)
                         }
@@ -1127,11 +1156,7 @@ fun AmbientBackground(
                             )
                         }
                         if (sprite != null) {
-                            drawImage(
-                                sprite,
-                                topLeft = Offset(-1f, -1f),
-                                alpha = p.color.alpha.coerceIn(0f, 1f)
-                            )
+                            drawSprite(sprite, HEART_RADIUS, p.color.alpha)
                         } else {
                             drawPath(heartPath, p.color)
                         }
@@ -1156,11 +1181,7 @@ fun AmbientBackground(
                         scale(s * flip, s, pivot = Offset.Zero)
                     }) {
                         if (sprite != null) {
-                            drawImage(
-                                sprite,
-                                topLeft = Offset(-1f, -1f),
-                                alpha = p.color.alpha.coerceIn(0f, 1f)
-                            )
+                            drawSprite(sprite, SHAPE_RADIUS, p.color.alpha)
                         } else {
                             drawPath(featherPath, p.color)
                         }
@@ -1235,14 +1256,14 @@ fun AmbientBackground(
                     val spec = Offset(cx - s * 0.34f, cy - s * 0.36f)
                     softCircle(
                         spec, s * 0.30f,
-                        Color.White.copy(alpha = 0.28f + 0.40f * depth)
+                        softWhite.copy(alpha = 0.28f + 0.40f * depth)
                     )
                     softCircle(
                         spec, s * 0.15f,
-                        Color.White.copy(alpha = 0.35f + 0.45f * depth)
+                        softWhite.copy(alpha = 0.35f + 0.45f * depth)
                     )
                     drawArc(
-                        Color.White.copy(alpha = 0.14f * depth),
+                        softWhite.copy(alpha = 0.14f * depth),
                         startAngle = 25f, sweepAngle = 70f, useCenter = false,
                         topLeft = Offset(cx - s * 0.72f, cy - s * 0.72f),
                         size = Size(s * 1.44f, s * 1.44f),
@@ -1346,7 +1367,7 @@ fun AmbientBackground(
                     )
                     softCircle(
                         Offset(px, py), s * 0.4f,
-                        Color.White.copy(alpha = pulse * 0.9f)
+                        softWhite.copy(alpha = pulse * 0.9f)
                     )
                 }
                 BackgroundEffect.BOKEH -> {
@@ -1389,9 +1410,9 @@ fun AmbientBackground(
                         )
                         val brush = Brush.linearGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0f),
-                                Color.White.copy(alpha = 0.45f * fade),
-                                Color.White.copy(alpha = 0.95f * fade)
+                                softWhite.copy(alpha = 0f),
+                                softWhite.copy(alpha = 0.45f * fade),
+                                softWhite.copy(alpha = 0.95f * fade)
                             ),
                             start = tail,
                             end = head
@@ -1408,7 +1429,7 @@ fun AmbientBackground(
                         )
                         softCircle(
                             head, (3f + 3f * fade) * safeSizeScale,
-                            Color.White.copy(alpha = fade)
+                            softWhite.copy(alpha = fade)
                         )
                         val starScale = (4f + 4f * fade) * safeSizeScale
                         withTransform({
@@ -1417,7 +1438,7 @@ fun AmbientBackground(
                         }) {
                             drawPath(
                                 unitStar,
-                                Color.White.copy(alpha = fade * 0.9f)
+                                softWhite.copy(alpha = fade * 0.9f)
                             )
                         }
                     }

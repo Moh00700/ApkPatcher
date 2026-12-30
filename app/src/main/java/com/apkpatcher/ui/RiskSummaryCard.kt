@@ -70,7 +70,7 @@ fun RiskSummaryCard(summary: RiskSummary) {
                     stringResource(R.string.risk_summary),
                     modifier = Modifier.semantics { heading() },
                     color = scheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
                     letterSpacing = 1.sp
                 )
@@ -84,7 +84,7 @@ fun RiskSummaryCard(summary: RiskSummary) {
                     Text(
                         summary.level.name,
                         color = levelColor,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 11.sp,
                         letterSpacing = 1.sp
                     )
@@ -138,7 +138,7 @@ fun RiskSummaryCard(summary: RiskSummary) {
                     Text(
                         count.toString(),
                         color = scheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.5.sp
                     )
                 }

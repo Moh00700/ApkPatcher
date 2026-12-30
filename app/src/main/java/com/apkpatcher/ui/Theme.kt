@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.apkpatcher.R
+import kotlin.math.roundToInt
 
 // Semantic badge colors for finding types (theme-aware, see below).
 // Each semantic color has a neon dark-theme variant (the original values)
@@ -147,14 +149,18 @@ private fun paletteScheme(
     dark: Boolean
 ): androidx.compose.material3.ColorScheme {
     val error = if (dark) Color(0xFFF2B8B5) else Color(0xFFB3261E)
+    // Tint the selection/track containers toward the accent so chips,
+    // toggle states and slider tracks read clearly against the card surface.
+    val selectedCard = lerp(card, accent, 0.24f)
+    val selectedCard2 = lerp(card2, accent, 0.24f)
     val scheme = if (dark) {
         darkColorScheme(
             primary = accent, onPrimary = onAccent,
-            primaryContainer = card2, onPrimaryContainer = onSurface,
+            primaryContainer = selectedCard2, onPrimaryContainer = onSurface,
             secondary = card2, onSecondary = onSurface,
-            secondaryContainer = card, onSecondaryContainer = onSurface,
+            secondaryContainer = selectedCard, onSecondaryContainer = onSurface,
             tertiary = accent, onTertiary = onAccent,
-            tertiaryContainer = card2, onTertiaryContainer = onSurface,
+            tertiaryContainer = selectedCard2, onTertiaryContainer = onSurface,
             background = bg, onBackground = onSurface,
             surface = card, onSurface = onSurface,
             surfaceVariant = card2, onSurfaceVariant = onVariant,
@@ -171,11 +177,11 @@ private fun paletteScheme(
     } else {
         lightColorScheme(
             primary = accent, onPrimary = onAccent,
-            primaryContainer = card2, onPrimaryContainer = onSurface,
+            primaryContainer = selectedCard2, onPrimaryContainer = onSurface,
             secondary = card2, onSecondary = onSurface,
-            secondaryContainer = card, onSecondaryContainer = onSurface,
+            secondaryContainer = selectedCard, onSecondaryContainer = onSurface,
             tertiary = accent, onTertiary = onAccent,
-            tertiaryContainer = card2, onTertiaryContainer = onSurface,
+            tertiaryContainer = selectedCard2, onTertiaryContainer = onSurface,
             background = bg, onBackground = onSurface,
             surface = card, onSurface = onSurface,
             surfaceVariant = card2, onSurfaceVariant = onVariant,
@@ -391,35 +397,53 @@ private val AppTypography: Typography = Typography().let { base ->
             fontWeight = FontWeight.Bold
         ),
         // Type pairing: Space Grotesk Bold headings, Manrope body/labels.
-        // Body stays SemiBold (Bold only for bodyLarge) so long evidence,
-        // log and report passages keep readable hierarchy; labels/buttons
-        // carry the emphasis at Bold.
+        // Body stays Normal so long evidence, log and report passages read
+        // comfortably and the bold headings carry the visual hierarchy;
+        // interactive labels sit at Medium/SemiBold for emphasis.
         bodyLarge = base.bodyLarge.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Normal
         ),
         bodyMedium = base.bodyMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Normal
         ),
         bodySmall = base.bodySmall.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Normal
         ),
         labelLarge = base.labelLarge.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.SemiBold
         ),
         labelMedium = base.labelMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Medium
         ),
         labelSmall = base.labelSmall.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Normal
         )
     )
 }
+
+/** Returns the real brand scheme for a theme and Dark/Light style; also used
+ *  by the theme picker previews so swatches always match the applied palette. */
+internal fun paletteSchemeFor(mode: ThemeMode, dark: Boolean): androidx.compose.material3.ColorScheme =
+    when (mode) {
+        ThemeMode.CLASSIC -> if (dark) ClassicDark else ClassicLight
+        ThemeMode.GLASS -> if (dark) GlassDark else GlassLight
+        ThemeMode.FROST -> if (dark) FrostDark else FrostLight
+        ThemeMode.MIDNIGHT -> if (dark) MidnightDark else MidnightLight
+        ThemeMode.OCEAN -> if (dark) OceanDark else OceanLight
+        ThemeMode.FOREST -> if (dark) ForestDark else ForestLight
+        ThemeMode.SUNSET -> if (dark) SunsetDark else SunsetLight
+        ThemeMode.CYBER -> if (dark) CyberDark2 else CyberLight
+        ThemeMode.SAND -> if (dark) SandDark else SandLight
+        ThemeMode.MINT -> if (dark) MintDark else MintLight
+        ThemeMode.NORD -> if (dark) NordDark else NordLight
+        ThemeMode.AURORA -> if (dark) AuroraDark else AuroraLight
+    }
 
 @Composable
 fun ApkPatcherTheme(
@@ -447,25 +471,25 @@ fun ApkPatcherTheme(
         null
     }
     val dark = resolvedStyle == ThemeStyle.DARK
-    val scheme = dynamicScheme ?: when (mode) {
-        ThemeMode.CLASSIC -> if (dark) ClassicDark else ClassicLight
-        ThemeMode.GLASS -> if (dark) GlassDark else GlassLight
-        ThemeMode.FROST -> if (dark) FrostDark else FrostLight
-        ThemeMode.MIDNIGHT -> if (dark) MidnightDark else MidnightLight
-        ThemeMode.OCEAN -> if (dark) OceanDark else OceanLight
-        ThemeMode.FOREST -> if (dark) ForestDark else ForestLight
-        ThemeMode.SUNSET -> if (dark) SunsetDark else SunsetLight
-        ThemeMode.CYBER -> if (dark) CyberDark2 else CyberLight
-        ThemeMode.SAND -> if (dark) SandDark else SandLight
-        ThemeMode.MINT -> if (dark) MintDark else MintLight
-        ThemeMode.NORD -> if (dark) NordDark else NordLight
-        ThemeMode.AURORA -> if (dark) AuroraDark else AuroraLight
-    }
+    val scheme = dynamicScheme ?: paletteSchemeFor(mode, dark)
     val view = LocalView.current
     val activity = view.context as? android.app.Activity
 
     SideEffect {
         activity?.window?.apply {
+            // Match the decor background to the active scheme so edge-to-edge
+            // bars and the first frame never flash a black or mismatched
+            // windowBackground before Compose paints.
+            setBackgroundDrawable(
+                android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.argb(
+                        (scheme.background.alpha * 255f).roundToInt().coerceIn(0, 255),
+                        (scheme.background.red * 255f).roundToInt().coerceIn(0, 255),
+                        (scheme.background.green * 255f).roundToInt().coerceIn(0, 255),
+                        (scheme.background.blue * 255f).roundToInt().coerceIn(0, 255)
+                    )
+                )
+            )
             // Edge-to-edge (enableEdgeToEdge in MainActivity) draws behind
             // transparent bars; statusBarColor/navigationBarColor are
             // deprecated and ignored on targetSdk 35, so only the icon

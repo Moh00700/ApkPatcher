@@ -72,7 +72,7 @@ fun TamperCard(risks: List<TamperRisk>) {
                         "Anti-tamper checks found"
                     },
                     color = color,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 11.sp,
                     letterSpacing = 0.5.sp
                 )
@@ -80,7 +80,7 @@ fun TamperCard(risks: List<TamperRisk>) {
                 Text(
                     if (risks.size == 1) "1 check" else "${risks.size} checks",
                     color = color,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 10.sp,
                     letterSpacing = 0.5.sp
                 )
@@ -123,7 +123,7 @@ private fun RiskRow(risk: TamperRisk) {
                 Text(
                     risk.severity.name,
                     color = color,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 10.5.sp,
                     letterSpacing = 0.5.sp
                 )
@@ -132,7 +132,7 @@ private fun RiskRow(risk: TamperRisk) {
             Text(
                 risk.title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 11.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -190,7 +190,7 @@ fun ServerGateCard(serverCount: Int) {
             Text(
                 stringResource(R.string.tamper_server_checked),
                 color = color,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 11.sp,
                 letterSpacing = 0.5.sp
             )

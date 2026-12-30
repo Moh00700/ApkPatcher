@@ -132,7 +132,7 @@ fun AppInfoCard(
                     Text(
                         if (scanned) "${results.size} findings" else "Not scanned",
                         color = if (scanned) greenColor() else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
                         maxLines = 1
                     )

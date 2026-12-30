@@ -84,13 +84,13 @@ private fun BatchQueueCard(
                 Text(
                     stringResource(R.string.batch_title),
                     color = scheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
                     letterSpacing = 1.sp,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onPickFiles, enabled = !running) {
-                    Text(stringResource(R.string.batch_add_files), color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(stringResource(R.string.batch_add_files), color = scheme.primary, fontWeight = FontWeight.Normal, fontSize = 12.sp)
                 }
             }
             if (items.isEmpty()) {
@@ -118,7 +118,7 @@ private fun BatchQueueCard(
                                 item.fileName,
                                 color = scheme.onSurface,
                                 fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -147,7 +147,7 @@ private fun BatchQueueCard(
                                 contentColor = scheme.error
                             )
                         ) {
-                            Text(stringResource(R.string.batch_stop), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text(stringResource(R.string.batch_stop), fontWeight = FontWeight.Normal, fontSize = 12.5.sp)
                         }
                     } else {
                         Button(
@@ -160,7 +160,7 @@ private fun BatchQueueCard(
                                 contentColor = scheme.onPrimary
                             )
                         ) {
-                            Text(stringResource(R.string.batch_run), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text(stringResource(R.string.batch_run), fontWeight = FontWeight.Normal, fontSize = 12.5.sp)
                         }
                     }
                     OutlinedButton(
@@ -253,7 +253,7 @@ internal fun StartContent(
             ) {
                 Text(
                     stringResource(R.string.start_choose_splits, splits.count { !it.excluded }, splits.size),
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 13.sp
                 )
             }
@@ -277,7 +277,7 @@ internal fun StartContent(
                         Text(
                             stringResource(R.string.start_update_available, availableUpdate.version),
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 13.sp
                         )
                         Text(
@@ -296,7 +296,7 @@ internal fun StartContent(
                             )
                         }
                     }) {
-                        Text(stringResource(R.string.action_open), color = greenColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(stringResource(R.string.action_open), color = greenColor(), fontWeight = FontWeight.Normal, fontSize = 12.sp)
                     }
                 }
             }
@@ -315,7 +315,7 @@ internal fun StartContent(
                     Text(
                         stringResource(R.string.start_updates_available),
                         color = orangeColor(),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
                         letterSpacing = 1.sp
                     )
@@ -332,7 +332,7 @@ internal fun StartContent(
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = { onPickInstalledApp(alert.packageName) }) {
-                                Text(stringResource(R.string.action_open), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(stringResource(R.string.action_open), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Normal, fontSize = 12.sp)
                             }
                         }
                     }
@@ -427,7 +427,7 @@ internal fun NoScanContent(
                         contentColor = scheme.onPrimary
                     )
                 ) {
-                    Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
@@ -438,7 +438,7 @@ internal fun NoScanContent(
                     Text(
                         stringResource(R.string.start_go_to_start),
                         color = scheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.5.sp
                     )
                 }
@@ -487,7 +487,7 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
                     contentColor = scheme.onPrimary
                 )
             ) {
-                Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
             }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
@@ -497,7 +497,7 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
                     .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(28.dp)
             ) {
-                Text(stringResource(R.string.start_pick_installed), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                Text(stringResource(R.string.start_pick_installed), fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
             }
         }
     }
@@ -590,7 +590,7 @@ private fun InstalledAppPickerDialog(
                                     Text(
                                         app.label,
                                         color = scheme.onSurface,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Medium,
                                         fontSize = 13.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -687,7 +687,7 @@ private fun LoadedAppInfoCard(
                 Text(
                     stringResource(R.string.start_loaded_info),
                     color = scheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
                     letterSpacing = 1.sp,
                     modifier = Modifier.weight(1f)
@@ -702,7 +702,7 @@ private fun LoadedAppInfoCard(
                     Text(
                         if (isImporting) "LOADING" else "SCANNING",
                         color = scheme.primary,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.sp,
                         letterSpacing = 0.8.sp
                     )
@@ -820,7 +820,7 @@ private fun LoadedAppInfoCard(
                     disabledContentColor = scheme.onSurfaceVariant
                 )
             ) {
-                Text(stringResource(R.string.action_open), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                Text(stringResource(R.string.action_open), fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
             }
         }
     }
@@ -883,7 +883,7 @@ private fun CapabilityRow(
             Text(
                 title,
                 color = scheme.onSurface,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 fontSize = 14.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

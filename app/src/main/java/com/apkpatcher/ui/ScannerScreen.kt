@@ -20,8 +20,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -386,14 +384,11 @@ fun ScannerScreen(
         LocalWindowInfo.current.containerSize.width.toDp()
     }
     val isExpanded = windowWidth >= 600.dp
-    // Measured phone-nav height (+ system nav-bar inset + breathing room)
-    // replaces the old fixed 100dp reserve, which wasted space on small
-    // phones and in landscape. Falls back to 100dp until first layout.
+    // Measured phone-nav height + breathing room replaces the old fixed
+    // 100dp reserve. Scaffold's content padding already includes the system
+    // nav-bar inset, so adding it here would reserve it twice.
     var navHeightDp by remember { mutableStateOf(100) }
-    val navInsetDp = with(LocalDensity.current) {
-        WindowInsets.navigationBars.getBottom(this).toDp().value.toInt()
-    }
-    val bottomReserveDp = if (!isExpanded) navHeightDp + navInsetDp + 8 else 0
+    val bottomReserveDp = if (!isExpanded) navHeightDp + 10 else 0
 
     // No Scaffold bottomBar: the phone navbar is overlaid inside the content
     // Box below so its transparent pill truly shows the page/particles
@@ -468,8 +463,11 @@ fun ScannerScreen(
                     },
                     label = "tabContent"
                 ) { tab ->
+                // Branch on the AnimatedContent target, not the outer state:
+                // otherwise both outgoing and incoming sides render the new
+                // screen and the transition has nothing to animate.
                 when {
-                    showSettings -> SettingsContent(
+                    tab == BottomTab.SETTINGS -> SettingsContent(
                         autoSelectAll = autoSelectAll,
                         saveHistory = saveHistory,
                         learnPerPackage = learnPerPackage,
@@ -521,7 +519,7 @@ fun ScannerScreen(
                         onExportKeystore = onExportKeystore,
                         onGeneratePortableKey = onGeneratePortableKey
                     )
-                    currentTab == BottomTab.START -> StartContent(
+                    tab == BottomTab.START -> StartContent(
                         targetName = targetName,
                         isImporting = isImporting,
                         isScanning = isScanning,
@@ -551,7 +549,7 @@ fun ScannerScreen(
                         availableUpdate = availableUpdate,
                         appVersion = appVersion
                     )
-                    currentTab == BottomTab.PATCH -> if (noScan) {
+                    tab == BottomTab.PATCH -> if (noScan) {
                         NoScanContent(
                             title = stringResource(R.string.empty_nothing_patch_title),
                             message = stringResource(R.string.empty_nothing_patch_body),
@@ -623,7 +621,7 @@ fun ScannerScreen(
                             }
                         )
                     }
-                    currentTab == BottomTab.HISTORY -> HistoryContent(
+                    tab == BottomTab.HISTORY -> HistoryContent(
                         records = history,
                         onOpen = { rec ->
                             onOpenHistoryRecord(rec)
@@ -637,7 +635,7 @@ fun ScannerScreen(
                         onClear = onClearHistory,
                         onCompareRecord = onCompareHistory
                     )
-                    noScan -> NoScanContent(
+                    tab == BottomTab.SCAN && noScan -> NoScanContent(
                         title = stringResource(R.string.empty_no_app_title),
                         message = stringResource(R.string.empty_no_app_body),
                         onPickApk = onPickApk,
@@ -822,7 +820,7 @@ private fun CompactHeader(title: String) {
             Text(stringResource(R.string.brand_patcher), color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 17.sp)
         }
         Spacer(Modifier.weight(1f))
-        Text(title, color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(title, color = scheme.onSurfaceVariant, fontWeight = FontWeight.Medium, fontSize = 13.sp)
     }
 }
 

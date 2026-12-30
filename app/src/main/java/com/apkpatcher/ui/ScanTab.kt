@@ -123,7 +123,7 @@ private fun ScanActionCard(
             Text(
                 stringResource(R.string.scan_analyze),
                 color = scheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
                 letterSpacing = 1.sp
             )
@@ -163,7 +163,7 @@ private fun ScanActionCard(
                             color = scheme.onPrimary
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.loading_app_info), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(stringResource(R.string.loading_app_info), fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     }
                     !hasApp -> Button(
                         onClick = { haptics(AppHaptic.SELECT); onPickApk() },
@@ -174,7 +174,7 @@ private fun ScanActionCard(
                             contentColor = scheme.onPrimary
                         )
                     ) {
-                        Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(stringResource(R.string.choose_apk_or_bundle), fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     }
                     isScanning -> Button(
                         onClick = { haptics(AppHaptic.DESTRUCTIVE); onCancelScan() },
@@ -185,7 +185,7 @@ private fun ScanActionCard(
                             contentColor = scheme.error
                         )
                     ) {
-                        Text(stringResource(R.string.stop_scan), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text(stringResource(R.string.stop_scan), fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
                     }
                     else -> Button(
                         onClick = { haptics(AppHaptic.CONFIRM); onScan() },
@@ -198,7 +198,7 @@ private fun ScanActionCard(
                     ) {
                         Text(
                             if (hasScanned) stringResource(R.string.scan_analyze_again) else stringResource(R.string.scan_analyze),
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 14.sp
                         )
                     }
@@ -356,7 +356,7 @@ internal fun ResultsContent(
                         Text(
                             stringResource(R.string.scan_loading_info),
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 14.sp
                         )
                         Text(
@@ -414,7 +414,7 @@ internal fun ResultsContent(
                                 selectedCount > 0 -> "Review & patch ($selectedCount)"
                                 else -> "Select findings to patch"
                             },
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 12.5.sp
                         )
                     }
@@ -519,7 +519,7 @@ internal fun ResultsContent(
                     Text(
                         if (isScanning) "+ " + stringResource(R.string.stop_scan) else "+ " + stringResource(R.string.new_scan),
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 13.sp
                     )
                 }
@@ -680,7 +680,7 @@ internal fun InstallSourceCard(
                             "Off · unchanged"
                         },
                         color = if (checked) tealColor() else scheme.onSurface,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 12.5.sp,
                         lineHeight = 16.sp
                     )
@@ -709,7 +709,7 @@ internal fun InstallSourceCard(
                 Text(
                     stringResource(R.string.scan_target_store),
                     color = scheme.onSurface,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.sp
                 )
                 Spacer(Modifier.height(6.dp))
@@ -798,7 +798,7 @@ private fun ResultCard(
                         Text(
                             stringResource(R.string.scan_third_party_manual),
                             color = orangeColor(),
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 10.5.sp,
                             letterSpacing = 0.4.sp
                         )
@@ -815,7 +815,7 @@ private fun ResultCard(
                         Text(
                             stringResource(R.string.scan_server_check),
                             color = blueColor(),
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 10.5.sp,
                             letterSpacing = 0.4.sp
                         )
@@ -831,7 +831,7 @@ private fun ResultCard(
                     Text(
                         stringResource(R.string.scan_confidence_line, confidenceLabel(r.confidence), r.confidence),
                         color = color,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.5.sp,
                         letterSpacing = 0.3.sp
                     )
@@ -924,7 +924,7 @@ private fun ResultCard(
                         else -> "Manual patch steps"
                     },
                     color = color,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.weight(1f))
@@ -947,7 +947,7 @@ private fun ResultCard(
                             Text(
                                 if (plan.applicable) "Planned patch · ${plan.strategy.name}" else "Manual patch only",
                                 color = pColor,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.Normal,
                                 fontSize = 10.sp,
                                 letterSpacing = 0.5.sp
                             )
@@ -963,7 +963,7 @@ private fun ResultCard(
                                 Text(
                                     stringResource(R.string.scan_before_after),
                                     color = pColor,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.Normal,
                                     fontSize = 10.sp,
                                     letterSpacing = 0.5.sp
                                 )
@@ -979,7 +979,7 @@ private fun ResultCard(
                     Text(
                         stringResource(R.string.scan_evidence),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.sp,
                         letterSpacing = 1.sp
                     )
@@ -1006,7 +1006,7 @@ private fun ResultCard(
                         Text(
                             stringResource(R.string.scan_score),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 10.sp,
                             letterSpacing = 1.sp
                         )
@@ -1025,7 +1025,7 @@ private fun ResultCard(
                     Text(
                         stringResource(R.string.scan_patch_steps),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.sp,
                         letterSpacing = 1.sp
                     )
@@ -1071,7 +1071,7 @@ private fun ResultCard(
                                 Text(
                                     stringResource(R.string.action_copy),
                                     color = color,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.Normal,
                                     fontSize = 10.5.sp
                                 )
                             }
@@ -1107,7 +1107,7 @@ private fun ResultCard(
                     Text(
                         stringResource(R.string.action_copy_steps),
                         color = color,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 11.5.sp
                     )
                 }
@@ -1126,7 +1126,7 @@ private fun ResultCard(
                     Text(
                         stringResource(R.string.scan_copy_frida),
                         color = color,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 11.5.sp
                     )
                 }
@@ -1142,7 +1142,7 @@ private fun ResultCard(
                     Text(
                         stringResource(R.string.scan_custom_rva_title),
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.5.sp
                     )
                     Spacer(Modifier.height(4.dp))
@@ -1191,7 +1191,7 @@ private fun ResultCard(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text(stringResource(R.string.scan_apply_rva), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        Text(stringResource(R.string.scan_apply_rva), fontWeight = FontWeight.Normal, fontSize = 12.5.sp)
                     }
                 }
             }

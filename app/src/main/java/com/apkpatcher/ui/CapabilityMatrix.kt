@@ -134,7 +134,7 @@ fun CapabilityMatrixDialog(onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.close), color = scheme.primary, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.close), color = scheme.primary, fontWeight = FontWeight.Normal)
                     }
                 }
             }
@@ -156,7 +156,7 @@ fun CapabilityMatrixCard() {
                 Text(
                     stringResource(R.string.matrix_engine),
                     color = scheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 10.5.sp,
                     letterSpacing = 0.8.sp
                 )
@@ -165,7 +165,7 @@ fun CapabilityMatrixCard() {
                     Text(
                         stringResource(R.string.matrix_autopatchable),
                         color = greenColor(),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.5.sp,
                         letterSpacing = 0.8.sp,
                         modifier = Modifier.weight(1f)
@@ -174,7 +174,7 @@ fun CapabilityMatrixCard() {
                     Text(
                         stringResource(R.string.matrix_manual_only),
                         color = orangeColor(),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.5.sp,
                         letterSpacing = 0.8.sp,
                         modifier = Modifier.weight(1f)
@@ -191,7 +191,7 @@ fun CapabilityMatrixCard() {
                     Text(
                         row.engine,
                         color = scheme.onSurface,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.5.sp
                     )
                     Spacer(Modifier.height(4.dp))

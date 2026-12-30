@@ -49,6 +49,13 @@ fun resolvedBackgroundEffect(
 ): BackgroundEffect =
     if (effect == BackgroundEffect.SEASONAL) seasonalEffectFor(month, dayOfMonth) else effect
 
+/** True when an effect's rendering actually applies the glow slider. */
+fun BackgroundEffect.usesGlow(): Boolean = when (this) {
+    BackgroundEffect.FIREFLIES, BackgroundEffect.EMBERS, BackgroundEffect.TWINKLE,
+    BackgroundEffect.SHOOTING_STARS, BackgroundEffect.FIREWORKS -> true
+    else -> false
+}
+
 /** Battery state snapshot used by the battery-aware particle policy. */
 data class BatterySnapshot(
     val levelPercent: Int,

@@ -99,7 +99,7 @@ internal fun TypeBadge(type: AnalysisResult.Type, color: Color) {
         Text(
             typeLabel(type),
             color = color,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             fontSize = 10.sp,
             letterSpacing = 0.5.sp
         )

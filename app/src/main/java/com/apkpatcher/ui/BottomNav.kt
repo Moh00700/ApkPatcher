@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -74,9 +73,9 @@ internal fun BottomNav(
                 .clip(barShape)
                 .then(
                     if (glass) {
-                        Modifier
-                            .background(scheme.surface.copy(alpha = 0.72f))
-                            .blur(12.dp)
+                        // Tinted translucent surface only: blurring this Row
+                        // would also blur the icons and labels inside it.
+                        Modifier.background(scheme.surface.copy(alpha = 0.82f))
                     } else {
                         Modifier.background(scheme.surface.copy(alpha = 0.0f))
                     }
@@ -196,7 +195,7 @@ private fun BottomNavItem(
                     Text(
                         badgeText,
                         color = scheme.onError,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 10.sp,
                         maxLines = 1
                     )
@@ -299,7 +298,7 @@ private fun SideNavRailItem(
                         Text(
                             badgeText,
                             color = scheme.onError,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 10.sp,
                             maxLines = 1
                         )

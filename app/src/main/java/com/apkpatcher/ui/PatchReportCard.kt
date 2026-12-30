@@ -88,7 +88,7 @@ fun PatchReportCard(
                 Text(
                     stringResource(R.string.report_title),
                     color = goldColor(),
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 11.sp,
                     letterSpacing = 1.sp
                 )
@@ -122,7 +122,7 @@ fun PatchReportCard(
                         Text(
                             stringResource(R.string.action_copy_report),
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.5.sp
                         )
                     }
@@ -130,7 +130,7 @@ fun PatchReportCard(
                         Text(
                             stringResource(R.string.action_share),
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.5.sp
                         )
                     }
@@ -138,7 +138,7 @@ fun PatchReportCard(
                         Text(
                             stringResource(R.string.action_export),
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.5.sp
                         )
                     }
@@ -146,7 +146,7 @@ fun PatchReportCard(
                         Text(
                             stringResource(R.string.action_json),
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.5.sp
                         )
                     }
@@ -187,7 +187,7 @@ private fun ReportSection(
     Text(
         title,
         color = color,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Normal,
         fontSize = 11.sp,
         letterSpacing = 1.sp
     )
@@ -209,7 +209,7 @@ private fun ReportSection(
                         line,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 11.sp
                     )
                 }
@@ -263,19 +263,19 @@ fun PatchSummaryDialog(
                     },
                     color = scheme.onSurface,
                     fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Medium
                 )
                 if (strategies.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     strategies.forEach { (strategy, count) ->
                         Row(Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
-                            Text("•", color = scheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("•", color = scheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Normal)
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 stringResource(R.string.patch_strategy_count, strategy.name, count),
                                 color = scheme.onSurface,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -286,7 +286,7 @@ fun PatchSummaryDialog(
                         stringResource(R.string.patch_summary_app_name, renameTo),
                         color = scheme.onSurface,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Medium
                     )
                 }
                 if (newPackage != null) {
@@ -295,7 +295,7 @@ fun PatchSummaryDialog(
                         stringResource(R.string.patch_summary_package, newPackage),
                         color = scheme.onSurface,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Medium
                     )
                 }
                 if (spoofInstallSource) {
@@ -304,7 +304,7 @@ fun PatchSummaryDialog(
                         stringResource(R.string.patch_summary_install_source),
                         color = scheme.onSurface,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Medium
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -317,7 +317,7 @@ fun PatchSummaryDialog(
                         Text(
                             stringResource(R.string.action_cancel),
                             color = scheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.5.sp
                         )
                     }
@@ -326,7 +326,7 @@ fun PatchSummaryDialog(
                         onClick = onConfirm,
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text(stringResource(R.string.action_patch), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text(stringResource(R.string.action_patch), fontWeight = FontWeight.Normal, fontSize = 11.5.sp)
                     }
                 }
             }
@@ -372,14 +372,14 @@ fun PairIpStripDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.pairip_cancel_patch), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(stringResource(R.string.pairip_cancel_patch), fontWeight = FontWeight.Normal, fontSize = 12.sp)
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onConfirm,
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text(stringResource(R.string.pairip_patch_anyway), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text(stringResource(R.string.pairip_patch_anyway), fontWeight = FontWeight.Normal, fontSize = 11.5.sp)
                     }
                 }
             }

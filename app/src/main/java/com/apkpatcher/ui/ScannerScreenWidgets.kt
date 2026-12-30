@@ -98,7 +98,7 @@ internal fun FilterChipBox(
         Text(
             label,
             color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             fontSize = 10.sp,
             letterSpacing = 0.5.sp
         )
@@ -145,14 +145,14 @@ internal fun PatchGroupChip(
         Text(
             label,
             color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             fontSize = 11.5.sp
         )
         Spacer(Modifier.width(6.dp))
         Text(
             stringResource(R.string.widget_counts, selectedCount, total),
             color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             fontSize = 10.5.sp
         )
     }
@@ -186,7 +186,7 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
                         contentColor = contrastingContentColor(orangeColor())
                     )
                 ) {
-                    Text(stringResource(R.string.widget_reload_scan), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(stringResource(R.string.widget_reload_scan), fontWeight = FontWeight.Normal, fontSize = 12.sp)
                 }
             } else {
                 Text(
@@ -216,7 +216,7 @@ internal fun ProfileBanner(profile: AppProfile) {
                 Text(
                     stringResource(R.string.widget_engine),
                     color = accent,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 10.sp,
                     letterSpacing = 1.sp
                 )
@@ -224,7 +224,7 @@ internal fun ProfileBanner(profile: AppProfile) {
                 Text(
                     profile.label.uppercase(),
                     color = accent,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 10.5.sp,
                     letterSpacing = 0.5.sp
                 )
@@ -263,7 +263,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
             Text(
                 stringResource(R.string.widget_engine_workflow),
                 color = accent,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 10.sp,
                 letterSpacing = 1.sp
             )
@@ -275,7 +275,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                     Text(
                         file.role,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 11.5.sp
                     )
                     Text(
@@ -299,7 +299,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                     Text(
                         stringResource(R.string.widget_commands),
                         color = accent,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.sp,
                         letterSpacing = 1.sp
                     )
@@ -317,7 +317,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                             Toast.makeText(context, context.getString(R.string.widget_copied_commands), Toast.LENGTH_SHORT).show()
                         }
                     ) {
-                        Text(stringResource(R.string.action_copy), color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                        Text(stringResource(R.string.action_copy), color = accent, fontWeight = FontWeight.Normal, fontSize = 10.5.sp)
                     }
                 }
                 workflow.commands.forEach { command ->
@@ -345,7 +345,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                     Text(
                         stringResource(R.string.widget_steps),
                         color = accent,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 10.sp,
                         letterSpacing = 1.sp
                     )
@@ -363,7 +363,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                             Toast.makeText(context, context.getString(R.string.scan_copied_steps), Toast.LENGTH_SHORT).show()
                         }
                     ) {
-                        Text(stringResource(R.string.action_copy_steps), color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                        Text(stringResource(R.string.action_copy_steps), color = accent, fontWeight = FontWeight.Normal, fontSize = 10.5.sp)
                     }
                 }
                 workflow.steps.forEachIndexed { index, step ->
@@ -372,7 +372,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                         Text(
                             "${index + 1}.",
                             color = accent,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.5.sp
                         )
                         Spacer(Modifier.width(6.dp))
@@ -426,7 +426,7 @@ internal fun PatchedCard(
             Text(
                 stringResource(R.string.widget_patched_ready),
                 color = goldColor(),
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
                 letterSpacing = 0.5.sp
             )
@@ -446,7 +446,7 @@ internal fun PatchedCard(
                 shape = RoundedCornerShape(28.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = goldColor(), contentColor = contrastingContentColor(goldColor()))
             ) {
-                Text(stringResource(R.string.widget_install_patched), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(stringResource(R.string.widget_install_patched), fontWeight = FontWeight.Medium, fontSize = 13.sp)
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -461,7 +461,7 @@ internal fun PatchedCard(
                     Text(
                         stringResource(R.string.widget_share_apk),
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.5.sp
                     )
                 }
@@ -473,7 +473,7 @@ internal fun PatchedCard(
                     Text(
                         stringResource(R.string.widget_export_apk),
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.5.sp
                     )
                 }
@@ -496,7 +496,7 @@ internal fun ErrorCard(message: String, onDismiss: () -> Unit) {
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text(stringResource(R.string.widget_error_title), color = redColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(stringResource(R.string.widget_error_title), color = redColor(), fontWeight = FontWeight.Normal, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Text(message, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {

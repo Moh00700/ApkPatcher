@@ -237,7 +237,7 @@ internal fun PatchContent(
                     Text(
                         stringResource(R.string.patch_none_applied),
                         color = scheme.onSurface,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 14.sp
                     )
                     Spacer(Modifier.height(4.dp))
@@ -282,7 +282,7 @@ internal fun PatchContent(
                         Text(
                             stringResource(R.string.patch_new_app_name),
                             color = scheme.onSurface,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 13.5.sp
                         )
                         Spacer(Modifier.height(2.dp))
@@ -298,7 +298,7 @@ internal fun PatchContent(
                         Text(
                             if (renameExpanded) "Collapse" else "Expand",
                             color = scheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.sp
                         )
                     }
@@ -386,7 +386,7 @@ internal fun PatchContent(
                         Text(
                             stringResource(R.string.patch_new_package_id),
                             color = scheme.onSurface,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 13.5.sp
                         )
                         Spacer(Modifier.height(2.dp))
@@ -402,7 +402,7 @@ internal fun PatchContent(
                         Text(
                             if (packageExpanded) "Collapse" else "Expand",
                             color = scheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 11.sp
                         )
                     }
@@ -512,7 +512,7 @@ internal fun PatchContent(
                     Text(
                         stringResource(R.string.patch_not_scanned_title),
                         color = scheme.onSurface,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 14.sp
                     )
                     Spacer(Modifier.height(4.dp))
@@ -532,7 +532,7 @@ internal fun PatchContent(
                             contentColor = scheme.onPrimary
                         )
                     ) {
-                        Text(stringResource(R.string.patch_go_to_scan), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(stringResource(R.string.patch_go_to_scan), fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     }
                 }
             }
@@ -549,7 +549,7 @@ internal fun PatchContent(
                     Text(
                         stringResource(R.string.patch_nothing_autopatch),
                         color = scheme.onSurface,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 14.sp
                     )
                     Spacer(Modifier.height(4.dp))
@@ -575,15 +575,15 @@ internal fun PatchContent(
                 Text(
                     if (patchQuery.isBlank()) "${patchableAll.size} patchable finding(s)" else "${patchable.size} of ${patchableAll.size} patchable finding(s)",
                     color = scheme.onSurface,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { onSelectAll(true) }, enabled = canEdit) {
-                    Text(stringResource(R.string.action_select_all), color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    Text(stringResource(R.string.action_select_all), color = scheme.primary, fontWeight = FontWeight.Medium, fontSize = 11.5.sp)
                 }
                 TextButton(onClick = { onSelectAll(false) }, enabled = canEdit) {
-                    Text(stringResource(R.string.action_clear_short), color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    Text(stringResource(R.string.action_clear_short), color = scheme.onSurfaceVariant, fontWeight = FontWeight.Medium, fontSize = 11.5.sp)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -644,7 +644,7 @@ internal fun PatchContent(
                         onDismissRequest = { showSavePreset = false },
                         containerColor = scheme.surface,
                         title = {
-                            Text(stringResource(R.string.patch_save_preset_title), color = scheme.onSurface, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.patch_save_preset_title), color = scheme.onSurface, fontWeight = FontWeight.Normal)
                         },
                         text = {
                             Column {
@@ -680,7 +680,7 @@ internal fun PatchContent(
                                     Text(
                                         stringResource(R.string.patch_existing_presets),
                                         color = scheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.Normal,
                                         fontSize = 11.sp
                                     )
                                     userPresets.forEach { existing ->
@@ -714,7 +714,7 @@ internal fun PatchContent(
                                     showSavePreset = false
                                 }
                             ) {
-                                Text(stringResource(R.string.action_save), color = scheme.primary, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.action_save), color = scheme.primary, fontWeight = FontWeight.Normal)
                             }
                         },
                         dismissButton = {
@@ -806,7 +806,7 @@ internal fun PatchContent(
                                 Text(
                                     r.description,
                                     color = scheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     fontSize = 12.5.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -844,7 +844,7 @@ internal fun PatchContent(
                                                 "Before/after diff"
                                             },
                                             color = scheme.primary,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.Normal,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -940,7 +940,7 @@ internal fun PatchContent(
                     packageActive -> "Change package ID"
                     else -> "Patch app"
                 },
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 fontSize = 13.5.sp
             )
         }
@@ -951,7 +951,7 @@ internal fun PatchContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onOpenScan) {
-                Text(stringResource(R.string.patch_back_to_scan), color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(stringResource(R.string.patch_back_to_scan), color = scheme.onSurfaceVariant, fontWeight = FontWeight.Normal, fontSize = 12.sp)
             }
             TextButton(
                 onClick = if (isScanning) onCancelScan else onReset,
@@ -960,7 +960,7 @@ internal fun PatchContent(
                 Text(
                     stringResource(if (isScanning) R.string.stop_scan else R.string.new_scan),
                     color = scheme.primary,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.sp
                 )
             }

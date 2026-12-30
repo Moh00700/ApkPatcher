@@ -6,7 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -70,6 +71,7 @@ import com.apkpatcher.analyzer.decodeAppIcon
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.util.AppJson
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -127,7 +129,7 @@ fun HistoryContent(
                     }
                     if (records.isNotEmpty()) {
                         TextButton(onClick = { showClearConfirm = true }) {
-                            Text(stringResource(R.string.action_clear_all), color = redColor(), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                            Text(stringResource(R.string.action_clear_all), color = redColor(), fontWeight = FontWeight.Normal, fontSize = 11.5.sp)
                         }
                     }
                 }
@@ -245,7 +247,7 @@ fun HistoryContent(
                         onClear()
                     }
                 ) {
-                    Text(stringResource(R.string.action_clear_all), color = redColor(), fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_clear_all), color = redColor(), fontWeight = FontWeight.Normal)
                 }
             },
             dismissButton = {
@@ -280,7 +282,7 @@ fun HistoryContent(
                     Text(
                         stringResource(R.string.diff_counts, diff.added.size, diff.removed.size, diff.changed.size),
                         color = scheme.onSurface,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.5.sp
                     )
                     Spacer(Modifier.height(10.dp))
@@ -326,7 +328,7 @@ fun ScanDiffDialog(title: String, diff: HistoryDiff, onDismiss: () -> Unit) {
                 Text(
                     stringResource(R.string.diff_counts, diff.added.size, diff.removed.size, diff.changed.size),
                     color = scheme.onSurface,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.height(10.dp))
@@ -357,7 +359,7 @@ fun ScanDiffDialog(title: String, diff: HistoryDiff, onDismiss: () -> Unit) {
 @Composable
 private fun DiffSection(title: String, color: Color, lines: List<String>) {
     if (lines.isEmpty()) return
-    Text(title, color = color, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.5.sp)
+    Text(title, color = color, fontWeight = FontWeight.Normal, fontSize = 11.sp, letterSpacing = 0.5.sp)
     Spacer(Modifier.height(4.dp))
     lines.forEach { line ->
         Box(
@@ -423,7 +425,7 @@ private fun HistoryRow(
                     Text(
                         (rec.appLabel ?: rec.fileName).take(1).uppercase(Locale.getDefault()),
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 14.sp
                     )
                 }
@@ -433,7 +435,7 @@ private fun HistoryRow(
                 Text(
                     rec.appLabel ?: rec.fileName,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -472,7 +474,7 @@ private fun HistoryRow(
                         stringResource(R.string.history_diff_vs_current),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Normal
                     )
                 }
                 TextButton(onClick = onToggleCompare) {
@@ -484,7 +486,7 @@ private fun HistoryRow(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Normal
                     )
                 }
                 val rescanCd = stringResource(R.string.history_rescan_cd)
@@ -562,6 +564,17 @@ fun SettingsContent(
     onGeneratePortableKey: (String) -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
+    val resolvedDark = when (themeStyle) {
+        ThemeStyle.DARK -> true
+        ThemeStyle.LIGHT -> false
+        ThemeStyle.SYSTEM -> isSystemInDarkTheme()
+    }
+    val today = Calendar.getInstance()
+    val glowApplies = resolvedBackgroundEffect(
+        backgroundEffect,
+        today.get(Calendar.MONTH),
+        today.get(Calendar.DAY_OF_MONTH)
+    ).usesGlow()
     val haptics = rememberAppHaptics(hapticsEnabled)
     var settingsQuery by rememberSaveable { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -625,27 +638,31 @@ fun SettingsContent(
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        ThemeChoice(
-                            option = mode,
-                            current = themeMode,
-                            onSelect = { mode -> haptics(AppHaptic.SELECT); onThemeModeChange(mode) },
-                            modifier = Modifier.width(68.dp)
-                        )
+                for (row in ThemeMode.entries.chunked(4)) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        row.forEach { mode ->
+                            ThemeChoice(
+                                option = mode,
+                                current = themeMode,
+                                dark = resolvedDark,
+                                enabled = !dynamicColor,
+                                onSelect = { mode -> haptics(AppHaptic.SELECT); onThemeModeChange(mode) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (row.size < 4) {
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
+                if (dynamicColor) {
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        stringResource(R.string.settings_swipe_hint),
+                        stringResource(R.string.settings_dynamic_color_overrides),
                         color = scheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
@@ -688,6 +705,15 @@ fun SettingsContent(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                PreferenceDivider()
+                PreferenceRow(
+                    hapticsEnabled = hapticsEnabled,
+                    title = stringResource(R.string.setting_dynamic_color),
+                    subtitle = stringResource(R.string.setting_dynamic_color_sub),
+                    checked = dynamicColor,
+                    onChange = onDynamicColorChange,
+                    accent = scheme.primary
+                ) { PaletteIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }
 
@@ -723,33 +749,53 @@ fun SettingsContent(
                         Text(
                             stringResource(R.string.settings_effect_title),
                             color = scheme.onSurface,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 13.sp
                         )
-                        Row(
+                        // Live preview uses the same renderer and current
+                        // size/glow settings, at full battery policy.
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .height(132.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(scheme.background)
+                                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(20.dp))
                         ) {
-                            BackgroundEffect.entries.forEach { option ->
-                                EffectChoice(
-                                    option = option,
-                                    current = backgroundEffect,
-                                    onSelect = { effect -> haptics(AppHaptic.SELECT); onBackgroundEffectChange(effect) },
-                                    modifier = Modifier.width(78.dp)
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterEnd
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_swipe_hint),
-                                color = scheme.onSurfaceVariant,
-                                fontSize = 11.sp
+                            AmbientBackground(
+                                modifier = Modifier.fillMaxSize(),
+                                enabled = true,
+                                effect = backgroundEffect,
+                                sizeScale = particleSizeScale,
+                                glowScale = particleGlowScale,
+                                batteryPolicy = ParticleBatteryPolicy.FULL
                             )
+                            Text(
+                                stringResource(R.string.settings_particle_preview),
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                        for (row in BackgroundEffect.entries.chunked(3)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                row.forEach { option ->
+                                    EffectChoice(
+                                        option = option,
+                                        current = backgroundEffect,
+                                        onSelect = { effect -> haptics(AppHaptic.SELECT); onBackgroundEffectChange(effect) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (row.size < 3) {
+                                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
                         }
                         if (backgroundEffect == BackgroundEffect.SEASONAL) {
                             Text(
@@ -766,13 +812,15 @@ fun SettingsContent(
                             valueRange = 0.5f..2f,
                             onValueChange = onParticleSizeChange
                         )
-                        ParticleSliderRow(
-                            title = stringResource(R.string.settings_glow_title),
-                            percent = (particleGlowScale * 100f).roundToInt(),
-                            value = particleGlowScale,
-                            valueRange = 0f..2f,
-                            onValueChange = onParticleGlowChange
-                        )
+                        if (glowApplies) {
+                            ParticleSliderRow(
+                                title = stringResource(R.string.settings_glow_title),
+                                percent = (particleGlowScale * 100f).roundToInt(),
+                                value = particleGlowScale,
+                                valueRange = 0f..2f,
+                                onValueChange = onParticleGlowChange
+                            )
+                        }
                     }
                 }
             }
@@ -792,15 +840,6 @@ fun SettingsContent(
             colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                PreferenceRow(
-                    hapticsEnabled = hapticsEnabled,
-                    title = stringResource(R.string.setting_dynamic_color),
-                    subtitle = stringResource(R.string.setting_dynamic_color_sub),
-                    checked = dynamicColor,
-                    onChange = onDynamicColorChange,
-                    accent = scheme.primary
-                ) { PaletteIcon(color = it, modifier = Modifier.size(22.dp)) }
-                PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
                     title = stringResource(R.string.setting_include_third_party),
@@ -937,7 +976,7 @@ fun SettingsContent(
                             Text(
                                 stringResource(R.string.settings_reset_title),
                                 color = scheme.onSurface,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Medium
                             )
                         },
                         text = {
@@ -956,7 +995,7 @@ fun SettingsContent(
                                 Text(
                                     stringResource(R.string.settings_reset_action),
                                     color = orangeColor(),
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Normal
                                 )
                             }
                         },
@@ -965,7 +1004,7 @@ fun SettingsContent(
                                 Text(
                                     stringResource(R.string.action_cancel),
                                     color = scheme.onSurfaceVariant,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Normal
                                 )
                             }
                         }
@@ -1051,7 +1090,7 @@ fun SettingsContent(
                     Text(
                         stringResource(R.string.signing_backup_warning),
                         color = orangeColor(),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
                         lineHeight = 16.sp
                     )
@@ -1074,7 +1113,7 @@ fun SettingsContent(
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text(stringResource(R.string.keystore_pick), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(stringResource(R.string.keystore_pick), fontWeight = FontWeight.Normal, fontSize = 12.sp)
                     }
                     Button(
                         onClick = { onUnlockKeystore(keystorePassword) },
@@ -1082,7 +1121,7 @@ fun SettingsContent(
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text(stringResource(R.string.keystore_unlock), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        Text(stringResource(R.string.keystore_unlock), fontWeight = FontWeight.Normal, fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 if (keystoreActive) {
@@ -1127,7 +1166,7 @@ fun SettingsContent(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text(stringResource(R.string.keystore_export_action), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        Text(stringResource(R.string.keystore_export_action), fontWeight = FontWeight.Normal, fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1151,7 +1190,7 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(28.dp)
                 ) {
-                    Text(stringResource(R.string.keystore_create_portable), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                    Text(stringResource(R.string.keystore_create_portable), fontWeight = FontWeight.Normal, fontSize = 12.sp, maxLines = 1)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -1203,7 +1242,7 @@ fun SettingsContent(
                             onClearCache()
                         }
                     ) {
-                        Text(stringResource(R.string.action_clear_cache), color = redColor(), fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.action_clear_cache), color = redColor(), fontWeight = FontWeight.Normal)
                     }
                 },
                 dismissButton = {
@@ -1256,7 +1295,7 @@ fun SplitPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = scheme.surface,
-        title = { Text(stringResource(R.string.splits_choose_title), color = scheme.onSurface, fontWeight = FontWeight.Bold) },
+        title = { Text(stringResource(R.string.splits_choose_title), color = scheme.onSurface, fontWeight = FontWeight.Normal) },
         text = {
             Column {
                 Text(
@@ -1287,7 +1326,7 @@ fun SplitPickerDialog(
                             Text(
                                 split.name,
                                 color = scheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 fontSize = 13.sp
                             )
                             Text(
@@ -1310,7 +1349,7 @@ fun SplitPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.close), color = scheme.primary, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.close), color = scheme.primary, fontWeight = FontWeight.Normal)
             }
         }
     )
@@ -1374,7 +1413,7 @@ private fun PreferenceRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
             Spacer(Modifier.height(2.dp))
             Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
         }
@@ -1422,13 +1461,13 @@ private fun PreferenceActionRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
             Spacer(Modifier.height(2.dp))
             Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.width(6.dp))
         TextButton(onClick = onClick) {
-            Text(actionLabel, color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+            Text(actionLabel, color = scheme.primary, fontWeight = FontWeight.Medium, fontSize = 12.5.sp)
         }
     }
 }
@@ -1450,7 +1489,7 @@ private fun ParticleSliderRow(
             Text(
                 title,
                 color = scheme.onSurface,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 fontSize = 14.5.sp,
                 modifier = Modifier.weight(1f)
             )
@@ -1464,7 +1503,7 @@ private fun ParticleSliderRow(
                 Text(
                     stringResource(R.string.percent_format, percent),
                     color = scheme.onPrimary,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
                     maxLines = 1
                 )
@@ -1516,7 +1555,7 @@ private fun EffectChoice(
             Text(
                 option.label,
                 color = scheme.primary,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 11.5.sp,
                 lineHeight = 13.sp,
                 maxLines = 2,
@@ -1559,7 +1598,7 @@ private fun ThemeStyleChoice(
         Text(
             option.displayName(),
             color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             fontSize = 12.5.sp
         )
     }
@@ -1569,6 +1608,8 @@ private fun ThemeStyleChoice(
 private fun ThemeChoice(
     option: ThemeMode,
     current: ThemeMode,
+    dark: Boolean,
+    enabled: Boolean = true,
     onSelect: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1585,7 +1626,8 @@ private fun ThemeChoice(
                 if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f),
                 shape
             )
-            .clickable { onSelect(option) }
+            .then(if (enabled) Modifier.clickable { onSelect(option) } else Modifier)
+            .then(if (enabled) Modifier else Modifier.alpha(0.45f))
     ) {
         Column(
             modifier = Modifier
@@ -1593,12 +1635,12 @@ private fun ThemeChoice(
                 .padding(top = 13.dp, bottom = 9.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ThemePreviewCircle(option, selected)
+            ThemePreviewCircle(option, selected, dark)
             Spacer(Modifier.height(8.dp))
             Text(
                 option.displayName(),
                 color = if (selected) scheme.primary else scheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
                 maxLines = 1
             )
@@ -1626,7 +1668,7 @@ private fun ChoiceCheckBadge(modifier: Modifier = Modifier) {
         Text(
             stringResource(R.string.check_mark),
             color = scheme.onPrimary,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             fontSize = 11.sp,
             maxLines = 1
         )
@@ -1634,45 +1676,16 @@ private fun ChoiceCheckBadge(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean) {
-    val colors = when (mode) {
-        ThemeMode.CLASSIC -> listOf(
-            Color(0xFF2B2B2B), Color(0xFF2B2B2B), Color(0xFF303030), Color(0xFFC4B5FD)
-        )
-        ThemeMode.GLASS -> listOf(
-            Color(0xFF171B3D), Color(0xFF0E4452), Color(0xFF232B52), Color(0xFF9ED8FF)
-        )
-        ThemeMode.FROST -> listOf(
-            Color(0xFFE4ECFF), Color(0xFFF3E6FF), Color(0xFFFFFFFF), Color(0xFF4A5BD6)
-        )
-        ThemeMode.MIDNIGHT -> listOf(
-            Color(0xFF000000), Color(0xFF000000), Color(0xFF1A1A1A), Color(0xFF8AB4FF)
-        )
-        ThemeMode.OCEAN -> listOf(
-            Color(0xFF0B1E2D), Color(0xFF0A2E3E), Color(0xFF17384F), Color(0xFF5EEAD4)
-        )
-        ThemeMode.FOREST -> listOf(
-            Color(0xFF101A14), Color(0xFF101A14), Color(0xFF1E3326), Color(0xFF86EFAC)
-        )
-        ThemeMode.SUNSET -> listOf(
-            Color(0xFF1F1420), Color(0xFF2E1A16), Color(0xFF38222F), Color(0xFFFFA77A)
-        )
-        ThemeMode.CYBER -> listOf(
-            Color(0xFF0A0A12), Color(0xFF0A0A12), Color(0xFF1B1B2E), Color(0xFF00F0FF)
-        )
-        ThemeMode.SAND -> listOf(
-            Color(0xFFFBF6EE), Color(0xFFFBF6EE), Color(0xFFE8DCC6), Color(0xFF8A4B14)
-        )
-        ThemeMode.MINT -> listOf(
-            Color(0xFFF2FBF6), Color(0xFFF2FBF6), Color(0xFFCDE9D9), Color(0xFF0F766E)
-        )
-        ThemeMode.NORD -> listOf(
-            Color(0xFF0F1419), Color(0xFF1A2129), Color(0xFF24303C), Color(0xFF88C0D0)
-        )
-        ThemeMode.AURORA -> listOf(
-            Color(0xFF0B0F1A), Color(0xFF131A2B), Color(0xFF1C2540), Color(0xFFB18CFF)
-        )
-    }
+private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean, dark: Boolean) {
+    // Derive the swatch from the real Dark/Light palette so previews match
+    // what the theme will actually look like.
+    val preview = paletteSchemeFor(mode, dark)
+    val colors = listOf(
+        preview.background,
+        preview.primaryContainer,
+        preview.surface,
+        preview.primary
+    )
     val scheme = MaterialTheme.colorScheme
     Canvas(Modifier.size(40.dp)) {
         val topLeft = Offset.Zero
