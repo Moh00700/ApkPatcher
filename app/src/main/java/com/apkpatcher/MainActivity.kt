@@ -181,7 +181,12 @@ class MainActivity : ComponentActivity() {
                     onCancelScan = viewModel::cancelScan,
                     onRenameLabelChange = { viewModel.renameLabel.value = it },
                     onPackageIdChange = { viewModel.packageId.value = it },
-                    onAutoPatch = viewModel::autoPatch,
+                    onAutoPatch = { sel, rename, pkg, installer ->
+                        viewModel.autoPatch(sel, rename, pkg, installer)
+                    },
+                    pairIpStripWarning = viewModel.pairIpStripWarning.value,
+                    onConfirmPairIpStrip = viewModel::confirmPairIpStripPatch,
+                    onDismissPairIpStrip = viewModel::dismissPairIpStripPatch,
                     onInstall = viewModel::installPatched,
                     onShareReport = viewModel::sharePatchReport,
                     onExportReport = viewModel::exportPatchReport,

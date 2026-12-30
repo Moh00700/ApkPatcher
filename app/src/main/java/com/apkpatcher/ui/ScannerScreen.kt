@@ -134,6 +134,9 @@ fun ScannerScreen(
     onRenameLabelChange: (String) -> Unit = {},
     onPackageIdChange: (String) -> Unit = {},
     onAutoPatch: (List<AnalysisResult>, String?, String?, String) -> Unit,
+    pairIpStripWarning: String? = null,
+    onConfirmPairIpStrip: () -> Unit = {},
+    onDismissPairIpStrip: () -> Unit = {},
     onInstall: () -> Unit,
     onShareReport: () -> Unit = {},
     onExportReport: () -> Unit = {},
@@ -677,6 +680,14 @@ fun ScannerScreen(
             title = scanDiffTitle ?: "",
             diff = diff,
             onDismiss = onDismissScanDiff
+        )
+    }
+
+    pairIpStripWarning?.let { warning ->
+        PairIpStripDialog(
+            warning = warning,
+            onConfirm = onConfirmPairIpStrip,
+            onDismiss = onDismissPairIpStrip
         )
     }
 

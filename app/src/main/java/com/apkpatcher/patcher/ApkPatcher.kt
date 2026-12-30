@@ -43,6 +43,9 @@ import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.MethodImplementation
 import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
+import org.jf.dexlib2.iface.instruction.formats.Instruction10t
+import org.jf.dexlib2.iface.instruction.formats.Instruction20t
+import org.jf.dexlib2.iface.instruction.formats.Instruction30t
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
@@ -153,7 +156,17 @@ object ApkPatcher {
         val versionName: String = "",
         val engine: String = "",
         val sourceName: String = "",
-        val createdAt: Long = System.currentTimeMillis()
+        val createdAt: Long = System.currentTimeMillis(),
+        /** SHA-256 (hex) of the source APK this report was produced from. */
+        val sourceSha256: String = "",
+        /** SHA-256 (hex) of the final signed output file. */
+        val outputSha256: String = "",
+        /**
+         * SHA-256 (hex) of every entry whose uncompressed content changed
+         * between source and output ("<removed>" for dropped entries).
+         * Bundle reports prefix keys with the containing APK file name.
+         */
+        val entryHashes: Map<String, String> = emptyMap()
     ) {
         /** Plain-text report used by copy, file export and the share sheet. */
         fun toText(): String = buildString {
@@ -178,6 +191,14 @@ object ApkPatcher {
             appendLine("Verification (${verification.size}):")
             if (verification.isEmpty()) appendLine("- none")
             verification.forEach { appendLine("- $it") }
+            if (sourceSha256.isNotBlank()) appendLine("Source SHA-256: $sourceSha256")
+            if (outputSha256.isNotBlank()) appendLine("Output SHA-256: $outputSha256")
+            if (entryHashes.isNotEmpty()) {
+                appendLine()
+                appendLine("Changed entries (${entryHashes.size}) — SHA-256 of uncompressed content:")
+                entryHashes.entries.sortedBy { it.key }
+                    .forEach { appendLine("- ${it.key} ${it.value}") }
+            }
         }
 
         /** Machine-readable JSON twin of [toText] (kotlinx.serialization). */
@@ -398,6 +419,7 @@ object ApkPatcher {
         val applied = ArrayList<String>()
         val skipped = ArrayList<String>()
         val verification = ArrayList<String>()
+        val bundleEntryHashes = LinkedHashMap<String, String>()
 
         try {
             val baseHasPairIpManifest = anyPairIp && pairIpManifestNeedsPatch(baseApk)
@@ -420,12 +442,19 @@ object ApkPatcher {
                 applied.addAll(report.applied)
                 skipped.addAll(report.skipped)
                 verification.addAll(report.verification)
+                report.entryHashes.forEach { (name, hash) ->
+                    bundleEntryHashes["${baseOut.name}/$name"] = hash
+                }
             } else {
                 onProgress("Re-signing base APK…")
                 resign(context, baseApk, baseOut, null)
                 val check = ArrayList<String>()
                 verifyApk(baseOut, check)
+                verifyManifestParses(context, baseOut, check)
                 verification.addAll(check)
+                changedEntryHashes(baseApk, baseOut).forEach { (name, hash) ->
+                    bundleEntryHashes["${baseOut.name}/$name"] = hash
+                }
                 report = PatchReport(emptyList(), emptyList(), check, baseOut.absolutePath)
             }
             apks.add(baseOut)
@@ -444,6 +473,10 @@ object ApkPatcher {
                     resign(context, split, out, pkg)
                     val check = ArrayList<String>()
                     verifyApk(out, check)
+                    verifyManifestParses(context, out, check)
+                    changedEntryHashes(split, out).forEach { (name, hash) ->
+                        bundleEntryHashes["${out.name}/$name"] = hash
+                    }
                     verification.addAll(check.map { "split ${split.name}: $it" })
                     if (!splitFindings.isNullOrEmpty()) {
                         for (f in splitFindings.values) {
@@ -471,6 +504,9 @@ object ApkPatcher {
                     applied.addAll(splitReport.applied.map { "$tag: $it" })
                     skipped.addAll(splitReport.skipped.map { "$tag: $it" })
                     verification.addAll(splitReport.verification.map { "$tag: $it" })
+                    splitReport.entryHashes.forEach { (name, hash) ->
+                        bundleEntryHashes["${out.name}/$name"] = hash
+                    }
                 }
                 apks.add(out)
                 created.add(out)
@@ -489,7 +525,10 @@ object ApkPatcher {
                 applied = applied,
                 skipped = skipped,
                 verification = verification,
-                output = archive.absolutePath
+                output = archive.absolutePath,
+                sourceSha256 = sha256HexOfFile(baseApk),
+                outputSha256 = sha256HexOfFile(archive),
+                entryHashes = bundleEntryHashes
             )
             BundleReport(apks, archive, merged)
         } catch (t: Throwable) {
@@ -714,12 +753,21 @@ object ApkPatcher {
 
             onProgress("Verifying signature…")
             verifyApk(outputApk, verification)
+            verifyManifestParses(context, outputApk, verification)
             if (patchedAssets.isNotEmpty()) {
                 verifyAssets(outputApk, patchedAssets, verification)
             }
 
+            onProgress("Hashing changed entries…")
+            val changedHashes = changedEntryHashes(inputApk, outputApk)
+
             onProgress("Patched, verified and signed")
-            PatchReport(applied, skipped, verification, outputApk.absolutePath)
+            PatchReport(
+                applied, skipped, verification, outputApk.absolutePath,
+                sourceSha256 = sha256HexOfFile(inputApk),
+                outputSha256 = sha256HexOfFile(outputApk),
+                entryHashes = changedHashes
+            )
         } catch (t: Throwable) {
             outputApk.delete()
             throw t
@@ -790,6 +838,32 @@ object ApkPatcher {
 
     private fun pairIpRedirectTarget(apk: File): String? = try {
         PairIpManifestRedirect.redirectTarget(apk)
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * Dry-run of PairIP manifest stripping for the confirmation gate:
+     * returns a human-readable list of what stripping WOULD remove from
+     * [apk]'s manifest, or null when stripping would remove nothing (or
+     * must not run: legacy license-dex builds, VM-encryption builds).
+     * Mirrors the guards in rewriteManifest.
+     */
+    fun pairIpStripPreview(apk: File): String? = try {
+        if (PairIpManifestRedirect.hasLegacyLicenseDex(apk)) {
+            null
+        } else {
+            val manifest = readManifestBytes(apk)
+            if (hasPairIpVmEncryptionGate(manifest)) {
+                null
+            } else {
+                val cleanup = ManifestRenamer.stripPairIpComponents(manifest)
+                val parts = ArrayList<String>()
+                cleanup?.removedComponents?.let { parts.addAll(it) }
+                cleanup?.removedAppComponentFactory?.let { parts.add("appComponentFactory $it") }
+                parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            }
+        }
     } catch (_: Throwable) {
         null
     }
@@ -2452,6 +2526,17 @@ object ApkPatcher {
             val store = org.jf.dexlib2.writer.io.FileDataStore(temp)
             try {
                 pool.writeTo(store)
+            } catch (t: Throwable) {
+                val msg = t.message ?: ""
+                if (msg.contains("overflow", ignoreCase = true)) {
+                    throw IllegalStateException(
+                        "Patched dex exceeds the 65536-entry reference limit of a single " +
+                            "dex file (string/type/proto/field/method table): $msg. " +
+                            "This APK's dex is already at the limit and cannot absorb " +
+                            "the references this patch introduces."
+                    )
+                }
+                throw t
             } finally {
                 store.close()
             }
@@ -2625,16 +2710,29 @@ object ApkPatcher {
     private fun patchPreview(target: Target): Pair<String, String> {
         if (target.strategy == Strategy.SKIP) return "" to ""
         val impl = target.method.implementation ?: return "" to ""
-        val before = instructionPreview(impl)
+        val header = previewHeader(target.method, impl)
+        val before = header + "\n" + instructionPreview(impl)
         val patched = try {
             applyStrategy(target.method, target)
         } catch (_: Throwable) {
             null
         } ?: return before to ""
-        return before to instructionPreview(patched)
+        return before to (previewHeader(target.method, patched) + "\n" + instructionPreview(patched))
     }
 
-    private fun instructionPreview(impl: MethodImplementation?, maxLines: Int = 10): String {
+    /** One-line method context shown above the instruction listing. */
+    private fun previewHeader(method: Method, impl: MethodImplementation): String {
+        val params = method.parameterTypes.joinToString(",")
+        val count = try {
+            impl.instructions.count()
+        } catch (_: Throwable) {
+            -1
+        }
+        return "${method.definingClass}->${method.name}($params)${method.returnType} " +
+            "[regs=${impl.registerCount}, insns=$count]"
+    }
+
+    private fun instructionPreview(impl: MethodImplementation?, maxLines: Int = 40): String {
         if (impl == null) return ""
         val instructions = try {
             impl.instructions.toList()
@@ -2671,6 +2769,13 @@ object ApkPatcher {
         }
         if (ins is WideLiteralInstruction) {
             sb.append(", #").append(ins.wideLiteral)
+        }
+        // Goto formats carry only a code offset (no literal interface).
+        when (ins) {
+            is Instruction10t -> sb.append(", goto ").append(ins.codeOffset)
+            is Instruction20t -> sb.append(", goto ").append(ins.codeOffset)
+            is Instruction30t -> sb.append(", goto ").append(ins.codeOffset)
+            else -> Unit
         }
         return sb.toString()
     }
@@ -4249,6 +4354,29 @@ object ApkPatcher {
     // Verification
     // ---------------------------------------------------------------------
 
+    /**
+     * Reference-table sizes from the dex header (little-endian uint32s:
+     * string_ids_size @0x38, type_ids_size @0x40, proto_ids_size @0x48,
+     * field_ids_size @0x50, method_ids_size @0x58). Each table is limited
+     * to 65536 entries per dex file; strategies that introduce new refs
+     * (Boolean.TRUE, resumeWith, ...) can push a near-limit dex over.
+     */
+    private fun dexRefCounts(bytes: ByteArray): Map<String, Int>? {
+        if (bytes.size < 0x5C) return null
+        fun u32(offset: Int): Int =
+            (bytes[offset].toInt() and 0xFF) or
+                ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+                ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+        return linkedMapOf(
+            "strings" to u32(0x38),
+            "types" to u32(0x40),
+            "protos" to u32(0x48),
+            "fields" to u32(0x50),
+            "methods" to u32(0x58)
+        )
+    }
+
     private fun verifyDex(
         entryName: String,
         bytes: ByteArray,
@@ -4290,6 +4418,15 @@ object ApkPatcher {
             }
             if (results.isEmpty()) {
                 results.add("$entryName ok: ${targets.size} method(s) rewritten and re-parsed")
+                dexRefCounts(bytes)?.let { counts ->
+                    val nearLimit = counts.values.any { it >= 65_436 }
+                    results.add(
+                        "$entryName refs: strings=${counts["strings"]}, types=${counts["types"]}, " +
+                            "protos=${counts["protos"]}, fields=${counts["fields"]}, methods=${counts["methods"]} " +
+                            "(limit 65536 each)" +
+                            if (nearLimit) " — WARNING: a ref table is within 100 of the 64K limit" else ""
+                    )
+                }
             }
         } finally {
             tmp.delete()
@@ -4583,6 +4720,81 @@ object ApkPatcher {
             if (ref.definingClass != BOXED_BOOLEAN || ref.name != "TRUE") return false
         }
         return returns > 0
+    }
+
+    /**
+     * Second-parser check for the binary manifest: after the dex-level
+     * verification (verifyDex already reloads patched dex with a fresh
+     * DexFileFactory), ask the framework PackageManager to parse the signed
+     * output's manifest. Catches ManifestRenamer corruption that no dex or
+     * signature check can see. Fails the patch when the output does not
+     * parse — such an APK would not install anyway.
+     */
+    private fun verifyManifestParses(context: Context, apk: File, verification: MutableList<String>) {
+        val info = try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+        } catch (t: Throwable) {
+            throw IllegalStateException(
+                "Signed APK manifest does not parse: ${t.message ?: t.toString()}"
+            )
+        } ?: throw IllegalStateException(
+            "Signed APK manifest does not parse (PackageManager returned no info for ${apk.name})."
+        )
+        verification.add("manifest parses: ${info.packageName}")
+    }
+
+    /** SHA-256 hex of a file's bytes, streamed. */
+    private fun sha256HexOfFile(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** SHA-256 hex of every named (non-directory) zip entry's uncompressed content. */
+    private fun entryContentHashes(apk: File): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        ZipFile(apk).use { zip ->
+            val buf = ByteArray(64 * 1024)
+            for (entry in zip.entries()) {
+                if (entry.isDirectory || entry.name in out) continue
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                zip.getInputStream(entry).use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                    }
+                }
+                out[entry.name] = digest.digest().joinToString("") { "%02x".format(it) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Content manifest of a patch: entries whose uncompressed content
+     * differs between [input] and [output] (plus "<removed>" markers for
+     * dropped entries, e.g. the original signature files).
+     */
+    private fun changedEntryHashes(input: File, output: File): Map<String, String> {
+        val before = entryContentHashes(input)
+        val after = entryContentHashes(output)
+        val changed = LinkedHashMap<String, String>()
+        for ((name, hash) in after) {
+            if (before[name] != hash) changed[name] = hash
+        }
+        for (name in before.keys) {
+            if (name !in after) changed[name] = "<removed>"
+        }
+        return changed
     }
 
     private fun verifyApk(apk: File, verification: MutableList<String>) {

@@ -188,6 +188,12 @@ class ScannerViewModel @Inject constructor(
     val plans = mutableStateOf<Map<String, ApkPatcher.PlannedPatch>>(emptyMap())
     val appInfoState = mutableStateOf<AppInfo?>(null)
     val tamperRisks = mutableStateOf<List<TamperRisk>>(emptyList())
+    /** Non-null while the PairIP manifest-stripping confirmation is showing. */
+    val pairIpStripWarning = mutableStateOf<String?>(null)
+    private var pendingStripSelected: List<AnalysisResult>? = null
+    private var pendingStripRename: String? = null
+    private var pendingStripPackage: String? = null
+    private var pendingStripInstaller: String? = null
     val historyState = mutableStateListOf<ScanRecord>()
     val autoSelectAll = mutableStateOf(true)
     val learnPerPackage = mutableStateOf(true)
@@ -2142,11 +2148,69 @@ class ScannerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Returns the confirmation text when patching [selected] would strip
+     * PairIP manifest components while strong signature/integrity tamper
+     * risks are present; null when no confirmation is needed.
+     */
+    private fun pairIpStripConfirmation(
+        selected: List<AnalysisResult>,
+        baseApk: File
+    ): String? {
+        val hasPairIp = selected.any {
+            it.type == AnalysisResult.Type.PAIRIP_GUARD ||
+                it.type == AnalysisResult.Type.PAIRIP_NATIVE
+        }
+        if (!hasPairIp) return null
+        val strongRisks = tamperRisks.value.filter {
+            it.severity == TamperRisk.Severity.HIGH &&
+                (it.kind == TamperRisk.Kind.SIGNATURE_CHECK ||
+                    it.kind == TamperRisk.Kind.PLAY_INTEGRITY)
+        }
+        if (strongRisks.isEmpty()) return null
+        val removed = ApkPatcher.pairIpStripPreview(baseApk) ?: return null
+        val first = strongRisks.first()
+        val kindLabel = if (first.kind == TamperRisk.Kind.SIGNATURE_CHECK) {
+            "signature"
+        } else {
+            "integrity"
+        }
+        return "This patch will also remove PairIP manifest component(s): $removed. " +
+            "${strongRisks.size} strong $kindLabel check(s) were detected " +
+            "(e.g. \"${first.title}\"). If the app relies on those components, " +
+            "the patched app may fail to launch. Patch anyway?"
+    }
+
+    /** Confirmed at the PairIP stripping dialog: run the held patch. */
+    fun confirmPairIpStripPatch() {
+        val selected = pendingStripSelected
+        val rename = pendingStripRename
+        val pkg = pendingStripPackage
+        val installer = pendingStripInstaller
+        pendingStripSelected = null
+        pendingStripRename = null
+        pendingStripPackage = null
+        pendingStripInstaller = null
+        pairIpStripWarning.value = null
+        if (selected == null || installer == null) return
+        autoPatch(selected, rename, pkg, installer, stripConfirmed = true)
+    }
+
+    /** Dismissed at the PairIP stripping dialog: drop the held patch. */
+    fun dismissPairIpStripPatch() {
+        pendingStripSelected = null
+        pendingStripRename = null
+        pendingStripPackage = null
+        pendingStripInstaller = null
+        pairIpStripWarning.value = null
+    }
+
     fun autoPatch(
         selected: List<AnalysisResult>,
         renameTo: String?,
         newPackage: String?,
-        installerTargetValue: String
+        installerTargetValue: String,
+        stripConfirmed: Boolean = false
     ) {
         val bundle = activeBundle ?: run {
             errorMessage.value = "Source file is no longer available. Re-pick the app to patch."
@@ -2164,6 +2228,24 @@ class ScannerViewModel @Inject constructor(
             }
         }
         if (selected.isEmpty() && newLabel == null && pkg == null) return
+
+        // PairIP guard: when a PairIP finding is selected AND the scan found
+        // strong (HIGH) signature/integrity tamper risks AND patching would
+        // actually strip PairIP manifest components, require an explicit
+        // second confirmation first — those checks may depend on the
+        // components being removed. Dry-run decides; legacy-dex and
+        // VM-encryption builds never reach the dialog (nothing stripped).
+        if (!stripConfirmed) {
+            val warning = pairIpStripConfirmation(selected, bundle.base)
+            if (warning != null) {
+                pendingStripSelected = selected
+                pendingStripRename = renameTo
+                pendingStripPackage = newPackage
+                pendingStripInstaller = installerTargetValue
+                pairIpStripWarning.value = warning
+                return
+            }
+        }
 
         val findings = selected
         // Explicitly unticked findings count as skipped outcomes for
@@ -2752,6 +2834,11 @@ class ScannerViewModel @Inject constructor(
         scanTickerJob?.cancel()
         scanTickerJob = null
         excludedSplitNames.value = emptySet()
+        pairIpStripWarning.value = null
+        pendingStripSelected = null
+        pendingStripRename = null
+        pendingStripPackage = null
+        pendingStripInstaller = null
         scanDiff.value = null
         scanDiffTitle.value = null
         lastError.value = null
