@@ -32,9 +32,10 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.launch
 import com.apkpatcher.R
 import androidx.compose.material3.AlertDialog
@@ -617,7 +618,7 @@ fun SettingsContent(
     var textSizeDraft by remember(textSizePercent) { mutableIntStateOf(textSizePercent) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val context = LocalContext.current
     fun sectionVisible(words: String): Boolean {
         val q = settingsQuery.trim().lowercase()
@@ -1168,7 +1169,11 @@ fun SettingsContent(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = {
-                            clipboard.setText(AnnotatedString(keystoreFingerprint))
+                            scope.launch {
+                                clipboard.setClipEntry(
+                                    ClipData.newPlainText(context.getString(R.string.fingerprint_clip_label), keystoreFingerprint).toClipEntry()
+                                )
+                            }
                             haptics(AppHaptic.SELECT)
                         }) {
                             Text(stringResource(R.string.action_copy), fontSize = 12.sp)

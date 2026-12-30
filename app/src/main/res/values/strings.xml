@@ -304,6 +304,7 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="scan_rva_error">Enter a hex RVA and non-empty even-length hex bytes.</string>
     <string name="widget_commands_clip_label">ApkPatcher commands</string>
     <string name="widget_steps_clip_label">ApkPatcher steps</string>
+    <string name="fingerprint_clip_label">ApkPatcher keystore fingerprint</string>
     <string name="scan_copied_step">Copied step</string>
     <string name="scan_copied_command">Copied command</string>
     <string name="scan_quick_filter_count">%1$s %2$d</string>
