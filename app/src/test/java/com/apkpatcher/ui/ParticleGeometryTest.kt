@@ -16,7 +16,7 @@ class ParticleGeometryTest {
     fun bakeAndDrawScalesCancelForEverySpriteRadius() {
         for (radius in listOf(CONFETTI_RADIUS, SHAPE_RADIUS, HEART_RADIUS)) {
             assertEquals(1f, spriteBakeScale(radius) * spriteLocalScale(radius), 1e-5f)
-            assertEquals(SPRITE_PX, spriteBakeScale(radius) * 2f * radius, 1e-4f)
+            assertEquals(SPRITE_PX.toFloat(), spriteBakeScale(radius) * 2f * radius, 1e-4f)
         }
     }
 
