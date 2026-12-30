@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +50,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -809,15 +810,16 @@ private fun BrandingHeader() {
                 )
             }
             Spacer(Modifier.width(10.dp))
-            BasicText(
-                text = stringResource(R.string.brand_apk),
-                brush = gradient,
-                style = TextStyle(
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 34.sp,
-                    letterSpacing = (-0.02).em
-                )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(brush = gradient)) {
+                        append(stringResource(R.string.brand_apk))
+                    }
+                },
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
+                letterSpacing = (-0.02).em
             )
             Text(
                 stringResource(R.string.brand_patcher),
@@ -867,21 +869,26 @@ private fun CompactHeader(title: String) {
         }
         Spacer(Modifier.width(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            BasicText(
-                text = stringResource(R.string.brand_apk),
-                brush = Brush.linearGradient(
-                    listOf(
-                        lerp(scheme.primary, Color.White, 0.35f),
-                        scheme.primary,
-                        lerp(scheme.background, scheme.primary, 0.8f)
-                    )
-                ),
-                style = TextStyle(
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    letterSpacing = (-0.01).em
-                )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(
+                        SpanStyle(
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    lerp(scheme.primary, Color.White, 0.35f),
+                                    scheme.primary,
+                                    lerp(scheme.background, scheme.primary, 0.8f)
+                                )
+                            )
+                        )
+                    ) {
+                        append(stringResource(R.string.brand_apk))
+                    }
+                },
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                letterSpacing = (-0.01).em
             )
             Text(
                 stringResource(R.string.brand_patcher),
