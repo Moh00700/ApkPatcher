@@ -1,6 +1,5 @@
 package com.apkpatcher.ui
 
-import android.graphics.Bitmap as AndroidBitmap
 import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -28,6 +27,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.core.graphics.createBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -426,7 +426,7 @@ private fun bakeSprite(
     radius: Float,
     draw: (AndroidCanvas) -> Unit
 ): ImageBitmap {
-    val bmp = AndroidBitmap.createBitmap(sizePx, sizePx, AndroidBitmap.Config.ARGB_8888)
+    val bmp = createBitmap(sizePx, sizePx)
     val canvas = AndroidCanvas(bmp)
     // Map [-radius, radius] onto the full bitmap so shapes are neither
     // squashed into the middle nor clipped at the edges.

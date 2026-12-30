@@ -480,14 +480,12 @@ fun ApkPatcherTheme(
             // Match the decor background to the active scheme so edge-to-edge
             // bars and the first frame never flash a black or mismatched
             // windowBackground before Compose paints.
-            setBackgroundDrawable(
-                android.graphics.drawable.ColorDrawable(
-                    android.graphics.Color.argb(
-                        (scheme.background.alpha * 255f).roundToInt().coerceIn(0, 255),
-                        (scheme.background.red * 255f).roundToInt().coerceIn(0, 255),
-                        (scheme.background.green * 255f).roundToInt().coerceIn(0, 255),
-                        (scheme.background.blue * 255f).roundToInt().coerceIn(0, 255)
-                    )
+            setBackgroundColor(
+                android.graphics.Color.argb(
+                    (scheme.background.alpha * 255f).roundToInt().coerceIn(0, 255),
+                    (scheme.background.red * 255f).roundToInt().coerceIn(0, 255),
+                    (scheme.background.green * 255f).roundToInt().coerceIn(0, 255),
+                    (scheme.background.blue * 255f).roundToInt().coerceIn(0, 255)
                 )
             )
             // Edge-to-edge (enableEdgeToEdge in MainActivity) draws behind

@@ -1609,7 +1609,7 @@ private fun ThemeChoice(
     option: ThemeMode,
     current: ThemeMode,
     dark: Boolean,
-    enabled: Boolean = true,
+    enabled: Boolean,
     onSelect: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Composite count summaries use more than one quantity or an
+         invariant past participle, so plural forms do not apply. -->
     <string name="app_name">ApkPatcher</string>
 
     <!-- Bottom navigation -->
@@ -57,7 +59,7 @@
 
     <!-- Migrated UI copy (2026-12-30) -->
     <string name="history_title">Scan history</string>
-    <string name="history_subtitle_saved">%1$d saved · tap to load · ↻ rescans the file</string>
+    <string name="history_subtitle_saved" tools:ignore="PluralsCandidate">%1$d saved · tap to load · ↻ rescans the file</string>
     <string name="action_clear_all">Clear all</string>
     <string name="search_label_package_file">Search label, package, file…</string>
     <string name="history_empty_title">No saved scans yet</string>
@@ -67,10 +69,10 @@
     <string name="history_clear_body">This permanently deletes every saved scan. The APK files themselves are not affected.</string>
     <string name="action_cancel">Cancel</string>
     <string name="diff_title_from_to">Scan diff: %1$s → %2$s</string>
-    <string name="diff_counts">%1$d added · %2$d removed · %3$d changed</string>
+    <string name="diff_counts" tools:ignore="PluralsCandidate">%1$d added · %2$d removed · %3$d changed</string>
     <string name="diff_no_differences">No finding differences between these scans.</string>
     <string name="diff_title_named">Scan diff: %1$s</string>
-    <string name="history_record_meta">%1$d findings · %2$d patchable · %3$s</string>
+    <string name="history_record_meta" tools:ignore="PluralsCandidate">%1$d findings · %2$d patchable · %3$s</string>
     <string name="history_diff_vs_current">Diff vs current</string>
     <string name="history_rescan_cd">Rescan</string>
     <string name="history_delete_cd">Delete scan</string>
@@ -108,7 +110,7 @@
     <string name="footer_local_only">Local-only analyzer &amp; patcher. History stays on this device.</string>
     <string name="splits_choose_title">Choose splits</string>
     <string name="splits_choose_body">Base APK is always included. Excluded splits are skipped by scanning and patching; changing the selection clears the current scan.</string>
-    <string name="splits_included_count">%1$d of %2$d splits included.</string>
+    <string name="splits_included_count" tools:ignore="PluralsCandidate">%1$d of %2$d splits included.</string>
     <string name="percent_format">%1$d%%</string>
     <string name="setting_ambient_background">Ambient background</string>
     <string name="setting_ambient_background_sub">Animated ambient particles behind the app screens.</string>
@@ -132,7 +134,7 @@
     <string name="matrix_autopatchable">AUTO-PATCHABLE</string>
     <string name="matrix_manual_only">MANUAL ONLY</string>
     <string name="report_title">Patch report</string>
-    <string name="report_counts">%1$d applied · %2$d skipped</string>
+    <string name="report_counts" tools:ignore="PluralsCandidate">%1$d applied · %2$d skipped</string>
     <string name="report_clip_label">ApkPatcher report</string>
     <string name="report_copied">Copied report</string>
     <string name="action_copy_report">Copy report</string>
@@ -181,7 +183,7 @@
     <string name="action_save">Save</string>
     <string name="patch_filter_hint">Filter patch findings…</string>
     <string name="patch_quick_groups_hint">Quick groups · tap to select a whole layer, then patch</string>
-    <string name="patch_manual_count">%1$d finding(s) need manual steps. See the Scan tab.</string>
+    <string name="patch_manual_count" tools:ignore="PluralsCandidate">%1$d finding(s) need manual steps. See the Scan tab.</string>
     <string name="patch_history_banner">HISTORY VIEW · The APK is not loaded. Reload or rescan it from Scan before patching.</string>
     <string name="patch_engine_note">%1$s: dex auto-patching does not apply to this app. Engine-patchable findings (such as managed .NET gate methods) are patched in place instead.</string>
     <string name="patch_back_to_scan">← Back to Scan</string>
@@ -262,7 +264,7 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="batch_stop">Stop batch</string>
     <string name="batch_run">Run batch</string>
     <string name="batch_clear">Clear</string>
-    <string name="start_choose_splits">Choose splits (%1$d of %2$d included)</string>
+    <string name="start_choose_splits" tools:ignore="PluralsCandidate">Choose splits (%1$d of %2$d included)</string>
     <string name="start_update_available">ApkPatcher v%1$s is available</string>
     <string name="start_update_yours">You have v%1$s. Tap to open the release page.</string>
     <string name="start_updates_available">Updates available</string>
@@ -306,7 +308,7 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="scan_copied_command">Copied command</string>
     <string name="scan_quick_filter_count">%1$s %2$d</string>
     <string name="intent_patch_with">Patch with ApkPatcher</string>
-    <string name="nav_badge_selected">%1$s, %2$d selected</string>
+    <string name="nav_badge_selected" tools:ignore="PluralsCandidate">%1$s, %2$d selected</string>
     <string name="nav_badge_overflow">99+</string>
     <string name="notification_channel_name">Scan &amp; patch progress</string>
     <string name="notification_channel_desc">Shows while a scan or patch is running</string>
