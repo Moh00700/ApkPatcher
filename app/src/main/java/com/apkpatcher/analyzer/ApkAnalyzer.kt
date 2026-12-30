@@ -146,6 +146,8 @@ data class AnalysisResult(
     /** True when a premium signal was found in the method's annotations
      *  (Room @Query SQL, Retrofit path, @JavascriptInterface bridge). */
     val annotationGate: Boolean = false,
+    /** True for a BuildConfig-class static-initializer premium field flip. */
+    val buildConfigGate: Boolean = false,
     /** Per-package learning: times this signature was applied for this package. */
     val learnedApplied: Int = 0,
     /** Per-package learning: times this signature was skipped/deselected. */
@@ -382,7 +384,12 @@ object ApkAnalyzer {
         val storageBackend: String? = null,
         val sdkName: String? = null,
         val windowedGate: Boolean = false,
-        val annotationGate: Boolean = false
+        val annotationGate: Boolean = false,
+        val buildConfigGate: Boolean = false,
+        val lazyGate: Boolean = false,
+        val singleWriterGetter: Boolean = false,
+        val fieldGetterShape: Boolean = false,
+        val getterFieldRef: String? = null
     )
 
     private data class Body(
@@ -513,6 +520,12 @@ object ApkAnalyzer {
         // getter returning MemberStatus (Letterboxd-style sealed tiers).
         val sealedTierConstants =
             HashMap<String, MutableList<Triple<String, String, String>>>()
+        // Annotation strings by method signature + direct supertypes, for
+        // Room @Query inheritance: generated _Impl dispatchers carry no
+        // annotations of their own; the @Query lives on the abstract DAO
+        // method or interface declaration they override.
+        val annotationBySignature = HashMap<String, MutableList<String>>()
+        val superTypes = HashMap<String, List<String>>()
 
         onProgress?.invoke("Indexing classes…")
         forEachDex { _, dexFile ->
@@ -522,6 +535,18 @@ object ApkAnalyzer {
                 allClassTypes.add(classType)
                 classSuper[classType] = cls.superclass
                 if ((cls.accessFlags and 0x600) != 0) dispatchTypes.add(classType)
+                superTypes[classType] = buildList {
+                    cls.superclass?.let { add(it) }
+                    addAll(cls.interfaces)
+                }
+                for (m in cls.methods) {
+                    val strings = StringResolution.annotationStrings(m)
+                    if (strings.isNotEmpty()) {
+                        annotationBySignature
+                            .getOrPut(signatureOf(classType, m)) { ArrayList() }
+                            .addAll(strings)
+                    }
+                }
                 if (!includeThirdParty && LIBRARY_PREFIXES.any { classType.startsWith(it) }) {
                     continue
                 }
@@ -589,6 +614,11 @@ object ApkAnalyzer {
 
         // ---- Pass 1: evidence-bearing candidates (app-owned code only) ----
         val fieldWrites = HashMap<String, MutableList<Pair<String, String>>>()
+        // Whole-program census of boolean/int field-write sites (dotted
+        // "Owner.field" keys, matching Body.boolFieldRead): a tiny getter
+        // returning a field with exactly one writer site is an entitlement
+        // holder even when both names are obfuscated.
+        val allFieldWriteCounts = HashMap<String, Int>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
         var pass1Dex = 0
         forEachDex { sourceApk, dexFile ->
@@ -679,6 +709,21 @@ object ApkAnalyzer {
                             } catch (_: Exception) {
                                 emptyList()
                             }
+
+                    for (ins in instructions) {
+                        val op = ins.opcode
+                        if (op == Opcode.IPUT_BOOLEAN || op == Opcode.SPUT_BOOLEAN ||
+                            op == Opcode.IPUT || op == Opcode.SPUT
+                        ) {
+                            val ref = (ins as? ReferenceInstruction)?.reference
+                                as? FieldReference ?: continue
+                            val owner = ref.definingClass.removePrefix("L")
+                                .removeSuffix(";").replace('/', '.')
+                            val key = "$owner.${ref.name}"
+                            allFieldWriteCounts[key] =
+                                (allFieldWriteCounts[key] ?: 0) + 1
+                        }
+                    }
 
                     var billingTouch = false
                     var revenueCatTouch = false
@@ -966,6 +1011,11 @@ object ApkAnalyzer {
                                     dataStoreTouch = true
                                     if (storageBackend == null) storageBackend = "DataStore"
                                     if (evidence.size < 6) evidence.add("DataStore $refName")
+                                    if (dc.contains("MutablePreferences") &&
+                                        (refName == "set" || refName == "put")
+                                    ) {
+                                        hasStorageWriteCall = true
+                                    }
                                 }
                                 if (dc.startsWith("Lcom/google/firebase/remoteconfig/") && refName == "getBoolean") {
                                     remoteConfigTouch = true
@@ -1101,6 +1151,27 @@ object ApkAnalyzer {
                     }
                     var fieldWrite =
                         if (hasBoolOrIntPut) detectBooleanFieldWrite(instructions) else null
+                    // BuildConfig static premium flags: AGP generates a
+                    // *BuildConfig class whose <clinit> initializes every
+                    // flag field; a premium-named boolean initialized to
+                    // false is a gate even though <clinit> itself is shared
+                    // by all fields (register reuse defeats the generic
+                    // single-use guard in detectBooleanFieldWrite).
+                    val buildConfigWrite =
+                        if (classType.endsWith("/BuildConfig;") && methodName == "<clinit>") {
+                            detectBuildConfigFieldWrite(instructions, classType)
+                        } else {
+                            null
+                        }
+                    if (buildConfigWrite != null && fieldWrite == null) {
+                        fieldWrite = buildConfigWrite
+                    }
+                    val buildConfigGate = buildConfigWrite != null
+                    if (buildConfigGate && evidence.size < 6) {
+                        evidence.add(
+                            "BuildConfig premium field `${buildConfigWrite!!.fieldName}` initialized false"
+                        )
+                    }
                     // SharedPreferences write of a literal false under a
                     // premium-looking key: flipping that write survives even
                     // when the reading gate lives in another class.
@@ -1250,15 +1321,76 @@ object ApkAnalyzer {
                         evidence.add("reactive premium holder forced false")
                     }
 
+                    // Kotlin `by lazy` delegate boolean getter: the getter
+                    // body is just Lazy.getValue on the delegate field; the
+                    // premium logic lives in the initializer lambda. Forcing
+                    // the getter (generic strategies) bypasses the delegate.
+                    val lazyGate = isBoolRet && impl != null &&
+                        (strong || effectiveContext) &&
+                        instructions.any { ins ->
+                            val ref = (ins as? ReferenceInstruction)?.reference
+                                as? MethodReference
+                            ref != null && ref.name == "getValue" &&
+                                ref.definingClass.contains("Lazy")
+                        }
+                    if (lazyGate && evidence.size < 6) {
+                        evidence.add("Kotlin by-lazy delegate gate")
+                    }
+
+                    // Single-expression field getter shape: a <=6-insn,
+                    // invoke-free boolean getter returning a field read.
+                    // Whether that field has exactly one writer site is
+                    // decided after pass 1 (singleWriterGetter).
+                    val getterFieldRef: String? =
+                        if (isBoolRet && paramCount == 0 &&
+                            instructions.size in 1..6 &&
+                            instructions.none { it.opcode.name.startsWith("invoke") } &&
+                            instructions.lastOrNull()?.opcode == Opcode.RETURN
+                        ) {
+                            instructions.firstOrNull {
+                                it.opcode == Opcode.IGET_BOOLEAN ||
+                                    it.opcode == Opcode.SGET_BOOLEAN
+                            }?.let { ins ->
+                                val ref = (ins as? ReferenceInstruction)?.reference
+                                    as? FieldReference
+                                ref?.let {
+                                    val owner = it.definingClass.removePrefix("L")
+                                        .removeSuffix(";").replace('/', '.')
+                                    "$owner.${it.name}"
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    val fieldGetterShape = getterFieldRef != null
+                    val fieldGetterCandidate = fieldGetterShape &&
+                        (strong ||
+                            PREMIUM_FIELD.containsMatchIn(
+                                getterFieldRef!!.substringAfterLast('.')
+                            ))
+                    if (fieldGetterCandidate && evidence.size < 6) {
+                        evidence.add("returns entitlement field ${getterFieldRef}")
+                    }
+
                     // Annotation-carried premium signals: Room @Query SQL,
                     // Retrofit paths, and @JavascriptInterface bridges
                     // whose premium meaning lives in annotations rather
                     // than in the method body instructions.
                     val annotationHit = if (impl != null &&
-                        (isBoolRet || returnTypeName == "Ljava/lang/Object;")
+                        (isBoolRet || returnTypeName == "Ljava/lang/Object;" ||
+                            flowReturn ||
+                            returnTypeName == "Landroidx/lifecycle/LiveData;" ||
+                            returnTypeName == "Landroidx/lifecycle/MutableLiveData;")
                     ) {
-                        StringResolution.annotationStrings(method)
-                            .firstOrNull { PREMIUM_FIELD.containsMatchIn(it) }
+                        val own = StringResolution.annotationStrings(method)
+                        val allStrings = if (own.any { PREMIUM_FIELD.containsMatchIn(it) }) {
+                            own
+                        } else {
+                            own + inheritedAnnotationStrings(
+                                classType, method, superTypes, annotationBySignature
+                            )
+                        }
+                        allStrings.firstOrNull { PREMIUM_FIELD.containsMatchIn(it) }
                     } else {
                         null
                     }
@@ -1697,7 +1829,8 @@ object ApkAnalyzer {
                         !signatureHash && !delegateGate && !promotedGetter &&
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
-                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !flowGate && !tierSwitchGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch
+                        !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !flowGate && !tierSwitchGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch &&
+                        !buildConfigGate && !lazyGate && !fieldGetterCandidate
                     ) continue
 
                     // Keep weak structural-only candidate sets bounded on huge APKs.
@@ -1713,7 +1846,8 @@ object ApkAnalyzer {
                         featureFlagSdk || prefReadDefaultFlip || prefWrapperGate ||
                         flowGate || tierSwitchGate ||
                         longExpiryGate || reactiveAccessor || reactiveFlip ||
-                        revenueCatTouch || adaptyTouch
+                        revenueCatTouch || adaptyTouch ||
+                        buildConfigGate || lazyGate || fieldGetterCandidate
                     if (!directEvidence && candidates.size >= MAX_CANDIDATES) continue
 
                     // Body analysis is only needed for actual candidates; running
@@ -1784,8 +1918,13 @@ object ApkAnalyzer {
                         reactiveFlip = reactiveFlip,
                         revenueCatTouch = revenueCatTouch,
                         adaptyTouch = adaptyTouch,
+                        buildConfigGate = buildConfigGate,
+                        lazyGate = lazyGate,
+                        fieldGetterShape = fieldGetterShape,
+                        getterFieldRef = getterFieldRef,
                         setterFieldName = setterInfo?.name
                             ?: prefWriteInfo?.fieldName
+                            ?: buildConfigWrite?.fieldName
                             ?: (if (jsonDefaultFlip) jsonDefaultKey else null)
                             ?: (if (prefReadDefaultFlip) prefReadKey else null)
                             ?: (if (featureFlagSdk) featureFlagKey else null),
@@ -1867,6 +2006,30 @@ object ApkAnalyzer {
             }
         }
         if (candidates.isEmpty()) return@withContext
+
+
+        // Single-writer resolution: tiny field getters whose field has
+        // exactly one writer site across the app-owned dex are entitlement
+        // holders; promote them to direct-evidence candidates now that the
+        // census is complete.
+        for ((sig, c) in candidates.entries.toList()) {
+            val ref = c.getterFieldRef
+            // Only entitlement-looking fields promote: a premium-named
+            // field or a strong gate name. Without this every model-class
+            // boolean field getter (thousands in obfuscated apps) would
+            // be boosted and crowd real findings out of the display cap.
+            if (c.fieldGetterShape && ref != null &&
+                (allFieldWriteCounts[ref] ?: 0) == 1 &&
+                (c.nameMatch ||
+                    PREMIUM_FIELD.containsMatchIn(ref.substringAfterLast('.')))
+            ) {
+                candidates[sig] = c.copy(
+                    singleWriterGetter = true,
+                    evidence = (c.evidence +
+                        "returns a field with a single writer site").distinct().take(6)
+                )
+            }
+        }
 
         // ---- App-own filtering ----
         val appCandidates = candidates.values.filter {
@@ -1998,6 +2161,7 @@ object ApkAnalyzer {
             }
         }
 
+
         onProgress?.invoke("Scoring findings…")
         // ---- Score + select ----
         val cheapScored = appCandidates.mapNotNull { c ->
@@ -2036,6 +2200,9 @@ object ApkAnalyzer {
                 c.longExpiryGate ||
                 c.reactiveAccessor ||
                 c.reactiveFlip ||
+                c.buildConfigGate ||
+                c.lazyGate ||
+                c.singleWriterGetter ||
                 ((c.revenueCatTouch || c.adaptyTouch) && boolRet) ||
                 c.trackerInit ||
                 (c.cryptoTouch && (c.stringHit || c.nameMatch)) ||
@@ -2123,6 +2290,9 @@ object ApkAnalyzer {
             if (c.mapPremiumGate) bonus(18, "storage-map premium key")
             if (c.purchaseMapGate) bonus(18, "purchase-map lookup")
             if (c.annotationGate) bonus(18, "annotation premium signal")
+            if (c.buildConfigGate) bonus(24, "BuildConfig premium field initialized false")
+            if (c.lazyGate) bonus(14, "Kotlin by-lazy delegate gate")
+            if (c.singleWriterGetter) bonus(18, "single-writer entitlement field getter")
             if (c.windowedGate) bonus(18, "premium key beside storage/SDK call (windowed)")
             if (c.entitlementFlag) bonus(18, "entitlement-flag getter")
             if (c.featureGate) bonus(18, "feature-set membership gate")
@@ -2169,7 +2339,8 @@ object ApkAnalyzer {
         val phaseB = phaseBBase + cheapScored.filter { cs ->
             val c = cs.candidate
             (c.tierSwitchGate || c.enumSourceGate || c.mapPremiumGate ||
-                c.purchaseMapGate || c.annotationGate || c.delegateGate || c.setterForce) &&
+                c.purchaseMapGate || c.annotationGate || c.delegateGate || c.setterForce ||
+                c.buildConfigGate || c.lazyGate || c.singleWriterGetter) &&
                 phaseBBase.none { it.candidate.signature == c.signature }
         }
         val scored = phaseB.mapNotNull { (c, tier, cheapScore, cheapBreakdown) ->
@@ -2224,7 +2395,9 @@ object ApkAnalyzer {
                 it.confidence >= MIN_CONFIDENCE ||
                     it.candidate.tierSwitchGate || it.candidate.enumSourceGate ||
                     it.candidate.mapPremiumGate || it.candidate.purchaseMapGate ||
-                    it.candidate.annotationGate || it.candidate.delegateGate || it.candidate.setterForce
+                    it.candidate.annotationGate || it.candidate.delegateGate || it.candidate.setterForce ||
+                    it.candidate.buildConfigGate || it.candidate.lazyGate ||
+                    it.candidate.singleWriterGetter
             }
             .sortedWith(
                 compareBy<Scored> { it.tier }
@@ -2247,7 +2420,9 @@ object ApkAnalyzer {
         for (s in unique) {
             if ((s.candidate.tierSwitchGate || s.candidate.enumSourceGate ||
                     s.candidate.mapPremiumGate || s.candidate.purchaseMapGate ||
-                    s.candidate.annotationGate || s.candidate.delegateGate || s.candidate.setterForce) &&
+                    s.candidate.annotationGate || s.candidate.delegateGate || s.candidate.setterForce ||
+                    s.candidate.buildConfigGate || s.candidate.lazyGate ||
+                    s.candidate.singleWriterGetter) &&
                 topSigs.add(s.candidate.signature)
             ) {
                 top.add(s)
@@ -2719,6 +2894,77 @@ object ApkAnalyzer {
      * field write. Conservative on purpose: flipping a shared constant could
      * change unrelated fields.
      */
+    /**
+     * BuildConfig <clinit> premium flag: a sput-boolean of constant 0 into a
+     * premium-named static boolean field of this *BuildConfig class. Unlike
+     * detectBooleanFieldWrite there is no single-use register guard (AGP
+     * reuses registers across fields); the const immediately preceding the
+     * sput into the same register still pins the flipped site.
+     */
+    private fun detectBuildConfigFieldWrite(
+        instructions: List<Instruction>,
+        classType: String
+    ): BooleanFieldWrite? {
+        for (i in 1 until instructions.size) {
+            val put = instructions[i]
+            if (put.opcode != Opcode.SPUT_BOOLEAN &&
+                put.opcode != Opcode.SPUT
+            ) {
+                continue
+            }
+            val prev = instructions[i - 1]
+            val prevNarrow = prev as? NarrowLiteralInstruction ?: continue
+            val prevOne = prev as? OneRegisterInstruction ?: continue
+            if (prevNarrow.narrowLiteral != 0) continue
+            if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16) continue
+            val valueRegister = (put as? OneRegisterInstruction)?.registerA ?: continue
+            if (valueRegister != prevOne.registerA) continue
+            val ref = (put as? ReferenceInstruction)?.reference as? FieldReference
+                ?: continue
+            if (ref.definingClass != classType) continue
+            if (!PREMIUM_FIELD.containsMatchIn(ref.name)) continue
+            val owner = ref.definingClass.removePrefix("L").removeSuffix(";")
+                .replace('/', '.')
+            return BooleanFieldWrite(
+                constIndex = i - 1,
+                register = prevOne.registerA,
+                fieldName = ref.name,
+                fieldRef = "$owner.${ref.name}",
+                isInt = put.opcode == Opcode.SPUT
+            )
+        }
+        return null
+    }
+
+    /**
+     * Annotation strings inherited from overridden supertype methods
+     * (Room-generated _Impl dispatchers carry none of their own; the @Query
+     * sits on the abstract DAO / interface method). Breadth-first over the
+     * supertype closure, depth <= 3, matching by exact method signature.
+     */
+    private fun inheritedAnnotationStrings(
+        classType: String,
+        method: Method,
+        superTypes: Map<String, List<String>>,
+        annotationBySignature: Map<String, List<String>>
+    ): List<String> {
+        val out = ArrayList<String>()
+        val seen = HashSet<String>()
+        var frontier = superTypes[classType].orEmpty()
+        var depth = 0
+        while (frontier.isNotEmpty() && depth < 3) {
+            val next = ArrayList<String>()
+            for (superType in frontier) {
+                if (!seen.add(superType)) continue
+                annotationBySignature[signatureOf(superType, method)]?.let { out.addAll(it) }
+                next.addAll(superTypes[superType].orEmpty())
+            }
+            frontier = next
+            depth++
+        }
+        return out
+    }
+
     private fun detectBooleanFieldWrite(instructions: List<Instruction>): BooleanFieldWrite? {
         for (i in 1 until instructions.size) {
             val put = instructions[i]
@@ -2939,6 +3185,31 @@ object ApkAnalyzer {
      * Register layouts follow the 35c slots: virtual writes are
      * (receiver, key, value); Hawk.put is static (key, value).
      */
+    /**
+     * Resolves a DataStore boolean preference key name: scans backwards for
+     * a `booleanPreferencesKey("name")` invoke whose move-result-object
+     * landed in [keyRegister], then resolves its string argument.
+     */
+    private fun dataStoreKeyNameBefore(
+        instructions: List<Instruction>,
+        index: Int,
+        keyRegister: Int
+    ): String? {
+        for (j in index - 1 downTo 0) {
+            val ins = instructions[j]
+            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                ?: continue
+            if (ref.name != "booleanPreferencesKey") continue
+            val five = ins as? FiveRegisterInstruction ?: continue
+            if (five.registerCount < 1) continue
+            val next = instructions.getOrNull(j + 1) as? OneRegisterInstruction
+            if (next == null || next.registerA != keyRegister) continue
+            if (instructions[j + 1].opcode != Opcode.MOVE_RESULT_OBJECT) continue
+            return StringResolution.stringKeyBefore(instructions, j, five.registerC)
+        }
+        return null
+    }
+
     private fun detectPrefWrite(instructions: List<Instruction>): BooleanFieldWrite? {
         for (i in instructions.indices) {
             val ins = instructions[i]
@@ -2949,6 +3220,7 @@ object ApkAnalyzer {
             val keySlot: Int
             val valueSlot: Int
             val objectValue: Boolean
+            var dataStoreKey = false
             when {
                 dc == "Landroid/content/SharedPreferences\$Editor;" &&
                     ref.name == "putBoolean" -> {
@@ -2970,6 +3242,16 @@ object ApkAnalyzer {
                 dc == "Lio/paperdb/Book;" && ref.name == "write" -> {
                     backend = "Paper"; keySlot = 1; valueSlot = 2; objectValue = true
                 }
+                // DataStore Preferences write: MutablePreferences.set/put
+                // (Preferences.Key, boxed value). The key register holds a
+                // Key object built by booleanPreferencesKey("..."), resolved
+                // by dataStoreKeyNameBefore below.
+                dc == "Landroidx/datastore/preferences/core/MutablePreferences;" &&
+                    (ref.name == "set" || ref.name == "put") &&
+                    ref.parameterTypes.size == 2 -> {
+                    backend = "DataStore"; keySlot = 1; valueSlot = 2; objectValue = true
+                    dataStoreKey = true
+                }
                 else -> continue
             }
             val five = ins as? FiveRegisterInstruction ?: continue
@@ -2977,7 +3259,11 @@ object ApkAnalyzer {
             val regs = intArrayOf(
                 five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
             )
-            val key = StringResolution.stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
+            val key = if (dataStoreKey) {
+                dataStoreKeyNameBefore(instructions, i, regs[keySlot]) ?: continue
+            } else {
+                StringResolution.stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
+            }
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             if (i == 0) continue
             val valueReg = regs[valueSlot]
@@ -3568,7 +3854,7 @@ object ApkAnalyzer {
             candidate.signatureHash -> AnalysisResult.Type.TAMPER_CHECK
             candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
             isRoot -> AnalysisResult.Type.ROOT_GATE
-            candidate.delegateGate || candidate.annotationGate -> AnalysisResult.Type.PREMIUM_CHECK
+            candidate.delegateGate || candidate.annotationGate || candidate.lazyGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
             candidate.enumStateGate -> AnalysisResult.Type.BILLING_GATE
             candidate.mapPremiumGate -> AnalysisResult.Type.BILLING_GATE
@@ -3873,7 +4159,10 @@ object ApkAnalyzer {
                 candidate.featureFlagSdk ||
                 candidate.prefReadDefaultFlip ||
                 candidate.purchaseMapGate ||
-                (candidate.annotationGate && isBooleanReturn(candidate.returnType)) ||
+                (candidate.annotationGate &&
+                    (isBooleanReturn(candidate.returnType) || candidate.flowReturn ||
+                        candidate.returnType == "Landroidx/lifecycle/LiveData;" ||
+                        candidate.returnType == "Landroidx/lifecycle/MutableLiveData;")) ||
                 candidate.setterForce ||
                 candidate.longExpiryGate ||
                 candidate.reactiveAccessor ||
@@ -3907,7 +4196,13 @@ object ApkAnalyzer {
                 candidate.tamperCheck || candidate.delegateGate || candidate.promotedGetter ||
                 candidate.enumStateGate || candidate.mapPremiumGate ||
                 candidate.purchaseMapGate ||
-                (candidate.annotationGate && isBooleanReturn(candidate.returnType)) ||
+                (candidate.annotationGate &&
+                    (isBooleanReturn(candidate.returnType) || candidate.flowReturn ||
+                        candidate.returnType == "Landroidx/lifecycle/LiveData;" ||
+                        candidate.returnType == "Landroidx/lifecycle/MutableLiveData;")) ||
+                candidate.buildConfigGate ||
+                (candidate.lazyGate && isBooleanReturn(candidate.returnType)) ||
+                (candidate.singleWriterGetter && isBooleanReturn(candidate.returnType)) ||
                 (candidate.windowedGate && isBooleanReturn(candidate.returnType)) ||
                 (candidate.suspendMethod && candidate.returnType == "Ljava/lang/Object;") ||
                 candidate.flowGate || candidate.tierSwitchGate ||
@@ -3994,6 +4289,7 @@ object ApkAnalyzer {
             prefReadDefaultFlip = candidate.prefReadDefaultFlip,
             purchaseMapGate = candidate.purchaseMapGate,
             annotationGate = candidate.annotationGate,
+            buildConfigGate = candidate.buildConfigGate,
             longExpiryGate = candidate.longExpiryGate,
             reactiveAccessor = candidate.reactiveAccessor,
             reactiveFlip = candidate.reactiveFlip,

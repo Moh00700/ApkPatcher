@@ -1526,15 +1526,26 @@ object ApkPatcher {
                     branchIndex = finding?.branchIndex ?: -1,
                     branchTakeTarget = finding?.branchTakeTarget == true,
                     enumDeclaringClass = finding?.enumDeclaringClass,
-                    enumFieldName = finding?.enumFieldName
+                    enumFieldName = finding?.enumFieldName,
+                    buildConfigField = if (finding?.buildConfigGate == true) {
+                        finding.setterFieldName
+                    } else {
+                        null
+                    }
                 )
                 val fieldName = when (strategy) {
                     Strategy.FIELD_TRUE -> {
-                        val impl = method.implementation
-                        if (impl == null) null else try {
-                            findFieldConst(impl.instructions.toList(), 0)?.fieldName
-                        } catch (_: Throwable) {
-                            null
+                        if (finding?.buildConfigGate == true &&
+                            !finding.setterFieldName.isNullOrBlank()
+                        ) {
+                            finding.setterFieldName
+                        } else {
+                            val impl = method.implementation
+                            if (impl == null) null else try {
+                                findFieldConst(impl.instructions.toList(), 0)?.fieldName
+                            } catch (_: Throwable) {
+                                null
+                            }
                         }
                     }
                     Strategy.RETURN_ENUM_VALUE -> finding?.enumConstant
@@ -1985,7 +1996,8 @@ object ApkPatcher {
         branchIndex: Int = -1,
         branchTakeTarget: Boolean = false,
         enumDeclaringClass: String? = null,
-        enumFieldName: String? = null
+        enumFieldName: String? = null,
+        buildConfigField: String? = null
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -2260,7 +2272,7 @@ object ApkPatcher {
         }
 
         if (method.returnType == "V") {
-            val field = findFieldConst(instructions, 0)
+            val field = findFieldConst(instructions, 0, buildConfigField)
                 ?: return Strategy.SKIP to
                     "void method has no unique `const 0x0` before a boolean field write"
             val op = if (field.opcode == Opcode.CONST_4) "const/4" else "const/16"
@@ -2481,12 +2493,14 @@ object ApkPatcher {
             val valueRegister = (put as? OneRegisterInstruction)?.registerA ?: continue
             if (valueRegister != prevOne.registerA) continue
 
-            val uses = instructions.count {
-                (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN ||
-                    it.opcode == Opcode.IPUT || it.opcode == Opcode.SPUT) &&
-                    it is OneRegisterInstruction && it.registerA == prevOne.registerA
+            if (onlyFieldName == null) {
+                val uses = instructions.count {
+                    (it.opcode == Opcode.IPUT_BOOLEAN || it.opcode == Opcode.SPUT_BOOLEAN ||
+                        it.opcode == Opcode.IPUT || it.opcode == Opcode.SPUT) &&
+                        it is OneRegisterInstruction && it.registerA == prevOne.registerA
+                }
+                if (uses != 1) continue
             }
-            if (uses != 1) continue
 
             val ref = (put as? ReferenceInstruction)?.reference as? FieldReference ?: continue
             if (onlyFieldName != null && ref.name != onlyFieldName) continue
@@ -3300,7 +3314,7 @@ object ApkPatcher {
             Strategy.EARLY_TRUE -> earlyReturnTrue(impl)
             Strategy.EARLY_BOXED_TRUE -> earlyReturnBoxedTrue(impl)
             Strategy.FINISH_ACTIVITY -> finishActivity(method, impl)
-            Strategy.FIELD_TRUE -> flipFieldConst(impl)
+            Strategy.FIELD_TRUE -> flipFieldConst(impl, target.fieldName)
             Strategy.FILTER_PROMOTED_LIST ->
                 if (method.name == "<init>") {
                     insertPromotedFilterIntoConstructor(method, target)
@@ -4338,9 +4352,12 @@ object ApkPatcher {
 
     /** A storage write for [key] whose value load is now true. */
 
-    private fun flipFieldConst(impl: MethodImplementation): MethodImplementation? {
+    private fun flipFieldConst(
+        impl: MethodImplementation,
+        fieldName: String? = null
+    ): MethodImplementation? {
         val mutable = MutableMethodImplementation(impl)
-        val field = findFieldConst(mutable.instructions.toList(), 0) ?: return null
+        val field = findFieldConst(mutable.instructions.toList(), 0, fieldName) ?: return null
         val replacement = if (field.opcode == Opcode.CONST_4) {
             BuilderInstruction11n(Opcode.CONST_4, field.register, 1)
         } else {

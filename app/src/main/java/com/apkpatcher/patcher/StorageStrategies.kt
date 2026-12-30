@@ -28,7 +28,9 @@ internal object StorageStrategies {
 internal data class StorageCallLayout(
     val keySlot: Int,
     val valueSlot: Int,
-    val objectValue: Boolean
+    val objectValue: Boolean,
+    /** Key register holds a DataStore Preferences.Key built by booleanPreferencesKey. */
+    val dataStoreKey: Boolean = false
 )
 
 internal fun isPutBooleanInvoke(ins: Instruction): MethodReference? {
@@ -60,8 +62,50 @@ internal fun storageWriteLayout(ref: MethodReference): StorageCallLayout? {
             StorageCallLayout(0, 1, true)
         dc == "Lio/paperdb/Book;" && ref.name == "write" ->
             StorageCallLayout(1, 2, true)
+        // DataStore Preferences write (MutablePreferences.set/put with a
+        // Preferences.Key + boxed value): flip the literal false load.
+        dc == "Landroidx/datastore/preferences/core/MutablePreferences;" &&
+            (ref.name == "set" || ref.name == "put") &&
+            params.size == 2 -> StorageCallLayout(1, 2, true, dataStoreKey = true)
         else -> null
     }
+}
+
+/** Resolves the storage key name feeding [keyRegister] at invoke [index]. */
+internal fun resolveStorageKeyBefore(
+    instructions: List<Instruction>,
+    index: Int,
+    keyRegister: Int,
+    layout: StorageCallLayout
+): String? = if (layout.dataStoreKey) {
+    dataStoreKeyNameBeforePatcher(instructions, index, keyRegister)
+} else {
+    ApkPatcher.stringKeyBeforePatcher(instructions, index, keyRegister)
+}
+
+/**
+ * DataStore key resolution: scan backwards for a
+ * `booleanPreferencesKey("name")` invoke whose move-result-object landed
+ * in [keyRegister], then resolve its string argument register.
+ */
+internal fun dataStoreKeyNameBeforePatcher(
+    instructions: List<Instruction>,
+    index: Int,
+    keyRegister: Int
+): String? {
+    for (j in index - 1 downTo 0) {
+        val ins = instructions[j]
+        val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+            ?: continue
+        if (ref.name != "booleanPreferencesKey") continue
+        val five = ins as? FiveRegisterInstruction ?: continue
+        if (five.registerCount < 1) continue
+        val next = instructions.getOrNull(j + 1) as? OneRegisterInstruction
+        if (next == null || next.registerA != keyRegister) continue
+        if (instructions[j + 1].opcode != Opcode.MOVE_RESULT_OBJECT) continue
+        return ApkPatcher.stringKeyBeforePatcher(instructions, j, five.registerC)
+    }
+    return null
 }
 
 internal fun storageReadLayout(ref: MethodReference): StorageCallLayout? {
@@ -213,7 +257,7 @@ internal fun flipPrefWriteTrue(
         val keyReg = fiveRegisterAt(five, layout.keySlot)
         val valueReg = fiveRegisterAt(five, layout.valueSlot)
         if (key != null &&
-            ApkPatcher.stringKeyBeforePatcher(instructions, i, keyReg) != key
+            resolveStorageKeyBefore(instructions, i, keyReg, layout) != key
         ) {
             continue
         }
@@ -415,7 +459,7 @@ internal fun verifiedPrefWrite(impl: MethodImplementation, key: String): Boolean
         if (five.registerCount < layout.valueSlot + 1) continue
         val keyReg = fiveRegisterAt(five, layout.keySlot)
         val valueReg = fiveRegisterAt(five, layout.valueSlot)
-        if (ApkPatcher.stringKeyBeforePatcher(instructions, i, keyReg) != key) continue
+        if (resolveStorageKeyBefore(instructions, i, keyReg, layout) != key) continue
         val verified = if (layout.objectValue) {
             findBooleanLoadBeforePatcher(instructions, i, valueReg, trueValue = true) >= 0
         } else {
