@@ -207,4 +207,19 @@ object ApkContainer {
 
     private fun formatMb(bytes: Long): String =
         String.format(Locale.US, "%.0f MB", bytes / (1024.0 * 1024.0))
+        
+    /** Extract all DEX file names from an APK file for validation purposes. */
+    fun getDexFiles(apkFile: File): List<String> {
+        if (!isApk(apkFile)) return emptyList()
+        return try {
+            ZipFile(apkFile).use { zip ->
+                zip.entries().asSequence()
+                    .filter { !it.isDirectory && it.name.endsWith(".dex", ignoreCase = true) }
+                    .map { it.name }
+                    .toList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 }
