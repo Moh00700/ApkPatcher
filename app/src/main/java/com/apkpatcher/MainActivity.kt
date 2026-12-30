@@ -126,7 +126,8 @@ class MainActivity : ComponentActivity() {
             ApkPatcherTheme(
                 mode = viewModel.themeModeState.value,
                 style = viewModel.themeStyleState.value,
-                dynamicColor = viewModel.dynamicColorState.value
+                dynamicColor = viewModel.dynamicColorState.value,
+                textSizePercent = viewModel.textSizePercentState.intValue
             ) {
                 ScannerScreen(
                     targetName = viewModel.targetName.value,
@@ -173,6 +174,8 @@ class MainActivity : ComponentActivity() {
                     themeMode = viewModel.themeModeState.value,
                     themeStyle = viewModel.themeStyleState.value,
                     dynamicColor = viewModel.dynamicColorState.value,
+                    textSizePercent = viewModel.textSizePercentState.intValue,
+                    onTextSizePercentChange = viewModel::onTextSizePercentChange,
                     onThemeModeChange = viewModel::onThemeModeChange,
                     onThemeStyleChange = viewModel::onThemeStyleChange,
                     onDynamicColorChange = viewModel::onDynamicColorChange,

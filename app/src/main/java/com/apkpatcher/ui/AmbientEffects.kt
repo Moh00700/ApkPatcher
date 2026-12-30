@@ -14,7 +14,7 @@ enum class BackgroundEffect(val label: String) {
     LEAVES("Autumn leaves"),
     FIREFLIES("Fireflies"),
     BUBBLES("Bubbles"),
-    EMBERS("Embers & sparks"),
+    EMBERS("Embers"),
     TWINKLE("Twinkling stars"),
     HEARTS("Hearts"),
     BOKEH("Bokeh orbs"),

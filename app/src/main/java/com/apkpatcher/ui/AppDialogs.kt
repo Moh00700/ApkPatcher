@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,16 +23,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.launch
 import com.apkpatcher.R
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -45,10 +56,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
@@ -537,6 +550,8 @@ fun SettingsContent(
     themeMode: ThemeMode = ThemeMode.CLASSIC,
     themeStyle: ThemeStyle = ThemeStyle.DARK,
     dynamicColor: Boolean = false,
+    textSizePercent: Int = 100,
+    onTextSizePercentChange: (Int) -> Unit = {},
     backgroundEffect: BackgroundEffect = BackgroundEffect.CONFETTI,
     particleSizeScale: Float = 1f,
     particleGlowScale: Float = 1f,
@@ -594,11 +609,22 @@ fun SettingsContent(
     var portablePassword by remember { mutableStateOf("") }
     var showCapabilityMatrix by remember { mutableStateOf(false) }
     var showClearCacheConfirm by remember { mutableStateOf(false) }
+    var keystorePwVisible by remember { mutableStateOf(false) }
+    var exportPwVisible by remember { mutableStateOf(false) }
+    var portablePwVisible by remember { mutableStateOf(false) }
+    var showWhatsNew by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
+    var textSizeDraft by remember(textSizePercent) { mutableIntStateOf(textSizePercent) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     fun sectionVisible(words: String): Boolean {
         val q = settingsQuery.trim().lowercase()
         return q.isEmpty() || words.split(' ').any { it.contains(q) }
     }
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -620,10 +646,48 @@ fun SettingsContent(
                 focusedBorderColor = scheme.primary,
                 unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
                 cursorColor = scheme.primary,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent
+                focusedContainerColor = scheme.surface,
+                unfocusedContainerColor = scheme.surface
             )
         )
+        if (settingsQuery.isBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val targets = listOf(
+                    "Appearance" to 0,
+                    "Particles" to 1,
+                    "Preferences" to 2,
+                    "Reference" to 3,
+                    "Signing keystore" to 4,
+                    "Storage" to 5,
+                    "About" to 6
+                )
+                targets.forEach { (label, index) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(scheme.surfaceVariant)
+                            .clickable {
+                                scope.launch { listState.animateScrollToItem(index) }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            label,
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
         if (sectionVisible("appearance theme style dark light system dynamic color wallpaper palette")) {
         SectionLabel("Appearance")
@@ -670,14 +734,6 @@ fun SettingsContent(
                         }
                     }
                 }
-                if (dynamicColor) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        stringResource(R.string.settings_dynamic_color_overrides),
-                        color = scheme.onSurfaceVariant,
-                        fontSize = 11.sp
-                    )
-                }
                 if (themeMode == ThemeMode.CLASSIC) {
                 Spacer(Modifier.height(18.dp))
                 Text(
@@ -722,11 +778,33 @@ fun SettingsContent(
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
                     title = stringResource(R.string.setting_dynamic_color),
-                    subtitle = stringResource(R.string.setting_dynamic_color_sub),
+                    subtitle = if (dynamicColor) {
+                        stringResource(R.string.settings_dynamic_color_overrides)
+                    } else {
+                        stringResource(R.string.setting_dynamic_color_sub)
+                    },
                     checked = dynamicColor,
                     onChange = onDynamicColorChange,
                     accent = scheme.primary
                 ) { PaletteIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        stringResource(R.string.settings_text_size_sub),
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    ParticleSliderRow(
+                        title = stringResource(R.string.settings_text_size),
+                        percent = textSizeDraft,
+                        value = textSizeDraft.toFloat(),
+                        valueRange = 80f..130f,
+                        onValueChange = { textSizeDraft = it.roundToInt() },
+                        onValueChangeFinished = { onTextSizePercentChange(textSizeDraft) }
+                    )
+                }
             }
         }
 
@@ -765,39 +843,6 @@ fun SettingsContent(
                             fontWeight = FontWeight.Medium,
                             fontSize = 13.sp
                         )
-                        // Live preview uses the same renderer and current
-                        // size/glow settings, at full battery policy.
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(132.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(
-                                    if (dynamicColor) {
-                                        SolidColor(scheme.background)
-                                    } else {
-                                        paletteBackgroundBrush(themeMode, resolvedDark)
-                                    }
-                                )
-                                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(20.dp))
-                        ) {
-                            AmbientBackground(
-                                modifier = Modifier.fillMaxSize(),
-                                enabled = true,
-                                effect = backgroundEffect,
-                                sizeScale = particleSizeScale,
-                                glowScale = particleGlowScale,
-                                batteryPolicy = ParticleBatteryPolicy.FULL
-                            )
-                            Text(
-                                stringResource(R.string.settings_particle_preview),
-                                color = scheme.onSurfaceVariant,
-                                fontSize = 11.sp,
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
                         for (row in BackgroundEffect.entries.chunked(3)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -807,6 +852,13 @@ fun SettingsContent(
                                     EffectChoice(
                                         option = option,
                                         current = backgroundEffect,
+                                        previewBrush = if (dynamicColor) {
+                                            SolidColor(scheme.background)
+                                        } else {
+                                            paletteBackgroundBrush(themeMode, resolvedDark)
+                                        },
+                                        particleSizeScale = particleSizeScale,
+                                        particleGlowScale = particleGlowScale,
                                         onSelect = { effect -> haptics(AppHaptic.SELECT); onBackgroundEffectChange(effect) },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -838,6 +890,13 @@ fun SettingsContent(
                                 value = particleGlowScale,
                                 valueRange = 0f..2f,
                                 onValueChange = onParticleGlowChange
+                            )
+                        } else {
+                            Text(
+                                stringResource(R.string.settings_glow_hint),
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp
                             )
                         }
                     }
@@ -875,7 +934,7 @@ fun SettingsContent(
                     checked = autoSelectAll,
                     onChange = onAutoSelectAllChange,
                     accent = scheme.primary
-                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+                ) { ListCheckIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
@@ -893,7 +952,7 @@ fun SettingsContent(
                     checked = learnPerPackage,
                     onChange = onLearnPerPackageChange,
                     accent = scheme.primary
-                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+                ) { BookmarkIcon(color = it, modifier = Modifier.size(22.dp)) }
                 if (learnedPackageCount > 0) {
                     PreferenceDivider()
                     PreferenceActionRow(
@@ -904,7 +963,7 @@ fun SettingsContent(
                         actionLabel = stringResource(R.string.action_clear),
                         onClick = onClearPackageMemory,
                         accent = scheme.primary
-                    ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                    ) { TrashIcon(color = it, modifier = Modifier.size(22.dp)) }
                 }
                 PreferenceDivider()
                 PreferenceRow(
@@ -925,7 +984,7 @@ fun SettingsContent(
                     checked = hapticsEnabled,
                     onChange = onHapticsChange,
                     accent = scheme.primary
-                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+                ) { VibrateIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
@@ -934,7 +993,7 @@ fun SettingsContent(
                     checked = redactDiagnostics,
                     onChange = { redactDiagnostics = it },
                     accent = scheme.primary
-                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                ) { EyeOffIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
                     title = stringResource(R.string.setting_export_diagnostics),
@@ -945,7 +1004,7 @@ fun SettingsContent(
                         onExportDiagnostics(redactDiagnostics)
                     },
                     accent = scheme.primary
-                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                ) { ExportIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
@@ -962,7 +1021,7 @@ fun SettingsContent(
                     checked = checkUpdatesOnLaunch,
                     onChange = onCheckUpdatesOnLaunchChange,
                     accent = scheme.primary
-                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                ) { RefreshIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
                     title = stringResource(R.string.setting_check_updates_now),
@@ -970,7 +1029,7 @@ fun SettingsContent(
                     actionLabel = stringResource(R.string.action_check),
                     onClick = onCheckUpdates,
                     accent = scheme.primary
-                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                ) { DownloadIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
                     title = stringResource(R.string.setting_install_permission),
@@ -978,7 +1037,7 @@ fun SettingsContent(
                     actionLabel = stringResource(R.string.action_open),
                     onClick = onOpenInstallSettings,
                     accent = scheme.primary
-                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                ) { KeyIcon(color = it, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
                     title = stringResource(R.string.setting_reset_defaults),
@@ -986,7 +1045,7 @@ fun SettingsContent(
                     actionLabel = stringResource(R.string.action_reset),
                     onClick = { showResetConfirm = true },
                     accent = scheme.primary
-                ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
+                ) { ResetIcon(color = it, modifier = Modifier.size(22.dp)) }
                 if (showResetConfirm) {
                     AlertDialog(
                         onDismissRequest = { showResetConfirm = false },
@@ -1052,7 +1111,7 @@ fun SettingsContent(
                     actionLabel = stringResource(R.string.action_view),
                     onClick = { showCapabilityMatrix = true },
                     accent = scheme.primary
-                ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
+                ) { GridIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }
         if (showCapabilityMatrix) {
@@ -1096,13 +1155,25 @@ fun SettingsContent(
                 )
                 if (keystoreFingerprint != null) {
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        stringResource(R.string.signing_fingerprint, keystoreFingerprint),
-                        color = scheme.onSurfaceVariant,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp
-                    )
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(
+                            stringResource(
+                                R.string.signing_fingerprint,
+                                groupFingerprint(keystoreFingerprint)
+                            ),
+                            color = scheme.onSurfaceVariant,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(keystoreFingerprint))
+                            haptics(AppHaptic.SELECT)
+                        }) {
+                            Text(stringResource(R.string.action_copy), fontSize = 12.sp)
+                        }
+                    }
                 }
                 if (keystoreFileName != null) {
                     Spacer(Modifier.height(6.dp))
@@ -1121,7 +1192,24 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text(stringResource(R.string.keystore_password_label), fontSize = 12.sp) },
-                    visualTransformation = PasswordVisualTransformation(),
+                                        visualTransformation = if (keystorePwVisible) {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { keystorePwVisible = !keystorePwVisible }) {
+                            if (keystorePwVisible) {
+                                EyeIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            } else {
+                                EyeOffIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = scheme.surface,
+                        unfocusedContainerColor = scheme.surface
+                    ),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     shape = RoundedCornerShape(14.dp)
                 )
@@ -1137,6 +1225,10 @@ fun SettingsContent(
                     Button(
                         onClick = { onUnlockKeystore(keystorePassword) },
                         enabled = keystorePassword.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            disabledContainerColor = scheme.surfaceVariant,
+                            disabledContentColor = scheme.onSurfaceVariant
+                        ),
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
@@ -1171,7 +1263,24 @@ fun SettingsContent(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text(stringResource(R.string.keystore_export_password_label), fontSize = 12.sp) },
-                        visualTransformation = PasswordVisualTransformation(),
+                                                visualTransformation = if (exportPwVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { exportPwVisible = !exportPwVisible }) {
+                                if (exportPwVisible) {
+                                    EyeIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                                } else {
+                                    EyeOffIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = scheme.surface,
+                            unfocusedContainerColor = scheme.surface
+                        ),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -1182,6 +1291,9 @@ fun SettingsContent(
                             exportPassword = ""
                         },
                         enabled = exportPassword.length >= 8,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            disabledContentColor = scheme.onSurfaceVariant
+                        ),
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
@@ -1195,7 +1307,24 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text(stringResource(R.string.keystore_portable_password_label), fontSize = 12.sp) },
-                    visualTransformation = PasswordVisualTransformation(),
+                                        visualTransformation = if (portablePwVisible) {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { portablePwVisible = !portablePwVisible }) {
+                            if (portablePwVisible) {
+                                EyeIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            } else {
+                                EyeOffIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = scheme.surface,
+                        unfocusedContainerColor = scheme.surface
+                    ),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     shape = RoundedCornerShape(14.dp)
                 )
@@ -1206,6 +1335,9 @@ fun SettingsContent(
                         portablePassword = ""
                     },
                     enabled = portablePassword.length >= 8,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        disabledContentColor = scheme.onSurfaceVariant
+                    ),
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(28.dp)
                 ) {
@@ -1241,7 +1373,7 @@ fun SettingsContent(
                     actionLabel = stringResource(R.string.action_clear),
                     onClick = { showClearCacheConfirm = true },
                     accent = scheme.primary
-                ) { ClockIcon(color = it, modifier = Modifier.size(22.dp)) }
+                ) { DatabaseIcon(color = it, modifier = Modifier.size(22.dp)) }
             }
         }
         if (showClearCacheConfirm) {
@@ -1275,19 +1407,177 @@ fun SettingsContent(
         }
         item {
         Spacer(Modifier.height(18.dp))
-        Text(
-            stringResource(R.string.footer_version, appVersion),
-            color = scheme.onSurfaceVariant,
-            fontSize = 11.5.sp
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            stringResource(R.string.footer_local_only),
-            color = scheme.onSurfaceVariant,
-            fontSize = 10.5.sp
-        )
+        if (sectionVisible("about version github licences whats new")) {
+        SectionLabel("About")
+        Spacer(Modifier.height(10.dp))
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.app_name),
+                        color = scheme.onSurface,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(scheme.primary.copy(alpha = 0.15f))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            appVersion,
+                            color = scheme.primary,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    stringResource(R.string.footer_local_only),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                AboutRow(
+                    title = stringResource(R.string.settings_about_whats_new_title),
+                    subtitle = stringResource(R.string.settings_about_whats_new_sub),
+                    onClick = { showWhatsNew = true }
+                ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                AboutRow(
+                    title = stringResource(R.string.settings_about_licenses_title),
+                    subtitle = stringResource(R.string.settings_about_licenses_sub),
+                    onClick = { showLicenses = true }
+                ) { ListCheckIcon(color = it, modifier = Modifier.size(22.dp)) }
+                PreferenceDivider()
+                AboutRow(
+                    title = stringResource(R.string.settings_about_github_title),
+                    subtitle = stringResource(R.string.settings_about_github_sub),
+                    onClick = {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Moh00700/ApkPatcher"))
+                        )
+                    }
+                ) { GlobeIcon(color = it, modifier = Modifier.size(22.dp)) }
+            }
+        }
+        if (showWhatsNew) {
+            AlertDialog(
+                onDismissRequest = { showWhatsNew = false },
+                containerColor = scheme.surfaceContainerHigh,
+                title = {
+                    Text(
+                        stringResource(R.string.settings_about_whats_new_title),
+                        color = scheme.onSurface
+                    )
+                },
+                text = {
+                    Text(
+                        if (availableUpdateVersion != null) {
+                            stringResource(R.string.settings_about_update_body, availableUpdateVersion)
+                        } else {
+                            stringResource(R.string.settings_about_up_to_date)
+                        },
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { showWhatsNew = false }) {
+                        Text(stringResource(R.string.close), color = scheme.onSurfaceVariant)
+                    }
+                }
+            )
+        }
+        if (showLicenses) {
+            AlertDialog(
+                onDismissRequest = { showLicenses = false },
+                containerColor = scheme.surfaceContainerHigh,
+                title = {
+                    Text(
+                        stringResource(R.string.settings_about_licenses_title),
+                        color = scheme.onSurface
+                    )
+                },
+                text = {
+                    Box(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                        Text(
+                            stringResource(R.string.settings_licenses_body),
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showLicenses = false }) {
+                        Text(stringResource(R.string.close), color = scheme.onSurfaceVariant)
+                    }
+                }
+            )
+        }
+        }
         Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun AboutRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            icon(scheme.primary)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.5.sp, lineHeight = 16.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("›", color = scheme.onSurfaceVariant, fontSize = 22.sp)
+    }
+}
+
+private fun groupFingerprint(fingerprint: String): String {
+    val parts = fingerprint.split(":").filter { it.isNotEmpty() }
+    return if (parts.size > 1) {
+        parts.chunked(8).joinToString("\n") { it.joinToString(":") }
+    } else {
+        fingerprint.chunked(23).joinToString("\n")
     }
 }
 
@@ -1418,6 +1708,10 @@ private fun PreferenceRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable {
+                haptics(AppHaptic.SELECT)
+                onChange(!checked)
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1466,6 +1760,9 @@ private fun PreferenceActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1497,7 +1794,8 @@ private fun ParticleSliderRow(
     percent: Int,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
@@ -1531,9 +1829,10 @@ private fun ParticleSliderRow(
         Slider(
             value = value,
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
-                thumbColor = scheme.primary,
+                thumbColor = scheme.onPrimary,
                 activeTrackColor = scheme.primary,
                 inactiveTrackColor = scheme.primary.copy(alpha = 0.2f)
             )
@@ -1545,6 +1844,9 @@ private fun ParticleSliderRow(
 private fun EffectChoice(
     option: BackgroundEffect,
     current: BackgroundEffect,
+    previewBrush: Brush,
+    particleSizeScale: Float,
+    particleGlowScale: Float,
     onSelect: (BackgroundEffect) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1553,9 +1855,9 @@ private fun EffectChoice(
     val shape = RoundedCornerShape(24.dp)
     Box(
         modifier = modifier
-            .height(94.dp)
+            .height(96.dp)
             .clip(shape)
-            .background(if (selected) scheme.primary else Color.Transparent)
+            .background(previewBrush)
             .border(
                 if (selected) 2.dp else 1.dp,
                 if (selected) scheme.primary else scheme.outline,
@@ -1563,28 +1865,34 @@ private fun EffectChoice(
             )
             .clickable { onSelect(option) }
     ) {
-        Column(
+        // Live preview of this effect inside its own pill. Particle sizes
+        // are relative to the canvas, so boost the scale to keep them a
+        // readable size in the small tile.
+        AmbientBackground(
+            modifier = Modifier.fillMaxSize(),
+            enabled = true,
+            effect = option,
+            sizeScale = (particleSizeScale * 2.4f).coerceIn(0.25f, 3f),
+            glowScale = particleGlowScale,
+            batteryPolicy = ParticleBatteryPolicy.FULL
+        )
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 14.dp, bottom = 9.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(38.dp)
+                .background(scheme.surface.copy(alpha = 0.82f))
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
         ) {
-            ParticleEffectIcon(
-                effect = option,
-                color = if (selected) scheme.onPrimary
-                else scheme.onSurfaceVariant,
-                modifier = Modifier.size(30.dp)
-            )
-            Spacer(Modifier.height(8.dp))
             Text(
                 option.label,
-                color = if (selected) scheme.onPrimary else scheme.onSurface,
+                color = if (selected) scheme.primary else scheme.onSurface,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 fontSize = 11.5.sp,
                 lineHeight = 13.sp,
                 maxLines = 2,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 4.dp)
+                textAlign = TextAlign.Center
             )
         }
         if (selected) {
@@ -1646,7 +1954,6 @@ private fun ThemeDotChoice(
     Column(
         modifier = modifier
             .then(if (enabled) Modifier.clickable { onSelect(option) } else Modifier)
-            .then(if (enabled) Modifier else Modifier.alpha(0.45f))
             .semantics { contentDescription = cd },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1699,7 +2006,8 @@ private fun ThemeDotChoice(
             color = if (selected) scheme.primary else scheme.onSurfaceVariant,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             fontSize = 11.sp,
-            maxLines = 1
+            maxLines = 1,
+            modifier = if (enabled) Modifier else Modifier.alpha(0.55f)
         )
     }
 }

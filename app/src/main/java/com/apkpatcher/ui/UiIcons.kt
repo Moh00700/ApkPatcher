@@ -15,7 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -380,6 +379,264 @@ private data class AmbientParticle(
 )
 
 /** Per-channel RGB lerp keeping [a]'s alpha (shading helper). */
+@Composable
+fun ListCheckIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        for (row in listOf(0.28f, 0.50f, 0.72f)) {
+            val check = Path().apply {
+                moveTo(fx(0.14f), fy(row))
+                lineTo(fx(0.22f), fy(row + 0.07f))
+                lineTo(fx(0.34f), fy(row - 0.08f))
+            }
+            drawPath(check, color, style = stroke(0.10f))
+            drawLine(color, Offset(fx(0.46f), fy(row)), Offset(fx(0.86f), fy(row)),
+                strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun BookmarkIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val path = Path().apply {
+            moveTo(fx(0.30f), fy(0.14f))
+            lineTo(fx(0.70f), fy(0.14f))
+            lineTo(fx(0.70f), fy(0.86f))
+            lineTo(fx(0.50f), fy(0.68f))
+            lineTo(fx(0.30f), fy(0.86f))
+            close()
+        }
+        drawPath(path, color, style = stroke(0.10f))
+    }
+}
+
+@Composable
+fun TrashIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val lid = Path().apply {
+            moveTo(fx(0.38f), fy(0.18f))
+            lineTo(fx(0.62f), fy(0.18f))
+            lineTo(fx(0.58f), fy(0.28f))
+            lineTo(fx(0.42f), fy(0.28f))
+            close()
+        }
+        drawPath(lid, color, style = stroke(0.09f))
+        val body = Path().apply {
+            moveTo(fx(0.24f), fy(0.34f))
+            lineTo(fx(0.76f), fy(0.34f))
+            lineTo(fx(0.70f), fy(0.86f))
+            lineTo(fx(0.30f), fy(0.86f))
+            close()
+        }
+        drawPath(body, color, style = stroke(0.09f))
+        for (x in listOf(0.42f, 0.50f, 0.58f)) {
+            drawLine(color, Offset(fx(x), fy(0.44f)), Offset(fx(x), fy(0.74f)),
+                strokeWidth = size.minDimension * 0.08f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun VibrateIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val body = Path().apply {
+            moveTo(fx(0.36f), fy(0.10f))
+            lineTo(fx(0.64f), fy(0.10f))
+            lineTo(fx(0.64f), fy(0.90f))
+            lineTo(fx(0.36f), fy(0.90f))
+            close()
+        }
+        drawPath(body, color, style = stroke(0.09f))
+        for (row in listOf(0.32f, 0.50f, 0.68f)) {
+            drawLine(color, Offset(fx(0.12f), fy(row)), Offset(fx(0.24f), fy(row)),
+                strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+            drawLine(color, Offset(fx(0.76f), fy(row)), Offset(fx(0.88f), fy(row)),
+                strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun EyeIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val outline = Path().apply {
+            moveTo(fx(0.08f), fy(0.50f))
+            quadraticCurveTo(fx(0.50f), fy(0.14f), fx(0.92f), fy(0.50f))
+            quadraticCurveTo(fx(0.50f), fy(0.86f), fx(0.08f), fy(0.50f))
+            close()
+        }
+        drawPath(outline, color, style = stroke(0.09f))
+        drawCircle(color, radius = size.minDimension * 0.11f, center = Offset(fx(0.50f), fy(0.50f)))
+    }
+}
+
+@Composable
+fun EyeOffIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val outline = Path().apply {
+            moveTo(fx(0.08f), fy(0.50f))
+            quadraticCurveTo(fx(0.50f), fy(0.14f), fx(0.92f), fy(0.50f))
+            quadraticCurveTo(fx(0.50f), fy(0.86f), fx(0.08f), fy(0.50f))
+            close()
+        }
+        drawPath(outline, color, style = stroke(0.09f))
+        drawLine(color, Offset(fx(0.14f), fy(0.86f)), Offset(fx(0.86f), fy(0.14f)),
+            strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun DownloadIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawLine(color, Offset(fx(0.50f), fy(0.12f)), Offset(fx(0.50f), fy(0.66f)),
+            strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(fx(0.28f), fy(0.48f))
+            lineTo(fx(0.50f), fy(0.70f))
+            lineTo(fx(0.72f), fy(0.48f))
+        }
+        drawPath(head, color, style = stroke(0.10f))
+        val tray = Path().apply {
+            moveTo(fx(0.18f), fy(0.66f))
+            lineTo(fx(0.18f), fy(0.86f))
+            lineTo(fx(0.82f), fy(0.86f))
+            lineTo(fx(0.82f), fy(0.66f))
+        }
+        drawPath(tray, color, style = stroke(0.10f))
+    }
+}
+
+@Composable
+fun ExportIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawLine(color, Offset(fx(0.50f), fy(0.64f)), Offset(fx(0.50f), fy(0.16f)),
+            strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(fx(0.28f), fy(0.38f))
+            lineTo(fx(0.50f), fy(0.16f))
+            lineTo(fx(0.72f), fy(0.38f))
+        }
+        drawPath(head, color, style = stroke(0.10f))
+        val tray = Path().apply {
+            moveTo(fx(0.18f), fy(0.40f))
+            lineTo(fx(0.18f), fy(0.86f))
+            lineTo(fx(0.82f), fy(0.86f))
+            lineTo(fx(0.82f), fy(0.40f))
+        }
+        drawPath(tray, color, style = stroke(0.10f))
+    }
+}
+
+@Composable
+fun KeyIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.17f,
+            center = Offset(fx(0.32f), fy(0.50f)),
+            style = stroke(0.10f)
+        )
+        drawLine(color, Offset(fx(0.45f), fy(0.50f)), Offset(fx(0.86f), fy(0.50f)),
+            strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+        drawLine(color, Offset(fx(0.68f), fy(0.50f)), Offset(fx(0.68f), fy(0.66f)),
+            strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+        drawLine(color, Offset(fx(0.82f), fy(0.50f)), Offset(fx(0.82f), fy(0.62f)),
+            strokeWidth = size.minDimension * 0.10f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun DatabaseIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawOval(
+            color = color,
+            topLeft = Offset(fx(0.18f), fy(0.14f)),
+            size = Size(fx(0.64f), fy(0.20f)),
+            style = stroke(0.09f)
+        )
+        drawLine(color, Offset(fx(0.18f), fy(0.24f)), Offset(fx(0.18f), fy(0.76f)),
+            strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+        drawLine(color, Offset(fx(0.82f), fy(0.24f)), Offset(fx(0.82f), fy(0.76f)),
+            strokeWidth = size.minDimension * 0.09f, cap = StrokeCap.Round)
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(fx(0.18f), fy(0.40f)),
+            size = Size(fx(0.64f), fy(0.20f)),
+            style = stroke(0.09f)
+        )
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(fx(0.18f), fy(0.66f)),
+            size = Size(fx(0.64f), fy(0.20f)),
+            style = stroke(0.09f)
+        )
+    }
+}
+
+@Composable
+fun GridIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        for (top in listOf(0.14f, 0.54f)) {
+            for (left in listOf(0.14f, 0.54f)) {
+                drawRect(
+                    color = color,
+                    topLeft = Offset(fx(left), fy(top)),
+                    size = Size(fx(0.32f), fy(0.32f)),
+                    style = stroke(0.09f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun GlobeIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.38f,
+            center = Offset(fx(0.50f), fy(0.50f)),
+            style = stroke(0.09f)
+        )
+        drawOval(
+            color = color,
+            topLeft = Offset(fx(0.31f), fy(0.12f)),
+            size = Size(fx(0.38f), fy(0.76f)),
+            style = stroke(0.09f)
+        )
+        drawLine(color, Offset(fx(0.13f), fy(0.50f)), Offset(fx(0.87f), fy(0.50f)),
+            strokeWidth = size.minDimension * 0.08f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun ResetIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawArc(
+            color = color,
+            startAngle = 240f,
+            sweepAngle = 280f,
+            useCenter = false,
+            topLeft = Offset(fx(0.22f), fy(0.20f)),
+            size = Size(fx(0.56f), fy(0.56f)),
+            style = stroke(0.10f)
+        )
+        val head = Path().apply {
+            moveTo(fx(0.80f), fy(0.13f))
+            lineTo(fx(0.64f), fy(0.16f))
+            lineTo(fx(0.70f), fy(0.32f))
+            close()
+        }
+        drawPath(head, color)
+    }
+}
+
 private fun colorMix(a: Color, b: Color, t: Float): Color {
     val c = t.coerceIn(0f, 1f)
     return Color(
@@ -505,7 +762,7 @@ private fun buildAmbientParticles(
     return when (effect) {
         BackgroundEffect.CONFETTI, BackgroundEffect.SEASONAL -> List(72) {
             make(
-                size = 0.010f + rnd.nextFloat() * 0.016f,
+                size = 0.016f + rnd.nextFloat() * 0.024f,
                 color = pick(palette).copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
                 // Cycles per 16 s: fall all the way down, not just bob in place.
                 speed = 0.45f + rnd.nextFloat() * 0.55f,
@@ -661,8 +918,23 @@ private fun buildAmbientParticles(
 private fun glintPhaseOf(glint: Float): Int =
     (((glint + 1f) / 2f) * 4.99f).toInt().coerceIn(0, 4)
 
-/** Bakes the sprite tables for the current theme palette. */
+// Single-entry cache: every live preview (main background + effect pills)
+// in the same palette shares one sprite-table build instead of rebaking.
+private var sharedSpriteCacheKey: Pair<List<Color>, Color>? = null
+private var sharedSpriteCache: ParticleSprites? = null
+
+/** Bakes the sprite tables for the current theme palette (cached). */
 private fun buildParticleSprites(palette: List<Color>, softWhite: Color): ParticleSprites {
+    val cacheKey = palette to softWhite
+    val cached = sharedSpriteCache
+    if (cached != null && sharedSpriteCacheKey == cacheKey) return cached
+    val built = buildParticleSpritesUncached(palette, softWhite)
+    sharedSpriteCacheKey = cacheKey
+    sharedSpriteCache = built
+    return built
+}
+
+private fun buildParticleSpritesUncached(palette: List<Color>, softWhite: Color): ParticleSprites {
     val px = SPRITE_PX
     val confetti = HashMap<Triple<Int, Int, Int>, ImageBitmap>()
     palette.forEachIndexed { ci, base ->
@@ -938,15 +1210,19 @@ fun AmbientBackground(
         val stepNanos = 33_000_000L
         var pending = 0L
         var prevFrame = 0L
-        withFrameNanos { frameNanos ->
-            if (prevFrame != 0L) {
-                pending += (frameNanos - prevFrame).coerceIn(0L, 50_000_000L)
-            }
-            prevFrame = frameNanos
-            val steps = pending / stepNanos
-            if (steps > 0L) {
-                pending -= steps * stepNanos
-                elapsedNanos.longValue += steps * stepNanos
+        // withFrameNanos fires once per call, so loop for the whole active
+        // period; cancelling this effect (paused/backgrounded) stops it.
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (prevFrame != 0L) {
+                    pending += (frameNanos - prevFrame).coerceIn(0L, 50_000_000L)
+                }
+                prevFrame = frameNanos
+                val steps = pending / stepNanos
+                if (steps > 0L) {
+                    pending -= steps * stepNanos
+                    elapsedNanos.longValue += steps * stepNanos
+                }
             }
         }
     }
@@ -1500,325 +1776,6 @@ fun AmbientBackground(
         }
     }
 }
-/** Line icon for a [BackgroundEffect], drawn in the app's stroke style. */
-@Composable
-fun ParticleEffectIcon(
-    effect: BackgroundEffect,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    // Unit-space outlines sampled from bezier definitions. Points are
-    // transformed manually when drawing so stroke widths stay true px
-    // (stroking under a scale transform inflates the stroke by that scale).
-    fun quadPts(
-        p0: Offset, p1: Offset, p2: Offset, segments: Int = 14
-    ): List<Offset> = (0..segments).map { i ->
-        val t = i / segments.toFloat()
-        val mt = 1f - t
-        Offset(
-            mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
-            mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y
-        )
-    }
-    fun cubicPts(
-        p0: Offset, p1: Offset, p2: Offset, p3: Offset, segments: Int = 16
-    ): List<Offset> = (0..segments).map { i ->
-        val t = i / segments.toFloat()
-        val mt = 1f - t
-        Offset(
-            mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x +
-                3 * mt * t * t * p2.x + t * t * t * p3.x,
-            mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y +
-                3 * mt * t * t * p2.y + t * t * t * p3.y
-        )
-    }
-    val petalPts = remember {
-        quadPts(Offset(0f, -1f), Offset(0.85f, -0.25f), Offset(0f, 1f)) +
-            quadPts(Offset(0f, 1f), Offset(-0.85f, -0.25f), Offset(0f, -1f))
-    }
-    val heartPts = remember {
-        cubicPts(
-            Offset(0f, 0.85f), Offset(-1.05f, 0.10f),
-            Offset(-0.65f, -0.85f), Offset(0f, -0.35f)
-        ) + cubicPts(
-            Offset(0f, -0.35f), Offset(0.65f, -0.85f),
-            Offset(1.05f, 0.10f), Offset(0f, 0.85f)
-        )
-    }
-    val starPts = remember {
-        listOf(
-            Offset(0f, -1f), Offset(0.22f, -0.22f), Offset(1f, 0f),
-            Offset(0.22f, 0.22f), Offset(0f, 1f), Offset(-0.22f, 0.22f),
-            Offset(-1f, 0f), Offset(-0.22f, -0.22f)
-        )
-    }
-    val flamePts = remember {
-        cubicPts(
-            Offset(0f, -1f), Offset(0.55f, -0.20f),
-            Offset(0.78f, 0.35f), Offset(0f, 1f)
-        ) + cubicPts(
-            Offset(0f, 1f), Offset(-0.78f, 0.35f),
-            Offset(-0.55f, -0.20f), Offset(0f, -1f)
-        )
-    }
-    Canvas(modifier) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val u = size.minDimension
-        val stroke = Stroke(
-            width = u * 0.09f,
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round
-        )
-
-        fun drawUnit(
-            pts: List<Offset>,
-            scaleX: Float,
-            scaleY: Float,
-            angle: Float = 0f,
-            filled: Boolean,
-            centerX: Float = cx,
-            centerY: Float = cy
-        ) {
-            val rad = angle * PI / 180.0
-            val cosA = cos(rad).toFloat()
-            val sinA = sin(rad).toFloat()
-            val path = Path().apply {
-                pts.forEachIndexed { index, pt ->
-                    val x = centerX + (pt.x * cosA - pt.y * sinA) * scaleX
-                    val y = centerY + (pt.x * sinA + pt.y * cosA) * scaleY
-                    if (index == 0) moveTo(x, y) else lineTo(x, y)
-                }
-                close()
-            }
-            if (filled) drawPath(path, color) else drawPath(path, color, style = stroke)
-        }
-
-        fun spoke(angleDeg: Double, r0: Float, r1: Float) {
-            val rad = angleDeg * PI / 180.0
-            drawLine(
-                color,
-                start = Offset(
-                    cx + cos(rad).toFloat() * r0,
-                    cy + sin(rad).toFloat() * r0
-                ),
-                end = Offset(
-                    cx + cos(rad).toFloat() * r1,
-                    cy + sin(rad).toFloat() * r1
-                ),
-                strokeWidth = u * 0.09f,
-                cap = StrokeCap.Round
-            )
-        }
-
-        when (effect) {
-            BackgroundEffect.CONFETTI -> {
-                withTransform({
-                    translate(cx - 0.16f * u, cy - 0.04f * u)
-                    rotate(-18f, pivot = Offset.Zero)
-                }) {
-                    drawRect(
-                        color,
-                        topLeft = Offset(-0.16f * u, -0.13f * u),
-                        size = Size(0.32f * u, 0.26f * u),
-                        style = stroke
-                    )
-                }
-                drawCircle(
-                    color,
-                    radius = 0.08f * u,
-                    center = Offset(cx + 0.24f * u, cy - 0.22f * u)
-                )
-                drawUnit(
-                    pts = starPts, scaleX = 0.13f * u, scaleY = 0.13f * u,
-                    filled = true, centerX = cx + 0.22f * u, centerY = cy + 0.24f * u
-                )
-            }
-            BackgroundEffect.SNOW -> {
-                spoke(90.0, 0f, 0.40f * u)
-                spoke(30.0, 0f, 0.40f * u)
-                spoke(150.0, 0f, 0.40f * u)
-                drawCircle(color, radius = 0.06f * u, center = Offset(cx, cy))
-            }
-            BackgroundEffect.RAIN -> {
-                drawArc(
-                    color, startAngle = 180f, sweepAngle = 180f, useCenter = false,
-                    topLeft = Offset(cx - 0.34f * u, cy - 0.38f * u),
-                    size = Size(0.68f * u, 0.52f * u), style = stroke
-                )
-                drawLine(
-                    color,
-                    start = Offset(cx - 0.36f * u, cy - 0.12f * u),
-                    end = Offset(cx + 0.36f * u, cy - 0.12f * u),
-                    strokeWidth = u * 0.09f, cap = StrokeCap.Round
-                )
-                for (dx in listOf(-0.22f, 0f, 0.22f)) {
-                    drawLine(
-                        color,
-                        start = Offset(cx + dx * u, cy + 0.02f * u),
-                        end = Offset(cx + dx * u - 0.05f * u, cy + 0.22f * u),
-                        strokeWidth = u * 0.08f, cap = StrokeCap.Round
-                    )
-                }
-            }
-            BackgroundEffect.SAKURA -> {
-                drawUnit(
-                    pts = petalPts, scaleX = 0.30f * u, scaleY = 0.40f * u,
-                    angle = -20f, filled = false
-                )
-                drawLine(
-                    color,
-                    start = Offset(cx, cy - 0.30f * u),
-                    end = Offset(cx, cy + 0.30f * u),
-                    strokeWidth = u * 0.07f, cap = StrokeCap.Round
-                )
-            }
-            BackgroundEffect.LEAVES -> {
-                drawUnit(
-                    pts = petalPts, scaleX = 0.32f * u, scaleY = 0.42f * u,
-                    angle = 35f, filled = false
-                )
-                drawLine(
-                    color,
-                    start = Offset(cx - 0.18f * u, cy + 0.24f * u),
-                    end = Offset(cx + 0.18f * u, cy - 0.24f * u),
-                    strokeWidth = u * 0.07f, cap = StrokeCap.Round
-                )
-            }
-            BackgroundEffect.FIREFLIES -> {
-                val halo = color.copy(alpha = color.alpha * 0.45f)
-                drawCircle(
-                    halo, radius = 0.17f * u,
-                    center = Offset(cx - 0.18f * u, cy + 0.08f * u), style = stroke
-                )
-                drawCircle(
-                    color, radius = 0.07f * u,
-                    center = Offset(cx - 0.18f * u, cy + 0.08f * u)
-                )
-                drawCircle(
-                    halo, radius = 0.12f * u,
-                    center = Offset(cx + 0.24f * u, cy - 0.20f * u), style = stroke
-                )
-                drawCircle(
-                    color, radius = 0.05f * u,
-                    center = Offset(cx + 0.24f * u, cy - 0.20f * u)
-                )
-            }
-            BackgroundEffect.BUBBLES -> {
-                drawCircle(
-                    color, radius = 0.28f * u,
-                    center = Offset(cx - 0.10f * u, cy + 0.08f * u), style = stroke
-                )
-                drawCircle(
-                    color, radius = 0.15f * u,
-                    center = Offset(cx + 0.22f * u, cy - 0.24f * u), style = stroke
-                )
-                drawCircle(
-                    color, radius = 0.10f * u,
-                    center = Offset(cx - 0.30f * u, cy - 0.26f * u), style = stroke
-                )
-            }
-            BackgroundEffect.EMBERS -> {
-                drawUnit(
-                    pts = flamePts, scaleX = 0.32f * u, scaleY = 0.42f * u, filled = false
-                )
-                drawUnit(
-                    pts = flamePts, scaleX = 0.14f * u, scaleY = 0.18f * u,
-                    filled = true, centerY = cy + 0.16f * u
-                )
-            }
-            BackgroundEffect.TWINKLE -> {
-                drawUnit(
-                    pts = starPts, scaleX = 0.34f * u, scaleY = 0.34f * u,
-                    filled = true, centerX = cx - 0.08f * u, centerY = cy - 0.06f * u
-                )
-                drawUnit(
-                    pts = starPts, scaleX = 0.15f * u, scaleY = 0.15f * u,
-                    filled = true, centerX = cx + 0.26f * u, centerY = cy + 0.22f * u
-                )
-            }
-            BackgroundEffect.HEARTS ->
-                drawUnit(pts = heartPts, scaleX = 0.38f * u, scaleY = 0.38f * u, filled = false)
-            BackgroundEffect.BOKEH -> {
-                drawCircle(
-                    color, radius = 0.34f * u, center = Offset(cx, cy), style = stroke
-                )
-                drawCircle(
-                    color, radius = 0.08f * u,
-                    center = Offset(cx + 0.16f * u, cy - 0.18f * u)
-                )
-            }
-            BackgroundEffect.SHOOTING_STARS -> {
-                drawLine(
-                    color,
-                    start = Offset(cx + 0.34f * u, cy - 0.32f * u),
-                    end = Offset(cx - 0.12f * u, cy + 0.14f * u),
-                    strokeWidth = u * 0.10f, cap = StrokeCap.Round
-                )
-                drawUnit(
-                    pts = starPts, scaleX = 0.14f * u, scaleY = 0.14f * u,
-                    filled = true, centerX = cx + 0.34f * u, centerY = cy - 0.32f * u
-                )
-            }
-            BackgroundEffect.FIREWORKS -> {
-                for (angle in listOf(0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)) {
-                    spoke(angle, 0.13f * u, 0.38f * u)
-                }
-                drawCircle(color, radius = 0.07f * u, center = Offset(cx, cy))
-            }
-            BackgroundEffect.FEATHERS -> {
-                drawUnit(
-                    pts = petalPts, scaleX = 0.20f * u, scaleY = 0.42f * u,
-                    angle = -25f, filled = false
-                )
-                drawLine(
-                    color,
-                    start = Offset(cx - 0.13f * u, cy + 0.30f * u),
-                    end = Offset(cx + 0.13f * u, cy - 0.30f * u),
-                    strokeWidth = u * 0.07f, cap = StrokeCap.Round
-                )
-            }
-            BackgroundEffect.SEASONAL -> {
-                drawRoundRect(
-                    color,
-                    topLeft = Offset(cx - 0.34f * u, cy - 0.28f * u),
-                    size = Size(0.68f * u, 0.58f * u),
-                    cornerRadius = CornerRadius(0.08f * u, 0.08f * u),
-                    style = stroke
-                )
-                drawLine(
-                    color,
-                    start = Offset(cx - 0.34f * u, cy - 0.10f * u),
-                    end = Offset(cx + 0.34f * u, cy - 0.10f * u),
-                    strokeWidth = u * 0.08f, cap = StrokeCap.Round
-                )
-                drawLine(
-                    color,
-                    start = Offset(cx - 0.18f * u, cy - 0.42f * u),
-                    end = Offset(cx - 0.18f * u, cy - 0.28f * u),
-                    strokeWidth = u * 0.08f, cap = StrokeCap.Round
-                )
-                drawLine(
-                    color,
-                    start = Offset(cx + 0.18f * u, cy - 0.42f * u),
-                    end = Offset(cx + 0.18f * u, cy - 0.28f * u),
-                    strokeWidth = u * 0.08f, cap = StrokeCap.Round
-                )
-                for ((dx, dy) in listOf(
-                    -0.18f to 0.08f, 0f to 0.08f, 0.18f to 0.08f,
-                    -0.09f to 0.22f, 0.09f to 0.22f
-                )) {
-                    drawCircle(
-                        color, radius = 0.05f * u,
-                        center = Offset(cx + dx * u, cy + dy * u)
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Backwards-compatible name for the original falling-confetti background. */
 @Composable
 fun ConfettiBackground(
     modifier: Modifier = Modifier,

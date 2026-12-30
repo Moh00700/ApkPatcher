@@ -14,6 +14,7 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +23,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -409,6 +412,7 @@ fun ApkPatcherTheme(
     mode: ThemeMode = ThemeMode.CLASSIC,
     style: ThemeStyle = ThemeStyle.DARK,
     dynamicColor: Boolean = false,
+    textSizePercent: Int = 100,
     content: @Composable () -> Unit
 ) {
     val resolvedStyle = if (style == ThemeStyle.SYSTEM) {
@@ -458,7 +462,15 @@ fun ApkPatcherTheme(
         }
     }
 
-    MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = AppTypography, content = content)
+    val baseDensity = LocalDensity.current
+    val fontScale = (textSizePercent.coerceIn(80, 130) / 100f).let {
+        baseDensity.fontScale * it
+    }
+    CompositionLocalProvider(
+        LocalDensity provides Density(baseDensity.density, fontScale)
+    ) {
+        MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = AppTypography, content = content)
+    }
 }
 
 /** Tabular numbers for counters/timers: digits keep a fixed width so

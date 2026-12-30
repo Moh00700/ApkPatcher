@@ -33,13 +33,13 @@
 
     <!-- Settings rows -->
     <string name="setting_include_third_party">Include third-party classes</string>
-    <string name="setting_include_third_party_sub">Off by default. Shows SDK/library findings for analysis only; they are never auto-patched. Rescan to include them.</string>
+    <string name="setting_include_third_party_sub">Shows SDK/library findings for analysis only; never auto-patched. Rescan to include.</string>
     <string name="setting_auto_select">Auto-select patchable findings</string>
     <string name="setting_auto_select_sub">Pre-check only high-confidence gates; review the rest manually.</string>
     <string name="setting_save_history">Save scan history</string>
     <string name="setting_save_history_sub">Keep recent scans in the local database on this device.</string>
     <string name="setting_learn_per_package">Learn per package</string>
-    <string name="setting_learn_per_package_sub">Remember gates you applied for each app package and pre-check them next scan. Stored only on this device.</string>
+    <string name="setting_learn_per_package_sub">Pre-check gates you applied for this package next scan. Stored on this device.</string>
     <string name="setting_forget_learned">Forget learned packages</string>
     <plurals name="setting_forget_learned_sub">
         <item quantity="one">%1$d package with applied gates remembered.</item>
@@ -47,9 +47,9 @@
     </plurals>
     <string name="setting_battery_aware_particles">Battery-aware particles</string>
     <string name="setting_haptics">Haptics</string>
-    <string name="setting_haptics_sub">Consistent tap feedback: tab and selection ticks, a stronger buzz for confirm and destructive actions.</string>
+    <string name="setting_haptics_sub">Tap feedback for tabs, selections and confirmations.</string>
     <string name="setting_export_diagnostics">Export diagnostics</string>
-    <string name="setting_export_diagnostics_sub">App/device versions, settings, scan statistics and the last patch report as a text file for bug reports. Includes package names, file paths, device model and the keystore fingerprint unless you turn on redaction above.</string>
+    <string name="setting_export_diagnostics_sub">Versions, settings, scan stats and last patch report as a text file. Redaction can strip package names and paths.</string>
     <string name="setting_install_permission">Install permission</string>
     <string name="setting_install_permission_sub">Allow ApkPatcher to install patched APKs.</string>
     <string name="action_clear">Clear</string>
@@ -96,7 +96,7 @@
     <string name="keystore_unlock">Unlock keystore</string>
     <string name="keystore_stop_using">Stop using imported keystore (use device key)</string>
     <string name="keystore_backup_portable_title">Backup &amp; portable signing key</string>
-    <string name="keystore_device_key_note">The built-in device key never leaves Android Keystore, so it cannot be exported: lose it (reinstall, data clear) and APKs it signed can never be updated. Export the unlocked key below, or create a portable key whose .p12 you can back up anywhere and import on any install.</string>
+    <string name="keystore_device_key_note">The built-in device key can never be exported: lose it (reinstall or data clear) and its APKs can never be updated. Export the unlocked key below, or create a portable key you can back up anywhere.</string>
     <string name="keystore_export_password_label">Export password (min 8 chars)</string>
     <string name="keystore_export_action">Export unlocked key (.p12 backup)</string>
     <string name="keystore_portable_password_label">New portable key password (min 8 chars)</string>
@@ -104,9 +104,8 @@
     <string name="keystore_portable_note">Creating a portable key switches signing to a new identity: apps already signed with the device or imported key will need a fresh install (uninstall first) before they can be updated with it.</string>
     <string name="settings_cache_title">Cache</string>
     <string name="settings_clear_cache_title">Clear cache?</string>
-    <string name="settings_clear_cache_body">Imported APK copies, extracted bundles and patcher work files will be deleted, and the currently imported app will be unloaded. Saved history and settings are kept.</string>
+    <string name="settings_clear_cache_body">Imported copies and work files will be deleted and the imported app unloaded. History and settings are kept.</string>
     <string name="action_clear_cache">Clear cache</string>
-    <string name="footer_version">ApkPatcher %1$s</string>
     <string name="footer_local_only">Local-only analyzer &amp; patcher. History stays on this device.</string>
     <string name="splits_choose_title">Choose splits</string>
     <string name="splits_choose_body">Base APK is always included. Excluded splits are skipped by scanning and patching; changing the selection clears the current scan.</string>
@@ -117,16 +116,16 @@
     <string name="setting_dynamic_color">Dynamic color</string>
     <string name="setting_dynamic_color_sub">Use wallpaper colors (Android 12+); overrides the palette themes above.</string>
     <string name="setting_redact_diagnostics">Redact private details in diagnostics</string>
-    <string name="setting_redact_diagnostics_sub">Replace the target package/file name, keystore fingerprint and absolute paths in diagnostics exports. Unredacted exports identify the scanned apps and files.</string>
+    <string name="setting_redact_diagnostics_sub">Strip package names, file paths and the keystore fingerprint from diagnostics exports.</string>
     <string name="setting_check_updates_launch">Check for updates on launch</string>
     <string name="setting_check_updates_now">Check for updates now</string>
     <string name="setting_check_updates_now_sub">Contact GitHub for the latest release.</string>
     <string name="setting_reset_defaults">Reset settings to defaults</string>
-    <string name="setting_reset_defaults_sub">Restore theme, particles, haptics, battery-aware particles, learning and detection defaults. History and learned packages are kept.</string>
+    <string name="setting_reset_defaults_sub">Restore theme, particles, haptics and detection defaults. History is kept.</string>
     <string name="setting_engine_matrix">Engine capability matrix</string>
     <string name="setting_engine_matrix_sub">Which engines auto-patch, and which need manual steps.</string>
-    <string name="setting_update_on">Sends a GitHub release lookup (no account data) when the app starts.</string>
-    <string name="setting_update_off">Off by default: no network call on launch. Enable to check GitHub at startup.</string>
+    <string name="setting_update_on">Checks GitHub for a new release when the app starts.</string>
+    <string name="setting_update_off">Off by default: no network call on launch.</string>
     <string name="setting_update_available_short">v%1$s is available — see the Start tab.</string>
     <string name="matrix_title">Engine capability matrix</string>
     <string name="matrix_subtitle">Auto-patching covers app-owned code; SDK gates are forced at app-owned call sites when present. Manual-only items get evidence and manual steps instead of a rewrite.</string>
@@ -288,7 +287,7 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="action_check">Check</string>
     <string name="action_reset">Reset</string>
     <string name="action_view">View</string>
-    <string name="settings_cache_sub">Imported APK copies, extracted bundles and patcher work files currently use %1$s. Clearing also unloads the currently imported app; saved history and settings are kept.</string>
+    <string name="settings_cache_sub">Imported copies and work files currently use %1$s. Clearing also unloads the imported app.</string>
     <string name="check_mark">✓</string>
     <string name="report_empty_applied">No rewrites were applied.</string>
     <string name="report_empty_skipped">Nothing was skipped.</string>
@@ -320,8 +319,19 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="setting_battery_minimal">Battery at %1$d%% — particles minimal to save power.</string>
     <string name="setting_battery_reduced">Battery at %1$d%% — particles reduced to save power.</string>
     <string name="setting_battery_full">Battery at %1$d%% — particles full.</string>
-    <string name="setting_battery_thins_hint">Thins and dims the ambient effects as the battery drains.</string>
-    <string name="settings_particle_preview">Live preview</string>
+    <string name="setting_battery_thins_hint">Thins and dims effects as the battery drains.</string>
     <string name="settings_dynamic_color_overrides">Wallpaper palette active — palette themes are dimmed until dynamic color is off.</string>
     <string name="settings_theme_selected">%1$s, selected</string>
+    <string name="settings_text_size">Text size</string>
+    <string name="settings_text_size_sub">Scales all text in the app.</string>
+    <string name="settings_glow_hint">Glow applies to Fireflies, Embers, Twinkling stars, Shooting stars and Fireworks.</string>
+    <string name="settings_about_whats_new_title">What\'s new</string>
+    <string name="settings_about_whats_new_sub">Latest changes and fixes</string>
+    <string name="settings_about_update_body">ApkPatcher %1$s is available. Use Check for updates in Preferences above to fetch it.</string>
+    <string name="settings_about_up_to_date">You are running the latest version we know about. Use Check for updates in Preferences above to look again.</string>
+    <string name="settings_about_licenses_title">Open-source licences</string>
+    <string name="settings_about_licenses_sub">Libraries and fonts used by the app</string>
+    <string name="settings_about_github_title">GitHub</string>
+    <string name="settings_about_github_sub">Moh00700/ApkPatcher — source, releases, issues</string>
+    <string name="settings_licenses_body">AndroidX and Jetpack Compose — Apache License 2.0\nKotlin, kotlinx-coroutines and kotlinx-serialization — Apache License 2.0\nRoom and DataStore — Apache License 2.0\nHilt and Dagger — Apache License 2.0\napksig — Apache License 2.0\ndexlib2 (smali) — BSD 3-Clause License\nLucide icons — ISC License\nSpace Grotesk, Manrope and JetBrains Mono fonts — OFL 1.1\n\nFull licence texts ship with each library.</string>
 </resources>

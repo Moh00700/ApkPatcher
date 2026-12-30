@@ -325,9 +325,9 @@ internal fun PatchContent(
                         unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
                         disabledBorderColor = scheme.outline.copy(alpha = 0.35f),
                         cursorColor = scheme.primary,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent
+                        focusedContainerColor = scheme.surface,
+                        unfocusedContainerColor = scheme.surface,
+                        disabledContainerColor = scheme.surface
                     )
                 )
                 if (isHistoryView) {
@@ -431,9 +431,9 @@ internal fun PatchContent(
                         disabledBorderColor = scheme.outline.copy(alpha = 0.35f),
                         errorBorderColor = redColor(),
                         cursorColor = scheme.primary,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent
+                        focusedContainerColor = scheme.surface,
+                        unfocusedContainerColor = scheme.surface,
+                        disabledContainerColor = scheme.surface
                     )
                 )
                 if (isHistoryView) {
@@ -740,8 +740,8 @@ internal fun PatchContent(
                     focusedBorderColor = scheme.primary,
                     unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
                     cursorColor = scheme.primary,
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent
+                    focusedContainerColor = scheme.surface,
+                    unfocusedContainerColor = scheme.surface
                 )
             )
             if (patchGroups.isNotEmpty()) {

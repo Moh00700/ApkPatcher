@@ -215,6 +215,7 @@ class ScannerViewModel @Inject constructor(
     val themeModeState = mutableStateOf(ThemeMode.CLASSIC)
     val themeStyleState = mutableStateOf(ThemeStyle.DARK)
     val dynamicColorState = mutableStateOf(false)
+    val textSizePercentState = mutableIntStateOf(100)
     val saveHistory = mutableStateOf(true)
     val confettiEnabled = mutableStateOf(false)
     val backgroundEffectState = mutableStateOf(BackgroundEffect.CONFETTI)
@@ -382,6 +383,7 @@ class ScannerViewModel @Inject constructor(
             ThemeStyle.DARK
         }
         dynamicColorState.value = s.dynamicColor
+        textSizePercentState.intValue = s.textSizePercent
         checkUpdatesOnLaunch.value = s.checkUpdatesOnLaunch
         userPresets.clear()
         AppJson.decodeOrNull<List<UserPreset>>(s.userPresetsJson)?.let { userPresets.addAll(it) }
@@ -521,7 +523,7 @@ class ScannerViewModel @Inject constructor(
                 withContext(Dispatchers.Main) {
                     availableUpdate.value = update
                     updateCheckStatus.value = update?.let { "Update available: v${it.version}" }
-                        ?: "You're up to date (v${selfVersionString()})"
+                        ?: "You're up to date (${selfVersionString()})"
                     AppLog.info(
                         "updates", "check finished",
                         mapOf("available" to (update != null).toString())
@@ -1128,6 +1130,12 @@ class ScannerViewModel @Inject constructor(
     fun onDynamicColorChange(enabled: Boolean) {
         dynamicColorState.value = enabled
         persistSetting { settingsRepository.set(SettingsKeys.DYNAMIC_COLOR, enabled) }
+    }
+
+    fun onTextSizePercentChange(percent: Int) {
+        val clean = percent.coerceIn(80, 130)
+        textSizePercentState.intValue = clean
+        persistSetting { settingsRepository.set(SettingsKeys.TEXT_SIZE_PERCENT, clean) }
     }
 
     fun onAutoSelectAllChange(enabled: Boolean) {
@@ -2907,13 +2915,7 @@ class ScannerViewModel @Inject constructor(
 
     fun selfVersionString(): String = try {
         val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
-        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.longVersionCode
-        } else {
-            @Suppress("DEPRECATION")
-            info.versionCode.toLong()
-        }
-        "v${info.versionName ?: "?"} ($code)"
+        "v${info.versionName ?: "?"}"
     } catch (_: Throwable) {
         "v?"
     }

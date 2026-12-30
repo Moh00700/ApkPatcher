@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
@@ -28,6 +29,7 @@ object SettingsKeys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val THEME_STYLE = stringPreferencesKey("theme_style")
     val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+    val TEXT_SIZE_PERCENT = intPreferencesKey("text_size_percent")
     val CONFETTI = booleanPreferencesKey("confetti_enabled")
     val BACKGROUND_EFFECT = stringPreferencesKey("background_effect")
     val PARTICLE_SIZE = floatPreferencesKey("particle_size_scale")
@@ -60,6 +62,7 @@ data class TypedSettings(
     val themeMode: String? = null,
     val themeStyle: String? = null,
     val dynamicColor: Boolean = false,
+    val textSizePercent: Int = 100,
     val keystoreLabel: String? = null,
     val checkUpdatesOnLaunch: Boolean = false,
     val userPresetsJson: String? = null
@@ -93,6 +96,7 @@ class SettingsRepository(context: Context) {
             themeMode = prefs[SettingsKeys.THEME_MODE],
             themeStyle = prefs[SettingsKeys.THEME_STYLE],
             dynamicColor = prefs[SettingsKeys.DYNAMIC_COLOR] ?: false,
+            textSizePercent = (prefs[SettingsKeys.TEXT_SIZE_PERCENT] ?: 100).coerceIn(80, 130),
             keystoreLabel = prefs[SettingsKeys.KEYSTORE_LABEL],
             checkUpdatesOnLaunch = prefs[SettingsKeys.CHECK_UPDATES_ON_LAUNCH] ?: false,
             userPresetsJson = prefs[SettingsKeys.USER_PRESETS]

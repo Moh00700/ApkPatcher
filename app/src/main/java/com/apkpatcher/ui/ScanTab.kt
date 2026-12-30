@@ -447,8 +447,8 @@ internal fun ResultsContent(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                         cursorColor = MaterialTheme.colorScheme.primary,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent
+                        focusedContainerColor = scheme.surface,
+                        unfocusedContainerColor = scheme.surface
                     )
                 )
                 Spacer(Modifier.width(8.dp))
@@ -746,8 +746,8 @@ internal fun InstallSourceCard(
                         focusedBorderColor = scheme.primary,
                         unfocusedBorderColor = scheme.outline.copy(alpha = 0.65f),
                         cursorColor = scheme.primary,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent
+                        focusedContainerColor = scheme.surface,
+                        unfocusedContainerColor = scheme.surface
                     )
                 )
                 Spacer(Modifier.height(10.dp))

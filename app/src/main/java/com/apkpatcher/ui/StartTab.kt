@@ -845,7 +845,7 @@ private fun CapabilitiesCard() {
             }
             CapabilityDivider()
             CapabilityRow("Step-by-step fixes", "Exact steps for findings that cannot be auto-patched", blueColor()) {
-                ListIcon(color = it, modifier = Modifier.size(22.dp))
+                ListCheckIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
             CapabilityRow("Patch \u00b7 Rename \u00b7 Install", "Auto-patches gates, renames, changes package ID, signs and installs", purpleColor()) {
