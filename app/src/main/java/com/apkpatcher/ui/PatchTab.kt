@@ -642,7 +642,7 @@ internal fun PatchContent(
                 if (showSavePreset) {
                     AlertDialog(
                         onDismissRequest = { showSavePreset = false },
-                        containerColor = scheme.surface,
+                        containerColor = scheme.surfaceContainerHigh,
                         title = {
                             Text(stringResource(R.string.patch_save_preset_title), color = scheme.onSurface, fontWeight = FontWeight.Normal)
                         },

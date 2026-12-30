@@ -80,7 +80,7 @@
     <string name="settings_theme_title">Theme</string>
     <string name="settings_colour_theme">Colour theme: %1$s</string>
     <string name="settings_style_title">Style</string>
-    <string name="settings_style_sub">Dark, Light or System applies to every theme. System follows your device setting.</string>
+    <string name="settings_style_sub">Dark, Light or System for the Classic theme. System follows your device setting.</string>
     <string name="settings_effect_title">Effect</string>
     <string name="settings_seasonal_note">Seasonal auto picks snow, sakura, leaves, fireworks and more by the date.</string>
     <string name="settings_size_title">Size</string>
@@ -238,6 +238,7 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="empty_no_app_body">Import an APK or bundle to load its info, then scan for premium gate findings.</string>
     <string name="brand_apk">Apk</string>
     <string name="brand_patcher">Patcher</string>
+    <string name="brand_tagline">Patch APKs offline, right on this phone.</string>
     <string name="widget_history_banner">HISTORY VIEW · The APK is not loaded. Reload it to auto-patch, or tap NEW and select a file.</string>
     <string name="widget_reload_scan">Reload APK &amp; scan</string>
     <string name="widget_no_saved_link">No saved file link for this scan. Tap NEW and select it again.</string>
@@ -322,4 +323,5 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="setting_battery_thins_hint">Thins and dims the ambient effects as the battery drains.</string>
     <string name="settings_particle_preview">Live preview</string>
     <string name="settings_dynamic_color_overrides">Wallpaper palette active — palette themes are dimmed until dynamic color is off.</string>
+    <string name="settings_theme_selected">%1$s, selected</string>
 </resources>

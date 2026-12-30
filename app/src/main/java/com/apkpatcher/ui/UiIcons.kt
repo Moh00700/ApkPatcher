@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -828,7 +829,7 @@ fun AmbientBackground(
     val softWhite = if (lightBackground) colorMix(Color.White, accent, 0.34f) else Color.White
     // Seasonal picks depend on the date; re-read it (at most) once a day so
     // a long-running process does not keep yesterday's effect forever.
-    var seasonDay by remember { mutableStateOf(-1) }
+    var seasonDay by remember { mutableIntStateOf(-1) }
     LaunchedEffect(Unit) {
         while (true) {
             val now = Calendar.getInstance()

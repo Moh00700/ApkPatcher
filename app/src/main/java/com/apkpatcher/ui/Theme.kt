@@ -16,8 +16,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -26,6 +28,8 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import com.apkpatcher.R
@@ -113,7 +117,7 @@ internal val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold)
 )
 
-enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT, NORD, AURORA }
+enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT }
 
 fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.CLASSIC -> "Classic"
@@ -126,8 +130,6 @@ fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.CYBER -> "Cyber"
     ThemeMode.SAND -> "Sand"
     ThemeMode.MINT -> "Mint"
-    ThemeMode.NORD -> "Nord"
-    ThemeMode.AURORA -> "Aurora"
 }
 
 enum class ThemeStyle { DARK, LIGHT, SYSTEM }
@@ -139,232 +141,171 @@ fun ThemeStyle.displayName(): String = when (this) {
 }
 
 /**
- * Builds a scheme from one palette (bg/card/card2/border/accent):
- * gray surfaces, tinted accent, dark/light text pairs. Every palette
- * ships dark and light variants so
- * the Dark/Light/System style chips apply to all themes.
+ * One colour theme, mirroring il2patch's Palette data exactly: page
+ * background (bgEnd != bg = soft diagonal gradient), card fills, border,
+ * accent pair, text pair, selection container and the opaque dialog colour.
+ * Named themes force their own Dark/Light variant; Classic follows the
+ * Dark/Light/System style chips.
  */
-private fun paletteScheme(
-    bg: Color, card: Color, card2: Color, border: Color,
-    accent: Color, onAccent: Color, onSurface: Color, onVariant: Color,
-    dark: Boolean
-): androidx.compose.material3.ColorScheme {
-    val error = if (dark) Color(0xFFF2B8B5) else Color(0xFFB3261E)
-    // Tint the selection/track containers toward the accent so chips,
-    // toggle states and slider tracks read clearly against the card surface.
-    val selectedCard = lerp(card, accent, 0.24f)
-    val selectedCard2 = lerp(card2, accent, 0.24f)
-    val scheme = if (dark) {
+internal data class Palette(
+    val bg: Color, val bgEnd: Color,
+    val card: Color, val card2: Color,
+    val border: Color,
+    val primary: Color, val onPrimary: Color,
+    val onSurface: Color, val onVariant: Color,
+    val primaryContainer: Color,
+    val dialog: Color,
+    val dark: Boolean
+)
+
+/** Builds a scheme from one palette (il2patch colour mapping). */
+private fun paletteScheme(p: Palette): androidx.compose.material3.ColorScheme {
+    val error = if (p.dark) Color(0xFFF2B8B5) else Color(0xFFB3261E)
+    val onError = if (p.dark) Color(0xFF601410) else Color(0xFFFFFFFF)
+    val errorContainer = if (p.dark) Color(0xFF3D2323) else Color(0xFFFDECEA)
+    val onErrorContainer = if (p.dark) error else Color(0xFF93000A)
+    val scheme = if (p.dark) {
         darkColorScheme(
-            primary = accent, onPrimary = onAccent,
-            primaryContainer = selectedCard2, onPrimaryContainer = onSurface,
-            secondary = card2, onSecondary = onSurface,
-            secondaryContainer = selectedCard, onSecondaryContainer = onSurface,
-            tertiary = accent, onTertiary = onAccent,
-            tertiaryContainer = selectedCard2, onTertiaryContainer = onSurface,
-            background = bg, onBackground = onSurface,
-            surface = card, onSurface = onSurface,
-            surfaceVariant = card2, onSurfaceVariant = onVariant,
-            outline = border, outlineVariant = border,
-            surfaceDim = bg, surfaceBright = card2,
-            surfaceContainerLowest = bg, surfaceContainerLow = card,
-            surfaceContainer = card, surfaceContainerHigh = card2,
-            surfaceContainerHighest = card2,
+            primary = p.primary, onPrimary = p.onPrimary,
+            primaryContainer = p.primaryContainer, onPrimaryContainer = p.onSurface,
+            secondary = p.card2, onSecondary = p.onSurface,
+            secondaryContainer = p.card, onSecondaryContainer = p.onSurface,
+            tertiary = p.primary, onTertiary = p.onPrimary,
+            tertiaryContainer = p.primaryContainer, onTertiaryContainer = p.onSurface,
+            background = p.bg, onBackground = p.onSurface,
+            surface = p.card, onSurface = p.onSurface,
+            surfaceVariant = p.card2, onSurfaceVariant = p.onVariant,
+            outline = p.border, outlineVariant = p.border,
+            surfaceDim = p.bg, surfaceBright = p.card2,
+            surfaceContainerLowest = p.bg, surfaceContainerLow = p.card,
+            surfaceContainer = p.card, surfaceContainerHigh = p.dialog,
+            surfaceContainerHighest = p.card2,
             scrim = Color.Black,
-            inverseSurface = onSurface, inverseOnSurface = bg, inversePrimary = accent,
-            error = error, onError = Color(0xFF601410),
-            errorContainer = Color(0xFF3D2323), onErrorContainer = error
+            inverseSurface = p.onSurface, inverseOnSurface = p.bg, inversePrimary = p.primary,
+            error = error, onError = onError,
+            errorContainer = errorContainer, onErrorContainer = onErrorContainer
         )
     } else {
         lightColorScheme(
-            primary = accent, onPrimary = onAccent,
-            primaryContainer = selectedCard2, onPrimaryContainer = onSurface,
-            secondary = card2, onSecondary = onSurface,
-            secondaryContainer = selectedCard, onSecondaryContainer = onSurface,
-            tertiary = accent, onTertiary = onAccent,
-            tertiaryContainer = selectedCard2, onTertiaryContainer = onSurface,
-            background = bg, onBackground = onSurface,
-            surface = card, onSurface = onSurface,
-            surfaceVariant = card2, onSurfaceVariant = onVariant,
-            outline = border, outlineVariant = border,
-            surfaceDim = bg, surfaceBright = card2,
-            surfaceContainerLowest = bg, surfaceContainerLow = card,
-            surfaceContainer = card, surfaceContainerHigh = card2,
-            surfaceContainerHighest = card2,
+            primary = p.primary, onPrimary = p.onPrimary,
+            primaryContainer = p.primaryContainer, onPrimaryContainer = p.onSurface,
+            secondary = p.card2, onSecondary = p.onSurface,
+            secondaryContainer = p.card, onSecondaryContainer = p.onSurface,
+            tertiary = p.primary, onTertiary = p.onPrimary,
+            tertiaryContainer = p.primaryContainer, onTertiaryContainer = p.onSurface,
+            background = p.bg, onBackground = p.onSurface,
+            surface = p.card, onSurface = p.onSurface,
+            surfaceVariant = p.card2, onSurfaceVariant = p.onVariant,
+            outline = p.border, outlineVariant = p.border,
+            surfaceDim = p.bg, surfaceBright = p.card2,
+            surfaceContainerLowest = p.bg, surfaceContainerLow = p.card,
+            surfaceContainer = p.card, surfaceContainerHigh = p.dialog,
+            surfaceContainerHighest = p.card2,
             scrim = Color.Black,
-            inverseSurface = onSurface, inverseOnSurface = bg, inversePrimary = accent,
-            error = error, onError = Color(0xFFFFFFFF),
-            errorContainer = Color(0xFFFDECEA), onErrorContainer = Color(0xFF93000A)
+            inverseSurface = p.onSurface, inverseOnSurface = p.bg, inversePrimary = p.primary,
+            error = error, onError = onError,
+            errorContainer = errorContainer, onErrorContainer = onErrorContainer
         )
     }
     return scheme
 }
 
-/** Classic dark — neutral grays with tonal lift: page darker than
- *  cards so surfaces read as raised (cards #303030/#3A3A3A on a #1E1E1E page). */
-private val ClassicDark = paletteScheme(
-    bg = Color(0xFF1E1E1E), card = Color(0xFF303030), card2 = Color(0xFF3A3A3A),
-    border = Color(0xFF4A4A4A), accent = Color(0xFFC4B5FD), onAccent = Color(0xFF1E1B2E),
-    onSurface = Color(0xFFE8E8E8), onVariant = Color(0xFFBFBFBF), dark = true
+// Classic (il2patch UiStyle hard-coded values): Dark = #2B2B2B page with
+// #242424/#303030 cards; Light = white page with pastel cards.
+private val ClassicDarkPalette = Palette(
+    bg = Color(0xFF2B2B2B), bgEnd = Color(0xFF2B2B2B),
+    card = Color(0xFF242424), card2 = Color(0xFF303030),
+    border = Color(0xFF3D3D3D), primary = Color(0xFFC4B5FD), onPrimary = Color(0xFF1E1B2E),
+    onSurface = Color(0xFFE8E8E8), onVariant = Color(0xFFBFBFBF),
+    primaryContainer = Color(0xFF303030), dialog = Color(0xFF303030), dark = true
+)
+private val ClassicLightPalette = Palette(
+    bg = Color(0xFFFFFFFF), bgEnd = Color(0xFFFFFFFF),
+    card = Color(0xFFF2F0FA), card2 = Color(0xFFE8E0F5),
+    border = Color(0xFFCFCFCF), primary = Color(0xFF4A44D6), onPrimary = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1E1B2E), onVariant = Color(0xFF5A5A6A),
+    primaryContainer = Color(0xFFE8E0FF), dialog = Color(0xFFE8E0F5), dark = false
 )
 
-/** Classic light — white page, pastel cards, deep violet accent. */
-private val ClassicLight = paletteScheme(
-    bg = Color(0xFFFFFFFF), card = Color(0xFFF2F0FA), card2 = Color(0xFFE8E0F5),
-    border = Color(0xFFCFCFCF), accent = Color(0xFF4A44D6), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF1E1B2E), onVariant = Color(0xFF5A5A6A), dark = false
+// Named colour themes (il2patch Themes list, values unchanged). Glass and
+// Frost use translucent cards over a gradient page; their dialog colour
+// stays opaque.
+private val GlassPalette = Palette(
+    bg = Color(0xFF171B3D), bgEnd = Color(0xFF0E4452),
+    card = Color(0x1FFFFFFF), card2 = Color(0x33FFFFFF),
+    border = Color(0x45FFFFFF), primary = Color(0xFF9ED8FF), onPrimary = Color(0xFF06243A),
+    onSurface = Color(0xFFF4F7FF), onVariant = Color(0xFFC3CDE3),
+    primaryContainer = Color(0x33FFFFFF), dialog = Color(0xFF232B52), dark = true
+)
+private val FrostPalette = Palette(
+    bg = Color(0xFFE4ECFF), bgEnd = Color(0xFFF3E6FF),
+    card = Color(0x99FFFFFF), card2 = Color(0xCCFFFFFF),
+    border = Color(0x5596A0C8), primary = Color(0xFF4A5BD6), onPrimary = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1B2140), onVariant = Color(0xFF50587A),
+    primaryContainer = Color(0xCCFFFFFF), dialog = Color(0xFFF4F6FF), dark = false
+)
+private val MidnightPalette = Palette(
+    bg = Color(0xFF000000), bgEnd = Color(0xFF000000),
+    card = Color(0xFF0E0E0E), card2 = Color(0xFF1A1A1A),
+    border = Color(0xFF2A2A2A), primary = Color(0xFF8AB4FF), onPrimary = Color(0xFF00122E),
+    onSurface = Color(0xFFEDEDED), onVariant = Color(0xFF9A9A9A),
+    primaryContainer = Color(0xFF1A1A1A), dialog = Color(0xFF141414), dark = true
+)
+private val OceanPalette = Palette(
+    bg = Color(0xFF0B1E2D), bgEnd = Color(0xFF0A2E3E),
+    card = Color(0xFF112B3E), card2 = Color(0xFF17384F),
+    border = Color(0xFF24506B), primary = Color(0xFF5EEAD4), onPrimary = Color(0xFF04201C),
+    onSurface = Color(0xFFE6F4F8), onVariant = Color(0xFF9FBCC9),
+    primaryContainer = Color(0xFF17384F), dialog = Color(0xFF133247), dark = true
+)
+private val ForestPalette = Palette(
+    bg = Color(0xFF101A14), bgEnd = Color(0xFF101A14),
+    card = Color(0xFF16251C), card2 = Color(0xFF1E3326),
+    border = Color(0xFF2F4D3A), primary = Color(0xFF86EFAC), onPrimary = Color(0xFF05210F),
+    onSurface = Color(0xFFE7F3EA), onVariant = Color(0xFFA5BFAE),
+    primaryContainer = Color(0xFF1E3326), dialog = Color(0xFF1A2D21), dark = true
+)
+private val SunsetPalette = Palette(
+    bg = Color(0xFF1F1420), bgEnd = Color(0xFF2E1A16),
+    card = Color(0xFF2A1B2B), card2 = Color(0xFF38222F),
+    border = Color(0xFF54343F), primary = Color(0xFFFFA77A), onPrimary = Color(0xFF2E1100),
+    onSurface = Color(0xFFF7E9E4), onVariant = Color(0xFFCDB0A8),
+    primaryContainer = Color(0xFF38222F), dialog = Color(0xFF331F2F), dark = true
+)
+private val CyberPalette = Palette(
+    bg = Color(0xFF0A0A12), bgEnd = Color(0xFF0A0A12),
+    card = Color(0xFF12121F), card2 = Color(0xFF1B1B2E),
+    border = Color(0xFF3A1F4F), primary = Color(0xFF00F0FF), onPrimary = Color(0xFF001418),
+    onSurface = Color(0xFFEFEFFF), onVariant = Color(0xFFA9A9C8),
+    primaryContainer = Color(0xFF1B1B2E), dialog = Color(0xFF171726), dark = true
+)
+private val SandPalette = Palette(
+    bg = Color(0xFFFBF6EE), bgEnd = Color(0xFFFBF6EE),
+    card = Color(0xFFF1E8D8), card2 = Color(0xFFE8DCC6),
+    border = Color(0xFFD6C7AA), primary = Color(0xFF8A4B14), onPrimary = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF2B2216), onVariant = Color(0xFF6B5B44),
+    primaryContainer = Color(0xFFE8DCC6), dialog = Color(0xFFFBF6EE), dark = false
+)
+private val MintPalette = Palette(
+    bg = Color(0xFFF2FBF6), bgEnd = Color(0xFFF2FBF6),
+    card = Color(0xFFE0F3E8), card2 = Color(0xFFCDE9D9),
+    border = Color(0xFFB5D7C4), primary = Color(0xFF0F766E), onPrimary = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF10261E), onVariant = Color(0xFF456458),
+    primaryContainer = Color(0xFFCDE9D9), dialog = Color(0xFFF2FBF6), dark = false
 )
 
-private val GlassDark = paletteScheme(
-    bg = Color(0xFF171B3D), card = Color(0xFF232B52), card2 = Color(0xFF2C365E),
-    border = Color(0x45FFFFFF), accent = Color(0xFF9ED8FF), onAccent = Color(0xFF06243A),
-    onSurface = Color(0xFFF4F7FF), onVariant = Color(0xFFC3CDE3), dark = true
-)
-
-private val FrostLight = paletteScheme(
-    bg = Color(0xFFE4ECFF), card = Color(0xFFFFFFFF), card2 = Color(0xFFE8E0FF),
-    border = Color(0xFF96A0C8), accent = Color(0xFF4A5BD6), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF1B2140), onVariant = Color(0xFF50587A), dark = false
-)
-
-private val MidnightDark = paletteScheme(
-    bg = Color(0xFF000000), card = Color(0xFF0E0E0E), card2 = Color(0xFF1A1A1A),
-    border = Color(0xFF2A2A2A), accent = Color(0xFF8AB4FF), onAccent = Color(0xFF00122E),
-    onSurface = Color(0xFFEDEDED), onVariant = Color(0xFF9A9A9A), dark = true
-)
-
-private val OceanDark = paletteScheme(
-    bg = Color(0xFF0B1E2D), card = Color(0xFF112B3E), card2 = Color(0xFF17384F),
-    border = Color(0xFF24506B), accent = Color(0xFF5EEAD4), onAccent = Color(0xFF04201C),
-    onSurface = Color(0xFFE6F4F8), onVariant = Color(0xFF9FBCC9), dark = true
-)
-
-private val ForestDark = paletteScheme(
-    bg = Color(0xFF101A14), card = Color(0xFF16251C), card2 = Color(0xFF1E3326),
-    border = Color(0xFF2F4D3A), accent = Color(0xFF86EFAC), onAccent = Color(0xFF05210F),
-    onSurface = Color(0xFFE7F3EA), onVariant = Color(0xFFA5BFAE), dark = true
-)
-
-private val SunsetDark = paletteScheme(
-    bg = Color(0xFF1F1420), card = Color(0xFF2A1B2B), card2 = Color(0xFF38222F),
-    border = Color(0xFF54343F), accent = Color(0xFFFFA77A), onAccent = Color(0xFF2E1100),
-    onSurface = Color(0xFFF7E9E4), onVariant = Color(0xFFCDB0A8), dark = true
-)
-
-private val CyberDark2 = paletteScheme(
-    bg = Color(0xFF0A0A12), card = Color(0xFF12121F), card2 = Color(0xFF1B1B2E),
-    border = Color(0xFF3A1F4F), accent = Color(0xFF00F0FF), onAccent = Color(0xFF001418),
-    onSurface = Color(0xFFEFEFFF), onVariant = Color(0xFFA9A9C8), dark = true
-)
-
-private val SandLight = paletteScheme(
-    bg = Color(0xFFFBF6EE), card = Color(0xFFF1E8D8), card2 = Color(0xFFE8DCC6),
-    border = Color(0xFFD6C7AA), accent = Color(0xFF8A4B14), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF2B2216), onVariant = Color(0xFF6B5B44), dark = false
-)
-
-private val MintLight = paletteScheme(
-    bg = Color(0xFFF2FBF6), card = Color(0xFFE0F3E8), card2 = Color(0xFFCDE9D9),
-    border = Color(0xFFB5D7C4), accent = Color(0xFF0F766E), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF10261E), onVariant = Color(0xFF456458), dark = false
-)
-
-/** Nord — cool arctic blue-gray surfaces with an icy blue accent. */
-private val NordDark = paletteScheme(
-    bg = Color(0xFF0F1419), card = Color(0xFF1A2129), card2 = Color(0xFF24303C),
-    border = Color(0xFF3B4A5A), accent = Color(0xFF88C0D0), onAccent = Color(0xFF0B1B20),
-    onSurface = Color(0xFFECEFF4), onVariant = Color(0xFFA7B4C2), dark = true
-)
-
-/** Aurora — deep night sky surfaces with a violet accent. */
-private val AuroraDark = paletteScheme(
-    bg = Color(0xFF0B0F1A), card = Color(0xFF131A2B), card2 = Color(0xFF1C2540),
-    border = Color(0xFF33406A), accent = Color(0xFFB18CFF), onAccent = Color(0xFF160B2E),
-    onSurface = Color(0xFFEEF0FF), onVariant = Color(0xFFA8B0D0), dark = true
-)
-
-// Light/dark counterparts so the Dark/Light/System style applies to every
-// palette, in the same hue family as its sibling variant.
-
-private val GlassLight = paletteScheme(
-    bg = Color(0xFFEAF2FF), card = Color(0xFFFFFFFF), card2 = Color(0xFFDCE9FF),
-    border = Color(0xFFB9CBE8), accent = Color(0xFF1D4ED8), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF17233F), onVariant = Color(0xFF54648A), dark = false
-)
-
-private val FrostDark = paletteScheme(
-    bg = Color(0xFF0F1B33), card = Color(0xFF16263F), card2 = Color(0xFF1E3352),
-    border = Color(0xFF33507A), accent = Color(0xFF93B4FF), onAccent = Color(0xFF0A1E3D),
-    onSurface = Color(0xFFE8EFFF), onVariant = Color(0xFFA9BEDD), dark = true
-)
-
-private val MidnightLight = paletteScheme(
-    bg = Color(0xFFF2F4F8), card = Color(0xFFFFFFFF), card2 = Color(0xFFE4E7EF),
-    border = Color(0xFFC6CBD8), accent = Color(0xFF2B4ACB), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF111318), onVariant = Color(0xFF565E6E), dark = false
-)
-
-private val OceanLight = paletteScheme(
-    bg = Color(0xFFE6F4F1), card = Color(0xFFFFFFFF), card2 = Color(0xFFD3ECE5),
-    border = Color(0xFFA9CFC2), accent = Color(0xFF0F766E), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF0C2B26), onVariant = Color(0xFF47665E), dark = false
-)
-
-private val ForestLight = paletteScheme(
-    bg = Color(0xFFEDF7EE), card = Color(0xFFFFFFFF), card2 = Color(0xFFD9EEDC),
-    border = Color(0xFFAECFB4), accent = Color(0xFF15803D), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF12261A), onVariant = Color(0xFF4A6650), dark = false
-)
-
-private val SunsetLight = paletteScheme(
-    bg = Color(0xFFFDF0E9), card = Color(0xFFFFFFFF), card2 = Color(0xFFFBE3D3),
-    border = Color(0xFFEBC4AC), accent = Color(0xFFC2410C), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF33150A), onVariant = Color(0xFF7A5546), dark = false
-)
-
-private val CyberLight = paletteScheme(
-    bg = Color(0xFFEEF0FF), card = Color(0xFFFFFFFF), card2 = Color(0xFFE0E4FF),
-    border = Color(0xFFB9C0EC), accent = Color(0xFF0E7490), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF141433), onVariant = Color(0xFF55557A), dark = false
-)
-
-private val SandDark = paletteScheme(
-    bg = Color(0xFF211A12), card = Color(0xFF2D2417), card2 = Color(0xFF3A2E1E),
-    border = Color(0xFF5A4832), accent = Color(0xFFF2B25C), onAccent = Color(0xFF2B1A05),
-    onSurface = Color(0xFFF7EEDD), onVariant = Color(0xFFCBB79A), dark = true
-)
-
-private val MintDark = paletteScheme(
-    bg = Color(0xFF0C1F19), card = Color(0xFF122B22), card2 = Color(0xFF18392C),
-    border = Color(0xFF28543F), accent = Color(0xFF5EEAD4), onAccent = Color(0xFF04201C),
-    onSurface = Color(0xFFE2F5EA), onVariant = Color(0xFFA3C4B1), dark = true
-)
-
-private val NordLight = paletteScheme(
-    bg = Color(0xFFECEFF4), card = Color(0xFFFFFFFF), card2 = Color(0xFFE5E9F0),
-    border = Color(0xFFC3CCD8), accent = Color(0xFF33748C), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF232A35), onVariant = Color(0xFF5B6779), dark = false
-)
-
-private val AuroraLight = paletteScheme(
-    bg = Color(0xFFF0EEFF), card = Color(0xFFFFFFFF), card2 = Color(0xFFE4DEFF),
-    border = Color(0xFFC4B8F2), accent = Color(0xFF6D28D9), onAccent = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF1E1548), onVariant = Color(0xFF554E7A), dark = false
-)
-
-// Expressive shape scale: rounder than the M3 baseline but capped so
-// dialogs and sheets stay grounded (extraSmall 12 / small 16 /
-// medium 20 / large 24 / extraLarge 28). Pill buttons keep their own
-// explicit 28dp/50dp shapes at the call sites.
+// il2patch design-token radii: compact controls 10, fields 14, pills and
+// accent cards 20, cards 24, dialogs and pill buttons 28. Call sites also
+// set explicit radii from the same tokens.
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(16.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(20.dp),
     large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val SpaceGroteskFontFamily = FontFamily(
+internal val SpaceGroteskFontFamily = FontFamily(
     Font(R.font.space_grotesk_bold, FontWeight.Bold),
     Font(R.font.space_grotesk_bold, FontWeight.ExtraBold),
     Font(R.font.space_grotesk_bold, FontWeight.Black)
@@ -372,6 +313,7 @@ private val SpaceGroteskFontFamily = FontFamily(
 
 private val ManropeFontFamily = FontFamily(
     Font(R.font.manrope_regular, FontWeight.Normal),
+    Font(R.font.manrope_semibold, FontWeight.Medium),
     Font(R.font.manrope_semibold, FontWeight.SemiBold),
     Font(R.font.manrope_bold, FontWeight.Bold),
     Font(R.font.manrope_extrabold, FontWeight.ExtraBold)
@@ -387,7 +329,8 @@ private val AppTypography: Typography = Typography().let { base ->
         headlineSmall = base.headlineSmall.copy(fontFamily = SpaceGroteskFontFamily),
         titleLarge = base.titleLarge.copy(
             fontFamily = SpaceGroteskFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.01).em
         ),
         titleMedium = base.titleMedium.copy(
             fontFamily = SpaceGroteskFontFamily,
@@ -403,15 +346,18 @@ private val AppTypography: Typography = Typography().let { base ->
         // interactive labels sit at Medium/SemiBold for emphasis.
         bodyLarge = base.bodyLarge.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Normal
+            fontWeight = FontWeight.Normal,
+            lineHeight = 18.4.sp
         ),
         bodyMedium = base.bodyMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Normal
+            fontWeight = FontWeight.Normal,
+            lineHeight = 16.1.sp
         ),
         bodySmall = base.bodySmall.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Normal
+            fontWeight = FontWeight.Normal,
+            lineHeight = 14.4.sp
         ),
         labelLarge = base.labelLarge.copy(
             fontFamily = ManropeFontFamily,
@@ -419,7 +365,7 @@ private val AppTypography: Typography = Typography().let { base ->
         ),
         labelMedium = base.labelMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.SemiBold
         ),
         labelSmall = base.labelSmall.copy(
             fontFamily = ManropeFontFamily,
@@ -428,23 +374,35 @@ private val AppTypography: Typography = Typography().let { base ->
     )
 }
 
-/** Returns the real brand scheme for a theme and Dark/Light style; also used
- *  by the theme picker previews so swatches always match the applied palette. */
+/** The palette for a theme: Classic follows the Dark/Light style, named
+ *  themes force their own variant (the [dark] argument is ignored for them). */
+internal fun paletteFor(mode: ThemeMode, dark: Boolean): Palette = when (mode) {
+    ThemeMode.CLASSIC -> if (dark) ClassicDarkPalette else ClassicLightPalette
+    ThemeMode.GLASS -> GlassPalette
+    ThemeMode.FROST -> FrostPalette
+    ThemeMode.MIDNIGHT -> MidnightPalette
+    ThemeMode.OCEAN -> OceanPalette
+    ThemeMode.FOREST -> ForestPalette
+    ThemeMode.SUNSET -> SunsetPalette
+    ThemeMode.CYBER -> CyberPalette
+    ThemeMode.SAND -> SandPalette
+    ThemeMode.MINT -> MintPalette
+}
+
+/** Returns the real brand scheme for a theme and Dark/Light style. */
 internal fun paletteSchemeFor(mode: ThemeMode, dark: Boolean): androidx.compose.material3.ColorScheme =
-    when (mode) {
-        ThemeMode.CLASSIC -> if (dark) ClassicDark else ClassicLight
-        ThemeMode.GLASS -> if (dark) GlassDark else GlassLight
-        ThemeMode.FROST -> if (dark) FrostDark else FrostLight
-        ThemeMode.MIDNIGHT -> if (dark) MidnightDark else MidnightLight
-        ThemeMode.OCEAN -> if (dark) OceanDark else OceanLight
-        ThemeMode.FOREST -> if (dark) ForestDark else ForestLight
-        ThemeMode.SUNSET -> if (dark) SunsetDark else SunsetLight
-        ThemeMode.CYBER -> if (dark) CyberDark2 else CyberLight
-        ThemeMode.SAND -> if (dark) SandDark else SandLight
-        ThemeMode.MINT -> if (dark) MintDark else MintLight
-        ThemeMode.NORD -> if (dark) NordDark else NordLight
-        ThemeMode.AURORA -> if (dark) AuroraDark else AuroraLight
+    paletteScheme(paletteFor(mode, dark))
+
+/** Page background brush: a soft top-left to bottom-right gradient when the
+ *  palette defines two background colours, otherwise the solid colour. */
+internal fun paletteBackgroundBrush(mode: ThemeMode, dark: Boolean): Brush {
+    val p = paletteFor(mode, dark)
+    return if (p.bg == p.bgEnd) {
+        SolidColor(p.bg)
+    } else {
+        Brush.linearGradient(listOf(p.bg, p.bgEnd), start = Offset.Zero, end = Offset.Infinite)
     }
+}
 
 @Composable
 fun ApkPatcherTheme(

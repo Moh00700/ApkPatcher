@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,9 +40,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
@@ -49,7 +52,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import java.util.Locale
 import com.apkpatcher.InstalledAppItem
 import com.apkpatcher.R
 import com.apkpatcher.analyzer.AnalysisResult
@@ -387,14 +393,21 @@ fun ScannerScreen(
     // Measured phone-nav height + breathing room replaces the old fixed
     // 100dp reserve. Scaffold's content padding already includes the system
     // nav-bar inset, so adding it here would reserve it twice.
-    var navHeightDp by remember { mutableStateOf(100) }
+    var navHeightDp by remember { mutableIntStateOf(100) }
     val bottomReserveDp = if (!isExpanded) navHeightDp + 10 else 0
+    val styleDark = when (themeStyle) {
+        ThemeStyle.DARK -> true
+        ThemeStyle.LIGHT -> false
+        ThemeStyle.SYSTEM -> isSystemInDarkTheme()
+    }
 
     // No Scaffold bottomBar: the phone navbar is overlaid inside the content
     // Box below so its transparent pill truly shows the page/particles
     // behind it (the Scaffold slot paints its own background).
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background
+        // Transparent: the content Box paints the palette background
+        // (solid, or the il2patch diagonal gradient for two-colour themes).
+        containerColor = Color.Transparent
     ) { padding ->
         Row(
             modifier = Modifier
@@ -417,6 +430,13 @@ fun ScannerScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .background(
+                        if (dynamicColor) {
+                            SolidColor(MaterialTheme.colorScheme.background)
+                        } else {
+                            paletteBackgroundBrush(themeMode, styleDark)
+                        }
+                    )
             ) {
             AmbientBackground(
                 Modifier.fillMaxSize(),
@@ -700,7 +720,6 @@ fun ScannerScreen(
                         onHistory = onHistoryTab,
                         onSettings = onSettingsTab,
                         patchCount = results.count { isChosen(it) },
-                        glass = themeMode == ThemeMode.GLASS,
                         onHeightChanged = { navHeightDp = it }
                     )
                 }
@@ -753,10 +772,19 @@ fun ScannerScreen(
 @Composable
 private fun BrandingHeader() {
     val scheme = MaterialTheme.colorScheme
+    // il2patch header: centred logo + title, gradient on the first word,
+    // tagline underneath.
+    val gradient = Brush.linearGradient(
+        listOf(
+            lerp(scheme.primary, Color.White, 0.35f),
+            scheme.primary,
+            lerp(scheme.background, scheme.primary, 0.8f)
+        )
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -779,11 +807,30 @@ private fun BrandingHeader() {
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(stringResource(R.string.brand_apk), color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
-                Text(stringResource(R.string.brand_patcher), color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
-            }
+            Text(
+                stringResource(R.string.brand_apk),
+                brush = gradient,
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
+                letterSpacing = (-0.02).em
+            )
+            Text(
+                stringResource(R.string.brand_patcher),
+                color = scheme.onSurface,
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
+                letterSpacing = (-0.02).em
+            )
         }
+        Text(
+            stringResource(R.string.brand_tagline),
+            color = scheme.onSurfaceVariant,
+            fontSize = 15.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp)
+        )
     }
 }
 
@@ -816,8 +863,28 @@ private fun CompactHeader(title: String) {
         }
         Spacer(Modifier.width(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(stringResource(R.string.brand_apk), color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 17.sp)
-            Text(stringResource(R.string.brand_patcher), color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 17.sp)
+            Text(
+                stringResource(R.string.brand_apk),
+                brush = Brush.linearGradient(
+                    listOf(
+                        lerp(scheme.primary, Color.White, 0.35f),
+                        scheme.primary,
+                        lerp(scheme.background, scheme.primary, 0.8f)
+                    )
+                ),
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                letterSpacing = (-0.01).em
+            )
+            Text(
+                stringResource(R.string.brand_patcher),
+                color = scheme.onSurface,
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                letterSpacing = (-0.01).em
+            )
         }
         Spacer(Modifier.weight(1f))
         Text(title, color = scheme.onSurfaceVariant, fontWeight = FontWeight.Medium, fontSize = 13.sp)
@@ -827,10 +894,10 @@ private fun CompactHeader(title: String) {
 @Composable
 fun SectionLabel(text: String) {
     Text(
-        text,
+        text.uppercase(Locale.getDefault()),
         modifier = Modifier.semantics { heading() },
-        color = MaterialTheme.colorScheme.onSurface,
-        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, letterSpacing = 0.12.em)
     )
 }
 

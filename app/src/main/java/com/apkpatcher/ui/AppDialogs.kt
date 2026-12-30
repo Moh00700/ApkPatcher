@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,7 +56,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -65,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.AnalysisResult
 import com.apkpatcher.analyzer.decodeAppIcon
@@ -628,8 +637,10 @@ fun SettingsContent(
                 Text(
                     stringResource(R.string.settings_theme_title),
                     color = scheme.onSurface,
+                    fontFamily = SpaceGroteskFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp
+                    fontSize = 22.sp,
+                    letterSpacing = (-0.01).em
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -638,24 +649,23 @@ fun SettingsContent(
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.height(14.dp))
-                for (row in ThemeMode.entries.chunked(4)) {
+                for (row in ThemeMode.entries.chunked(5)) {
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         row.forEach { mode ->
-                            ThemeChoice(
+                            ThemeDotChoice(
                                 option = mode,
                                 current = themeMode,
-                                dark = resolvedDark,
                                 enabled = !dynamicColor,
                                 onSelect = { mode -> haptics(AppHaptic.SELECT); onThemeModeChange(mode) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        if (row.size < 4) {
-                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        if (row.size < 5) {
+                            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -667,6 +677,7 @@ fun SettingsContent(
                         fontSize = 11.sp
                     )
                 }
+                if (themeMode == ThemeMode.CLASSIC) {
                 Spacer(Modifier.height(18.dp))
                 Text(
                     stringResource(R.string.settings_style_title),
@@ -704,6 +715,7 @@ fun SettingsContent(
                         onSelect = { style -> haptics(AppHaptic.SELECT); onThemeStyleChange(style) },
                         modifier = Modifier.weight(1f)
                     )
+                }
                 }
                 PreferenceDivider()
                 PreferenceRow(
@@ -759,7 +771,13 @@ fun SettingsContent(
                                 .fillMaxWidth()
                                 .height(132.dp)
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(scheme.background)
+                                .background(
+                                    if (dynamicColor) {
+                                        SolidColor(scheme.background)
+                                    } else {
+                                        paletteBackgroundBrush(themeMode, resolvedDark)
+                                    }
+                                )
                                 .border(1.dp, scheme.outlineVariant, RoundedCornerShape(20.dp))
                         ) {
                             AmbientBackground(
@@ -971,7 +989,7 @@ fun SettingsContent(
                 if (showResetConfirm) {
                     AlertDialog(
                         onDismissRequest = { showResetConfirm = false },
-                        containerColor = scheme.surface,
+                        containerColor = scheme.surfaceContainerHigh,
                         title = {
                             Text(
                                 stringResource(R.string.settings_reset_title),
@@ -1294,7 +1312,7 @@ fun SplitPickerDialog(
     val included = splits.count { !it.excluded }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = scheme.surface,
+        containerColor = scheme.surfaceContainerHigh,
         title = { Text(stringResource(R.string.splits_choose_title), color = scheme.onSurface, fontWeight = FontWeight.Normal) },
         text = {
             Column {
@@ -1404,18 +1422,18 @@ private fun PreferenceRow(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(38.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(scheme.surfaceVariant),
+                .background(accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             icon(accent)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
+            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.5.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.width(10.dp))
         Switch(
@@ -1452,18 +1470,18 @@ private fun PreferenceActionRow(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(38.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(scheme.surfaceVariant),
+                .background(accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             icon(accent)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = scheme.onSurface, fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
+            Text(title, color = scheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
+            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.5.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.width(6.dp))
         TextButton(onClick = onClick) {
@@ -1489,8 +1507,8 @@ private fun ParticleSliderRow(
             Text(
                 title,
                 color = scheme.onSurface,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp,
                 modifier = Modifier.weight(1f)
             )
             Box(
@@ -1503,7 +1521,7 @@ private fun ParticleSliderRow(
                 Text(
                     stringResource(R.string.percent_format, percent),
                     color = scheme.onPrimary,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 12.sp,
                     maxLines = 1
                 )
@@ -1512,7 +1530,12 @@ private fun ParticleSliderRow(
         Slider(
             value = value,
             onValueChange = onValueChange,
-            valueRange = valueRange
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = scheme.primary,
+                activeTrackColor = scheme.primary,
+                inactiveTrackColor = scheme.primary.copy(alpha = 0.2f)
+            )
         )
     }
 }
@@ -1531,10 +1554,10 @@ private fun EffectChoice(
         modifier = modifier
             .height(94.dp)
             .clip(shape)
-            .background(scheme.surfaceVariant.copy(alpha = 0.55f))
+            .background(if (selected) scheme.primary else Color.Transparent)
             .border(
                 if (selected) 2.dp else 1.dp,
-                if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f),
+                if (selected) scheme.primary else scheme.outline,
                 shape
             )
             .clickable { onSelect(option) }
@@ -1547,15 +1570,15 @@ private fun EffectChoice(
         ) {
             ParticleEffectIcon(
                 effect = option,
-                color = if (selected) scheme.primary
-                else scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                color = if (selected) scheme.onPrimary
+                else scheme.onSurfaceVariant,
                 modifier = Modifier.size(30.dp)
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 option.label,
-                color = scheme.primary,
-                fontWeight = FontWeight.Normal,
+                color = if (selected) scheme.onPrimary else scheme.onSurface,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 fontSize = 11.5.sp,
                 lineHeight = 13.sp,
                 maxLines = 2,
@@ -1585,73 +1608,98 @@ private fun ThemeStyleChoice(
     Box(
         modifier = modifier
             .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) scheme.primary else scheme.surfaceVariant)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (selected) scheme.primary else Color.Transparent)
             .border(
                 1.dp,
-                if (selected) scheme.primary else scheme.outlineVariant,
-                RoundedCornerShape(12.dp)
+                if (selected) scheme.primary else scheme.outline,
+                RoundedCornerShape(24.dp)
             )
             .clickable { onSelect(option) },
         contentAlignment = Alignment.Center
     ) {
         Text(
             option.displayName(),
-            color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-            fontWeight = FontWeight.Normal,
-            fontSize = 12.5.sp
+            color = if (selected) scheme.onPrimary else scheme.onSurface,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp
         )
     }
 }
 
 @Composable
-private fun ThemeChoice(
+private fun ThemeDotChoice(
     option: ThemeMode,
     current: ThemeMode,
-    dark: Boolean,
     enabled: Boolean,
     onSelect: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val selected = option == current
-    val shape = RoundedCornerShape(24.dp)
-    Box(
+    // il2patch dot: gradient page on top, card bottom-left, accent
+    // bottom-right; selected gets a ring with a filled centre check.
+    val pal = paletteFor(option, dark = true)
+    val name = option.displayName()
+    val cd = if (selected) stringResource(R.string.settings_theme_selected, name) else name
+    Column(
         modifier = modifier
-            .height(92.dp)
-            .clip(shape)
-            .background(scheme.surfaceVariant.copy(alpha = 0.55f))
-            .border(
-                if (selected) 2.dp else 1.dp,
-                if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f),
-                shape
-            )
             .then(if (enabled) Modifier.clickable { onSelect(option) } else Modifier)
             .then(if (enabled) Modifier else Modifier.alpha(0.45f))
+            .semantics { contentDescription = cd },
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 13.dp, bottom = 9.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            ThemePreviewCircle(option, selected, dark)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                option.displayName(),
-                color = if (selected) scheme.primary else scheme.onSurfaceVariant,
-                fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
-                maxLines = 1
+        Canvas(Modifier.size(52.dp)) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = size.minDimension / 2f - 4.dp.toPx()
+            clipPath(Path().apply { addOval(Rect(cx - r, cy - r, cx + r, cy + r)) }) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(pal.bg, pal.bgEnd),
+                        start = Offset(cx - r, cy - r),
+                        end = Offset(cx + r, cy)
+                    ),
+                    topLeft = Offset(cx - r, cy - r),
+                    size = Size(2f * r, r)
+                )
+                drawRect(pal.card2, topLeft = Offset(cx - r, cy), size = Size(r, r))
+                drawRect(pal.primary, topLeft = Offset(cx, cy), size = Size(r, r))
+            }
+            drawCircle(
+                color = scheme.outline,
+                radius = r,
+                center = Offset(cx, cy),
+                style = Stroke(1.dp.toPx())
             )
+            if (selected) {
+                drawCircle(
+                    color = scheme.primary,
+                    radius = r + 3.dp.toPx(),
+                    center = Offset(cx, cy),
+                    style = Stroke(3.dp.toPx())
+                )
+                drawCircle(color = scheme.primary, radius = r * 0.38f, center = Offset(cx, cy))
+                val check = Path().apply {
+                    moveTo(cx - r * 0.18f, cy + r * 0.02f)
+                    lineTo(cx - r * 0.05f, cy + r * 0.17f)
+                    lineTo(cx + r * 0.20f, cy - r * 0.17f)
+                }
+                drawPath(
+                    check,
+                    color = scheme.onPrimary,
+                    style = Stroke(width = r * 0.12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
         }
-        if (selected) {
-            ChoiceCheckBadge(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(7.dp)
-            )
-        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            name,
+            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = 11.sp,
+            maxLines = 1
+        )
     }
 }
 
@@ -1662,46 +1710,15 @@ private fun ChoiceCheckBadge(modifier: Modifier = Modifier) {
         modifier = modifier
             .size(20.dp)
             .clip(RoundedCornerShape(50.dp))
-            .background(scheme.primary),
+            .background(scheme.onPrimary),
         contentAlignment = Alignment.Center
     ) {
         Text(
             stringResource(R.string.check_mark),
-            color = scheme.onPrimary,
+            color = scheme.primary,
             fontWeight = FontWeight.Normal,
             fontSize = 11.sp,
             maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun ThemePreviewCircle(mode: ThemeMode, selected: Boolean, dark: Boolean) {
-    // Derive the swatch from the real Dark/Light palette so previews match
-    // what the theme will actually look like.
-    val preview = paletteSchemeFor(mode, dark)
-    val colors = listOf(
-        preview.background,
-        preview.primaryContainer,
-        preview.surface,
-        preview.primary
-    )
-    val scheme = MaterialTheme.colorScheme
-    Canvas(Modifier.size(40.dp)) {
-        val topLeft = Offset.Zero
-        // bottom-right, bottom-left, top-left, top-right quadrants
-        drawArc(colors[3], 0f, 90f, true, topLeft, size)
-        drawArc(colors[2], 90f, 90f, true, topLeft, size)
-        drawArc(colors[0], 180f, 90f, true, topLeft, size)
-        drawArc(colors[1], 270f, 90f, true, topLeft, size)
-        drawCircle(
-            color = if (selected) scheme.primary else scheme.outlineVariant,
-            radius = size.minDimension / 2f - size.minDimension * 0.04f,
-            center = Offset(size.width / 2f, size.height / 2f),
-            style = Stroke(
-                width = if (selected) size.minDimension * 0.09f
-                else size.minDimension * 0.045f
-            )
         )
     }
 }

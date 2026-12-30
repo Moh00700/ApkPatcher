@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -32,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.apkpatcher.R
 import androidx.compose.ui.text.font.FontWeight
@@ -49,11 +52,12 @@ internal fun BottomNav(
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     patchCount: Int = 0,
-    glass: Boolean = false,
     onHeightChanged: ((Int) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    val barShape = RoundedCornerShape(36.dp)
+    // il2patch floating pill bar: 28dp corners over the card2 surface
+    // (translucent for Glass/Frost, so the gradient page shows through).
+    val barShape = RoundedCornerShape(28.dp)
     val density = LocalDensity.current
     Box(
         modifier = Modifier
@@ -62,7 +66,7 @@ internal fun BottomNav(
             // already insets the whole screen by the system-bar height, so
             // adding it again floated the pill a full bar-height too high
             // with an empty strip underneath.
-            .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp)
+            .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp)
             .onGloballyPositioned { coords ->
                 onHeightChanged?.invoke(with(density) { coords.size.height.toDp().value.toInt() })
             }
@@ -71,16 +75,8 @@ internal fun BottomNav(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(barShape)
-                .then(
-                    if (glass) {
-                        // Tinted translucent surface only: blurring this Row
-                        // would also blur the icons and labels inside it.
-                        Modifier.background(scheme.surface.copy(alpha = 0.82f))
-                    } else {
-                        Modifier.background(scheme.surface.copy(alpha = 0.0f))
-                    }
-                )
-                .border(1.dp, scheme.outline.copy(alpha = 0.55f), barShape)
+                .background(scheme.surfaceVariant)
+                .border(1.dp, scheme.outline, barShape)
                 .padding(horizontal = 6.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -90,14 +86,14 @@ internal fun BottomNav(
                 selectedTab = selected,
                 label = stringResource(R.string.nav_start),
                 onClick = onStart
-            ) { color -> HomeIcon(color = color, modifier = Modifier.size(23.dp)) }
+            ) { color -> Icon(painterResource(R.drawable.ic_nav_start), contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.SCAN,
                 selectedTab = selected,
                 label = stringResource(R.string.nav_scan),
                 onClick = onScanTab
-            ) { color -> SearchIcon(color = color, modifier = Modifier.size(23.dp)) }
+            ) { color -> Icon(painterResource(R.drawable.ic_nav_find), contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.PATCH,
@@ -105,21 +101,21 @@ internal fun BottomNav(
                 label = stringResource(R.string.nav_patch),
                 badgeCount = patchCount,
                 onClick = onPatch
-            ) { color -> WrenchIcon(color = color, modifier = Modifier.size(23.dp)) }
+            ) { color -> Icon(painterResource(R.drawable.ic_nav_patch), contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.HISTORY,
                 selectedTab = selected,
                 label = stringResource(R.string.nav_history),
                 onClick = onHistory
-            ) { color -> ClockIcon(color = color, modifier = Modifier.size(23.dp)) }
+            ) { color -> Icon(painterResource(R.drawable.ic_nav_history), contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) }
             BottomNavItem(
                 modifier = Modifier.weight(1f),
                 tab = BottomTab.SETTINGS,
                 selectedTab = selected,
                 label = stringResource(R.string.nav_settings),
                 onClick = onSettings
-            ) { color -> GearIcon(color = color, modifier = Modifier.size(23.dp)) }
+            ) { color -> Icon(painterResource(R.drawable.ic_nav_settings), contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) }
         }
     }
 }
@@ -139,7 +135,7 @@ private fun BottomNavItem(
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pillColor by animateColorAsState(
-        if (selected) scheme.onSurface.copy(alpha = 0.12f) else Color.Transparent,
+        if (selected) lerp(scheme.surfaceVariant, scheme.primary, 0.3f) else Color.Transparent,
         label = "navPill"
     )
     val iconColor by animateColorAsState(
@@ -205,8 +201,8 @@ private fun BottomNavItem(
         Spacer(Modifier.height(3.dp))
         Text(
             label,
-            color = if (selected) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.85f),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.85f),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             fontSize = 11.sp
         )
     }
@@ -230,20 +226,20 @@ internal fun SideNavRail(
         containerColor = scheme.surfaceVariant
     ) {
         SideNavRailItem(BottomTab.START, selected, stringResource(R.string.nav_start), onStart) { color ->
-            HomeIcon(color = color, modifier = Modifier.size(23.dp))
+            Icon(painterResource(R.drawable.ic_nav_start), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
         }
         SideNavRailItem(BottomTab.SCAN, selected, stringResource(R.string.nav_scan), onScanTab) { color ->
-            SearchIcon(color = color, modifier = Modifier.size(23.dp))
+            Icon(painterResource(R.drawable.ic_nav_find), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
         }
         SideNavRailItem(BottomTab.PATCH, selected, stringResource(R.string.nav_patch), onPatch, patchCount) { color ->
-            WrenchIcon(color = color, modifier = Modifier.size(23.dp))
+            Icon(painterResource(R.drawable.ic_nav_patch), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
         }
         SideNavRailItem(BottomTab.HISTORY, selected, stringResource(R.string.nav_history), onHistory) { color ->
-            ClockIcon(color = color, modifier = Modifier.size(23.dp))
+            Icon(painterResource(R.drawable.ic_nav_history), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
         }
         Spacer(Modifier.weight(1f))
         SideNavRailItem(BottomTab.SETTINGS, selected, stringResource(R.string.nav_settings), onSettings) { color ->
-            GearIcon(color = color, modifier = Modifier.size(23.dp))
+            Icon(painterResource(R.drawable.ic_nav_settings), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -309,7 +305,7 @@ private fun SideNavRailItem(
         label = {
             Text(
                 label,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 fontSize = 11.sp
             )
         }
