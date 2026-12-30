@@ -1,5 +1,9 @@
 package com.apkpatcher.ui
 
+import com.apkpatcher.R
+
+import androidx.compose.ui.res.stringResource
+
 import android.widget.Toast
 import androidx.compose.material3.OutlinedCard
 

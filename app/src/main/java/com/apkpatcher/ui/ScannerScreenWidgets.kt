@@ -1,5 +1,9 @@
 package com.apkpatcher.ui
 
+import com.apkpatcher.R
+
+import androidx.compose.ui.res.stringResource
+
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -55,11 +59,12 @@ import com.apkpatcher.analyzer.EngineWorkflow
 internal fun searchClearIcon(query: String, onClear: () -> Unit): (@Composable () -> Unit)? {
     if (query.isEmpty()) return null
     return {
+        val clearSearchCd = stringResource(R.string.widget_clear_search_cd)
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(50.dp))
-                .semantics { contentDescription = stringResource(R.string.widget_clear_search_cd) }
+                .semantics { contentDescription = clearSearchCd }
                 .clickable(onClick = onClear),
             contentAlignment = Alignment.Center
         ) {

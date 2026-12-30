@@ -487,17 +487,19 @@ private fun HistoryRow(
                         fontWeight = FontWeight.Bold
                     )
                 }
+                val rescanCd = stringResource(R.string.history_rescan_cd)
+                val deleteCd = stringResource(R.string.history_delete_cd)
                 if (!rec.sourceUri.isNullOrBlank()) {
                     TextButton(
                         onClick = onRescan,
-                        modifier = Modifier.semantics { contentDescription = stringResource(R.string.history_rescan_cd) }
+                        modifier = Modifier.semantics { contentDescription = rescanCd }
                     ) {
                         RefreshIcon(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     }
                 }
                 TextButton(
                     onClick = onDelete,
-                    modifier = Modifier.semantics { contentDescription = stringResource(R.string.history_delete_cd) }
+                    modifier = Modifier.semantics { contentDescription = deleteCd }
                 ) {
                     CloseIcon(color = redColor(), modifier = Modifier.size(16.dp))
                 }

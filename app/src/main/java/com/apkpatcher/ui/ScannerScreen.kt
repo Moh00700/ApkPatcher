@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -452,11 +454,12 @@ fun ScannerScreen(
                         }
                     )
                 }
+                val tabMotionEnabled = rememberMotionEnabled()
                 AnimatedContent(
                     targetState = if (showSettings) BottomTab.SETTINGS else currentTab,
                     transitionSpec = {
                         val forward = targetState.ordinal >= initialState.ordinal
-                        if (rememberMotionEnabled()) {
+                        if (tabMotionEnabled) {
                             (fadeIn() + slideInHorizontally { offset -> if (forward) offset / 8 else -offset / 8 }) togetherWith
                                 (fadeOut() + slideOutHorizontally { offset -> if (forward) -offset / 8 else offset / 8 })
                         } else {

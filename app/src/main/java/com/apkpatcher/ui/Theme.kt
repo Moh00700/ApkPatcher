@@ -513,7 +513,7 @@ internal fun <T> rememberAppSpring(): FiniteAnimationSpec<T> {
                 stiffness = Spring.StiffnessMediumLow
             )
         } else {
-            spring(dampingRatio = 1f, stiffness = Spring.StiffnessVeryHigh)
+            spring(dampingRatio = 1f, stiffness = Spring.StiffnessHigh * 4f)
         }
     }
 }

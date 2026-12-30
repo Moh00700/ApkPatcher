@@ -1,5 +1,9 @@
 package com.apkpatcher.ui
 
+import com.apkpatcher.R
+
+import androidx.compose.ui.res.stringResource
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
