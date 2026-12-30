@@ -12,6 +12,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
@@ -375,6 +384,14 @@ fun ScannerScreen(
         LocalWindowInfo.current.containerSize.width.toDp()
     }
     val isExpanded = windowWidth >= 600.dp
+    // Measured phone-nav height (+ system nav-bar inset + breathing room)
+    // replaces the old fixed 100dp reserve, which wasted space on small
+    // phones and in landscape. Falls back to 100dp until first layout.
+    var navHeightDp by remember { mutableStateOf(100) }
+    val navInsetDp = with(LocalDensity.current) {
+        WindowInsets.navigationBars.getBottom(this).toDp().value.toInt()
+    }
+    val bottomReserveDp = if (!isExpanded) navHeightDp + navInsetDp + 8 else 0
 
     // No Scaffold bottomBar: the phone navbar is overlaid inside the content
     // Box below so its transparent pill truly shows the page/particles
@@ -420,21 +437,34 @@ fun ScannerScreen(
                     // scrollable content is not hidden behind the pill. The
                     // Scaffold padding already insets for the system bars,
                     // so a fixed reserve above the pill height is enough.
-                    .padding(bottom = if (!isExpanded) 100.dp else 0.dp)
+                    .padding(bottom = bottomReserveDp.dp)
             ) {
                 if (currentTab == BottomTab.START && !showSettings) {
                     BrandingHeader()
                 } else {
                     CompactHeader(
                         when {
-                            showSettings -> "Settings"
-                            currentTab == BottomTab.SCAN -> "Scan"
-                            currentTab == BottomTab.PATCH -> "Patch"
-                            currentTab == BottomTab.HISTORY -> "History"
-                            else -> "Start"
+                            showSettings -> stringResource(R.string.header_settings)
+                            currentTab == BottomTab.SCAN -> stringResource(R.string.header_scan)
+                            currentTab == BottomTab.PATCH -> stringResource(R.string.header_patch)
+                            currentTab == BottomTab.HISTORY -> stringResource(R.string.header_history)
+                            else -> stringResource(R.string.header_start)
                         }
                     )
                 }
+                AnimatedContent(
+                    targetState = if (showSettings) BottomTab.SETTINGS else currentTab,
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        if (rememberMotionEnabled()) {
+                            (fadeIn() + slideInHorizontally { offset -> if (forward) offset / 8 else -offset / 8 }) togetherWith
+                                (fadeOut() + slideOutHorizontally { offset -> if (forward) -offset / 8 else offset / 8 })
+                        } else {
+                            fadeIn() togetherWith fadeOut()
+                        }
+                    },
+                    label = "tabContent"
+                ) { tab ->
                 when {
                     showSettings -> SettingsContent(
                         autoSelectAll = autoSelectAll,
@@ -520,8 +550,8 @@ fun ScannerScreen(
                     )
                     currentTab == BottomTab.PATCH -> if (noScan) {
                         NoScanContent(
-                            title = "Nothing to patch yet",
-                            message = "Import an APK first, then scan it and choose which findings to rewrite.",
+                            title = stringResource(R.string.empty_nothing_patch_title),
+                            message = stringResource(R.string.empty_nothing_patch_body),
                             onPickApk = onPickApk,
                             onOpenStart = { currentTab = BottomTab.START },
                             errorMessage = errorMessage,
@@ -605,8 +635,8 @@ fun ScannerScreen(
                         onCompareRecord = onCompareHistory
                     )
                     noScan -> NoScanContent(
-                        title = "No app loaded",
-                        message = "Import an APK or bundle to load its info, then scan for premium gate findings.",
+                        title = stringResource(R.string.empty_no_app_title),
+                        message = stringResource(R.string.empty_no_app_body),
                         onPickApk = onPickApk,
                         onOpenStart = { currentTab = BottomTab.START },
                         errorMessage = errorMessage,
@@ -653,6 +683,7 @@ fun ScannerScreen(
                         onDismissError = onDismissError
                     )
                 }
+                }
             }
             if (!isExpanded) {
                 Box(
@@ -667,7 +698,9 @@ fun ScannerScreen(
                         onPatch = onPatchTab,
                         onHistory = onHistoryTab,
                         onSettings = onSettingsTab,
-                        patchCount = results.count { isChosen(it) }
+                        patchCount = results.count { isChosen(it) },
+                        glass = themeMode == ThemeMode.GLASS,
+                        onHeightChanged = { navHeightDp = it }
                     )
                 }
             }
@@ -746,8 +779,8 @@ private fun BrandingHeader() {
             }
             Spacer(Modifier.width(10.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
-                Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                Text(stringResource(R.string.brand_apk), color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                Text(stringResource(R.string.brand_patcher), color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 28.sp)
             }
         }
     }
@@ -782,8 +815,8 @@ private fun CompactHeader(title: String) {
         }
         Spacer(Modifier.width(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text("Apk", color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 17.sp)
-            Text("Patcher", color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 17.sp)
+            Text(stringResource(R.string.brand_apk), color = scheme.primary, fontWeight = FontWeight.Black, fontSize = 17.sp)
+            Text(stringResource(R.string.brand_patcher), color = scheme.onSurface, fontWeight = FontWeight.Black, fontSize = 17.sp)
         }
         Spacer(Modifier.weight(1f))
         Text(title, color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 13.sp)

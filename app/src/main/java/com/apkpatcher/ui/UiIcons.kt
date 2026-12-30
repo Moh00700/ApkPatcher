@@ -2,7 +2,6 @@ package com.apkpatcher.ui
 
 import android.graphics.Bitmap as AndroidBitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -268,6 +267,55 @@ fun PaletteIcon(color: Color, modifier: Modifier = Modifier) {
             center = Offset(fx(0.63f), fy(0.64f)),
             style = stroke(0.07f)
         )
+    }
+}
+
+@Composable
+fun RefreshIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        drawArc(
+            color = color,
+            startAngle = -60f,
+            sweepAngle = 280f,
+            useCenter = false,
+            topLeft = Offset(fx(0.22f), fy(0.20f)),
+            size = Size(fx(0.56f), fy(0.56f)),
+            style = stroke(0.10f)
+        )
+        val head = Path().apply {
+            moveTo(fx(0.20f), fy(0.13f))
+            lineTo(fx(0.36f), fy(0.16f))
+            lineTo(fx(0.30f), fy(0.32f))
+            close()
+        }
+        drawPath(head, color)
+    }
+}
+
+@Composable
+fun CloseIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val w = size.minDimension * 0.10f
+        drawLine(color, Offset(fx(0.28f), fy(0.28f)), Offset(fx(0.72f), fy(0.72f)), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(color, Offset(fx(0.72f), fy(0.28f)), Offset(fx(0.28f), fy(0.72f)), strokeWidth = w, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun ChevronIcon(color: Color, modifier: Modifier = Modifier, expanded: Boolean = false) {
+    Canvas(modifier.size(22.dp)) {
+        val path = Path().apply {
+            if (expanded) {
+                moveTo(fx(0.28f), fy(0.38f))
+                lineTo(fx(0.50f), fy(0.62f))
+                lineTo(fx(0.72f), fy(0.38f))
+            } else {
+                moveTo(fx(0.38f), fy(0.28f))
+                lineTo(fx(0.62f), fy(0.50f))
+                lineTo(fx(0.38f), fy(0.72f))
+            }
+        }
+        drawPath(path, color, style = stroke(0.10f))
     }
 }
 
@@ -831,18 +879,8 @@ fun AmbientBackground(
             close()
         }
     }
-    // Honor the system "Remove animations" setting: when the animator duration
-    // scale is 0, hold the particles still instead of looping them.
-    val context = LocalContext.current
-    val animationsEnabled = remember(context) {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) > 0f
-        }.getOrDefault(true)
-    }
+    // Honor the system "Remove animations" setting (shared gate).
+    val animationsEnabled = rememberMotionEnabled()
     val transition = rememberInfiniteTransition(label = "ambient")
     val animatedPhase by transition.animateFloat(
         initialValue = 0f,

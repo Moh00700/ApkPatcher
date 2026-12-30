@@ -1,8 +1,6 @@
 package com.apkpatcher.ui
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
@@ -58,12 +56,10 @@ fun Modifier.expressivePress(
     pressedScale: Float = 0.96f
 ): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
+    val appSpring = rememberAppSpring<Float>()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = appSpring,
         label = "expressivePress"
     )
     return graphicsLayer {

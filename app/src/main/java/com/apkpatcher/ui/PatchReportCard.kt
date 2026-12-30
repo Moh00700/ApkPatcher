@@ -82,7 +82,7 @@ fun PatchReportCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Patch report",
+                    stringResource(R.string.report_title),
                     color = goldColor(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
@@ -90,7 +90,7 @@ fun PatchReportCard(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "${report.applied.size} applied · ${report.skipped.size} skipped",
+                    stringResource(R.string.report_counts, report.applied.size, report.skipped.size),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
@@ -109,14 +109,14 @@ fun PatchReportCard(
                         onClick = {
                             clipboardScope.launch {
                                 clipboard.setClipEntry(
-                                    ClipData.newPlainText("ApkPatcher report", report.toText()).toClipEntry()
+                                    ClipData.newPlainText(context.getString(R.string.report_clip_label), report.toText()).toClipEntry()
                                 )
                             }
-                            Toast.makeText(context, "Copied report", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.report_copied), Toast.LENGTH_SHORT).show()
                         }
                     ) {
                         Text(
-                            "Copy report",
+                            stringResource(R.string.action_copy_report),
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
@@ -124,7 +124,7 @@ fun PatchReportCard(
                     }
                     TextButton(onClick = onShare) {
                         Text(
-                            "Share",
+                            stringResource(R.string.action_share),
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
@@ -132,7 +132,7 @@ fun PatchReportCard(
                     }
                     TextButton(onClick = onExport) {
                         Text(
-                            "Export",
+                            stringResource(R.string.action_export),
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
@@ -140,7 +140,7 @@ fun PatchReportCard(
                     }
                     TextButton(onClick = onExportJson) {
                         Text(
-                            "JSON",
+                            stringResource(R.string.action_json),
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
@@ -149,24 +149,24 @@ fun PatchReportCard(
                 }
                 Spacer(Modifier.height(4.dp))
                 ReportSection(
-                    title = "Applied",
+                    title = stringResource(R.string.report_applied),
                     color = greenColor(),
                     lines = report.applied,
-                    emptyText = "No rewrites were applied."
+                    emptyText = stringResource(R.string.report_empty_applied)
                 )
                 Spacer(Modifier.height(9.dp))
                 ReportSection(
-                    title = "Skipped",
+                    title = stringResource(R.string.report_skipped),
                     color = orangeColor(),
                     lines = report.skipped,
-                    emptyText = "Nothing was skipped."
+                    emptyText = stringResource(R.string.report_empty_skipped)
                 )
                 Spacer(Modifier.height(9.dp))
                 ReportSection(
-                    title = "Verification",
+                    title = stringResource(R.string.report_verification),
                     color = MaterialTheme.colorScheme.primary,
                     lines = report.verification,
-                    emptyText = "No verification lines."
+                    emptyText = stringResource(R.string.report_empty_verification)
                 )
             }
         }
@@ -244,7 +244,7 @@ fun PatchSummaryDialog(
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
-                    "Patch summary",
+                    stringResource(R.string.patch_summary_title),
                     color = scheme.primary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -268,7 +268,7 @@ fun PatchSummaryDialog(
                             Text("•", color = scheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "${strategy.name} × $count",
+                                stringResource(R.string.patch_strategy_count, strategy.name, count),
                                 color = scheme.onSurface,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -279,7 +279,7 @@ fun PatchSummaryDialog(
                 if (renameTo != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "• App name → \"$renameTo\"",
+                        stringResource(R.string.patch_summary_app_name, renameTo),
                         color = scheme.onSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -288,7 +288,7 @@ fun PatchSummaryDialog(
                 if (newPackage != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "• Package ID → $newPackage",
+                        stringResource(R.string.patch_summary_package, newPackage),
                         color = scheme.onSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -297,7 +297,7 @@ fun PatchSummaryDialog(
                 if (spoofInstallSource) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "• Install source will be spoofed",
+                        stringResource(R.string.patch_summary_install_source),
                         color = scheme.onSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -311,7 +311,7 @@ fun PatchSummaryDialog(
                 ) {
                     TextButton(onClick = onDismiss) {
                         Text(
-                            "Cancel",
+                            stringResource(R.string.action_cancel),
                             color = scheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
@@ -322,7 +322,7 @@ fun PatchSummaryDialog(
                         onClick = onConfirm,
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Patch", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text(stringResource(R.string.action_patch), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                 }
             }
@@ -349,7 +349,7 @@ fun PairIpStripDialog(
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
-                    "Remove PairIP manifest components?",
+                    stringResource(R.string.pairip_remove_title),
                     color = scheme.primary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -368,14 +368,14 @@ fun PairIpStripDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancel patch", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(stringResource(R.string.pairip_cancel_patch), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onConfirm,
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Patch anyway", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        Text(stringResource(R.string.pairip_patch_anyway), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                     }
                 }
             }

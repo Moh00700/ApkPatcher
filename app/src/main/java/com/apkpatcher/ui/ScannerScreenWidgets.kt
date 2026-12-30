@@ -59,15 +59,13 @@ internal fun searchClearIcon(query: String, onClear: () -> Unit): (@Composable (
             modifier = Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(50.dp))
-                .semantics { contentDescription = "Clear search" }
+                .semantics { contentDescription = stringResource(R.string.widget_clear_search_cd) }
                 .clickable(onClick = onClear),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                "✕",
+            CloseIcon(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
+                modifier = Modifier.size(14.dp)
             )
         }
     }
@@ -147,7 +145,7 @@ internal fun PatchGroupChip(
         )
         Spacer(Modifier.width(6.dp))
         Text(
-            "$selectedCount/$total",
+            stringResource(R.string.widget_counts, selectedCount, total),
             color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Bold,
             fontSize = 10.5.sp
@@ -168,7 +166,7 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Text(
-                "HISTORY VIEW · The APK is not loaded. Reload it to auto-patch, or tap NEW and select a file.",
+                stringResource(R.string.widget_history_banner),
                 color = orangeColor(),
                 fontSize = 11.5.sp
             )
@@ -183,11 +181,11 @@ internal fun HistoryNotice(canReload: Boolean, onReload: () -> Unit) {
                         contentColor = contrastingContentColor(orangeColor())
                     )
                 ) {
-                    Text("Reload APK & scan", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(stringResource(R.string.widget_reload_scan), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             } else {
                 Text(
-                    "No saved file link for this scan. Tap NEW and select it again.",
+                    stringResource(R.string.widget_no_saved_link),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.5.sp
                 )
@@ -211,7 +209,7 @@ internal fun ProfileBanner(profile: AppProfile) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Engine",
+                    stringResource(R.string.widget_engine),
                     color = accent,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -258,7 +256,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
-                "Engine workflow",
+                stringResource(R.string.widget_engine_workflow),
                 color = accent,
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
@@ -294,7 +292,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Commands",
+                        stringResource(R.string.widget_commands),
                         color = accent,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -306,15 +304,15 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                             clipboardScope.launch {
                                 clipboard.setClipEntry(
                                     ClipData.newPlainText(
-                                        "ApkPatcher commands",
+                                        context.getString(R.string.widget_commands_clip_label),
                                         workflow.commands.joinToString("\n")
                                     ).toClipEntry()
                                 )
                             }
-                            Toast.makeText(context, "Copied commands", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.widget_copied_commands), Toast.LENGTH_SHORT).show()
                         }
                     ) {
-                        Text("Copy", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                        Text(stringResource(R.string.action_copy), color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
                     }
                 }
                 workflow.commands.forEach { command ->
@@ -326,7 +324,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            "$ $command",
+                            stringResource(R.string.widget_command_line, command),
                             color = MaterialTheme.colorScheme.onSurface,
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.5.sp
@@ -340,7 +338,7 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Steps",
+                        stringResource(R.string.widget_steps),
                         color = accent,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -352,15 +350,15 @@ internal fun EngineWorkflowCard(workflow: EngineWorkflow) {
                             clipboardScope.launch {
                                 clipboard.setClipEntry(
                                     ClipData.newPlainText(
-                                        "ApkPatcher steps",
+                                        context.getString(R.string.widget_steps_clip_label),
                                         workflowCopyText(workflow)
                                     ).toClipEntry()
                                 )
                             }
-                            Toast.makeText(context, "Copied steps", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.scan_copied_steps), Toast.LENGTH_SHORT).show()
                         }
                     ) {
-                        Text("Copy steps", color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                        Text(stringResource(R.string.action_copy_steps), color = accent, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
                     }
                 }
                 workflow.steps.forEachIndexed { index, step ->
@@ -398,7 +396,7 @@ internal fun PatchProgress(status: String?) {
         ) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(12.dp))
-            Text(status ?: "Working…", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+            Text(status ?: stringResource(R.string.widget_working), color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
         }
     }
 }
@@ -421,7 +419,7 @@ internal fun PatchedCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
-                "Patched APK ready",
+                stringResource(R.string.widget_patched_ready),
                 color = goldColor(),
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
@@ -443,7 +441,7 @@ internal fun PatchedCard(
                 shape = RoundedCornerShape(28.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = goldColor(), contentColor = contrastingContentColor(goldColor()))
             ) {
-                Text("Install patched APK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(stringResource(R.string.widget_install_patched), fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -456,7 +454,7 @@ internal fun PatchedCard(
                     shape = RoundedCornerShape(28.dp)
                 ) {
                     Text(
-                        "Share APK",
+                        stringResource(R.string.widget_share_apk),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp
@@ -468,7 +466,7 @@ internal fun PatchedCard(
                     shape = RoundedCornerShape(28.dp)
                 ) {
                     Text(
-                        "Export APK",
+                        stringResource(R.string.widget_export_apk),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp
@@ -476,7 +474,7 @@ internal fun PatchedCard(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("Uninstall the original app first (different signature).", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            Text(stringResource(R.string.widget_uninstall_first), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
     }
 }
@@ -493,11 +491,11 @@ internal fun ErrorCard(message: String, onDismiss: () -> Unit) {
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("Error", color = redColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(stringResource(R.string.widget_error_title), color = redColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Text(message, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                Text("Dismiss", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Text(stringResource(R.string.widget_dismiss), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
         }
     }
@@ -538,7 +536,7 @@ fun BeforeAfterDiff(before: String, after: String, modifier: Modifier = Modifier
                     .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
                 Text(
-                    "$prefix ${line.text}",
+                    stringResource(R.string.widget_diff_line, prefix, line.text),
                     color = fg,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 10.sp

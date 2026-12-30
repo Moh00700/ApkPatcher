@@ -105,7 +105,7 @@ fun CapabilityMatrixDialog(onDismiss: () -> Unit) {
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
-                    "Engine capability matrix",
+                    stringResource(R.string.matrix_title),
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -113,7 +113,7 @@ fun CapabilityMatrixDialog(onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Auto-patching covers app-owned code; SDK gates are forced at app-owned call sites when present. Manual-only items get evidence and exact steps in the Scan tab.",
+                    stringResource(R.string.matrix_subtitle),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 17.sp
@@ -154,7 +154,7 @@ fun CapabilityMatrixCard() {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(
-                    "ENGINE",
+                    stringResource(R.string.matrix_engine),
                     color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.5.sp,
@@ -163,7 +163,7 @@ fun CapabilityMatrixCard() {
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "AUTO-PATCHABLE",
+                        stringResource(R.string.matrix_autopatchable),
                         color = greenColor(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.5.sp,
@@ -172,7 +172,7 @@ fun CapabilityMatrixCard() {
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "MANUAL ONLY",
+                        stringResource(R.string.matrix_manual_only),
                         color = orangeColor(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.5.sp,

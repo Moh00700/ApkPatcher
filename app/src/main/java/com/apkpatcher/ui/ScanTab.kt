@@ -129,7 +129,7 @@ private fun ScanActionCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                statusText,
+                statusText, style = TnumTextStyle,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = scheme.onSurfaceVariant,
                 fontSize = 12.5.sp,
@@ -354,7 +354,7 @@ internal fun ResultsContent(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Loading app info\u2026",
+                            stringResource(R.string.scan_loading_info),
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
@@ -424,7 +424,7 @@ internal fun ResultsContent(
                         modifier = Modifier.heightIn(min = 50.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("New", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Text(stringResource(R.string.scan_new_tab), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
                 }
             }
@@ -438,7 +438,7 @@ internal fun ResultsContent(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Search class, method, type, evidence…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
+                    placeholder = { Text(stringResource(R.string.scan_search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp),
@@ -452,7 +452,7 @@ internal fun ResultsContent(
                     )
                 )
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton(onClick = onCycleSort, contentDescription = "Sort findings") {
+                CircleIconButton(onClick = onCycleSort, contentDescription = stringResource(R.string.sort_findings_cd)) {
                     SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
@@ -465,7 +465,7 @@ internal fun ResultsContent(
                 QuickFilter.entries.forEachIndexed { index, f ->
                     if (index > 0) Spacer(Modifier.width(6.dp))
                     FilterChipBox(
-                        label = "${f.label()} ${quickCounts[f] ?: 0}",
+                        label = stringResource(R.string.scan_quick_filter_count, f.label(), quickCounts[f] ?: 0),
                         color = MaterialTheme.colorScheme.primary,
                         active = quickFilter == f
                     ) { onQuickFilterChange(f) }
@@ -511,7 +511,8 @@ internal fun ResultsContent(
                             "${filtered.size} of ${results.size} \u00b7 showing ${quickFilter.label().lowercase()} \u00b7 sorted by ${sortMode.label()}"
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        style = TnumTextStyle
                     )
                 }
                 TextButton(onClick = if (isScanning) onCancelScan else onReset) {
@@ -565,14 +566,14 @@ internal fun ResultsContent(
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Text(
-                        "Info loaded",
+                        stringResource(R.string.scan_info_loaded),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "No findings yet. Tap Scan & analyze at the top to scan this app for possible premium, billing, root and anti-tamper gates.",
+                        stringResource(R.string.scan_no_findings_yet),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp
@@ -625,29 +626,29 @@ internal fun InstallSourceCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Spoof install source",
+                        stringResource(R.string.scan_spoof_install_source),
                         color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.5.sp
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Fake the install store (default: Google Play).",
+                        stringResource(R.string.scan_spoof_install_source_sub),
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton(onClick = { showDetails = !showDetails }, contentDescription = "Install source settings") {
+                CircleIconButton(onClick = { showDetails = !showDetails }, contentDescription = stringResource(R.string.scan_install_source_settings_cd)) {
                     GearIcon(color = accent, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(8.dp))
                 CircleIconButton(
                     onClick = { expanded = !expanded },
-                    contentDescription = if (expanded) "Collapse install source card" else "Expand install source card"
+                    contentDescription = stringResource(if (expanded) R.string.scan_collapse_install_source else R.string.scan_expand_install_source)
                 ) {
-                    Text(if (expanded) "▾" else "▸", color = accent, fontSize = 14.sp)
+                    ChevronIcon(color = accent, modifier = Modifier.size(18.dp), expanded = expanded)
                 }
             }
             if (expanded) {
@@ -706,7 +707,7 @@ internal fun InstallSourceCard(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Target store package",
+                    stringResource(R.string.scan_target_store),
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
@@ -737,8 +738,8 @@ internal fun InstallSourceCard(
                     enabled = canEdit,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Custom store package", fontSize = 12.sp) },
-                    placeholder = { Text("com.android.vending", fontSize = 12.5.sp) },
+                    label = { Text(stringResource(R.string.scan_custom_store), fontSize = 12.sp) },
+                    placeholder = { Text(stringResource(R.string.scan_store_example), fontSize = 12.5.sp) },
                     shape = RoundedCornerShape(14.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -751,14 +752,7 @@ internal fun InstallSourceCard(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Reports the target store package above. " +
-                        "Patches app-owned methods that call PackageManager.getInstallerPackageName, " +
-                        "PackageManager.getInstallSourceInfo / InstallSourceInfo getters, or read " +
-                        "PackageInfo.installerPackageName so they report the Play Store package. " +
-                        "Inline boolean checks, code outside the APK, and server-side checks are not changed.\n\n" +
-                        "PairIP-protected APKs also enforce their own local installer, signature and " +
-                        "licensing checks in bundled com.pairip.* classes. Select the PairIP Guard and " +
-                        "PairIP Native findings (or keep Select all on) to patch those too.",
+                    stringResource(R.string.scan_store_note),
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
@@ -802,7 +796,7 @@ private fun ResultCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            "THIRD-PARTY · MANUAL",
+                            stringResource(R.string.scan_third_party_manual),
                             color = orangeColor(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.5.sp,
@@ -819,7 +813,7 @@ private fun ResultCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            "SERVER CHECK",
+                            stringResource(R.string.scan_server_check),
                             color = blueColor(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.5.sp,
@@ -835,7 +829,7 @@ private fun ResultCard(
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        "${confidenceLabel(r.confidence)} · ${r.confidence}%",
+                        stringResource(R.string.scan_confidence_line, confidenceLabel(r.confidence), r.confidence),
                         color = color,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.5.sp,
@@ -890,7 +884,7 @@ private fun ResultCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 r.description,
-                modifier = Modifier.animateContentSize(),
+                modifier = Modifier.animateContentSize(rememberAppSpring()),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.5.sp,
                 lineHeight = 17.sp,
@@ -899,7 +893,7 @@ private fun ResultCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Why: ${findingWhy(r)}",
+                stringResource(R.string.scan_why_prefix, findingWhy(r)),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp,
                 lineHeight = 15.sp
@@ -967,7 +961,7 @@ private fun ResultCard(
                             if (plan.before.isNotBlank() && plan.after.isNotBlank()) {
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "Before / after",
+                                    stringResource(R.string.scan_before_after),
                                     color = pColor,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
@@ -983,7 +977,7 @@ private fun ResultCard(
 
                 if (r.evidence.isNotEmpty()) {
                     Text(
-                        "Evidence",
+                        stringResource(R.string.scan_evidence),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -1010,7 +1004,7 @@ private fun ResultCard(
                     if (r.scoreBreakdown.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Score",
+                            stringResource(R.string.scan_score),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
@@ -1029,7 +1023,7 @@ private fun ResultCard(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "Patch steps",
+                        stringResource(R.string.scan_patch_steps),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -1070,12 +1064,12 @@ private fun ResultCard(
                                 }
                                 Toast.makeText(
                                     context,
-                                    if (commands.isEmpty()) "Copied step" else "Copied command",
+                                    if (commands.isEmpty()) context.getString(R.string.scan_copied_step) else context.getString(R.string.scan_copied_command),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }) {
                                 Text(
-                                    "Copy",
+                                    stringResource(R.string.action_copy),
                                     color = color,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.5.sp
@@ -1105,13 +1099,13 @@ private fun ResultCard(
                 TextButton(onClick = {
                     clipboardScope.launch {
                         clipboard.setClipEntry(
-                            ClipData.newPlainText("ApkPatcher finding", copyText(r)).toClipEntry()
+                            ClipData.newPlainText(context.getString(R.string.scan_finding_clip_label), copyText(r)).toClipEntry()
                         )
                     }
-                    Toast.makeText(context, "Copied steps", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.scan_copied_steps), Toast.LENGTH_SHORT).show()
                 }) {
                     Text(
-                        "Copy steps",
+                        stringResource(R.string.action_copy_steps),
                         color = color,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
@@ -1122,15 +1116,15 @@ private fun ResultCard(
                     clipboardScope.launch {
                         clipboard.setClipEntry(
                             ClipData.newPlainText(
-                                "Frida hook",
+                                context.getString(R.string.scan_frida_hook),
                                 FridaHookGenerator.generate(r)
                             ).toClipEntry()
                         )
                     }
-                    Toast.makeText(context, "Copied Frida hook", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.scan_copied_frida), Toast.LENGTH_SHORT).show()
                 }) {
                     Text(
-                        "Copy Frida hook",
+                        stringResource(R.string.scan_copy_frida),
                         color = color,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
@@ -1146,14 +1140,14 @@ private fun ResultCard(
                     var rvaError by remember(r.methodSignature) { mutableStateOf<String?>(null) }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Custom RVA patch",
+                        stringResource(R.string.scan_custom_rva_title),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Write raw bytes at a virtual address in ${r.assetPath} (for example from Ghidra). Bytes are applied as-is when you patch. Double-check the target instruction.",
+                        stringResource(R.string.scan_custom_rva_note, r.assetPath),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp
@@ -1164,8 +1158,8 @@ private fun ResultCard(
                         onValueChange = { rvaText = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("RVA (hex)", fontSize = 12.sp) },
-                        placeholder = { Text("0x1A2B0", fontSize = 12.5.sp) },
+                        label = { Text(stringResource(R.string.scan_rva_label), fontSize = 12.sp) },
+                        placeholder = { Text(stringResource(R.string.scan_rva_example), fontSize = 12.5.sp) },
                         shape = RoundedCornerShape(14.dp)
                     )
                     Spacer(Modifier.height(6.dp))
@@ -1174,8 +1168,8 @@ private fun ResultCard(
                         onValueChange = { rvaBytesText = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Patch bytes (hex)", fontSize = 12.sp) },
-                        placeholder = { Text("31 C0 C3", fontSize = 12.5.sp) },
+                        label = { Text(stringResource(R.string.scan_patch_bytes_label), fontSize = 12.sp) },
+                        placeholder = { Text(stringResource(R.string.scan_patch_bytes_example), fontSize = 12.5.sp) },
                         shape = RoundedCornerShape(14.dp)
                     )
                     if (rvaError != null) {
@@ -1188,7 +1182,7 @@ private fun ResultCard(
                             val rvaOk = rvaText.trim().removePrefix("0x").toLongOrNull(16) != null
                             val bytesOk = PairIpNativePatcher.parseHexBytes(rvaBytesText) != null
                             if (!rvaOk || !bytesOk) {
-                                rvaError = "Enter a hex RVA and non-empty even-length hex bytes."
+                                rvaError = context.getString(R.string.scan_rva_error)
                             } else {
                                 rvaError = null
                                 onCustomRvaPatch(r, rvaText.trim(), rvaBytesText.trim())
@@ -1197,7 +1191,7 @@ private fun ResultCard(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Apply RVA patch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        Text(stringResource(R.string.scan_apply_rva), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                     }
                 }
             }

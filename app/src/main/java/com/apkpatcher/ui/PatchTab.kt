@@ -202,14 +202,14 @@ internal fun PatchContent(
     ) {
         item {
         Spacer(Modifier.height(8.dp))
-        SectionLabel("Applied patches")
+        SectionLabel(stringResource(R.string.section_patch))
         Spacer(Modifier.height(8.dp))
         if (patchedApkPath != null) {
             PatchedCard(patchedApkPath, onInstall, onShareApk, onExportApk)
             Spacer(Modifier.height(10.dp))
         }
         if (isPatching) {
-            PatchProgress(patchStatus ?: "Patching…")
+            PatchProgress(patchStatus ?: stringResource(R.string.patch_progress_patching))
             if (patchReport != null) {
                 Spacer(Modifier.height(8.dp))
                 PatchReportCard(
@@ -235,7 +235,7 @@ internal fun PatchContent(
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(
-                        "No patches applied yet",
+                        stringResource(R.string.patch_none_applied),
                         color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
@@ -243,9 +243,9 @@ internal fun PatchContent(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         if (isHistoryView) {
-                            "History view only shows the saved scan, not applied patches."
+                            stringResource(R.string.patch_history_only)
                         } else {
-                            "Tick findings above, then tap Patch app."
+                            stringResource(R.string.patch_tick_hint)
                         },
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
@@ -261,10 +261,10 @@ internal fun PatchContent(
         }
         item {
         Spacer(Modifier.height(18.dp))
-        SectionLabel("Rename app")
+        SectionLabel(stringResource(R.string.section_rename))
         Spacer(Modifier.height(6.dp))
         Text(
-            "Optional · change the name shown in the launcher.",
+            stringResource(R.string.patch_rename_sub),
             color = scheme.onSurfaceVariant,
             fontSize = 12.sp,
             lineHeight = 17.sp
@@ -280,14 +280,14 @@ internal fun PatchContent(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "New app name",
+                            stringResource(R.string.patch_new_app_name),
                             color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "Current name: ${currentLabel ?: "unknown"}",
+                            stringResource(R.string.patch_current_name, currentLabel ?: stringResource(R.string.patch_unknown)),
                             color = scheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -333,14 +333,14 @@ internal fun PatchContent(
                 if (isHistoryView) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "History view · reload the APK to rename it.",
+                        stringResource(R.string.patch_history_view_rename),
                         color = orangeColor(),
                         fontSize = 11.sp
                     )
                 } else if (appInfo == null && !isImporting) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Import an APK first to rename it.",
+                        stringResource(R.string.patch_import_first_rename),
                         color = scheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
@@ -365,10 +365,10 @@ internal fun PatchContent(
         }
         item {
         Spacer(Modifier.height(18.dp))
-        SectionLabel("Change package ID")
+        SectionLabel(stringResource(R.string.section_change_package))
         Spacer(Modifier.height(6.dp))
         Text(
-            "Optional · installs alongside the original under a new ID, with fresh app data. Some features may break.",
+            stringResource(R.string.patch_package_sub),
             color = scheme.onSurfaceVariant,
             fontSize = 11.5.sp,
             lineHeight = 16.sp
@@ -384,14 +384,14 @@ internal fun PatchContent(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "New package ID",
+                            stringResource(R.string.patch_new_package_id),
                             color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "Current package: ${currentPackage ?: "unknown"}",
+                            stringResource(R.string.patch_current_package, currentPackage ?: stringResource(R.string.patch_unknown)),
                             color = scheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
                             maxLines = 2,
@@ -416,7 +416,7 @@ internal fun PatchContent(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = {
                         Text(
-                            "com.example.yourname.app",
+                            stringResource(R.string.patch_package_example),
                             color = scheme.onSurfaceVariant,
                             fontSize = 12.5.sp
                         )
@@ -439,14 +439,14 @@ internal fun PatchContent(
                 if (isHistoryView) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "History view · reload the APK to change the package ID.",
+                        stringResource(R.string.patch_history_view_package),
                         color = orangeColor(),
                         fontSize = 11.sp
                     )
                 } else if (appInfo == null && !isImporting) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Import an APK first to change its package ID.",
+                        stringResource(R.string.patch_import_first_package),
                         color = scheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
@@ -487,19 +487,19 @@ internal fun PatchContent(
         }
         item {
         Spacer(Modifier.height(18.dp))
-        SectionLabel("Patch app")
+        SectionLabel(stringResource(R.string.section_patch_app))
         Spacer(Modifier.height(6.dp))
         Text(
-            "Uninstall the original app before installing the patched build.",
+            stringResource(R.string.patch_uninstall_notice),
             color = scheme.onSurfaceVariant,
             fontSize = 12.5.sp,
             lineHeight = 18.sp
         )
         }
         if (isImporting) {
-            item { PatchProgress("Loading app info…") }
+            item { PatchProgress(stringResource(R.string.patch_progress_loading)) }
         } else if (isScanning) {
-            item { PatchProgress(patchStatus ?: "Scanning APK…") }
+            item { PatchProgress(patchStatus ?: stringResource(R.string.patch_progress_scanning)) }
         } else if (!hasScanned && !isHistoryView) {
             item {
             OutlinedCard(
@@ -510,14 +510,14 @@ internal fun PatchContent(
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(
-                        "App not scanned yet",
+                        stringResource(R.string.patch_not_scanned_title),
                         color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Run Scan & analyze first. Findings will appear here so you can choose what to patch.",
+                        stringResource(R.string.patch_not_scanned_body),
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -532,7 +532,7 @@ internal fun PatchContent(
                             contentColor = scheme.onPrimary
                         )
                     ) {
-                        Text("Go to Scan", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(stringResource(R.string.patch_go_to_scan), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
@@ -547,7 +547,7 @@ internal fun PatchContent(
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(
-                        "Nothing to auto-patch",
+                        stringResource(R.string.patch_nothing_autopatch),
                         color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
@@ -580,15 +580,15 @@ internal fun PatchContent(
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { onSelectAll(true) }, enabled = canEdit) {
-                    Text("Select all", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    Text(stringResource(R.string.action_select_all), color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                 }
                 TextButton(onClick = { onSelectAll(false) }, enabled = canEdit) {
-                    Text("Clear", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    Text(stringResource(R.string.action_clear_short), color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                 }
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                "Presets · tap to select a whole bundle, then patch",
+                stringResource(R.string.patch_presets_hint),
                 color = scheme.onSurfaceVariant,
                 fontSize = 11.5.sp
             )
@@ -615,7 +615,7 @@ internal fun PatchContent(
             if (userPresets.isNotEmpty() || chosen.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Your presets · tap to apply",
+                    stringResource(R.string.patch_your_presets),
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp
                 )
@@ -634,7 +634,7 @@ internal fun PatchContent(
                     }
                     if (userPresets.isNotEmpty()) Spacer(Modifier.width(6.dp))
                     FilterChipBox(
-                        label = "+ Save current",
+                        label = stringResource(R.string.patch_save_current),
                         color = scheme.primary,
                         active = false
                     ) { if (canEdit) { presetName = ""; showSavePreset = true } }
@@ -644,12 +644,12 @@ internal fun PatchContent(
                         onDismissRequest = { showSavePreset = false },
                         containerColor = scheme.surface,
                         title = {
-                            Text("Save preset", color = scheme.onSurface, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.patch_save_preset_title), color = scheme.onSurface, fontWeight = FontWeight.Bold)
                         },
                         text = {
                             Column {
                                 Text(
-                                    "Captures the finding types in your current selection.",
+                                    stringResource(R.string.patch_save_preset_body),
                                     color = scheme.onSurfaceVariant,
                                     fontSize = 12.sp
                                 )
@@ -658,14 +658,14 @@ internal fun PatchContent(
                                     value = presetName,
                                     onValueChange = { presetName = it },
                                     modifier = Modifier.fillMaxWidth(),
-                                    placeholder = { Text("Preset name", fontSize = 12.sp) },
+                                    placeholder = { Text(stringResource(R.string.patch_preset_name), fontSize = 12.sp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        "Recommended gates only",
+                                        stringResource(R.string.patch_recommended_only),
                                         color = scheme.onSurface,
                                         fontSize = 12.5.sp,
                                         modifier = Modifier.weight(1f)
@@ -678,7 +678,7 @@ internal fun PatchContent(
                                 if (userPresets.isNotEmpty()) {
                                     Spacer(Modifier.height(10.dp))
                                     Text(
-                                        "Existing presets",
+                                        stringResource(R.string.patch_existing_presets),
                                         color = scheme.onSurfaceVariant,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
@@ -695,7 +695,7 @@ internal fun PatchContent(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             TextButton(onClick = { onDeleteUserPreset(existing.name) }) {
-                                                Text("Delete", color = redColor(), fontSize = 11.5.sp)
+                                                Text(stringResource(R.string.action_delete), color = redColor(), fontSize = 11.5.sp)
                                             }
                                         }
                                     }
@@ -714,12 +714,12 @@ internal fun PatchContent(
                                     showSavePreset = false
                                 }
                             ) {
-                                Text("Save", color = scheme.primary, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.action_save), color = scheme.primary, fontWeight = FontWeight.Bold)
                             }
                         },
                         dismissButton = {
                             TextButton(onClick = { showSavePreset = false }) {
-                                Text("Cancel", color = scheme.onSurfaceVariant)
+                                Text(stringResource(R.string.action_cancel), color = scheme.onSurfaceVariant)
                             }
                         }
                     )
@@ -731,7 +731,7 @@ internal fun PatchContent(
                 onValueChange = { patchQuery = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
-                    Text("Filter patch findings…", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text(stringResource(R.string.patch_filter_hint), color = scheme.onSurfaceVariant, fontSize = 12.sp)
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -747,7 +747,7 @@ internal fun PatchContent(
             if (patchGroups.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Quick groups · tap to select a whole layer, then patch",
+                    stringResource(R.string.patch_quick_groups_hint),
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp
                 )
@@ -862,7 +862,7 @@ internal fun PatchContent(
             if (manual > 0) {
                 item {
                 Text(
-                    "$manual finding(s) need manual steps. See the Scan tab.",
+                    stringResource(R.string.patch_manual_count, manual),
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp
                 )
@@ -879,7 +879,7 @@ internal fun PatchContent(
                 colors = CardDefaults.outlinedCardColors(containerColor = orangeColor().copy(alpha = 0.10f))
             ) {
                 Text(
-                    "HISTORY VIEW · The APK is not loaded. Reload or rescan it from Scan before patching.",
+                    stringResource(R.string.patch_history_banner),
                     color = orangeColor(),
                     fontSize = 11.5.sp,
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
@@ -896,7 +896,7 @@ internal fun PatchContent(
                 colors = CardDefaults.outlinedCardColors(containerColor = orangeColor().copy(alpha = 0.08f))
             ) {
                 Text(
-                    "${profile.label}: dex auto-patching does not apply to this app. Engine-patchable findings (such as managed .NET gate methods) and app rename can still be applied; other findings need the manual steps from the Scan tab.",
+                    stringResource(R.string.patch_engine_note, profile.label),
                     color = orangeColor(),
                     fontSize = 11.5.sp,
                     modifier = Modifier.fillMaxWidth().padding(12.dp)
@@ -929,7 +929,7 @@ internal fun PatchContent(
         ) {
             Text(
                 when {
-                    isPatching -> "Patching…"
+                    isPatching -> stringResource(R.string.patch_progress_patching)
                     isHistoryView -> "History view"
                     chosen.isNotEmpty() && renameActive && packageActive -> "Patch app (${chosen.size}) + rename + new ID"
                     chosen.isNotEmpty() && renameActive -> "Patch app (${chosen.size}) + rename"
@@ -951,7 +951,7 @@ internal fun PatchContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onOpenScan) {
-                Text("← Back to Scan", color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(stringResource(R.string.patch_back_to_scan), color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
             TextButton(
                 onClick = if (isScanning) onCancelScan else onReset,

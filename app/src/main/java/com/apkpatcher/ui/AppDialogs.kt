@@ -110,7 +110,7 @@ fun HistoryContent(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Scan history",
+                            stringResource(R.string.history_title),
                             color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
@@ -118,7 +118,7 @@ fun HistoryContent(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "${records.size} saved · tap to load · ↻ rescans the file",
+                            stringResource(R.string.history_subtitle_saved, records.size),
                             color = scheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -127,7 +127,7 @@ fun HistoryContent(
                     }
                     if (records.isNotEmpty()) {
                         TextButton(onClick = { showClearConfirm = true }) {
-                            Text("Clear all", color = redColor(), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                            Text(stringResource(R.string.action_clear_all), color = redColor(), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                         }
                     }
                 }
@@ -137,7 +137,7 @@ fun HistoryContent(
                         value = query,
                         onValueChange = { query = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search label, package, file…", fontSize = 12.sp) },
+                        placeholder = { Text(stringResource(R.string.search_label_package_file), fontSize = 12.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -168,17 +168,17 @@ fun HistoryContent(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("◷", color = scheme.primary, fontSize = 40.sp)
+                        ClockIcon(color = scheme.primary, modifier = Modifier.size(40.dp))
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "No saved scans yet",
+                            stringResource(R.string.history_empty_title),
                             color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                         Spacer(Modifier.height(5.dp))
                         Text(
-                            "Import an APK from Start and run Scan & analyze. Saved scans appear here.",
+                            stringResource(R.string.history_empty_body),
                             color = scheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
@@ -193,7 +193,7 @@ fun HistoryContent(
                         if (visibleRecords.isEmpty()) {
                             item {
                                 Text(
-                                    "No saved scans match \"$query\".",
+                                    stringResource(R.string.history_no_match, query),
                                     color = scheme.onSurfaceVariant,
                                     fontSize = 12.sp,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
@@ -234,9 +234,9 @@ fun HistoryContent(
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             shape = RoundedCornerShape(24.dp),
-            title = { Text("Clear all history?") },
+            title = { Text(stringResource(R.string.history_clear_title)) },
             text = {
-                Text("This permanently deletes every saved scan. The APK files themselves are not affected.")
+                Text(stringResource(R.string.history_clear_body))
             },
             confirmButton = {
                 TextButton(
@@ -245,12 +245,12 @@ fun HistoryContent(
                         onClear()
                     }
                 ) {
-                    Text("Clear all", color = redColor(), fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_clear_all), color = redColor(), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -263,8 +263,11 @@ fun HistoryContent(
             shape = RoundedCornerShape(24.dp),
             title = {
                 Text(
-                    "Scan diff: ${before.appLabel ?: before.fileName} → " +
-                        (after.appLabel ?: after.fileName)
+                    stringResource(
+                        R.string.diff_title_from_to,
+                        before.appLabel ?: before.fileName,
+                        after.appLabel ?: after.fileName
+                    )
                 )
             },
             text = {
@@ -275,7 +278,7 @@ fun HistoryContent(
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        "${diff.added.size} added · ${diff.removed.size} removed · ${diff.changed.size} changed",
+                        stringResource(R.string.diff_counts, diff.added.size, diff.removed.size, diff.changed.size),
                         color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp
@@ -292,7 +295,7 @@ fun HistoryContent(
                     )
                     if (diff.added.isEmpty() && diff.removed.isEmpty() && diff.changed.isEmpty()) {
                         Text(
-                            "No finding differences between these scans.",
+                            stringResource(R.string.diff_no_differences),
                             color = scheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
@@ -300,7 +303,7 @@ fun HistoryContent(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { diffPair = null }) { Text("Close") }
+                TextButton(onClick = { diffPair = null }) { Text(stringResource(R.string.close)) }
             }
         )
     }
@@ -312,7 +315,7 @@ fun ScanDiffDialog(title: String, diff: HistoryDiff, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("Scan diff: $title") },
+        title = { Text(stringResource(R.string.diff_title_named, title)) },
         text = {
             Column(
                 modifier = Modifier
@@ -321,7 +324,7 @@ fun ScanDiffDialog(title: String, diff: HistoryDiff, onDismiss: () -> Unit) {
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    "${diff.added.size} added · ${diff.removed.size} removed · ${diff.changed.size} changed",
+                    stringResource(R.string.diff_counts, diff.added.size, diff.removed.size, diff.changed.size),
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp
@@ -338,7 +341,7 @@ fun ScanDiffDialog(title: String, diff: HistoryDiff, onDismiss: () -> Unit) {
                 )
                 if (diff.added.isEmpty() && diff.removed.isEmpty() && diff.changed.isEmpty()) {
                     Text(
-                        "No finding differences between these scans.",
+                        stringResource(R.string.diff_no_differences),
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
@@ -346,7 +349,7 @@ fun ScanDiffDialog(title: String, diff: HistoryDiff, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
         }
     )
 }
@@ -452,7 +455,7 @@ private fun HistoryRow(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${rec.findingCount} findings · ${rec.patchableCount} patchable · ${formatTimestamp(rec.scannedAt)}",
+                    stringResource(R.string.history_record_meta, rec.findingCount, rec.patchableCount, formatTimestamp(rec.scannedAt)),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.5.sp,
                     maxLines = 1,
@@ -466,7 +469,7 @@ private fun HistoryRow(
             ) {
                 TextButton(onClick = onDiffCurrent) {
                     Text(
-                        "Diff vs current",
+                        stringResource(R.string.history_diff_vs_current),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -487,16 +490,16 @@ private fun HistoryRow(
                 if (!rec.sourceUri.isNullOrBlank()) {
                     TextButton(
                         onClick = onRescan,
-                        modifier = Modifier.semantics { contentDescription = "Rescan" }
+                        modifier = Modifier.semantics { contentDescription = stringResource(R.string.history_rescan_cd) }
                     ) {
-                        Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        RefreshIcon(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     }
                 }
                 TextButton(
                     onClick = onDelete,
-                    modifier = Modifier.semantics { contentDescription = "Delete scan" }
+                    modifier = Modifier.semantics { contentDescription = stringResource(R.string.history_delete_cd) }
                 ) {
-                    Text("✕", color = redColor(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    CloseIcon(color = redColor(), modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -581,7 +584,7 @@ fun SettingsContent(
             onValueChange = { settingsQuery = it },
             modifier = Modifier.fillMaxWidth(),
             placeholder = {
-                Text("Search settings…", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                Text(stringResource(R.string.settings_search_hint), color = scheme.onSurfaceVariant, fontSize = 12.sp)
             },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
@@ -608,14 +611,14 @@ fun SettingsContent(
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Text(
-                    "Theme",
+                    stringResource(R.string.settings_theme_title),
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "Colour theme: ${themeMode.displayName()}",
+                    stringResource(R.string.settings_colour_theme, themeMode.displayName()),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.5.sp
                 )
@@ -640,21 +643,21 @@ fun SettingsContent(
                     contentAlignment = Alignment.CenterEnd
                 ) {
                     Text(
-                        "swipe ›",
+                        stringResource(R.string.settings_swipe_hint),
                         color = scheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
                 }
                 Spacer(Modifier.height(18.dp))
                 Text(
-                    "Style",
+                    stringResource(R.string.settings_style_title),
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "Dark, Light or System applies to every theme. System follows your device setting.",
+                    stringResource(R.string.settings_style_sub),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -702,8 +705,8 @@ fun SettingsContent(
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Ambient background",
-                    subtitle = "Animated Live FX-style particles behind the app screens.",
+                    title = stringResource(R.string.setting_ambient_background),
+                    subtitle = stringResource(R.string.setting_ambient_background_sub),
                     checked = confettiEnabled,
                     onChange = onConfettiChange,
                     accent = scheme.primary
@@ -716,7 +719,7 @@ fun SettingsContent(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            "Effect",
+                            stringResource(R.string.settings_effect_title),
                             color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
@@ -741,29 +744,28 @@ fun SettingsContent(
                             contentAlignment = Alignment.CenterEnd
                         ) {
                             Text(
-                                "swipe ›",
+                                stringResource(R.string.settings_swipe_hint),
                                 color = scheme.onSurfaceVariant,
                                 fontSize = 11.sp
                             )
                         }
                         if (backgroundEffect == BackgroundEffect.SEASONAL) {
                             Text(
-                                "Seasonal auto picks snow, sakura, leaves, fireworks " +
-                                    "and more by the date.",
+                                stringResource(R.string.settings_seasonal_note),
                                 color = scheme.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp
                             )
                         }
                         ParticleSliderRow(
-                            title = "Size",
+                            title = stringResource(R.string.settings_size_title),
                             percent = (particleSizeScale * 100f).roundToInt(),
                             value = particleSizeScale,
                             valueRange = 0.5f..2f,
                             onValueChange = onParticleSizeChange
                         )
                         ParticleSliderRow(
-                            title = "Glow",
+                            title = stringResource(R.string.settings_glow_title),
                             percent = (particleGlowScale * 100f).roundToInt(),
                             value = particleGlowScale,
                             valueRange = 0f..2f,
@@ -790,8 +792,8 @@ fun SettingsContent(
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Dynamic color",
-                    subtitle = "Use wallpaper colors (Android 12+); overrides the palette themes above.",
+                    title = stringResource(R.string.setting_dynamic_color),
+                    subtitle = stringResource(R.string.setting_dynamic_color_sub),
                     checked = dynamicColor,
                     onChange = onDynamicColorChange,
                     accent = scheme.primary
@@ -867,8 +869,8 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Redact private details in diagnostics",
-                    subtitle = "Replace the target package/file name, keystore fingerprint and absolute paths in diagnostics exports. Unredacted exports identify the scanned apps and files.",
+                    title = stringResource(R.string.setting_redact_diagnostics),
+                    subtitle = stringResource(R.string.setting_redact_diagnostics_sub),
                     checked = redactDiagnostics,
                     onChange = { redactDiagnostics = it },
                     accent = scheme.primary
@@ -887,13 +889,15 @@ fun SettingsContent(
                 PreferenceDivider()
                 PreferenceRow(
                     hapticsEnabled = hapticsEnabled,
-                    title = "Check for updates on launch",
+                    title = stringResource(R.string.setting_check_updates_launch),
                     subtitle = updateCheckStatus
-                        ?: availableUpdateVersion?.let { "v$it is available — see the Start tab." }
+                        ?: availableUpdateVersion?.let {
+                            stringResource(R.string.setting_update_available_short, it)
+                        }
                         ?: if (checkUpdatesOnLaunch) {
-                            "Sends a GitHub release lookup (no account data) when the app starts."
+                            stringResource(R.string.setting_update_on)
                         } else {
-                            "Off by default: no network call on launch. Enable to check GitHub at startup."
+                            stringResource(R.string.setting_update_off)
                         },
                     checked = checkUpdatesOnLaunch,
                     onChange = onCheckUpdatesOnLaunchChange,
@@ -901,9 +905,9 @@ fun SettingsContent(
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
-                    title = "Check for updates now",
-                    subtitle = updateCheckStatus ?: "Contact GitHub for the latest release.",
-                    actionLabel = "Check",
+                    title = stringResource(R.string.setting_check_updates_now),
+                    subtitle = updateCheckStatus ?: stringResource(R.string.setting_check_updates_now_sub),
+                    actionLabel = stringResource(R.string.action_check),
                     onClick = onCheckUpdates,
                     accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
@@ -917,9 +921,9 @@ fun SettingsContent(
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
                 PreferenceDivider()
                 PreferenceActionRow(
-                    title = "Reset settings to defaults",
-                    subtitle = "Restore theme, particles, haptics, battery-aware particles, learning and detection defaults. History and learned packages are kept.",
-                    actionLabel = "Reset",
+                    title = stringResource(R.string.setting_reset_defaults),
+                    subtitle = stringResource(R.string.setting_reset_defaults_sub),
+                    actionLabel = stringResource(R.string.action_reset),
                     onClick = { showResetConfirm = true },
                     accent = scheme.primary
                 ) { ShieldIcon(color = it, ok = true, modifier = Modifier.size(22.dp)) }
@@ -929,14 +933,14 @@ fun SettingsContent(
                         containerColor = scheme.surface,
                         title = {
                             Text(
-                                "Reset settings?",
+                                stringResource(R.string.settings_reset_title),
                                 color = scheme.onSurface,
                                 fontWeight = FontWeight.Bold
                             )
                         },
                         text = {
                             Text(
-                                "All settings return to their defaults. Scan history and learned packages are not affected.",
+                                stringResource(R.string.settings_reset_body),
                                 color = scheme.onSurfaceVariant,
                                 fontSize = 13.sp
                             )
@@ -948,7 +952,7 @@ fun SettingsContent(
                                 onResetSettings()
                             }) {
                                 Text(
-                                    "Reset settings",
+                                    stringResource(R.string.settings_reset_action),
                                     color = orangeColor(),
                                     fontWeight = FontWeight.Bold
                                 )
@@ -957,7 +961,7 @@ fun SettingsContent(
                         dismissButton = {
                             TextButton(onClick = { showResetConfirm = false }) {
                                 Text(
-                                    "Cancel",
+                                    stringResource(R.string.action_cancel),
                                     color = scheme.onSurfaceVariant,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -983,9 +987,9 @@ fun SettingsContent(
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 PreferenceActionRow(
-                    title = "Engine capability matrix",
-                    subtitle = "Which engines auto-patch, and which need manual steps.",
-                    actionLabel = "View",
+                    title = stringResource(R.string.setting_engine_matrix),
+                    subtitle = stringResource(R.string.setting_engine_matrix_sub),
+                    actionLabel = stringResource(R.string.action_view),
                     onClick = { showCapabilityMatrix = true },
                     accent = scheme.primary
                 ) { ListIcon(color = it, modifier = Modifier.size(22.dp)) }
@@ -1010,7 +1014,7 @@ fun SettingsContent(
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Text(
-                    "Patched APK signing",
+                    stringResource(R.string.signing_title),
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp
@@ -1033,7 +1037,7 @@ fun SettingsContent(
                 if (keystoreFingerprint != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Signing certificate SHA-256: $keystoreFingerprint",
+                        stringResource(R.string.signing_fingerprint, keystoreFingerprint),
                         color = scheme.onSurfaceVariant,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
@@ -1043,8 +1047,7 @@ fun SettingsContent(
                 if (keystoreFileName != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Back up this .p12 file somewhere safe: losing it means you can " +
-                            "never update apps signed with this key again.",
+                        stringResource(R.string.signing_backup_warning),
                         color = orangeColor(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
@@ -1057,7 +1060,7 @@ fun SettingsContent(
                     onValueChange = { keystorePassword = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Keystore password", fontSize = 12.sp) },
+                    label = { Text(stringResource(R.string.keystore_password_label), fontSize = 12.sp) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     shape = RoundedCornerShape(14.dp)
@@ -1069,7 +1072,7 @@ fun SettingsContent(
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Pick .p12/.pfx", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(stringResource(R.string.keystore_pick), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Button(
                         onClick = { onUnlockKeystore(keystorePassword) },
@@ -1077,28 +1080,25 @@ fun SettingsContent(
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Unlock keystore", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        Text(stringResource(R.string.keystore_unlock), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 if (keystoreActive) {
                     Spacer(Modifier.height(4.dp))
                     TextButton(onClick = onClearKeystore) {
-                        Text("Stop using imported keystore (use device key)", fontSize = 12.sp)
+                        Text(stringResource(R.string.keystore_stop_using), fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "Backup & portable signing key",
+                    stringResource(R.string.keystore_backup_portable_title),
                     color = scheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "The built-in device key never leaves Android Keystore, so it cannot be " +
-                        "exported: lose it (reinstall, data clear) and APKs it signed can never " +
-                        "be updated. Export the unlocked key below, or create a portable key " +
-                        "whose .p12 you can back up anywhere and import on any install.",
+                    stringResource(R.string.keystore_device_key_note),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp
@@ -1110,7 +1110,7 @@ fun SettingsContent(
                         onValueChange = { exportPassword = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Export password (min 8 chars)", fontSize = 12.sp) },
+                        label = { Text(stringResource(R.string.keystore_export_password_label), fontSize = 12.sp) },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         shape = RoundedCornerShape(14.dp)
@@ -1125,7 +1125,7 @@ fun SettingsContent(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Export unlocked key (.p12 backup)", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        Text(stringResource(R.string.keystore_export_action), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1134,7 +1134,7 @@ fun SettingsContent(
                     onValueChange = { portablePassword = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("New portable key password (min 8 chars)", fontSize = 12.sp) },
+                    label = { Text(stringResource(R.string.keystore_portable_password_label), fontSize = 12.sp) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     shape = RoundedCornerShape(14.dp)
@@ -1149,13 +1149,11 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(28.dp)
                 ) {
-                    Text("Create & use portable signing key", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                    Text(stringResource(R.string.keystore_create_portable), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Creating a portable key switches signing to a new identity: apps already " +
-                        "signed with the device or imported key will need a fresh install " +
-                        "(uninstall first) before they can be updated with it.",
+                    stringResource(R.string.keystore_portable_note),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1178,8 +1176,8 @@ fun SettingsContent(
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 PreferenceActionRow(
-                    title = "Cache",
-                    subtitle = "Imported APK copies, extracted bundles and patcher work files currently use $cacheSizeLabel. Clearing also unloads the currently imported app; saved history and settings are kept.",
+                    title = stringResource(R.string.settings_cache_title),
+                    subtitle = stringResource(R.string.settings_cache_sub, cacheSizeLabel),
                     actionLabel = stringResource(R.string.action_clear),
                     onClick = { showClearCacheConfirm = true },
                     accent = scheme.primary
@@ -1190,12 +1188,10 @@ fun SettingsContent(
             AlertDialog(
                 onDismissRequest = { showClearCacheConfirm = false },
                 shape = RoundedCornerShape(24.dp),
-                title = { Text("Clear cache?") },
+                title = { Text(stringResource(R.string.settings_clear_cache_title)) },
                 text = {
                     Text(
-                        "Imported APK copies, extracted bundles and patcher work files will be " +
-                            "deleted, and the currently imported app will be unloaded. " +
-                            "Saved history and settings are kept."
+                        stringResource(R.string.settings_clear_cache_body)
                     )
                 },
                 confirmButton = {
@@ -1205,12 +1201,12 @@ fun SettingsContent(
                             onClearCache()
                         }
                     ) {
-                        Text("Clear cache", color = redColor(), fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.action_clear_cache), color = redColor(), fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showClearCacheConfirm = false }) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             )
@@ -1220,13 +1216,13 @@ fun SettingsContent(
         item {
         Spacer(Modifier.height(18.dp))
         Text(
-            "ApkPatcher $appVersion",
+            stringResource(R.string.footer_version, appVersion),
             color = scheme.onSurfaceVariant,
             fontSize = 11.5.sp
         )
         Spacer(Modifier.height(3.dp))
         Text(
-            "Local-only analyzer & patcher. History stays on this device.",
+            stringResource(R.string.footer_local_only),
             color = scheme.onSurfaceVariant,
             fontSize = 10.5.sp
         )
@@ -1258,11 +1254,11 @@ fun SplitPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = scheme.surface,
-        title = { Text("Choose splits", color = scheme.onSurface, fontWeight = FontWeight.Bold) },
+        title = { Text(stringResource(R.string.splits_choose_title), color = scheme.onSurface, fontWeight = FontWeight.Bold) },
         text = {
             Column {
                 Text(
-                    "Base APK is always included. Excluded splits are skipped by scanning and patching; changing the selection clears the current scan.",
+                    stringResource(R.string.splits_choose_body),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp
@@ -1304,7 +1300,7 @@ fun SplitPickerDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "$included of ${splits.size} splits included.",
+                    stringResource(R.string.splits_included_count, included, splits.size),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
@@ -1456,7 +1452,7 @@ private fun ParticleSliderRow(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "$percent%",
+                    stringResource(R.string.percent_format, percent),
                     color = scheme.onPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -1618,7 +1614,7 @@ private fun ChoiceCheckBadge(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Text(
-            "✓",
+            stringResource(R.string.check_mark),
             color = scheme.onPrimary,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp,

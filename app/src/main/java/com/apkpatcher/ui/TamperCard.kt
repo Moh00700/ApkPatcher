@@ -85,7 +85,7 @@ fun TamperCard(risks: List<TamperRisk>) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "This APK verifies its own signature or environment. The patched APK is re-signed, so these checks may fail.",
+                stringResource(R.string.tamper_intro),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 12.sp
             )
@@ -149,7 +149,7 @@ private fun RiskRow(risk: TamperRisk) {
             Spacer(Modifier.height(4.dp))
             risk.evidence.forEach { line ->
                 Text(
-                    "• $line",
+                    stringResource(R.string.tamper_bullet_line, line),
                     color = color,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 10.5.sp,
@@ -160,7 +160,7 @@ private fun RiskRow(risk: TamperRisk) {
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "→ ${risk.recommendation}",
+            stringResource(R.string.tamper_recommendation_line, risk.recommendation),
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 10.5.sp
         )
@@ -184,7 +184,7 @@ fun ServerGateCard(serverCount: Int) {
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(
-                "SERVER-CHECKED ENTITLEMENT",
+                stringResource(R.string.tamper_server_checked),
                 color = color,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
@@ -203,10 +203,7 @@ fun ServerGateCard(serverCount: Int) {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Local patches unlock on-device features (effects, limits and paywall UI). " +
-                    "Anything the server meters (subscription label, AI credits, download quotas) " +
-                    "may stay Free no matter what is patched here. Guest mode still gets every " +
-                    "on-device unlock.",
+                stringResource(R.string.tamper_local_note),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 lineHeight = 17.sp

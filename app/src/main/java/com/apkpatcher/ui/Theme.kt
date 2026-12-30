@@ -9,12 +9,18 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import android.provider.Settings
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -187,10 +193,11 @@ private fun paletteScheme(
     return scheme
 }
 
-/** Classic dark — Il2Patch grays: #2B2B2B page, #242424 cards, lavender accent. */
+/** Classic dark — Il2Patch-inspired grays, tonal lift: page darker than
+ *  cards so surfaces read as raised (cards #303030/#3A3A3A on a #1E1E1E page). */
 private val ClassicDark = paletteScheme(
-    bg = Color(0xFF2B2B2B), card = Color(0xFF242424), card2 = Color(0xFF303030),
-    border = Color(0xFF3D3D3D), accent = Color(0xFFC4B5FD), onAccent = Color(0xFF1E1B2E),
+    bg = Color(0xFF1E1E1E), card = Color(0xFF303030), card2 = Color(0xFF3A3A3A),
+    border = Color(0xFF4A4A4A), accent = Color(0xFFC4B5FD), onAccent = Color(0xFF1E1B2E),
     onSurface = Color(0xFFE8E8E8), onVariant = Color(0xFFBFBFBF), dark = true
 )
 
@@ -338,15 +345,16 @@ private val AuroraLight = paletteScheme(
     onSurface = Color(0xFF1E1548), onVariant = Color(0xFF554E7A), dark = false
 )
 
-// Expressive shape scale: rounder surfaces than the M3 baseline
-// (small 12 / medium 16 / large 24 / extra-large 28), matching the
-// pill buttons and 24dp cards used across the app.
+// Expressive shape scale: rounder than the M3 baseline but capped so
+// dialogs and sheets stay grounded (extraSmall 12 / small 16 /
+// medium 20 / large 24 / extraLarge 28). Pill buttons keep their own
+// explicit 28dp/50dp shapes at the call sites.
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(12.dp),
     small = RoundedCornerShape(16.dp),
     medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp)
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 private val SpaceGroteskFontFamily = FontFamily(
@@ -383,31 +391,32 @@ private val AppTypography: Typography = Typography().let { base ->
             fontWeight = FontWeight.Bold
         ),
         // Il2Patch pairing: Space Grotesk Bold headings, Manrope body/labels.
-        // Body/labels default to Bold/ExtraBold: lighter weights rendered
-        // too thin at small sizes on device.
+        // Body stays SemiBold (Bold only for bodyLarge) so long evidence,
+        // log and report passages keep readable hierarchy; labels/buttons
+        // carry the emphasis at Bold.
         bodyLarge = base.bodyLarge.copy(
             fontFamily = ManropeFontFamily,
             fontWeight = FontWeight.Bold
         ),
         bodyMedium = base.bodyMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.SemiBold
         ),
         bodySmall = base.bodySmall.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.SemiBold
         ),
         labelLarge = base.labelLarge.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.ExtraBold
+            fontWeight = FontWeight.Bold
         ),
         labelMedium = base.labelMedium.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.ExtraBold
+            fontWeight = FontWeight.Bold
         ),
         labelSmall = base.labelSmall.copy(
             fontFamily = ManropeFontFamily,
-            fontWeight = FontWeight.ExtraBold
+            fontWeight = FontWeight.Bold
         )
     )
 }
@@ -469,4 +478,42 @@ fun ApkPatcherTheme(
     }
 
     MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = AppTypography, content = content)
+}
+
+/** Tabular numbers for counters/timers: digits keep a fixed width so
+ *  ticking values do not jitter horizontally. Apply to Manrope numeric
+ *  status lines; JetBrains Mono faces are already monospaced. */
+internal val TnumTextStyle = TextStyle(fontFeatureSettings = "tnum")
+
+/** True when the system animator scale is 0 ("Remove animations"). */
+@Composable
+internal fun rememberMotionEnabled(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) > 0f
+        }.getOrDefault(true)
+    }
+}
+
+/** Shared expressive spring (damping 0.8): slightly under-damped settle
+ *  for presses, pills and content-size changes. When motion is removed,
+ *  collapses to an effectively instant spring. */
+@Composable
+internal fun <T> rememberAppSpring(): FiniteAnimationSpec<T> {
+    val motionEnabled = rememberMotionEnabled()
+    return remember(motionEnabled) {
+        if (motionEnabled) {
+            spring(
+                dampingRatio = 0.8f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        } else {
+            spring(dampingRatio = 1f, stiffness = Spring.StiffnessVeryHigh)
+        }
+    }
 }

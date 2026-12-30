@@ -25,7 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -44,10 +49,13 @@ internal fun BottomNav(
     onPatch: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
-    patchCount: Int = 0
+    patchCount: Int = 0,
+    glass: Boolean = false,
+    onHeightChanged: ((Int) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val barShape = RoundedCornerShape(36.dp)
+    val density = LocalDensity.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -56,11 +64,23 @@ internal fun BottomNav(
             // adding it again floated the pill a full bar-height too high
             // with an empty strip underneath.
             .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp)
+            .onGloballyPositioned { coords ->
+                onHeightChanged?.invoke(with(density) { coords.size.height.toDp().value.toInt() })
+            }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(barShape)
+                .then(
+                    if (glass) {
+                        Modifier
+                            .background(scheme.surface.copy(alpha = 0.72f))
+                            .blur(12.dp)
+                    } else {
+                        Modifier.background(scheme.surface.copy(alpha = 0.0f))
+                    }
+                )
                 .border(1.dp, scheme.outline.copy(alpha = 0.55f), barShape)
                 .padding(horizontal = 6.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -136,6 +156,13 @@ private fun BottomNavItem(
             .expressivePress(interactionSource)
             // No ripple indication: the default ripple flashed as an
             // unclipped square over the pill on tap.
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (badgeCount > 0) {
+                    "$label, $badgeCount selected"
+                } else {
+                    label
+                }
+            }
             .selectable(
                 selected = selected,
                 interactionSource = interactionSource,
@@ -231,7 +258,15 @@ private fun SideNavRailItem(
         if (selected) scheme.primary else scheme.onSurfaceVariant,
         label = "railIcon"
     )
+    val railModifier = if (badgeCount > 0) {
+        Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "$label, $badgeCount selected"
+        }
+    } else {
+        Modifier
+    }
     NavigationRailItem(
+        modifier = railModifier,
         selected = selected,
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

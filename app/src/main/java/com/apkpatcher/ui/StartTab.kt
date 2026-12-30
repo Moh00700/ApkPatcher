@@ -82,7 +82,7 @@ private fun BatchQueueCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Batch queue",
+                    stringResource(R.string.batch_title),
                     color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -90,12 +90,12 @@ private fun BatchQueueCard(
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onPickFiles, enabled = !running) {
-                    Text("Add files", color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(stringResource(R.string.batch_add_files), color = scheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
             if (items.isEmpty()) {
                 Text(
-                    "Queue APKs or bundles to scan and auto-patch their recommended gates one after another.",
+                    stringResource(R.string.batch_empty_hint),
                     color = scheme.onSurfaceVariant,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
@@ -130,7 +130,7 @@ private fun BatchQueueCard(
                         }
                         if (item.status != BatchItemStatus.RUNNING) {
                             TextButton(onClick = { onRemove(item.id) }) {
-                                Text("✕", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                                CloseIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -147,7 +147,7 @@ private fun BatchQueueCard(
                                 contentColor = scheme.error
                             )
                         ) {
-                            Text("Stop batch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text(stringResource(R.string.batch_stop), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                     } else {
                         Button(
@@ -160,7 +160,7 @@ private fun BatchQueueCard(
                                 contentColor = scheme.onPrimary
                             )
                         ) {
-                            Text("Run batch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text(stringResource(R.string.batch_run), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                     }
                     OutlinedButton(
@@ -169,7 +169,7 @@ private fun BatchQueueCard(
                         modifier = Modifier.heightIn(min = 44.dp),
                         shape = RoundedCornerShape(28.dp)
                     ) {
-                        Text("Clear", fontSize = 12.5.sp)
+                        Text(stringResource(R.string.batch_clear), fontSize = 12.5.sp)
                     }
                 }
             }
@@ -252,7 +252,7 @@ internal fun StartContent(
                 shape = RoundedCornerShape(28.dp)
             ) {
                 Text(
-                    "Choose splits (${splits.count { !it.excluded }} of ${splits.size} included)",
+                    stringResource(R.string.start_choose_splits, splits.count { !it.excluded }, splits.size),
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
@@ -275,13 +275,13 @@ internal fun StartContent(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "ApkPatcher v${availableUpdate.version} is available",
+                            stringResource(R.string.start_update_available, availableUpdate.version),
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
                         Text(
-                            "You have v$appVersion. Tap to open the release page.",
+                            stringResource(R.string.start_update_yours, appVersion),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.5.sp
                         )
@@ -296,7 +296,7 @@ internal fun StartContent(
                             )
                         }
                     }) {
-                        Text("Open", color = greenColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(stringResource(R.string.action_open), color = greenColor(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -313,7 +313,7 @@ internal fun StartContent(
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(
-                        "Updates available",
+                        stringResource(R.string.start_updates_available),
                         color = orangeColor(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
@@ -326,13 +326,13 @@ internal fun StartContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "${alert.label ?: alert.packageName} v${alert.savedVersionName ?: alert.savedVersionCode} → v${alert.installedVersionName}",
+                                stringResource(R.string.start_update_line, alert.label ?: alert.packageName, alert.savedVersionName ?: alert.savedVersionCode, alert.installedVersionName),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 12.5.sp,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = { onPickInstalledApp(alert.packageName) }) {
-                                Text("Open", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(stringResource(R.string.action_open), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -436,7 +436,7 @@ internal fun NoScanContent(
                     shape = RoundedCornerShape(28.dp)
                 ) {
                     Text(
-                        "Go to Start",
+                        stringResource(R.string.start_go_to_start),
                         color = scheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp
@@ -462,7 +462,7 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text(
-                "Import from APK",
+                stringResource(R.string.start_import_from_apk),
                 color = scheme.onSurface,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 20.sp, fontWeight = FontWeight.Bold
@@ -470,7 +470,7 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Pick the app's .apk, .apks, .xapk or .apkm. Its app info loads first; then scan it for premium gates.",
+                stringResource(R.string.start_import_hint),
                 color = scheme.onSurfaceVariant,
                 fontSize = 13.5.sp,
                 lineHeight = 19.sp
@@ -497,7 +497,7 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
                     .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(28.dp)
             ) {
-                Text("Pick installed app", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                Text(stringResource(R.string.start_pick_installed), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
             }
         }
     }
@@ -519,14 +519,14 @@ private fun InstalledAppPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("Pick installed app") },
+        title = { Text(stringResource(R.string.start_pick_installed)) },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search label or package…", fontSize = 12.sp) },
+                    placeholder = { Text(stringResource(R.string.start_search_installed_hint), fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     trailingIcon = searchClearIcon(query) { query = "" }
@@ -541,7 +541,7 @@ private fun InstalledAppPickerDialog(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "Loading installed apps…",
+                            stringResource(R.string.start_loading_installed),
                             color = scheme.onSurfaceVariant,
                             fontSize = 12.5.sp
                         )
@@ -549,9 +549,9 @@ private fun InstalledAppPickerDialog(
                 } else if (visible.isEmpty()) {
                     Text(
                         if (apps.isEmpty()) {
-                            "No launchable apps were found on this device."
+                            stringResource(R.string.start_no_launchable)
                         } else {
-                            "No installed apps match \"$query\"."
+                            stringResource(R.string.start_no_installed_match, query)
                         },
                         color = scheme.onSurfaceVariant,
                         fontSize = 12.5.sp,
@@ -617,7 +617,7 @@ private fun InstalledAppPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -685,7 +685,7 @@ private fun LoadedAppInfoCard(
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Loaded app info",
+                    stringResource(R.string.start_loaded_info),
                     color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -775,7 +775,7 @@ private fun LoadedAppInfoCard(
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        statsText,
+                        statsText, style = TnumTextStyle,
                         color = when {
                             isImporting || isScanning -> scheme.primary
                             hasScanned && patchableCount > 0 -> greenColor()
@@ -787,7 +787,7 @@ private fun LoadedAppInfoCard(
                     if (hasCurrent && profile != null && profile.engine != AppProfile.Engine.ANDROID) {
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            "${profile.label} · ${profile.summary}",
+                            stringResource(R.string.start_profile_line, profile.label, profile.summary),
                             color = scheme.onSurfaceVariant,
                             fontSize = 10.5.sp,
                             maxLines = 2,
@@ -820,7 +820,7 @@ private fun LoadedAppInfoCard(
                     disabledContentColor = scheme.onSurfaceVariant
                 )
             ) {
-                Text("Open", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                Text(stringResource(R.string.action_open), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
             }
         }
     }
