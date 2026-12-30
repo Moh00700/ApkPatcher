@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import com.apkpatcher.R
 import kotlin.math.roundToInt
@@ -480,13 +481,13 @@ fun ApkPatcherTheme(
             // Match the decor background to the active scheme so edge-to-edge
             // bars and the first frame never flash a black or mismatched
             // windowBackground before Compose paints.
-            setBackgroundColor(
+            setBackgroundDrawable(
                 android.graphics.Color.argb(
                     (scheme.background.alpha * 255f).roundToInt().coerceIn(0, 255),
                     (scheme.background.red * 255f).roundToInt().coerceIn(0, 255),
                     (scheme.background.green * 255f).roundToInt().coerceIn(0, 255),
                     (scheme.background.blue * 255f).roundToInt().coerceIn(0, 255)
-                )
+                ).toDrawable()
             )
             // Edge-to-edge (enableEdgeToEdge in MainActivity) draws behind
             // transparent bars; statusBarColor/navigationBarColor are
