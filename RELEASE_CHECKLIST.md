@@ -23,11 +23,27 @@ There is no keystore committed to this repo (`.gitignore` excludes
 ## Signing patched output APKs (runtime, on-device)
 
 Separately from the app's own release key, patched target APKs are signed on
-the device by `DeviceApkSigner` with a persistent, non-exportable Android
-Keystore key (alias `com.apkpatcher.device.apk-signing.v1`). It survives
-ApkPatcher updates but is lost if the app is uninstalled or its data cleared,
-so patched APKs re-signed after that will not install as updates over earlier
-patched outputs.
+the device by `DeviceApkSigner`. Three identities, in priority order:
+
+- **Imported keystore** (Settings, unlock with password): the PKCS12 bytes
+  live in `filesDir/keystores/imported.p12.wrapped`, wrapped with an
+  Android-Keystore AES-256-GCM key (`KeystoreVault`), so unlocking needs
+  both this device and the keystore password. Older plaintext
+  `imported.p12` files migrate to the wrapped form on first unlock.
+- **Portable key** (Settings, "Create & use portable signing key"): a
+  software RSA-2048 identity generated on-device (self-signed cert built
+  in pure DER, no BouncyCastle), stored wrapped like an import. Unlike the
+  device key it is exportable, so it survives reinstalls.
+- **Built-in device key** (default): persistent, non-exportable Android
+  Keystore key (alias `com.apkpatcher.device.apk-signing.v1`). It survives
+  ApkPatcher updates but is lost on uninstall or data clear, and — being
+  non-exportable by platform design — can never be backed up that way.
+
+Signing with a different identity than the one that signed an already
+installed patched copy fails as an update; uninstall first (the installer
+pre-check now says so with the certificate comparison). "Export unlocked
+key" re-encrypts the active imported/portable key under a new password for
+backup and re-import on any install.
 
 ## Versioning
 
@@ -40,15 +56,24 @@ patched outputs.
 ## Build + verify (CI: `.github/workflows/build.yml`)
 
 1. CI is manual (`workflow_dispatch` only — pushing does not trigger it).
-   Run **Build Android CI** from the Actions tab.
-2. JDK 17 (temurin) and Gradle 8.11.1 via the wrapper
-   (`./gradlew`; `gradle/actions/setup-gradle` caches it without pinning).
-3. One invocation: `./gradlew lintDebug lintRelease testDebugUnitTest
-   assembleDebug assembleRelease --stacktrace` (lint aborts on errors and
-   treats warnings as errors in both debug and release). The unit tests are
-   pure-JVM (dex patcher hardening,
-   Hermes/JS/DotNet/PairIP parsers over synthetic fixtures, manifest
-   renamer including styled string pools, container import).
+   Run **Android CI** from the Actions tab.
+2. Two parallel jobs (JDK 17 temurin; `gradle/actions/setup-gradle` owns
+   the Gradle cache): **Lint** runs `./gradlew lintDebug lintRelease
+   --stacktrace`; **Build** runs `./gradlew testDebugUnitTest
+   assembleDebug assembleRelease --stacktrace`. Lint aborts on errors and
+   treats warnings as errors in both variants, and Kotlin compiles with
+   `allWarningsAsErrors` — an unused import fails the build. The unit
+   tests are pure-JVM (dex patcher hardening, Hermes/JS/DotNet/PairIP
+   parsers over synthetic fixtures, manifest renamer including styled
+   string pools, container import).
+3. The debug and release KSP tasks are serialized in
+   `app/build.gradle.kts` (`kspReleaseKotlin` depends on
+   `kspDebugKotlin`): both Room processors share `room.schemaLocation`,
+   and running them in parallel corrupts `app/schemas/5.json` mid-read
+   (KSP `JsonDecodingException` EOF). The exported schema is committed;
+   on any entity change, bump the database version, add an explicit
+   migration, and commit the regenerated schema. Destructive fallback
+   applies on downgrade only — upgrades never wipe history.
 4. The signing-key step (above) exports `RELEASE_*` into `$GITHUB_ENV`
    before the build.
 5. CI verifies with `apksigner verify --verbose --print-certs` and writes
@@ -70,8 +95,8 @@ fallback alias/passwords above) or set the `RELEASE_*` env vars —
 
 Note: release builds currently run with `isMinifyEnabled = false`, so
 `app/proguard-rules.pro` is inert today; it already contains the keep rules
-dexlib2, Gson, its history model classes, and the Room entity will need if
-shrinking is ever enabled.
+dexlib2, the kotlinx.serialization model classes, and the Room entity will
+need if shrinking is ever enabled.
 
 ## Manual smoke test before tagging
 
@@ -96,14 +121,19 @@ shrinking is ever enabled.
       version-specific HASM steps.
 - [ ] PairIP-protected APK: `PAIRIP LICENSE` and `PAIRIP NATIVE` findings appear;
       patched output redirects the PairIP manifest wrapper to the app-owned
-      Application class, rewrites inline native termination syscalls to
-      `getpid` where matched, preserves source ZIP CRC-32 header fields, and
-      verifies as v2-only signed.
+      Application class (where applicable), rewrites inline native termination
+      syscalls to `getpid` where matched, and verifies cleanly after repack
+      and re-signing. A PairIP patch over strong signature/integrity risks
+      asks for explicit confirmation before stripping manifest components.
 - [ ] Unreal Engine app: `UNREAL PAK` findings and workflow card with
       FModel/UnrealPak steps; pak signing caveat understood.
 - [ ] History: save, reopen, delete, clear, and rescan from saved URI (↻).
 - [ ] Settings persist: auto-select default, save history toggle, theme
-      mode/style choices.
+      mode/style choices, keystore label, update-check opt-in (off by
+      default; no network call on launch until enabled).
+- [ ] Signing identity still installs as an update: device key across app
+      updates; imported/portable key after export, reinstall, and re-import
+      (Settings shows the SHA-256 fingerprint to compare).
 - [ ] Permission flow: "Install unknown apps" screen opens when required.
 - [ ] Reset / NEW during an active scan does not leave the spinner stuck.
 - [ ] App still installs and runs on a clean device without crashes.
@@ -139,8 +169,18 @@ plain-JS bundle), and the .NET fixture is committed at
   behind a Play/Keystore gate) deliberately keep `StartupLauncher`,
   `InitContextProvider` and the manifest untouched so the app can load; the
   advisory finding explains why that gate cannot be bypassed locally.
-- Keeping original ZIP CRC-32 fields for modified PairIP entries means published
-  entries intentionally no longer match their CRC; output is therefore signed
-  with APK Signature Scheme v2 only (no v1 JAR signature) and verified via raw
-  STORED reads. Some third-party ZIP tools may warn about the CRC mismatch.
+- The repacker writes real CRC-32 values for rewritten entries (STORED dex
+  entries carry the computed CRC of the new bytes), sets the UTF-8 filename
+  flag for non-ASCII names, preserves unmodified entries' DOS timestamps,
+  and rejects archives over 65,535 entries instead of truncating the
+  count (no Zip64).
 - Split installs require the user to confirm the system installer session.
+- `allowBackup=false` plus full backup/D2D exclusions in
+  `data_extraction_rules.xml`: nothing (history, settings, keystore) is
+  backed up or transferred between devices. The imported keystore file is
+  wrapped by a device-bound Keystore key, so the .p12 backup is the only
+  portable copy of that identity.
+- The saved session snapshot carries an analyzer version: findings from an
+  older analyzer build are discarded on restore rather than patched by a
+  newer patcher (bump `SESSION_ANALYZER_VERSION` when analyzer semantics
+  change incompatibly).
