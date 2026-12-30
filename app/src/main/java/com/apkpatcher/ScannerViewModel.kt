@@ -2760,6 +2760,15 @@ class ScannerViewModel @Inject constructor(
                 // Real install progress (system writes + verification) via
                 // SessionCallback; unregistered on finish or failure.
                 val progressCallback = object : PackageInstaller.SessionCallback() {
+                    // Remaining abstract members (onCreated since API 21,
+                    // onBadgingChanged/onActiveChanged added in later SDKs):
+                    // no-ops, we only report progress and finish.
+                    override fun onCreated(id: Int) = Unit
+
+                    override fun onBadgingChanged(id: Int) = Unit
+
+                    override fun onActiveChanged(id: Int, active: Boolean) = Unit
+
                     override fun onProgressChanged(id: Int, progress: Float) {
                         val text = "Installing… ${(progress * 100).toInt()}%"
                         patchStatus.value = text
