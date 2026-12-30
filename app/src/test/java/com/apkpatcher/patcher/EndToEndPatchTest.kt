@@ -137,7 +137,7 @@ class EndToEndPatchTest {
 
     @Test
     fun repackPreservesStoredRawEntries() = runBlocking {
-        // Nabaa 21.9 regression: res/raw/click_sound.mp3 is STORED in the
+        // Regression: res/raw/click_sound.mp3 is STORED in the
         // original APK so MediaPlayer.create(resId) can mmap it. Repacking it
         // DEFLATED crashed onboarding with "probably compressed".
         val context = org.robolectric.RuntimeEnvironment.getApplication()
@@ -539,48 +539,49 @@ class EndToEndPatchTest {
 
     @Test
     fun appRootsIncludeManifestPackageWhenLibraryOutcountsIt() {
-        // EZ Notes shape: the bundled DynamicBilling vendor package has
-        // more classes than the app's own package, and its component
-        // names appear in the manifest. Picking roots by class count
-        // alone selected only com/pranavpandey, so readable app classes
-        // (BillingActivity) were classified as third-party and dropped.
-        // The real <manifest package=...> root must always be included.
-        val dir = Files.createTempDirectory("approots-eznotes").toFile()
+        // Shape: a bundled billing-vendor package has more classes
+        // than the app's own package, and its component names appear
+        // in the manifest. Picking roots by class count alone would
+        // select only the vendor root, so readable app classes (the
+        // app's BillingActivity) were classified as third-party and
+        // dropped. The real <manifest package=...> root must always
+        // be included.
+        val dir = Files.createTempDirectory("approots-manifest").toFile()
         try {
-            val apk = File(dir, "eznotes.apk")
+            val apk = File(dir, "vendor-outcounts.apk")
             ZipOutputStream(apk.outputStream()).use { zip ->
                 zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
                 zip.write(
                     minimalBinaryManifest(
-                        "com.pristineusa.android.speechtotext",
+                        "com.example.notesapp",
                         extraStrings = listOf(
-                            "com.pranavpandey.android.dynamic.billing.BillingActivity",
-                            "com.pranavpandey.theme"
+                            "com.vendor.billing.BillingActivity",
+                            "com.vendor.theme"
                         )
                     )
                 )
                 zip.closeEntry()
             }
             val classTypes = List(30) { i ->
-                "Lcom/pranavpandey/android/dynamic/billing/model/X$i;"
+                "Lcom/vendor/billing/model/X$i;"
             } + List(16) { i ->
-                "Lcom/pristineusa/android/speechtotext/ui/X$i;"
+                "Lcom/example/notesapp/ui/X$i;"
             } + listOf(
-                "Lcom/pristineusa/android/speechtotext/dynamic/billing/BillingActivity;"
+                "Lcom/example/notesapp/dynamic/billing/BillingActivity;"
             )
             val roots = ApkAnalyzer.detectAppRoots(apk, classTypes)
             assertTrue(
                 "manifest package root missing: $roots",
-                roots.contains("com/pristineusa")
+                roots.contains("com/example")
             )
             assertTrue(
                 "vendor (billing library) root missing: $roots",
-                roots.contains("com/pranavpandey")
+                roots.contains("com/vendor")
             )
             assertTrue(
                 "BillingActivity not app-own: $roots",
                 ApkAnalyzer.isAppOwn(
-                    "Lcom/pristineusa/android/speechtotext/dynamic/billing/BillingActivity;",
+                    "Lcom/example/notesapp/dynamic/billing/BillingActivity;",
                     roots
                 )
             )
@@ -612,7 +613,7 @@ class EndToEndPatchTest {
 
     @Test
     fun uiShowPredicatesAreNeverForceTrueGates() {
-        // Easy Notes: BaseActivity.showLock() returns
+        // Case: BaseActivity.showLock() returns
         // isVip() && isLockOn() && appSwitchEnabled. As a "delegate" it was
         // force-true patched, so the lock screen appeared on every launch.
         // Boolean show*/shouldShow*/isShowing*/display* predicates mean
@@ -863,8 +864,8 @@ class EndToEndPatchTest {
     }
 
     @Test
-    fun letterboxdStyleGatesAreDetected() = runBlocking {
-        // Letterboxd pattern: entitlement lives in model-class boxed
+    fun modelBoxedGatesAreDetected() = runBlocking {
+        // Pattern: entitlement lives in model-class boxed
         // getters (getCan*/getHideAds/getHas* reading server fields), a
         // Capabilities.get(enum) contains-check, and showAds helpers that
         // must be forced false. None use strong premium names/context.
@@ -1038,9 +1039,9 @@ class EndToEndPatchTest {
             )
         )
 
-        val dir = Files.createTempDirectory("letterboxd-gates").toFile()
+        val dir = Files.createTempDirectory("model-gates").toFile()
         try {
-            val apk = File(dir, "letterboxd.apk")
+            val apk = File(dir, "model-gates.apk")
             writeZipApk(apk, dexBytes(listOf(model, capabilities, adHelper, caller)))
             val results = ArrayList<AnalysisResult>()
             ApkAnalyzer.scan(apk, includeThirdParty = false) { results.add(it) }
@@ -1063,7 +1064,7 @@ class EndToEndPatchTest {
 
     @Test
     fun sealedTierGetterIsSpoofedToPatronSingleton() = runBlocking {
-        // Letterboxd pattern: tier is a sealed class (MemberStatus with a
+        // Pattern: tier is a sealed class (MemberStatus with a
         // Patron object subclass), not a Java enum. The getter must be
         // detected and rewritten to return MemberStatus$Patron.INSTANCE.
         val patronClass = ImmutableClassDef(

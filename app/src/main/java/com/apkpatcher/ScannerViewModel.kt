@@ -115,10 +115,11 @@ private const val PREFS_NAME = "apkpatcher_settings"
  * findings can never be patched as if they were freshly scanned.
  * (v1: purchase-map supplementary pass + confidence-floor exemption.
  *  v2: app roots include the real manifest package — a bundled library
- *  package used to outvote it and hide readable app classes, e.g.
- *  EZ Notes' BillingActivity.
+ *  package used to outvote it and hide readable app classes (a billing
+ *  Activity in the app's own package dropped out of the scan).
  *  v3: delegate gates require pure pass-through shape; boolean "show*"
- *  UI predicates (Easy Notes showLock) are no longer force-true findings.
+ *  UI predicates (e.g. a showLock() visibility check) are no longer
+ *  force-true findings.
  *  v4: windowed evidence, generalized storage backends, SDK identity,
  *  mutableStateOf sites, deobfuscated strings, score breakdowns.)
  */

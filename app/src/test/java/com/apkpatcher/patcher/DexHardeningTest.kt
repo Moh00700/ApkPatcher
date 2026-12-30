@@ -2096,7 +2096,7 @@ class DexHardeningTest {
 
     @Test
     fun prefWrapperGateDetectsPremiumPrefKey() {
-        // Nabaa shape: isAppPurchased(ctx) -> loadSavedPreferencesBoolean(ctx, "APP_PURCHASED_STATUS")
+        // Wrapper shape: isAppPurchased(ctx) -> loadSavedPreferencesBoolean(ctx, "APP_PURCHASED_STATUS")
         fun implFor(key: String): List<org.jf.dexlib2.iface.instruction.Instruction> {
             val impl = MutableMethodImplementation(3)
             impl.addInstruction(
@@ -2112,7 +2112,7 @@ class DexHardeningTest {
                     2,
                     1, 0, 0, 0, 0,
                     ImmutableMethodReference(
-                        "Lcom/madarsoft/nabaa/controls/SharedPrefrencesMethods;",
+                        "Lcom/example/controls/SharedPrefrencesMethods;",
                         "loadSavedPreferencesBoolean",
                         listOf("Landroid/content/Context;", "Ljava/lang/String;"),
                         "Z"
@@ -2139,7 +2139,7 @@ class DexHardeningTest {
 
     @Test
     fun enumSpoofNeverAppliesToErasedObjectGetters() {
-        // CCleaner regression: Metro Factory.invoke(): Object was sealed-tier
+        // Regression: Metro Factory.invoke(): Object was sealed-tier
         // spoofed to return a PremiumFeaturesProvider singleton, breaking DI
         // casts in ProjectApp.onCreate. Erased-Object getters must skip enum
         // spoofing entirely (they fall through to not-auto-patchable).

@@ -103,7 +103,7 @@ internal fun limeColor(): Color = if (isLightSemanticScheme()) LimeLight else Li
 internal fun contrastingContentColor(container: Color): Color =
     if (container.luminance() > 0.35f) Color(0xFF1E1B2E) else Color.White
 
-/** JetBrains Mono for code/paths/evidence (bundled from Il2Patch). */
+/** JetBrains Mono for code/paths/evidence. */
 internal val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
     Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
@@ -136,9 +136,9 @@ fun ThemeStyle.displayName(): String = when (this) {
 }
 
 /**
- * Builds a scheme from one Il2Patch palette (bg/card/card2/border/accent):
- * the design copied whole from Il2Patch — gray surfaces, tinted accent,
- * dark/light text pairs. Every palette ships dark and light variants so
+ * Builds a scheme from one palette (bg/card/card2/border/accent):
+ * gray surfaces, tinted accent, dark/light text pairs. Every palette
+ * ships dark and light variants so
  * the Dark/Light/System style chips apply to all themes.
  */
 private fun paletteScheme(
@@ -193,7 +193,7 @@ private fun paletteScheme(
     return scheme
 }
 
-/** Classic dark — Il2Patch-inspired grays, tonal lift: page darker than
+/** Classic dark — neutral grays with tonal lift: page darker than
  *  cards so surfaces read as raised (cards #303030/#3A3A3A on a #1E1E1E page). */
 private val ClassicDark = paletteScheme(
     bg = Color(0xFF1E1E1E), card = Color(0xFF303030), card2 = Color(0xFF3A3A3A),
@@ -390,7 +390,7 @@ private val AppTypography: Typography = Typography().let { base ->
             fontFamily = SpaceGroteskFontFamily,
             fontWeight = FontWeight.Bold
         ),
-        // Il2Patch pairing: Space Grotesk Bold headings, Manrope body/labels.
+        // Type pairing: Space Grotesk Bold headings, Manrope body/labels.
         // Body stays SemiBold (Bold only for bodyLarge) so long evidence,
         // log and report passages keep readable hierarchy; labels/buttons
         // carry the emphasis at Bold.

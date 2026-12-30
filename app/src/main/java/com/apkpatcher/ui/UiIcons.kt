@@ -544,8 +544,8 @@ private fun buildAmbientParticles(
             )
         }
         BackgroundEffect.EMBERS -> {
-            // Sparks cluster around a few columns (like the reference Live FX
-            // photo) instead of spreading uniformly across the screen.
+            // Sparks cluster around a few columns instead of spreading
+            // uniformly across the screen.
             val centers = List(3) { 0.12f + rnd.nextFloat() * 0.76f }
             List(80) {
                 val center = centers[rnd.nextInt(centers.size)]
@@ -1254,7 +1254,7 @@ fun AmbientBackground(
                     )
                 }
                 BackgroundEffect.EMBERS -> {
-                    // Glowing spark streaks (reference Live FX look): soft halo,
+                    // Glowing spark streaks: soft halo,
                     // tapered trail behind the rising head, bright core.
                     val yy = 1f - fract01(p.y + phase * p.speed)
                     val cx = (p.x + sin(t * 2.0 + p.seed * 10.0).toFloat() * p.sway * 1.8f) * w

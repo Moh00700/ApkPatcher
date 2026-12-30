@@ -24,7 +24,7 @@ class SessionSnapshotTest {
             sourcePath = "/data/cache/imported.apks",
             sourceUri = "content://media/external/file/42",
             targetName = "_2c254d19.xapk",
-            appInfoJson = """{"label":"Letterboxd","packageName":"com.letterboxd.letterboxd"}""",
+            appInfoJson = """{"label":"ExampleNotes","packageName":"com.example.notesapp"}""",
             profileJson = """{"dexPatchable":true}""",
             findingsJson = """[{"type":"ROOT_GATE","confidence":99}]""",
             tamperJson = """[]""",

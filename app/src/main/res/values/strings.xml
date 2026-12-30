@@ -112,7 +112,7 @@
     <string name="splits_included_count">%1$d of %2$d splits included.</string>
     <string name="percent_format">%1$d%%</string>
     <string name="setting_ambient_background">Ambient background</string>
-    <string name="setting_ambient_background_sub">Animated Live FX-style particles behind the app screens.</string>
+    <string name="setting_ambient_background_sub">Animated ambient particles behind the app screens.</string>
     <string name="setting_dynamic_color">Dynamic color</string>
     <string name="setting_dynamic_color_sub">Use wallpaper colors (Android 12+); overrides the palette themes above.</string>
     <string name="setting_battery_aware_particles_sub">Reduce particles when the battery is low. Uses live battery level and charging state.</string>

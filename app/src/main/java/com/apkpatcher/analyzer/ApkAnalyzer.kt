@@ -517,7 +517,7 @@ object ApkAnalyzer {
         val enumConstants = HashMap<String, List<Pair<String, String>>>()
         // Sealed-class tiers: superclass -> (declaring subclass, INSTANCE
         // field name, tier name). E.g. MemberStatus$Patron.INSTANCE for a
-        // getter returning MemberStatus (Letterboxd-style sealed tiers).
+        // getter returning a sealed tier type (e.g. MemberStatus$Patron).
         val sealedTierConstants =
             HashMap<String, MutableList<Triple<String, String, String>>>()
         // Annotation strings by method signature + direct supertypes, for
@@ -1220,8 +1220,8 @@ object ApkAnalyzer {
                     // Negative expiry gate: isExpired/isTrialExpired/hasExpired -> force the
                     // NOT-expired side (false), so the feature stays unlocked past the stored date.
                     // Real-world shapes take a Context (install-age checks such as
-                    // Nabaa's AdsControlNabaa.isExpired(Context)), so allow that
-                    // single parameter alongside the zero-arg form.
+                    // AdsControl.isExpired(Context)), so allow that single
+                    // parameter alongside the zero-arg form.
                     val expiryGate = isBoolRet &&
                         (paramCount == 0 ||
                             (paramCount == 1 && firstParam == "Landroid/content/Context;")) &&
@@ -1492,7 +1492,7 @@ object ApkAnalyzer {
                         // UI-display predicates (showLock, shouldShowPaywall,
                         // isShowingAd): true means "display it", so a
                         // force-true rewrite does the opposite of unlocking.
-                        // Easy Notes' showLock is
+                        // A typical showLock() is
                         // `isVip() && isLockOn() && appSwitchEnabled` — the
                         // VIP delegate is a finding itself (App.isVip);
                         // forcing the combined predicate showed the lock
@@ -1808,8 +1808,9 @@ object ApkAnalyzer {
                             ((stringHit || classContext) && GATE_NAME_HINT.containsMatchIn(methodName)))
 
                     // Flow-valued premium state in a premium-context class
-                    // (CCleaner PremiumService.ͺ(): Flow<Boolean> mapped from
-                    // StateFlow<LicenseInfo>). Obfuscated names carry no hint,
+                    // (an obfuscated PremiumService getter returning a
+                    // Flow<Boolean> mapped from StateFlow<LicenseInfo>).
+                    // Obfuscated names carry no hint,
                     // so class context + a constructed Flow body is the evidence.
                     // StateFlow<License> getters are deliberately excluded:
                     // forcing Boolean into them breaks collector casts.
@@ -1836,8 +1837,9 @@ object ApkAnalyzer {
                     // Keep weak structural-only candidate sets bounded on huge APKs.
                     // Direct-evidence gates (prefs-wrapper/expiry/billing/suspend/...)
                     // must never be dropped by the cap: on multi-dex bundles they
-                    // can sit in later dex files (e.g. AdsControl in classes4 of
-                    // Nabaa 21.9) after thousands of weak SDK candidates.
+                    // can sit in later dex files (e.g. an ads control in
+                    // classes4 of a multi-dex bundle) after thousands of
+                    // weak SDK candidates.
                     val directEvidence = strong || fieldGate || licenseGate ||
                         cryptoGate || coroutineGate || tamperCheck || installerSpoof ||
                         trackerInit || signatureHash || delegateGate || promotedGetter ||
@@ -2493,8 +2495,8 @@ object ApkAnalyzer {
         // directly from the <manifest> element. Guessing it from the string
         // pool by class count is unreliable: a bundled library whose
         // components/permissions appear in the manifest (e.g. the
-        // DynamicBilling vendor package in EZ Notes, 238 classes) outcounts
-        // the app's own package (171 classes), and every readable app class
+        // DynamicBilling vendor package, hundreds of classes) outcounts
+        // the app's own package, and every readable app class
         // is then misclassified as third-party and dropped from the scan.
         val manifestRoot = readManifestPackage(apk)
             ?.split('.')
