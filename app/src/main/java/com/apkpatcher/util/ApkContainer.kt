@@ -56,7 +56,11 @@ object ApkContainer {
             return ApkBundle(source, false, source, emptyList(), cacheDir)
         }
 
-        val workDir = File(cacheDir, "bundle_${System.currentTimeMillis()}_${source.length()}")
+        val workDir = File(
+            cacheDir,
+            "bundle_${System.currentTimeMillis()}_${source.length()}_" +
+                java.util.UUID.randomUUID().toString().take(8)
+        )
         if (!workDir.mkdirs() && !workDir.isDirectory) {
             throw IllegalStateException("Could not create temporary storage for this APK bundle.")
         }

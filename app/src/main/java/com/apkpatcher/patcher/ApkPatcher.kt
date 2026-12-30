@@ -76,6 +76,7 @@ import java.nio.charset.CodingErrorAction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
@@ -610,7 +611,10 @@ object ApkPatcher {
         pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) },
         installerTarget: String = INSTALLER_PACKAGE
     ): PatchReport = withContext(Dispatchers.IO) {
-        val tempDir = File(context.cacheDir, "patch_${System.currentTimeMillis()}")
+        val tempDir = File(
+            context.cacheDir,
+            "patch_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+        )
         tempDir.mkdirs()
         val unsigned = File(tempDir, "unsigned.apk")
 
@@ -4997,7 +5001,11 @@ object ApkPatcher {
         output: File,
         newPackage: String? = null
     ) {
-        val tempDir = File(context.cacheDir, "resign_${System.currentTimeMillis()}_${input.name.hashCode()}")
+        val tempDir = File(
+            context.cacheDir,
+            "resign_${System.currentTimeMillis()}_${input.name.hashCode()}_" +
+                UUID.randomUUID().toString().take(8)
+        )
         tempDir.mkdirs()
         try {
             val unsigned = File(tempDir, "unsigned.apk")

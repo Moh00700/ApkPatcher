@@ -5,6 +5,7 @@ import android.security.keystore.KeyProperties
 import com.android.apksig.ApkSigner
 import com.android.apksig.KeyConfig
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.math.BigInteger
 import java.security.KeyPairGenerator
@@ -25,6 +26,8 @@ internal object DeviceApkSigner {
     private const val KEY_ALIAS = "com.apkpatcher.device.apk-signing.v1"
     /** Assumed manifest minSdk when it cannot be read; matches our own minSdk. */
     private const val FALLBACK_MANIFEST_SDK = 26
+    /** Bound the manifest read so a hostile or corrupt APK cannot exhaust memory. */
+    private const val MAX_MANIFEST_BYTES = 16L * 1024 * 1024
 
     /** Immutable signer snapshot so key, chain and alias can never mix. */
     private data class ImportedSigner(
@@ -232,8 +235,22 @@ internal object DeviceApkSigner {
     /** minSdkVersion from the APK manifest, or [FALLBACK_MANIFEST_SDK] if unreadable. */
     private fun manifestMinSdk(input: File): Int = try {
         val manifest = java.util.zip.ZipFile(input).use { zip ->
-            zip.getEntry("AndroidManifest.xml")
-                ?.let { zip.getInputStream(it).readBytes() }
+            val entry = zip.getEntry("AndroidManifest.xml") ?: return@use null
+            zip.getInputStream(entry).use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_MANIFEST_BYTES) {
+                        throw IllegalStateException("AndroidManifest.xml exceeds the safe read limit")
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
         } ?: return FALLBACK_MANIFEST_SDK
         com.android.apksig.apk.ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(
             java.nio.ByteBuffer.wrap(manifest)

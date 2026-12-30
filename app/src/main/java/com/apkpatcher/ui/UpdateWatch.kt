@@ -24,8 +24,10 @@ fun findAvailableUpdates(
     installed: Map<String, Pair<Long, String?>>
 ): List<UpdateAlert> {
     val latestByPackage = records
-        .filter { !it.packageName.isNullOrBlank() }
-        .groupBy { it.packageName!! }
+        .mapNotNull { record ->
+            record.packageName?.takeIf { it.isNotBlank() }?.let { it to record }
+        }
+        .groupBy({ it.first }, { it.second })
         .mapValues { (_, rs) -> rs.maxByOrNull { it.scannedAt } }
     return latestByPackage.entries.mapNotNull { (pkg, record) ->
         val record = record ?: return@mapNotNull null

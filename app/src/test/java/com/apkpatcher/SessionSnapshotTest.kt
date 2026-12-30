@@ -2,7 +2,6 @@ package com.apkpatcher
 
 import com.apkpatcher.util.AppJson
 import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue

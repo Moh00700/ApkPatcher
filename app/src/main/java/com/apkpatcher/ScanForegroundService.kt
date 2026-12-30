@@ -44,6 +44,9 @@ class ScanForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (statusText == DEFAULT_STATUS) {
+            setStatus(this, R.string.notification_status_working)
+        }
         val notification = buildNotification(statusText)
         val type = FOREGROUND_TYPE_DATA_SYNC
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
@@ -77,7 +80,7 @@ class ScanForegroundService : Service() {
         )
         return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_scan)
-            .setContentTitle("ApkPatcher")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -92,9 +95,9 @@ class ScanForegroundService : Service() {
         if (manager != null) {
             val channel = android.app.NotificationChannel(
                 CHANNEL_ID,
-                "Scan & patch progress",
+                getString(R.string.notification_channel_name),
                 android.app.NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "Shows while a scan or patch is running" }
+            ).apply { description = getString(R.string.notification_channel_desc) }
             manager.createNotificationChannel(channel)
         }
         return CHANNEL_ID
@@ -108,9 +111,16 @@ class ScanForegroundService : Service() {
         // (API 29); ServiceCompat ignores it below API 29 so minSdk 26 stays safe.
         private const val FOREGROUND_TYPE_DATA_SYNC = 1
 
+        private const val DEFAULT_STATUS = "Working…"
+
         @Volatile
-        var statusText: String = "Working…"
+        var statusText: String = DEFAULT_STATUS
             private set
+
+        /** Sets a localized fallback status before the ViewModel posts progress. */
+        fun setStatus(context: Context, textRes: Int) {
+            statusText = context.getString(textRes)
+        }
 
         fun start(context: Context) {
             runCatching {

@@ -1316,6 +1316,7 @@ fun SplitPickerDialog(
     )
 }
 
+@Composable
 private fun batteryParticlesSubtitle(
     levelPercent: Int,
     charging: Boolean,
@@ -1324,17 +1325,24 @@ private fun batteryParticlesSubtitle(
     val policy = particleBatteryPolicy(
         BatterySnapshot(levelPercent, charging, powerSave), batteryAware = true
     )
+    // Resolve all branches unconditionally so no composable call sits in a
+    // conditional branch or non-composable lambda.
+    val powerSaverText = stringResource(R.string.setting_battery_power_saver)
+    val chargingText = stringResource(R.string.setting_battery_charging)
+    val pausedText = stringResource(R.string.setting_battery_paused)
+    val minimalText = stringResource(R.string.setting_battery_minimal, levelPercent)
+    val reducedText = stringResource(R.string.setting_battery_reduced, levelPercent)
+    val fullText = stringResource(R.string.setting_battery_full, levelPercent)
+    val hint = stringResource(R.string.setting_battery_thins_hint)
     val state = when {
-        powerSave -> "Power saver is on — particles paused."
-        charging -> "Charging — particles at full intensity."
-        !policy.enabled -> "Particles paused."
-        policy.densityScale <= 0.15f ->
-            "Battery at $levelPercent% — particles minimal to save power."
-        policy.densityScale < 1f ->
-            "Battery at $levelPercent% — particles reduced to save power."
-        else -> "Battery at $levelPercent% — particles full."
+        powerSave -> powerSaverText
+        charging -> chargingText
+        !policy.enabled -> pausedText
+        policy.densityScale <= 0.15f -> minimalText
+        policy.densityScale < 1f -> reducedText
+        else -> fullText
     }
-    return "$state Thins and dims the ambient effects as the battery drains."
+    return "$state $hint"
 }
 
 @Composable

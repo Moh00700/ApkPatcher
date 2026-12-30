@@ -147,6 +147,17 @@ private fun BottomNavItem(
         if (selected) scheme.primary else scheme.onSurfaceVariant,
         label = "navIcon"
     )
+    // Resolve resources outside the non-composable semantics lambda.
+    val badgeText = if (badgeCount > 99) {
+        stringResource(R.string.nav_badge_overflow)
+    } else {
+        badgeCount.toString()
+    }
+    val a11yDescription = if (badgeCount > 0) {
+        stringResource(R.string.nav_badge_selected, label, badgeCount)
+    } else {
+        label
+    }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(50.dp))
@@ -157,11 +168,7 @@ private fun BottomNavItem(
             // No ripple indication: the default ripple flashed as an
             // unclipped square over the pill on tap.
             .semantics(mergeDescendants = true) {
-                contentDescription = if (badgeCount > 0) {
-                    "$label, $badgeCount selected"
-                } else {
-                    label
-                }
+                contentDescription = a11yDescription
             }
             .selectable(
                 selected = selected,
@@ -187,7 +194,7 @@ private fun BottomNavItem(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        badgeText,
                         color = scheme.onError,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -258,9 +265,15 @@ private fun SideNavRailItem(
         if (selected) scheme.primary else scheme.onSurfaceVariant,
         label = "railIcon"
     )
+    val badgeText = if (badgeCount > 99) {
+        stringResource(R.string.nav_badge_overflow)
+    } else {
+        badgeCount.toString()
+    }
+    val a11yDescription = stringResource(R.string.nav_badge_selected, label, badgeCount)
     val railModifier = if (badgeCount > 0) {
         Modifier.semantics(mergeDescendants = true) {
-            contentDescription = "$label, $badgeCount selected"
+            contentDescription = a11yDescription
         }
     } else {
         Modifier
@@ -284,7 +297,7 @@ private fun SideNavRailItem(
                             .padding(horizontal = 4.dp, vertical = 1.dp)
                     ) {
                         Text(
-                            if (badgeCount > 99) "99+" else badgeCount.toString(),
+                            badgeText,
                             color = scheme.onError,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,

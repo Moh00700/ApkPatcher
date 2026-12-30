@@ -93,7 +93,16 @@ internal object KeystoreVault {
     fun writeStoredPkcs12(filesDir: File, plainPkcs12: ByteArray): File {
         val dir = keystoresDir(filesDir).apply { mkdirs() }
         val dest = File(dir, WRAPPED_FILE_NAME)
-        dest.writeBytes(wrap(plainPkcs12))
+        val tmp = File(dir, "$WRAPPED_FILE_NAME.tmp")
+        try {
+            tmp.writeBytes(wrap(plainPkcs12))
+            if (!tmp.renameTo(dest) && (!dest.delete() || !tmp.renameTo(dest))) {
+                throw IllegalStateException("Could not persist the wrapped keystore.")
+            }
+        } finally {
+            runCatching { tmp.delete() }
+        }
+        // Only drop the legacy plaintext copy once the wrapped file is complete.
         runCatching { legacyFile(filesDir).delete() }
         return dest
     }

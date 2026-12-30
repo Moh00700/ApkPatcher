@@ -94,6 +94,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -108,6 +109,7 @@ import javax.inject.Inject
 internal const val ACTION_INSTALL_RESULT = "com.apkpatcher.INSTALL_RESULT"
 
 private const val PREFS_NAME = "apkpatcher_settings"
+private const val MAX_RELEASE_JSON_BYTES = 1L * 1024 * 1024
 
 /**
  * Bump whenever analyzer detection logic changes materially: session
@@ -500,7 +502,21 @@ class ScannerViewModel @Inject constructor(
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "ApkPatcher")
                 }
-                val body = connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                val body = connection.inputStream.use { stream ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_RELEASE_JSON_BYTES) {
+                            throw IllegalStateException("Update response exceeded the safe read limit.")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toString("UTF-8")
+                }
                 val update = parseLatestRelease(body, selfVersionString())
                 withContext(Dispatchers.Main) {
                     availableUpdate.value = update
@@ -637,8 +653,8 @@ class ScannerViewModel @Inject constructor(
     private suspend fun processBatchItem(id: String) {
         val file = batchFiles[id] ?: return
         setBatchItem(id, BatchItemStatus.RUNNING, "Scanning…")
+        val bundle = ApkContainer.open(file, appContext.cacheDir)
         try {
-            val bundle = ApkContainer.open(file, appContext.cacheDir)
             val profile = AppProfiler.profile(bundle.allApks)
             val findings = mutableListOf<AnalysisResult>()
             ApkAnalyzer.scanBundle(bundle.allApks, includeThirdParty.value) { findings.add(it) }
@@ -685,6 +701,10 @@ class ScannerViewModel @Inject constructor(
         } catch (t: Throwable) {
             setBatchItem(id, BatchItemStatus.FAILED, t.message ?: t.toString())
             AppLog.error("batch", "item failed", mapOf("file" to file.name, "error" to t.toString()))
+        } finally {
+            if (bundle.isContainer) {
+                runCatching { bundle.workDir.deleteRecursively() }
+            }
         }
     }
 
@@ -860,6 +880,11 @@ class ScannerViewModel @Inject constructor(
                     activeBundle != null || targetName.value != null ||
                     results.isNotEmpty() || appInfoState.value != null
                 ) {
+                    // A fresh import won the race; don't leave the extracted
+                    // bundle behind in the cache.
+                    if (bundle != null && bundle.isContainer) {
+                        runCatching { bundle.workDir.deleteRecursively() }
+                    }
                     return@withContext
                 }
                 if (bundle == null && findings.isEmpty() && appInfo == null &&

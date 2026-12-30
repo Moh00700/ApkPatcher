@@ -115,7 +115,6 @@
     <string name="setting_ambient_background_sub">Animated ambient particles behind the app screens.</string>
     <string name="setting_dynamic_color">Dynamic color</string>
     <string name="setting_dynamic_color_sub">Use wallpaper colors (Android 12+); overrides the palette themes above.</string>
-    <string name="setting_battery_aware_particles_sub">Reduce particles when the battery is low. Uses live battery level and charging state.</string>
     <string name="setting_redact_diagnostics">Redact private details in diagnostics</string>
     <string name="setting_redact_diagnostics_sub">Replace the target package/file name, keystore fingerprint and absolute paths in diagnostics exports. Unredacted exports identify the scanned apps and files.</string>
     <string name="setting_check_updates_launch">Check for updates on launch</string>
@@ -187,7 +186,6 @@
     <string name="patch_history_banner">HISTORY VIEW · The APK is not loaded. Reload or rescan it from Scan before patching.</string>
     <string name="patch_engine_note">%1$s: dex auto-patching does not apply to this app. Engine-patchable findings (such as managed .NET gate methods) are patched in place instead.</string>
     <string name="patch_back_to_scan">← Back to Scan</string>
-    <string name="patch_apply">Patch</string>
     <string name="patch_progress_patching">Patching…</string>
     <string name="patch_progress_loading">Loading app info…</string>
     <string name="patch_progress_scanning">Scanning APK…</string>
@@ -285,8 +283,6 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="tamper_local_note">Local patches unlock on-device features (effects, limits and paywall UI). Anything the server meters (subscription label, AI credits, download quotas) may stay Free no matter what is patched here. Guest mode still gets every on-device unlock.</string>
     <string name="tamper_bullet_line">• %1$s</string>
     <string name="tamper_recommendation_line">→ %1$s</string>
-    <string name="scan_status_scanning">Scanning</string>
-    <string name="scan_status_loading">Loading app info…</string>
     <string name="action_check">Check</string>
     <string name="action_reset">Reset</string>
     <string name="action_view">View</string>
@@ -295,11 +291,6 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="report_empty_applied">No rewrites were applied.</string>
     <string name="report_empty_skipped">Nothing was skipped.</string>
     <string name="report_empty_verification">No verification lines.</string>
-    <string name="report_copy_report">Copy report</string>
-    <string name="report_share">Share</string>
-    <string name="report_export">Export</string>
-    <string name="report_json">JSON</string>
-    <string name="patch_summary_structural">Structural tier edits remain manual.</string>
     <string name="patch_history_only">History view only shows the saved scan, not applied patches.</string>
     <string name="patch_tick_hint">Tick findings above, then tap Patch app.</string>
     <string name="patch_unknown">unknown</string>
@@ -315,4 +306,17 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="scan_copied_step">Copied step</string>
     <string name="scan_copied_command">Copied command</string>
     <string name="scan_quick_filter_count">%1$s %2$d</string>
+    <string name="intent_patch_with">Patch with ApkPatcher</string>
+    <string name="nav_badge_selected">%1$s, %2$d selected</string>
+    <string name="nav_badge_overflow">99+</string>
+    <string name="notification_channel_name">Scan &amp; patch progress</string>
+    <string name="notification_channel_desc">Shows while a scan or patch is running</string>
+    <string name="notification_status_working">Working…</string>
+    <string name="setting_battery_power_saver">Power saver is on — particles paused.</string>
+    <string name="setting_battery_charging">Charging — particles at full intensity.</string>
+    <string name="setting_battery_paused">Particles paused.</string>
+    <string name="setting_battery_minimal">Battery at %1$d%% — particles minimal to save power.</string>
+    <string name="setting_battery_reduced">Battery at %1$d%% — particles reduced to save power.</string>
+    <string name="setting_battery_full">Battery at %1$d%% — particles full.</string>
+    <string name="setting_battery_thins_hint">Thins and dims the ambient effects as the battery drains.</string>
 </resources>
