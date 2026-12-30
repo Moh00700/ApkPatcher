@@ -1738,6 +1738,23 @@ class ScannerViewModel @Inject constructor(
                     file,
                     bundle.splits.size
                 )
+                
+                // Validate that the APK has essential components
+                if (appInfo.packageName.isNullOrEmpty()) {
+                    throw IllegalStateException(
+                        "Invalid APK: Missing package name in manifest. " +
+                        "The APK may be corrupted or not a valid Android application."
+                    )
+                }
+                
+                // Validate that the APK contains expected DEX files
+                if (bundle.allApks.flatMap { ApkContainer.getDexFiles(it) }.isEmpty()) {
+                    throw IllegalStateException(
+                        "Invalid APK: No DEX files found. " +
+                        "The APK may be corrupted or missing essential components."
+                    )
+                }
+                
                 val risks = detectTamper(listOf(bundle.base) + bundle.splits)
                 Log.d(
                     "ApkPatcher",
@@ -1790,7 +1807,10 @@ class ScannerViewModel @Inject constructor(
     private fun beginScan(cancelPrevious: Boolean, shouldSaveHistory: Boolean) {
         val bundle = activeBundle
         if (bundle == null) {
-            errorMessage.value = "Import an APK first, then tap Scan & analyze."
+            errorMessage.value = 
+                "Import an APK first, then tap Scan & analyze.\n\n" +
+                "Tap the 'Choose APK or Bundle' button to select an APK file, " +
+                "then tap 'Scan & analyze' to proceed."
             return
         }
         if (isImporting.value || isScanning.value) return
