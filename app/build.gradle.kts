@@ -54,6 +54,16 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// Serialize the debug/release KSP tasks: both Room processors share the
+// one schemaLocation, and with org.gradle.parallel=true they otherwise
+// run concurrently — one truncates schemas/5.json while the other reads
+// it back, failing with KSP JsonDecodingException "had 'EOF' instead".
+tasks.configureEach {
+    if (name == "kspReleaseKotlin") {
+        dependsOn("kspDebugKotlin")
+    }
+}
+
 android {
     namespace = "com.apkpatcher"
     compileSdk = 35
