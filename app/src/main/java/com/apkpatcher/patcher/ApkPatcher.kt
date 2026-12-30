@@ -12,6 +12,7 @@ import com.apkpatcher.analyzer.LuaGatePatcher
 import com.apkpatcher.analyzer.PairIpManifestRedirect
 import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.OriginalCertificate
+import com.apkpatcher.util.ApkContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
