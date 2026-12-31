@@ -30,7 +30,8 @@ data class TamperRisk(
         DEBUGGER_CHECK,
         HOOK_CHECK,
         PACKER,
-        GOOGLE_SIGNIN
+        GOOGLE_SIGNIN,
+        TLS_PINNING
     }
 
     enum class Severity { HIGH, MEDIUM, LOW }
@@ -199,12 +200,25 @@ object TamperDetector {
 
         forEachDexEntry(apk, tag = "TamperDetector") { dex ->
             for (cls in dex.classes) scanClass(cls, roots, risks)
+            // TLS pinning / custom trust managers (library classes included:
+            // the check lives wherever OkHttp/Conscrypt/the app put it).
+            for (match in TlsBypassScanner.matches(dex)) {
+                add(
+                    risks,
+                    makeRisk(
+                        TamperRisk.Kind.TLS_PINNING,
+                        match.dottedClass,
+                        listOf("${match.kind.name}: ${match.signature}")
+                    )
+                )
+            }
             false
         }
 
         for (risk in nativeRisks(apk)) {
             add(risks, risk)
         }
+        networkConfigRisk(apk)?.let { add(risks, it) }
 
         return risks.values
             .sortedWith(compareBy<TamperRisk>({ severityRank(it.severity) }, { it.kind.name }, { it.location }))
@@ -510,6 +524,43 @@ object TamperDetector {
         )
     }
 
+    /** HIGH risk when the bundled network security config pins certs or ignores user CAs. */
+    private fun networkConfigRisk(apk: File): TamperRisk? {
+        return try {
+            ZipFile(apk).use { zip ->
+                val entries = zip.entries()
+                var risk: TamperRisk? = null
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    if (entry.name != com.apkpatcher.patcher.NetworkSecurityConfig.ENTRY_NAME &&
+                        !entry.name.endsWith("/network_security_config.xml")
+                    ) {
+                        continue
+                    }
+                    if (entry.size <= 0L || entry.size > 1024L * 1024L) continue
+                    val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    val inspection =
+                        com.apkpatcher.patcher.NetworkSecurityConfig.inspect(bytes)
+                    if (inspection.needsBypass) {
+                        risk = makeRisk(
+                            TamperRisk.Kind.TLS_PINNING,
+                            entry.name,
+                            listOf(
+                                "pin-set: ${inspection.hasPinSet}",
+                                "trusts user CAs: ${inspection.trustsUser}"
+                            )
+                        )
+                    }
+                    break
+                }
+                risk
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun add(risks: LinkedHashMap<String, TamperRisk>, risk: TamperRisk) {
         val key = "${risk.kind}:${risk.location}"
         if (!risks.containsKey(key)) {
@@ -526,6 +577,7 @@ object TamperDetector {
             TamperRisk.Kind.SIGNATURE_CHECK,
             TamperRisk.Kind.PLAY_INTEGRITY,
             TamperRisk.Kind.LICENSE_CHECK,
+            TamperRisk.Kind.TLS_PINNING,
             TamperRisk.Kind.PACKER -> TamperRisk.Severity.HIGH
             TamperRisk.Kind.ROOT_CHECK,
             TamperRisk.Kind.DEBUGGER_CHECK,
@@ -543,6 +595,7 @@ object TamperDetector {
             TamperRisk.Kind.HOOK_CHECK -> "Hook / Frida detection"
             TamperRisk.Kind.PACKER -> "Native packer / anti-tamper"
             TamperRisk.Kind.GOOGLE_SIGNIN -> "Google sign-in (breaks after re-signing)"
+            TamperRisk.Kind.TLS_PINNING -> "TLS certificate pinning / custom trust manager"
         }
         val description = when (kind) {
             TamperRisk.Kind.SIGNATURE_CHECK ->
@@ -563,6 +616,8 @@ object TamperDetector {
                 "A native hardening library protects the dex and may verify integrity at startup. Surgical dex patching often produces an APK that will not launch."
             TamperRisk.Kind.GOOGLE_SIGNIN ->
                 "This app offers Google sign-in. Google issues sign-in tokens only for the developer's original signing certificate, so after ApkPatcher re-signs the APK, Google login will fail (usually DEVELOPER_ERROR) even though the patch itself is fine."
+            TamperRisk.Kind.TLS_PINNING ->
+                "The app verifies TLS certificates beyond the system trust store (OkHttp CertificatePinner, a custom X509TrustManager, a WebView SSL-error handler, or <pin-set> in network_security_config.xml). A proxy with a user-installed CA will be rejected until the check is bypassed."
         }
         val recommendation = when (kind) {
             TamperRisk.Kind.SIGNATURE_CHECK ->
@@ -583,6 +638,8 @@ object TamperDetector {
                 "Unpack or patch the native protection first. The dex auto-patcher may not be sufficient for this app."
             TamperRisk.Kind.GOOGLE_SIGNIN ->
                 "Continue as guest or use email/another login in the patched app. Local premium patches still work in guest mode; account and server features need the original, unmodified app."
+            TamperRisk.Kind.TLS_PINNING ->
+                "Apply the AUTO-PATCH TLS bypass findings (CertificatePinner/custom TrustManager neutralized, WebView handler.proceed(), network security config rewritten to trust user CAs), install the proxy CA as a user certificate, and re-test."
         }
         return TamperRisk(kind, severity, title, location, evidence.take(6), description, recommendation)
     }

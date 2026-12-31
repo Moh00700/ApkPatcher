@@ -11,6 +11,7 @@ import com.apkpatcher.analyzer.JsGatePatcher
 import com.apkpatcher.analyzer.LuaGatePatcher
 import com.apkpatcher.analyzer.PairIpManifestRedirect
 import com.apkpatcher.analyzer.PairIpNativePatcher
+import com.apkpatcher.analyzer.TlsBypassScanner
 import com.apkpatcher.analyzer.OriginalCertificate
 import com.apkpatcher.util.ApkContainer
 import com.apkpatcher.util.FileUtil
@@ -139,6 +140,7 @@ object ApkPatcher {
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         PREF_READ_DEFAULT_TRUE, FORCE_CONTAINS_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
         SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE, CALLER_SIDE_TRUE, BRANCH_FLIP,
+        SSL_PROCEED, TRUST_LIST_RETURN,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
 
@@ -1159,6 +1161,20 @@ object ApkPatcher {
                 continue
             }
 
+            if (findings.firstOrNull()?.patchEngine == NetworkSecurityConfig.PATCH_ENGINE) {
+                val inspection = NetworkSecurityConfig.inspect(data)
+                for (f in findings) {
+                    out.add(
+                        assetPlan(
+                            f,
+                            if (inspection.needsBypass) Strategy.ASSET_REWRITE else Strategy.SKIP,
+                            inspection.detail
+                        )
+                    )
+                }
+                continue
+            }
+
             val text = decodeJsAsset(data)
             if (text == null) {
                 for (f in findings) {
@@ -1205,7 +1221,8 @@ object ApkPatcher {
         val dotnet = f.patchEngine == DotNetAssemblyPatcher.PATCH_ENGINE
         val pairIpElf = f.patchEngine == PairIpNativePatcher.PATCH_ENGINE
         val hermes = f.patchEngine == HermesBytecode.PATCH_ENGINE
-        val lua = !dotnet && !pairIpElf && !hermes &&
+        val nsc = f.patchEngine == NetworkSecurityConfig.PATCH_ENGINE
+        val lua = !dotnet && !pairIpElf && !hermes && !nsc &&
             (f.patchEngine == LuaGatePatcher.PATCH_ENGINE ||
                 f.assetPath.orEmpty().lowercase(Locale.US).endsWith(".lua"))
         return PlannedPatch(
@@ -1214,6 +1231,7 @@ object ApkPatcher {
                 dotnet -> ".NET IL"
                 pairIpElf -> "Native ELF"
                 hermes -> "Hermes Bytecode"
+                nsc -> "Network Security"
                 lua -> "Lua"
                 else -> "JavaScript"
             },
@@ -1373,6 +1391,26 @@ object ApkPatcher {
                     if (anyPatched) {
                         out[path] = working
                         verification.add("$path ok: Hermes gate function patched and re-verified")
+                    }
+                    continue
+                }
+
+                if (findings.firstOrNull()?.patchEngine == NetworkSecurityConfig.PATCH_ENGINE) {
+                    val rewritten = NetworkSecurityConfig.rewrite(bytes)
+                    if (rewritten == null) {
+                        for (f in findings) {
+                            skipped.add(
+                                "${f.methodSignature} — network security config needs no change " +
+                                    "or could not be parsed safely"
+                            )
+                        }
+                    } else {
+                        out[path] = rewritten
+                        applied.add(
+                            "$path — removed certificate pinning and enabled user CA trust " +
+                                "(network_security_config.xml rewritten)"
+                        )
+                        verification.add("$path ok: network security config rewritten")
                     }
                     continue
                 }
@@ -2106,11 +2144,13 @@ object ApkPatcher {
             "Lkotlinx/coroutines/flow/MutableSharedFlow;" -> "sharedflow"
             else -> null
         }
+        val trustListTls = type == AnalysisResult.Type.TLS_PINNING &&
+            method.returnType == "Ljava/util/List;"
         if (method.returnType != "Z" && method.returnType != "I" &&
             method.returnType != BOXED_BOOLEAN && method.returnType != "V" &&
             method.returnType != "J" &&
             !installerSpoof && !signatureHashSpoof && !enumSpoof &&
-            !suspendBool && flowKind == null
+            !suspendBool && !trustListTls && flowKind == null
         ) {
             return Strategy.SKIP to "return type ${method.returnType} is not auto-patchable"
         }
@@ -2121,6 +2161,21 @@ object ApkPatcher {
             return Strategy.SKIP to "unreadable instruction stream"
         }
         if (instructions.isEmpty()) return Strategy.SKIP to "empty body"
+
+        if (type == AnalysisResult.Type.TLS_PINNING) {
+            return when {
+                method.name == "onReceivedSslError" && method.returnType == "V" ->
+                    Strategy.SSL_PROCEED to
+                        "replace body with SslErrorHandler.proceed() so WebView SSL errors are ignored"
+                method.returnType == "V" ->
+                    Strategy.NEUTRALIZE to
+                        "replace body with return-void so the TLS check always passes"
+                method.returnType == "Ljava/util/List;" ->
+                    Strategy.TRUST_LIST_RETURN to
+                        "replace body with Arrays.asList(chain) so the trust manager returns the peer chain unconditionally"
+                else -> Strategy.SKIP to "unsupported TLS check signature"
+            }
+        }
 
         if (installerSpoof) {
             val returns = instructions.count {
@@ -3428,6 +3483,8 @@ object ApkPatcher {
             Strategy.SHARED_FLOW_TRUE -> buildSharedFlowTrue(method)
             Strategy.CALLER_SIDE_TRUE -> buildCallerSideTrue(method, target)
             Strategy.BRANCH_FLIP -> buildBranchFlip(method, target)
+            Strategy.SSL_PROCEED -> TlsBypassScanner.sslProceedBody(method, impl)
+            Strategy.TRUST_LIST_RETURN -> TlsBypassScanner.trustListBody(method, impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> null
         }
     }
@@ -4611,6 +4668,8 @@ object ApkPatcher {
                 "Landroidx/lifecycle/MutableLiveData;",
                 "<init>"
             )
+            Strategy.SSL_PROCEED -> TlsBypassScanner.isSslProceedBody(impl)
+            Strategy.TRUST_LIST_RETURN -> TlsBypassScanner.isTrustListBody(impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
     }

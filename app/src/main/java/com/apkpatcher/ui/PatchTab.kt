@@ -94,7 +94,8 @@ private fun currentPatchGroups(): List<PatchGroup> = listOf(
             AnalysisResult.Type.NETWORK_VERIFY,
             AnalysisResult.Type.COROUTINE_GATE,
             AnalysisResult.Type.ENCRYPTED_CONFIG,
-            AnalysisResult.Type.OBSCURED_LOGIC
+            AnalysisResult.Type.OBSCURED_LOGIC,
+            AnalysisResult.Type.TLS_PINNING
         )
     )
 )

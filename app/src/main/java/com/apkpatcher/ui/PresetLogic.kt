@@ -40,7 +40,8 @@ internal enum class PatchPreset(
             AnalysisResult.Type.UNREAL_PAK,
             AnalysisResult.Type.LUA_GATE,
             AnalysisResult.Type.PAIRIP_GUARD,
-            AnalysisResult.Type.PAIRIP_NATIVE
+            AnalysisResult.Type.PAIRIP_NATIVE,
+            AnalysisResult.Type.TLS_PINNING
         )
     ),
     REMOVE_ADS(

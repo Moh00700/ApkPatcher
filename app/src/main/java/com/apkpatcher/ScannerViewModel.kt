@@ -1919,6 +1919,7 @@ class ScannerViewModel @Inject constructor(
                             jobs += async { analyzeAssets(apk, thisJob) }
                         }
                         jobs += async { analyzeNativeResources(bundle.allApks, thisJob) }
+                        jobs += async { analyzeTls(bundle.allApks, thisJob) }
                         jobs += async { analyzeEngine(bundle.allApks, engine, thisJob) }
                         jobs.awaitAll()
                     }
@@ -2081,6 +2082,26 @@ class ScannerViewModel @Inject constructor(
         } catch (e: Throwable) {
             // Asset scanning is best-effort; never fail the dex scan.
             Log.w("ApkPatcher", "Asset scan failed for ${apk.name}", e)
+        }
+    }
+
+    private suspend fun analyzeTls(apks: List<File>, job: Job?) {
+        setScanPhase("Scanning TLS pinning…")
+        try {
+            val findings = com.apkpatcher.analyzer.TlsBypassScanner.scan(apks)
+            if (findings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) {
+                        val seen = results.map { it.methodSignature }.toSet()
+                        results.addAll(findings.filter { it.methodSignature !in seen })
+                    }
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (e: Throwable) {
+            // TLS scanning is best-effort; never fail the dex scan.
+            Log.w("ApkPatcher", "TLS scan failed", e)
         }
     }
 

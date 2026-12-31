@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.builder.MutableMethodImplementation
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
@@ -187,6 +188,52 @@ class TamperDetectorTest {
             assertTrue(
                 "packer .so in the ABI split must be found, got: $risks",
                 risks.any { it.kind == TamperRisk.Kind.PACKER }
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun tlsPinningClassesAndConfigAreFlagged() = runBlocking {
+        val dir = Files.createTempDirectory("tamper-tls").toFile()
+        try {
+            val pinner = clazz(
+                "Lokhttp3/CertificatePinner;",
+                listOf(
+                    method(
+                        "Lokhttp3/CertificatePinner;", "check", "V",
+                        MutableMethodImplementation(3).apply {
+                            addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+                        }
+                    )
+                )
+            )
+            val nsc = "<network-security-config><domain-config>" +
+                "<trust-anchors><certificates src=\"system\" /></trust-anchors>" +
+                "<pin-set><pin digest=\"SHA-256\">AAAA=</pin></pin-set>" +
+                "</domain-config></network-security-config>"
+            val apk = writeApk(
+                dir, "base.apk",
+                mapOf(
+                    "classes.dex" to dexBytes(listOf(pinner)),
+                    "res/xml/network_security_config.xml" to nsc.toByteArray(Charsets.UTF_8)
+                )
+            )
+            val risks = TamperDetector.detect(apk)
+            assertTrue(
+                "CertificatePinner must be flagged TLS_PINNING, got: $risks",
+                risks.any {
+                    it.kind == TamperRisk.Kind.TLS_PINNING &&
+                        it.location.contains("CertificatePinner")
+                }
+            )
+            assertTrue(
+                "pinned network config must be flagged TLS_PINNING, got: $risks",
+                risks.any {
+                    it.kind == TamperRisk.Kind.TLS_PINNING &&
+                        it.location == "res/xml/network_security_config.xml"
+                }
             )
         } finally {
             dir.deleteRecursively()

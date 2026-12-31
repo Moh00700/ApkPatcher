@@ -180,7 +180,8 @@ data class AnalysisResult(
         PROMOTED_CONTENT,
         TRACKER_CALL,
         PAIRIP_GUARD,
-        PAIRIP_NATIVE
+        PAIRIP_NATIVE,
+        TLS_PINNING
     }
 }
 
@@ -4062,6 +4063,8 @@ object ApkAnalyzer {
                 "Unreal Engine cooked-data clue (reported by the engine scanner). $callerTrace. Browse the pak with FModel/UnrealPak and patch the gate asset or native library."
             AnalysisResult.Type.LUA_GATE ->
                 "Lua script clue (reported by the asset/engine scanner). $callerTrace. Patch the Lua boolean gate in the .lua/.luac script and re-sign."
+            AnalysisResult.Type.TLS_PINNING ->
+                "TLS certificate verification (OkHttp pinning, a custom TrustManager, a WebView SSL-error handler, or network_security_config pins). $callerTrace. Neutralize the check so user-installed proxy CAs are accepted."
         }
 
         val hint = when (type) {
@@ -4548,6 +4551,8 @@ object ApkAnalyzer {
                 steps += "Plain .lua gates are rewritten in place by AUTO-PATCH. For compiled .luac bytecode, decompile with unluac/luadec, force the boolean guard to true, recompile (or drop the .luac to let the engine load the .lua), replace the script at the same APK path and re-sign."
             AnalysisResult.Type.HERMES_GATE ->
                 steps += "Disassemble the Hermes bundle with hermes-dec/hbctool/hermes-decomp, force the gate branch or return true in HASM, reassemble, replace the bundle and re-sign. Asset-scanner findings include the exact HBC version and string id."
+            AnalysisResult.Type.TLS_PINNING ->
+                steps += "AUTO-PATCH neutralizes the TLS check (return-void for CertificatePinner/custom TrustManager, handler.proceed() for WebView SSL errors, or a rewritten network_security_config.xml)."
         }
 
         steps += "Rebuild the APK and sign it with your own key (or use the AUTO-PATCH button in this app)."
