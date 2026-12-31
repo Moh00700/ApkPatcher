@@ -117,12 +117,24 @@ fun HistoryContent(
     var compareBaselineId by remember { mutableStateOf<Long?>(null) }
     var diffPair by remember { mutableStateOf<Pair<ScanRecord, ScanRecord>?>(null) }
     var outcomeFilter by remember { mutableStateOf(HistoryOutcomeFilter.ALL) }
-    val visibleRecords = records.filter {
-        historyRecordMatches(it, query) && historyRecordMatchesOutcome(it, outcomeFilter)
+    // Memoized: recomputed on every recomposition (e.g. scan timer ticks
+    // reaching this tab) without these keys.
+    val visibleRecords = remember(records, query, outcomeFilter) {
+        records.filter {
+            historyRecordMatches(it, query) && historyRecordMatchesOutcome(it, outcomeFilter)
+        }
     }
 
     fun parsedFindings(rec: ScanRecord): List<AnalysisResult> =
         AppJson.decodeOrNull<List<AnalysisResult>>(rec.findingsJson) ?: emptyList()
+
+    // Diff (incl. JSON parsing of both records' findings) only when the
+    // selected pair changes, not on every recomposition while shown.
+    val historyDiff = remember(diffPair) {
+        diffPair?.let { (before, after) ->
+            diffFindings(parsedFindings(before), parsedFindings(after))
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -285,7 +297,7 @@ fun HistoryContent(
     }
 
     diffPair?.let { (before, after) ->
-        val diff = diffFindings(parsedFindings(before), parsedFindings(after))
+        val diff = requireNotNull(historyDiff) { "diff not computed for the selected pair" }
         AlertDialog(
             onDismissRequest = { diffPair = null },
             shape = RoundedCornerShape(24.dp),

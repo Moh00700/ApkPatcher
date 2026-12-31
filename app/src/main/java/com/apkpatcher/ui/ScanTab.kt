@@ -254,10 +254,16 @@ internal fun ResultsContent(
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
 
     val canPatch = !isHistoryView
-    val selectedFindings = if (canPatch) results.filter { isSelected(it) } else emptyList()
+    // Memoized on their real inputs: recomputing these on every
+    // scanElapsedMs timer tick (which recomposes this tab while scanning)
+    // wasted the filter work dozens of times per second. `selected` is a
+    // SnapshotStateMap, so keying on it re-runs when its contents change.
+    val selectedFindings = remember(results, profile, selected, autoSelectAll, spoofInstallSource, canPatch) {
+        if (canPatch) results.filter { isSelected(it) } else emptyList()
+    }
     val selectedCount = selectedFindings.size
     val selectedRunnable = selectedFindings.isNotEmpty() && selectedFindings.all { isAutoPatchable(it, profile) }
-    val types = results.map { it.type }.distinct()
+    val types = remember(results) { results.map { it.type }.distinct() }
     fun matchesQuickFilter(f: QuickFilter, r: AnalysisResult): Boolean = when (f) {
         QuickFilter.ALL -> true
         QuickFilter.PATCHABLE -> isAutoPatchable(r, profile)
@@ -265,25 +271,31 @@ internal fun ResultsContent(
         QuickFilter.HIGH -> r.confidence >= HIGH_CONFIDENCE
         QuickFilter.ROOT -> r.type == AnalysisResult.Type.ROOT_GATE
     }
-    val quickMatched = results.filter { matchesQuickFilter(quickFilter, it) }
-    val quickCounts = QuickFilter.entries.associateWith { f ->
-        results.count { matchesQuickFilter(f, it) }
+    val quickMatched = remember(results, profile, quickFilter) {
+        results.filter { matchesQuickFilter(quickFilter, it) }
     }
-    val filtered = quickMatched.filter { r ->
-        (typeFilter == null || r.type == typeFilter) &&
-            (query.isBlank() ||
-                r.location.contains(query, ignoreCase = true) ||
-                r.method.contains(query, ignoreCase = true) ||
-                typeLabel(r.type).contains(query, ignoreCase = true) ||
-                r.description.contains(query, ignoreCase = true) ||
-                r.evidence.any { it.contains(query, ignoreCase = true) })
-    }.let { list ->
-        when (sortMode) {
-            SortMode.CONFIDENCE -> list.sortedByDescending { it.confidence }
-            SortMode.NAME -> list.sortedBy { it.location.lowercase() }
-            SortMode.TYPE -> list.sortedWith(
-                compareBy<AnalysisResult> { typeLabel(it.type) }.thenByDescending { it.confidence }
-            )
+    val quickCounts = remember(results, profile) {
+        QuickFilter.entries.associateWith { f ->
+            results.count { matchesQuickFilter(f, it) }
+        }
+    }
+    val filtered = remember(quickMatched, typeFilter, query, sortMode) {
+        quickMatched.filter { r ->
+            (typeFilter == null || r.type == typeFilter) &&
+                (query.isBlank() ||
+                    r.location.contains(query, ignoreCase = true) ||
+                    r.method.contains(query, ignoreCase = true) ||
+                    typeLabel(r.type).contains(query, ignoreCase = true) ||
+                    r.description.contains(query, ignoreCase = true) ||
+                    r.evidence.any { it.contains(query, ignoreCase = true) })
+        }.let { list ->
+            when (sortMode) {
+                SortMode.CONFIDENCE -> list.sortedByDescending { it.confidence }
+                SortMode.NAME -> list.sortedBy { it.location.lowercase() }
+                SortMode.TYPE -> list.sortedWith(
+                    compareBy<AnalysisResult> { typeLabel(it.type) }.thenByDescending { it.confidence }
+                )
+            }
         }
     }
     val showFindings = hasScanned || isScanning || isHistoryView

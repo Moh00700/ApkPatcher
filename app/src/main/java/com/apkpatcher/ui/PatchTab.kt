@@ -151,30 +151,43 @@ internal fun PatchContent(
     var presetName by remember { mutableStateOf("") }
     var presetRecommendedOnly by remember { mutableStateOf(true) }
     var expandedDiffSig by rememberSaveable { mutableStateOf<String?>(null) }
-    val patchableAll = results.filter { isAutoPatchable(it, profile) }
-    val patchable = if (patchQuery.isBlank()) {
-        patchableAll
-    } else {
-        val q = patchQuery.trim()
-        patchableAll.filter { r ->
-            r.location.contains(q, ignoreCase = true) ||
-                r.method.contains(q, ignoreCase = true) ||
-                typeLabel(r.type).contains(q, ignoreCase = true) ||
-                r.description.contains(q, ignoreCase = true) ||
-                r.evidence.any { it.contains(q, ignoreCase = true) }
-        }
-    }
-    val installerFindings = patchableAll.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
-    val manual = results.size - patchableAll.size
+    // Memoized on their real inputs (see ScanTab): filtering/grouping ran
+    // on every recomposition, including scan-timer ticks. `selected` is a
+    // SnapshotStateMap, so keying on it re-runs when its contents change.
     fun isSelected(r: AnalysisResult): Boolean =
         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
-    val chosen = patchableAll.filter { isSelected(it) }
+    val patchableAll = remember(results, profile) {
+        results.filter { isAutoPatchable(it, profile) }
+    }
+    val patchable = remember(patchableAll, patchQuery) {
+        if (patchQuery.isBlank()) {
+            patchableAll
+        } else {
+            val q = patchQuery.trim()
+            patchableAll.filter { r ->
+                r.location.contains(q, ignoreCase = true) ||
+                    r.method.contains(q, ignoreCase = true) ||
+                    typeLabel(r.type).contains(q, ignoreCase = true) ||
+                    r.description.contains(q, ignoreCase = true) ||
+                    r.evidence.any { it.contains(q, ignoreCase = true) }
+            }
+        }
+    }
+    val installerFindings = remember(patchableAll) {
+        patchableAll.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
+    }
+    val manual = results.size - patchableAll.size
+    val chosen = remember(patchableAll, profile, selected, autoSelectAll, spoofInstallSource) {
+        patchableAll.filter { isSelected(it) }
+    }
     // Group the patchable findings by category so the user can select a whole
     // defense layer (PairIP, license, tamper checks, …) with one tap instead of
     // ticking every individual card.
-    val patchGroups = currentPatchGroups()
-        .map { group -> group to patchable.filter { it.type in group.types } }
-        .filter { it.second.isNotEmpty() }
+    val patchGroups = remember(patchable) {
+        currentPatchGroups()
+            .map { group -> group to patchable.filter { it.type in group.types } }
+            .filter { it.second.isNotEmpty() }
+    }
     val chosenRunnable = chosen.isNotEmpty() && chosen.all { isAutoPatchable(it, profile) }
     val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
     val trimmedRename = renameLabel.trim()

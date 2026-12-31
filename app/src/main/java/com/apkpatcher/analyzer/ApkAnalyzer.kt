@@ -491,6 +491,16 @@ object ApkAnalyzer {
                         currentCoroutineContext().ensureActive()
                         val dexFile = try {
                             val entry = zip.getEntry(entryName) ?: continue
+                            // Zip-bomb guard: never decompress an entry whose
+                            // declared size is past the cap.
+                            if (entry.size > MAX_DEX_ENTRY_BYTES) {
+                                Log.w(
+                                    "ApkAnalyzer",
+                                    "Dex entry $entryName in ${apkFile.name} declares ${entry.size} bytes " +
+                                        "(cap $MAX_DEX_ENTRY_BYTES); skipped"
+                                )
+                                continue
+                            }
                             // Byte-array constructor, not fromInputStream: the
                             // latter sizes its buffer from InputStream.available(),
                             // which is unreliable on zip entry streams.
@@ -1938,15 +1948,16 @@ object ApkAnalyzer {
                     )
                 }
             }
-        }
 
-        // ---- Supplementary pass: billing purchase-map gates ----
-        // Billing UI classes decide owned-vs-subscribe with
-        // Map.containsKey(productId) against the Play purchases map. These
-        // large void UI callbacks can slip through the main pass's gate
-        // heuristics, so scan billing-package classes directly with fresh
-        // instruction lists.
-        forEachDex { sourceApk, dexFile ->
+            // ---- Billing purchase-map gates (merged into Pass 1) ----
+            // Billing UI classes decide owned-vs-subscribe with
+            // Map.containsKey(productId) against the Play purchases map. These
+            // large void UI callbacks can slip through the main pass's gate
+            // heuristics, so scan billing-package classes directly with fresh
+            // instruction lists. This runs inside Pass 1's dex iteration
+            // (reusing the already-loaded dex) instead of decompressing
+            // every .dex again in a separate pass; candidates the main
+            // pass already found are skipped by the containsKey check.
             for (cls in dexFile.classes) {
                 currentCoroutineContext().ensureActive()
                 val supType = cls.type

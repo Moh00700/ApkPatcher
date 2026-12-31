@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
@@ -367,6 +368,9 @@ private data class AmbientParticle(
     val y: Float,
     val size: Float,
     val color: Color,
+    /** Index of [color]'s RGB in its source palette list, recorded at build
+     *  time so drawing never rescans the palette per particle per frame. */
+    val colorIndex: Int = 0,
     val baseAngle: Float,
     val spin: Float,
     val shape: Int,
@@ -704,6 +708,53 @@ private fun argbOf(c: Color): Int = android.graphics.Color.argb(
     (c.blue * 255f).roundToInt().coerceIn(0, 255)
 )
 
+/**
+ * Single white radial-glow sprite (gaussian-style falloff, alpha 1 at the
+ * centre fading to 0 at the rim), baked once and tinted per particle via
+ * ColorFilter.tint — replaces allocating a radial-gradient Brush (plus a
+ * color-stops array) for every glow particle on every frame.
+ */
+private fun bakeGlowSprite(): ImageBitmap = bakeSprite(SPRITE_PX, 1f) { c ->
+    val paint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        shader = android.graphics.RadialGradient(
+            0f, 0f, 1f,
+            intArrayOf(
+                argbOf(Color.White.copy(alpha = 1f)),
+                argbOf(Color.White.copy(alpha = 0.64f)),
+                argbOf(Color.White.copy(alpha = 0.28f)),
+                argbOf(Color.White.copy(alpha = 0f))
+            ),
+            floatArrayOf(0f, 0.20f, 0.68f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+    }
+    c.drawCircle(0f, 0f, 1f, paint)
+}
+
+/**
+ * Bokeh disc sprite: white radial profile matching the former per-frame
+ * BOKEH brush (dim centre, peak near the rim, fading edge), tinted per
+ * particle at draw time.
+ */
+private fun bakeBokehSprite(): ImageBitmap = bakeSprite(SPRITE_PX, 1f) { c ->
+    val paint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        shader = android.graphics.RadialGradient(
+            0f, 0f, 1f,
+            intArrayOf(
+                argbOf(Color.White.copy(alpha = 0.35f)),
+                argbOf(Color.White.copy(alpha = 0.85f)),
+                argbOf(Color.White.copy(alpha = 1f)),
+                argbOf(Color.White.copy(alpha = 0f))
+            ),
+            floatArrayOf(0f, 0.62f, 0.88f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+    }
+    c.drawCircle(0f, 0f, 1f, paint)
+}
+
 private val featherBarbOffsets = floatArrayOf(-0.55f, -0.25f, 0.05f, 0.35f, 0.62f)
 
 private fun fract01(value: Float): Float {
@@ -721,6 +772,7 @@ private fun buildAmbientParticles(
     fun make(
         size: Float,
         color: Color,
+        colorIndex: Int = 0,
         speed: Float = 0f,
         sway: Float = 0.01f,
         x: Float = rnd.nextFloat(),
@@ -734,6 +786,7 @@ private fun buildAmbientParticles(
         y = y,
         size = size,
         color = color,
+        colorIndex = colorIndex,
         baseAngle = baseAngle,
         spin = if (rnd.nextBoolean()) 1f else -1f,
         shape = shape,
@@ -744,6 +797,12 @@ private fun buildAmbientParticles(
     )
 
     fun pick(colors: List<Color>): Color = colors[rnd.nextInt(colors.size)]
+
+    /** Like [pick] but also returns the chosen index for [AmbientParticle.colorIndex]. */
+    fun pickIndexed(colors: List<Color>): Pair<Int, Color> {
+        val index = rnd.nextInt(colors.size)
+        return index to colors[index]
+    }
 
     val sakuraColors = listOf(
         Color(0xFFFFBCD9), Color(0xFFFF9EC7), Color(0xFFFFD1E8)
@@ -761,9 +820,12 @@ private fun buildAmbientParticles(
 
     return when (effect) {
         BackgroundEffect.CONFETTI, BackgroundEffect.SEASONAL -> List(72) {
+            val size = 0.016f + rnd.nextFloat() * 0.024f
+            val (colorIndex, baseColor) = pickIndexed(palette)
             make(
-                size = 0.016f + rnd.nextFloat() * 0.024f,
-                color = pick(palette).copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
+                size = size,
+                color = baseColor.copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
+                colorIndex = colorIndex,
                 // Cycles per 16 s: fall all the way down, not just bob in place.
                 speed = 0.45f + rnd.nextFloat() * 0.55f,
                 sway = 0.008f + rnd.nextFloat() * 0.014f,
@@ -790,18 +852,22 @@ private fun buildAmbientParticles(
         }
         BackgroundEffect.SAKURA -> List(40) {
             val depth = rnd.nextFloat()
+            val (colorIndex, baseColor) = pickIndexed(sakuraColors)
             make(
                 size = 0.009f + depth * 0.013f,
-                color = pick(sakuraColors).copy(alpha = 0.45f + depth * 0.45f),
+                color = baseColor.copy(alpha = 0.45f + depth * 0.45f),
+                colorIndex = colorIndex,
                 speed = 0.26f + depth * 0.44f,
                 sway = 0.018f + rnd.nextFloat() * 0.035f
             )
         }
         BackgroundEffect.LEAVES -> List(36) {
             val depth = rnd.nextFloat()
+            val (colorIndex, baseColor) = pickIndexed(leafColors)
             make(
                 size = 0.010f + depth * 0.015f,
-                color = pick(leafColors).copy(alpha = 0.50f + depth * 0.40f),
+                color = baseColor.copy(alpha = 0.50f + depth * 0.40f),
+                colorIndex = colorIndex,
                 speed = 0.30f + depth * 0.50f,
                 sway = 0.014f + rnd.nextFloat() * 0.028f
             )
@@ -833,9 +899,11 @@ private fun buildAmbientParticles(
                     (rnd.nextFloat() + rnd.nextFloat() + rnd.nextFloat() - 1.5f) * 0.22f)
                     .coerceIn(0f, 1f)
                 val depth = rnd.nextFloat()
+                val (colorIndex, baseColor) = pickIndexed(emberColors)
                 make(
                     size = 0.003f + depth * 0.008f,
-                    color = pick(emberColors).copy(alpha = 0.45f + depth * 0.55f),
+                    color = baseColor.copy(alpha = 0.45f + depth * 0.55f),
+                    colorIndex = colorIndex,
                     speed = 0.60f + depth * 1.40f,
                     sway = 0.010f + rnd.nextFloat() * 0.022f,
                     x = clusteredX,
@@ -854,17 +922,22 @@ private fun buildAmbientParticles(
         }
         BackgroundEffect.HEARTS -> List(30) {
             val depth = rnd.nextFloat()
+            val (colorIndex, baseColor) = pickIndexed(heartColors)
             make(
                 size = 0.010f + depth * 0.011f,
-                color = pick(heartColors).copy(alpha = 0.45f + depth * 0.40f),
+                color = baseColor.copy(alpha = 0.45f + depth * 0.40f),
+                colorIndex = colorIndex,
                 speed = 0.22f + depth * 0.33f,
                 sway = 0.010f + rnd.nextFloat() * 0.018f
             )
         }
         BackgroundEffect.BOKEH -> List(14) {
+            val size = 0.070f + rnd.nextFloat() * 0.090f
+            val (colorIndex, baseColor) = pickIndexed(palette)
             make(
-                size = 0.070f + rnd.nextFloat() * 0.090f,
-                color = pick(palette).copy(alpha = 0.05f + rnd.nextFloat() * 0.08f),
+                size = size,
+                color = baseColor.copy(alpha = 0.05f + rnd.nextFloat() * 0.08f),
+                colorIndex = colorIndex,
                 speed = 0f,
                 sway = 0.020f + rnd.nextFloat() * 0.035f
             )
@@ -884,13 +957,15 @@ private fun buildAmbientParticles(
             val sparksPerBurst = 14
             val centersX = List(bursts) { 0.15f + rnd.nextFloat() * 0.70f }
             val centersY = List(bursts) { 0.15f + rnd.nextFloat() * 0.45f }
-            val burstColors = List(bursts) { pick(palette) }
+            val burstColorIndices = List(bursts) { rnd.nextInt(palette.size) }
+            val burstColors = burstColorIndices.map { palette[it] }
             List(bursts * sparksPerBurst) { index ->
                 val burst = index / sparksPerBurst
                 val spark = index % sparksPerBurst
                 make(
                     size = 0.005f + rnd.nextFloat() * 0.004f,
                     color = burstColors[burst],
+                    colorIndex = burstColorIndices[burst],
                     speed = 0f,
                     sway = 0f,
                     x = centersX[burst],
@@ -1230,20 +1305,11 @@ fun AmbientBackground(
     // Sprite tables keyed by palette color index: rebuilt only when the
     // palette/theme changes, never per frame.
     val sprites = remember(palette, softWhite) { buildParticleSprites(palette, softWhite) }
-    val sakuraColors = remember {
-        listOf(Color(0xFFFFBCD9), Color(0xFFFF9EC7), Color(0xFFFFD1E8))
-    }
-    val leafColors = remember {
-        listOf(Color(0xFFFF8C42), Color(0xFFE4572E), Color(0xFFF2B134), Color(0xFFC0392B))
-    }
-    val heartColors = remember {
-        listOf(Color(0xFFFF6B9D), Color(0xFFFF4757), Color(0xFFFF8FA3))
-    }
-    val featherColors = remember(softWhite) { listOf(softWhite) }
-    fun colorIndexOf(c: Color, colors: List<Color>): Int {
-        val i = colors.indexOfFirst { it.red == c.red && it.green == c.green && it.blue == c.blue }
-        return if (i >= 0) i else 0
-    }
+    // White glow/bokeh sprites baked once; tinted per particle at draw time.
+    // (Palette indices ride on AmbientParticle.colorIndex — no per-frame
+    // palette rescans.)
+    val glowSprite = remember { bakeGlowSprite() }
+    val bokehSprite = remember { bakeBokehSprite() }
 
     Canvas(modifier.clearAndSetSemantics {}) {
         val w = size.width
@@ -1268,25 +1334,18 @@ fun AmbientBackground(
         // Slow global wind gust shared by the falling effects.
         val wind = sin(cycle * 0.5).toFloat()
 
-        // Soft gaussian-style disc: one radial-gradient brush draw instead
-        // of 4 stacked circles. The brush is created per call (color/alpha
-        // vary per particle), but a single gradient fill replaces 4 fills.
+        // Soft gaussian-style disc from the pre-baked white glow sprite,
+        // tinted per particle. The sprite's alpha profile already encodes
+        // the falloff (peak * stops), and SrcIn tint multiplies it by the
+        // tint colour's alpha — so the result matches the old per-call
+        // radial-gradient brush with zero brush/array allocations.
         fun softCircle(center: Offset, radius: Float, color: Color) {
-            val peak = color.alpha
-            if (peak <= 0f || radius <= 0f) return
-            drawCircle(
-                Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to color.copy(alpha = peak),
-                        0.20f to color.copy(alpha = peak * 0.64f),
-                        0.68f to color.copy(alpha = peak * 0.28f),
-                        1f to color.copy(alpha = 0f)
-                    ),
-                    center = center,
-                    radius = radius
-                ),
-                radius = radius,
-                center = center
+            if (color.alpha <= 0f || radius <= 0f) return
+            drawImage(
+                image = glowSprite,
+                topLeft = Offset(center.x - radius, center.y - radius),
+                dstSize = Size(radius * 2f, radius * 2f),
+                colorFilter = ColorFilter.tint(color)
             )
         }
 
@@ -1301,7 +1360,7 @@ fun AmbientBackground(
                     // Foil glint: brightness swings as the piece turns.
                     val glint = sin(t * 2.2 + p.phase * 20.0).toFloat()
                     val sprite = sprites.confetti[
-                        Triple(p.shape, colorIndexOf(p.color, palette), glintPhaseOf(glint))
+                        Triple(p.shape, p.colorIndex, glintPhaseOf(glint))
                     ]
                     if (sprite != null) {
                         withTransform({
@@ -1393,9 +1452,9 @@ fun AmbientBackground(
                         colorMix(p.color, Color(0xFF7C2D12), 0.40f)
                     }
                     val sprite = if (isSakura) {
-                        sprites.sakura[colorIndexOf(p.color, sakuraColors)]
+                        sprites.sakura[p.colorIndex]
                     } else {
-                        sprites.leaf[colorIndexOf(p.color, leafColors)]
+                        sprites.leaf[p.colorIndex]
                     }
                     withTransform({
                         translate(cx, yy * h)
@@ -1420,7 +1479,7 @@ fun AmbientBackground(
                     val yy = fract01(p.y + phase * p.speed)
                     val cx = (p.x + sin(t * 1.5).toFloat() * p.sway) * w
                     val angle = sin(t * 1.5).toFloat() * 18f
-                    val sprite = sprites.heart[colorIndexOf(p.color, heartColors)]
+                    val sprite = sprites.heart[p.colorIndex]
                     withTransform({
                         translate(cx, yy * h)
                         rotate(angle, pivot = Offset.Zero)
@@ -1652,19 +1711,17 @@ fun AmbientBackground(
                     val cy = (p.y + cos(t * 0.4).toFloat() * p.sway) * h
                     val center = Offset(cx, cy)
                     val pulse = 0.8f + 0.2f * sin(t + p.phase * 6.28318).toFloat()
-                    val brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0f to p.color.copy(alpha = p.color.alpha * 0.35f * pulse),
-                            0.62f to p.color.copy(alpha = p.color.alpha * 0.85f * pulse),
-                            0.88f to colorMix(p.color, Color.White, 0.30f).copy(
-                                alpha = (p.color.alpha * 1.1f * pulse).coerceAtMost(1f)
-                            ),
-                            1f to p.color.copy(alpha = 0f)
-                        ),
-                        center = center,
-                        radius = s
+                    // Baked bokeh profile sprite, tinted toward white like
+                    // the old per-frame brush's rim stop.
+                    drawImage(
+                        image = bokehSprite,
+                        topLeft = Offset(cx - s, cy - s),
+                        dstSize = Size(s * 2f, s * 2f),
+                        colorFilter = ColorFilter.tint(
+                            colorMix(p.color, Color.White, 0.15f)
+                                .copy(alpha = p.color.alpha * pulse)
+                        )
                     )
-                    drawCircle(brush, radius = s, center = center)
                     softCircle(
                         center, s * 0.35f,
                         colorMix(p.color, Color.White, 0.4f).copy(

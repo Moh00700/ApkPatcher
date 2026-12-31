@@ -1,9 +1,7 @@
 package com.apkpatcher.analyzer
 
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.Opcodes
 import java.io.File
 
@@ -191,31 +189,14 @@ object PairIpDisabler {
     }
 
     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
-        val container = try {
-            DexFileFactory.loadDexContainer(apkFile, Opcodes.forApi(28))
-        } catch (e: Exception) {
-            Log.w("PairIpDisabler", "Could not load dex container ${apkFile.name}; scan skipped", e)
-            return@withContext
-        }
-
-        val entries = try {
-            container.dexEntryNames
-        } catch (_: Exception) {
-            listOf("classes.dex")
-        }
-
         var detected = false
         var keyImportGate = false
         val seen = HashSet<String>()
         val pending = ArrayList<PendingCheck>()
 
-        for (entryName in entries) {
-            val dex = try {
-                container.getEntry(entryName)?.dexFile
-            } catch (_: Exception) {
-                null
-            } ?: continue
-
+        // Streaming per-dex iteration (zip-bomb capped) instead of loading
+        // the whole dex container into memory at once.
+        forEachDexEntry(apkFile, tag = "PairIpDisabler", opcodes = Opcodes.forApi(28)) { dex ->
             for (cls in dex.classes) {
                 if (!cls.type.startsWith(PAIRIP_PREFIX)) continue
                 detected = true
@@ -239,6 +220,7 @@ object PairIpDisabler {
                     )
                 }
             }
+            false
         }
 
         // VM-encryption key-import variants need PairIP's startup program and

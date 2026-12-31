@@ -1,9 +1,6 @@
 package com.apkpatcher.analyzer
 
 import com.apkpatcher.patcher.ManifestRenamer
-import org.jf.dexlib2.DexFileFactory
-import org.jf.dexlib2.Opcodes
-import org.jf.dexlib2.iface.ClassDef
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -40,31 +37,12 @@ object PairIpManifestRedirect {
      * ([PairIpDisabler]); their manifest must stay untouched.
      */
     fun hasLegacyLicenseDex(apk: File): Boolean {
-        val container = try {
-            DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
-        } catch (_: Exception) {
-            return false
+        var found = false
+        forEachDexEntry(apk, tag = "PairIpManifestRedirect") { dex ->
+            found = dex.classes.any { it.type.startsWith(LICENSE_DEX_PREFIX) }
+            found
         }
-        val entryNames = try {
-            container.dexEntryNames
-        } catch (_: Exception) {
-            return false
-        }
-        for (entryName in entryNames) {
-            val dex = try {
-                container.getEntry(entryName)?.dexFile
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            try {
-                for (cls in dex.classes) {
-                    if (cls.type.startsWith(LICENSE_DEX_PREFIX)) return true
-                }
-            } catch (_: Exception) {
-                // A malformed dex must not block checking the other dex files.
-            }
-        }
-        return false
+        return found
     }
 
     /**
@@ -93,62 +71,48 @@ object PairIpManifestRedirect {
     }
 
     fun resolve(apk: File): String? {
-        val container = try {
-            DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
-        } catch (_: Exception) {
-            return null
-        }
-        val entryNames = try {
-            container.dexEntryNames
-        } catch (_: Exception) {
-            return null
-        }
-        val classes = HashMap<String, ClassDef>()
-        for (entryName in entryNames) {
-            val entry = try {
-                container.getEntry(entryName)
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            val dex = try {
-                entry.dexFile
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            try {
-                for (cls in dex.classes) classes[cls.type] = cls
-            } catch (_: Exception) {
-                // A malformed dex must not block resolving the other dex files.
+        // Streaming collection of just the type -> superclass edges: the
+        // chain walk below never needs the ClassDefs themselves, so no
+        // dex backing bytes stay alive after their entry is processed.
+        val superByType = HashMap<String, String?>()
+        var shellSuper: String? = null
+        var shellFound = false
+        forEachDexEntry(apk, tag = "PairIpManifestRedirect") { dex ->
+            for (cls in dex.classes) {
+                superByType[cls.type] = cls.superclass
+                if (cls.type == PAIRIP_SHELL) {
+                    shellFound = true
+                    shellSuper = cls.superclass
+                }
             }
+            false
         }
 
-        val shell = classes[PAIRIP_SHELL] ?: return null
-        val superType = shell.superclass ?: return null
+        if (!shellFound) return null
+        val superType = shellSuper ?: return null
         if (NON_APP_SUPERS.any { superType.startsWith(it) }) return null
-        val target = classes[superType] ?: return null
-        if (!isApplicationSubclass(target, classes)) return null
+        if (!superByType.containsKey(superType)) return null
+        if (!isApplicationSubclass(superType, superByType)) return null
         return superType.removePrefix("L").removeSuffix(";").replace('/', '.')
     }
 
     private fun isApplicationSubclass(
-        start: ClassDef,
-        classes: Map<String, ClassDef>
+        startType: String,
+        superByType: Map<String, String?>
     ): Boolean {
-        var current: ClassDef? = start
+        var currentType = startType
         var depth = 0
         while (depth < 32) {
-            val cur: ClassDef = current ?: return false
-            val superType: String? = cur.superclass
-            if (superType == null) return false
-            if (superType == "Landroid/app/Application;") return true
-            val next = classes[superType]
-            if (next == null) {
+            if (!superByType.containsKey(currentType)) {
                 // Framework / AndroidX base classes such as MultiDexApplication
                 // are not always bundled in the APK.
-                return superType.endsWith("Application;") &&
-                    !superType.startsWith("Lcom/pairip/")
+                return currentType.endsWith("Application;") &&
+                    !currentType.startsWith("Lcom/pairip/")
             }
-            current = next
+            val superType: String? = superByType[currentType]
+            if (superType == null) return false
+            if (superType == "Landroid/app/Application;") return true
+            currentType = superType
             depth++
         }
         return false

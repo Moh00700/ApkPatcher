@@ -3,8 +3,6 @@ package com.apkpatcher.analyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.jf.dexlib2.DexFileFactory
-import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.reference.FieldReference
@@ -182,26 +180,15 @@ object TamperDetector {
     private fun scan(apk: File): List<TamperRisk> {
         val risks = LinkedHashMap<String, TamperRisk>()
 
-        val container = try {
-            DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
-        } catch (_: Throwable) {
-            return nativeRisks(apk)
-        }
-
-        val entries = try {
-            container.dexEntryNames
-        } catch (_: Throwable) {
-            listOf("classes.dex")
-        }
-
+        // Streaming per-dex iteration (zip-bomb capped) instead of holding
+        // the whole dex container in memory. Two passes — census for app
+        // roots, then the scan itself — each releasing its dex before the
+        // next; a dex-less split simply yields no classes and still gets
+        // its native risks below.
         val classTypes = ArrayList<String>()
-        for (entry in entries) {
-            val dex = try {
-                container.getEntry(entry)?.dexFile
-            } catch (_: Throwable) {
-                null
-            } ?: continue
+        forEachDexEntry(apk, tag = "TamperDetector") { dex ->
             for (cls in dex.classes) classTypes.add(cls.type)
+            false
         }
 
         val roots = try {
@@ -210,13 +197,9 @@ object TamperDetector {
             emptyList()
         }
 
-        for (entry in entries) {
-            val dex = try {
-                container.getEntry(entry)?.dexFile
-            } catch (_: Throwable) {
-                null
-            } ?: continue
+        forEachDexEntry(apk, tag = "TamperDetector") { dex ->
             for (cls in dex.classes) scanClass(cls, roots, risks)
+            false
         }
 
         for (risk in nativeRisks(apk)) {
