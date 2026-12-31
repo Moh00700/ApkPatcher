@@ -163,34 +163,28 @@ object ApkContainer {
     }
 
     /** Checks the ZIP directory and validates that AndroidManifest.xml is readable and non-empty. */
-    // Enhanced isApk() function with more strict validation
-fun isApk(file: File): Boolean {
-    if (!file.isFile || file.length() <= 0L) return false
-    return try {
-        ZipFile(file).use { zip ->
-            // Check for AndroidManifest.xml
-            val manifest = zip.getEntry("AndroidManifest.xml") ?: return false
-            if (manifest.isDirectory || manifest.size == 0L) return false
-            
-            // Read and validate manifest content
-            zip.getInputStream(manifest).use { input ->
-                val content = input.readBytes()
-                if (content.isEmpty()) return false
-                
-                // Basic manifest structure validation
-                val manifestStr = String(content, Charsets.UTF_8)
-                if (!manifestStr.contains("<?xml") || !manifestStr.contains("manifest")) return false
-                
-                // Check for package declaration
-                if (!manifestStr.contains("<manifest ")) return false
-                
-                true
+    fun isApk(file: File): Boolean {
+        if (!file.isFile || file.length() <= 0L) return false
+        return try {
+            ZipFile(file).use { zip ->
+                val manifest = zip.getEntry("AndroidManifest.xml") ?: return false
+                if (manifest.isDirectory || manifest.size == 0L || manifest.size > MAX_MANIFEST_BYTES) return false
+                zip.getInputStream(manifest).use { input ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_MANIFEST_BYTES) return false
+                    }
+                    total > 0L && (manifest.size < 0L || total == manifest.size)
+                }
             }
+        } catch (_: Exception) {
+            false
         }
-    } catch (_: Exception) {
-        false
     }
-}
 
     private fun safeApkName(raw: String): String {
         // Flatten all archive paths; never construct an output path from an entry path.
