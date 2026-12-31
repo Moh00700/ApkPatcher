@@ -706,9 +706,11 @@ object HermesBytecode {
             GatePatchMode.MULTI -> {
                 val patched = bytes.copyOf()
                 for (site in plan.sites) patched[site] = trueOpcode.toByte()
-                verifyHermesGatePatch(patched, version, functionIndex)?.let { patched }
-                    ?.let { HermesPatchResult(it, "flipped ${plan.sites.size} LoadConstFalse site(s) to LoadConstTrue in function #$functionIndex (HBC v$version)") }
-                    ?: HermesPatchResult(null, "patched bundle failed verification; refusing the write")
+                if (verifyHermesGatePatch(patched, version, functionIndex)) {
+                    HermesPatchResult(patched, "flipped ${plan.sites.size} LoadConstFalse site(s) to LoadConstTrue in function #$functionIndex (HBC v$version)")
+                } else {
+                    HermesPatchResult(null, "patched bundle failed verification; refusing the write")
+                }
             }
             GatePatchMode.BODY_REPLACE -> {
                 val retOpcode = HermesOpcodeTables.RET.getValue(version)
@@ -721,9 +723,11 @@ object HermesBytecode {
                 for (i in start + 4 until start + plan.functionSize) {
                     patched[i] = 0
                 }
-                verifyHermesGatePatch(patched, version, functionIndex)?.let { patched }
-                    ?.let { HermesPatchResult(it, "replaced getter body in function #$functionIndex with LoadConstTrue;Ret (HBC v$version)") }
-                    ?: HermesPatchResult(null, "patched bundle failed verification; refusing the write")
+                if (verifyHermesGatePatch(patched, version, functionIndex)) {
+                    HermesPatchResult(patched, "replaced getter body in function #$functionIndex with LoadConstTrue;Ret (HBC v$version)")
+                } else {
+                    HermesPatchResult(null, "patched bundle failed verification; refusing the write")
+                }
             }
         }
     }
