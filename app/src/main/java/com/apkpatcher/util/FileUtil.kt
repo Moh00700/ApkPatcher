@@ -123,7 +123,7 @@ object FileUtil {
      * Free space the system can make available for [dir], including cache it
      * may clear on our behalf when allocating. Falls back to plain free space.
      */
-    private fun allocatableBytes(context: Context, dir: File): Long {
+    internal fun allocatableBytes(context: Context, dir: File): Long {
         val storage = context.getSystemService(StorageManager::class.java)
         if (storage != null) {
             try {

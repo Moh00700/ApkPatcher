@@ -12,6 +12,7 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.util.Arrays
 import java.util.Date
 import javax.security.auth.x500.X500Principal
 
@@ -28,6 +29,14 @@ internal object DeviceApkSigner {
     private const val FALLBACK_MANIFEST_SDK = 26
     /** Bound the manifest read so a hostile or corrupt APK cannot exhaust memory. */
     private const val MAX_MANIFEST_BYTES = 16L * 1024 * 1024
+
+    /**
+     * Minimum password length for keystores we *write* (portable creation
+     * and export), matching the UI's existing 8-character rule. Enforced
+     * here as well as in the UI so direct API callers cannot mint a
+     * trivially guessable signing key.
+     */
+    internal const val MIN_KEYSTORE_PASSWORD_LENGTH = 8
 
     /** Immutable signer snapshot so key, chain and alias can never mix. */
     private data class ImportedSigner(
@@ -53,17 +62,24 @@ internal object DeviceApkSigner {
      * themselves if they want to unlock it again later.
      */
     fun importPkcs12(bytes: ByteArray, password: String): String {
-        val ks = KeyStore.getInstance("PKCS12")
-        ks.load(ByteArrayInputStream(bytes), password.toCharArray())
-        val alias = ks.aliases()?.toList()?.firstOrNull { ks.isKeyEntry(it) }
-            ?: error("No private key entry found in keystore")
-        val key = ks.getKey(alias, password.toCharArray()) as? PrivateKey
-            ?: error("Private key entry '$alias' could not be opened (wrong password?)")
-        val chain = ks.getCertificateChain(alias)?.filterIsInstance<X509Certificate>()
-            ?.takeIf { it.isNotEmpty() }
-            ?: error("No certificate found for alias '$alias'")
-        importedSigner = ImportedSigner(alias, key, chain)
-        return alias
+        // One char-array copy for both uses, zeroed afterwards so the
+        // password does not linger in this copy on the heap.
+        val passwordChars = password.toCharArray()
+        try {
+            val ks = KeyStore.getInstance("PKCS12")
+            ks.load(ByteArrayInputStream(bytes), passwordChars)
+            val alias = ks.aliases()?.toList()?.firstOrNull { ks.isKeyEntry(it) }
+                ?: error("No private key entry found in keystore")
+            val key = ks.getKey(alias, passwordChars) as? PrivateKey
+                ?: error("Private key entry '$alias' could not be opened (wrong password?)")
+            val chain = ks.getCertificateChain(alias)?.filterIsInstance<X509Certificate>()
+                ?.takeIf { it.isNotEmpty() }
+                ?: error("No certificate found for alias '$alias'")
+            importedSigner = ImportedSigner(alias, key, chain)
+            return alias
+        } finally {
+            Arrays.fill(passwordChars, '\u0000')
+        }
     }
 
     /** Drops the imported key; signing falls back to the device key. */
@@ -94,6 +110,7 @@ internal object DeviceApkSigner {
      * exportable, so patched APKs stay updatable after reinstall.
      */
     fun createPortableKeystore(password: String): Pair<String, ByteArray> {
+        requireStrongKeystorePassword(password)
         val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
             .generateKeyPair()
         val now = System.currentTimeMillis()
@@ -107,18 +124,41 @@ internal object DeviceApkSigner {
         return alias to buildPkcs12(alias, keyPair.private, listOf(certificate), password)
     }
 
+    /**
+     * Rejects trivially weak passwords for keystores we write (portable
+     * creation and export): under [MIN_KEYSTORE_PASSWORD_LENGTH] chars,
+     * all-whitespace, or a single repeated character.
+     */
+    internal fun requireStrongKeystorePassword(password: String) {
+        require(
+            password.length >= MIN_KEYSTORE_PASSWORD_LENGTH &&
+                password.any { !it.isWhitespace() } &&
+                password.toSet().size > 1
+        ) {
+            "Use a keystore password of at least $MIN_KEYSTORE_PASSWORD_LENGTH characters, " +
+                "not all whitespace or the same character."
+        }
+    }
+
     private fun buildPkcs12(
         alias: String,
         privateKey: PrivateKey,
         certificates: List<X509Certificate>,
         password: String
     ): ByteArray {
-        val ks = KeyStore.getInstance("PKCS12")
-        ks.load(null, null)
-        ks.setKeyEntry(alias, privateKey, password.toCharArray(), certificates.toTypedArray())
-        val out = java.io.ByteArrayOutputStream()
-        ks.store(out, password.toCharArray())
-        return out.toByteArray()
+        requireStrongKeystorePassword(password)
+        // One char-array copy for both uses, zeroed afterwards (see importPkcs12).
+        val passwordChars = password.toCharArray()
+        try {
+            val ks = KeyStore.getInstance("PKCS12")
+            ks.load(null, null)
+            ks.setKeyEntry(alias, privateKey, passwordChars, certificates.toTypedArray())
+            val out = java.io.ByteArrayOutputStream()
+            ks.store(out, passwordChars)
+            return out.toByteArray()
+        } finally {
+            Arrays.fill(passwordChars, '\u0000')
+        }
     }
 
     /**

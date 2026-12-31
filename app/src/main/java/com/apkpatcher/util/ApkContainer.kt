@@ -3,6 +3,7 @@ package com.apkpatcher.util
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /** One selectable split in the split picker. */
@@ -168,21 +169,29 @@ object ApkContainer {
         return try {
             ZipFile(file).use { zip ->
                 val manifest = zip.getEntry("AndroidManifest.xml") ?: return false
-                if (manifest.isDirectory || manifest.size == 0L || manifest.size > MAX_MANIFEST_BYTES) return false
-                zip.getInputStream(manifest).use { input ->
-                    val buffer = ByteArray(8192)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > MAX_MANIFEST_BYTES) return false
-                    }
-                    total > 0L && (manifest.size < 0L || total == manifest.size)
-                }
+                manifestReadable(zip, manifest)
             }
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * True when [manifest] is a readable, non-empty entry within the size
+     * bound: reading it must yield exactly its declared size.
+     */
+    private fun manifestReadable(zip: ZipFile, manifest: ZipEntry): Boolean {
+        if (manifest.isDirectory || manifest.size == 0L || manifest.size > MAX_MANIFEST_BYTES) return false
+        return zip.getInputStream(manifest).use { input ->
+            val buffer = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > MAX_MANIFEST_BYTES) return false
+            }
+            total > 0L && (manifest.size < 0L || total == manifest.size)
         }
     }
 
@@ -208,11 +217,18 @@ object ApkContainer {
     private fun formatMb(bytes: Long): String =
         String.format(Locale.US, "%.0f MB", bytes / (1024.0 * 1024.0))
         
-    /** Extract all DEX file names from an APK file for validation purposes. */
+    /**
+     * Extract all DEX file names from an APK file for validation purposes.
+     * Single ZIP pass: the manifest is validated (as in [isApk]) and the
+     * dex entries are listed from the same open archive, instead of
+     * opening the file twice.
+     */
     fun getDexFiles(apkFile: File): List<String> {
-        if (!isApk(apkFile)) return emptyList()
+        if (!apkFile.isFile || apkFile.length() <= 0L) return emptyList()
         return try {
             ZipFile(apkFile).use { zip ->
+                val manifest = zip.getEntry("AndroidManifest.xml") ?: return emptyList()
+                if (!manifestReadable(zip, manifest)) return emptyList()
                 zip.entries().asSequence()
                     .filter { !it.isDirectory && it.name.endsWith(".dex", ignoreCase = true) }
                     .map { it.name }

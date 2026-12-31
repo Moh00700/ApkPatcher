@@ -1,9 +1,12 @@
 package com.apkpatcher.patcher
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.io.File
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -22,6 +25,22 @@ internal object KeystoreVault {
     private const val WRAP_ALIAS = "com.apkpatcher.keystore.wrap.v1"
     private val MAGIC = byteArrayOf(0x41, 0x50, 0x4B, 0x31) // "APK1"
     private const val GCM_TAG_BITS = 128
+
+    /** Serializes wrapping-key creation/deletion (cold-start races). */
+    private val WRAP_LOCK = Any()
+
+    /**
+     * User-facing message when the stored keystore can no longer be
+     * unwrapped on this device (wrapping key permanently invalidated by
+     * a lock-screen/biometric change, or the stored file is damaged).
+     * The wrapped bytes are unrecoverable by design; the fix is always
+     * re-importing the .p12 file.
+     */
+    private const val UNLOCK_FAILED_MESSAGE =
+        "The stored signing keystore cannot be unlocked on this device. " +
+            "Its protection key may have been reset (for example after a " +
+            "lock-screen change) or the stored file is damaged. " +
+            "Import your .p12 keystore file again to restore signing."
 
     /** Stored (wrapped) keystore file name inside filesDir/keystores. */
     const val WRAPPED_FILE_NAME = "imported.p12.wrapped"
@@ -43,6 +62,18 @@ internal object KeystoreVault {
         bytes.size > MAGIC.size && MAGIC.indices.all { bytes[it] == MAGIC[it] }
 
     fun wrap(plainPkcs12: ByteArray): ByteArray {
+        try {
+            return wrapOnce(plainPkcs12)
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            // The wrapping key died (lock-screen/biometric change). The
+            // plaintext being wrapped here is fresh (a re-import), so it
+            // is safe to drop the dead key, mint a new one, and retry.
+            deleteWrappingKey()
+            return wrapOnce(plainPkcs12)
+        }
+    }
+
+    private fun wrapOnce(plainPkcs12: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, wrappingKey())
         val iv = cipher.iv
@@ -64,8 +95,20 @@ internal object KeystoreVault {
         val iv = stored.copyOfRange(MAGIC.size + 1, MAGIC.size + 1 + ivLength)
         val ciphertext = stored.copyOfRange(MAGIC.size + 1 + ivLength, stored.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(ciphertext)
+        try {
+            cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            return cipher.doFinal(ciphertext)
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            // Wrapping key invalidated (lock-screen/biometric change):
+            // the wrapped bytes can never be recovered with a new key.
+            throw IllegalStateException(UNLOCK_FAILED_MESSAGE, e)
+        } catch (e: AEADBadTagException) {
+            // GCM tag mismatch: stored file corrupted/tampered, or it was
+            // wrapped under a different (now-replaced) key.
+            throw IllegalStateException(UNLOCK_FAILED_MESSAGE, e)
+        } catch (e: UnrecoverableKeyException) {
+            throw IllegalStateException(UNLOCK_FAILED_MESSAGE, e)
+        }
     }
 
     /**
@@ -107,19 +150,47 @@ internal object KeystoreVault {
         return dest
     }
 
-    private fun wrappingKey(): SecretKey {
+    /**
+     * Returns the wrapping key, creating it on first use. Creation is
+     * synchronized: without it, two threads racing a cold start could
+     * both generate under the same alias, invalidating each other's key
+     * mid-operation. An unrecoverable stale entry is deleted first so
+     * generation can proceed under the alias.
+     */
+    private fun wrappingKey(): SecretKey = synchronized(WRAP_LOCK) {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(WRAP_ALIAS, null) as? SecretKey)?.let { return it }
-        val spec = KeyGenParameterSpec.Builder(
-            WRAP_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).apply {
-            init(spec)
-        }.generateKey()
+        val existing = try {
+            keyStore.getKey(WRAP_ALIAS, null) as? SecretKey
+        } catch (e: UnrecoverableKeyException) {
+            null
+        }
+        if (existing != null) {
+            existing
+        } else {
+            runCatching { keyStore.deleteEntry(WRAP_ALIAS) }
+            val spec = KeyGenParameterSpec.Builder(
+                WRAP_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).apply {
+                init(spec)
+            }.generateKey()
+        }
+    }
+
+    /** Drops the wrapping key (e.g. after KeyPermanentlyInvalidatedException on wrap). */
+    private fun deleteWrappingKey() {
+        synchronized(WRAP_LOCK) {
+            runCatching {
+                KeyStore.getInstance(ANDROID_KEYSTORE).apply {
+                    load(null)
+                    deleteEntry(WRAP_ALIAS)
+                }
+            }
+        }
     }
 }

@@ -13,6 +13,7 @@ import com.apkpatcher.analyzer.PairIpManifestRedirect
 import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.OriginalCertificate
 import com.apkpatcher.util.ApkContainer
+import com.apkpatcher.util.FileUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
@@ -304,7 +305,7 @@ object ApkPatcher {
         installerTarget: String = INSTALLER_PACKAGE,
         onProgress: (String) -> Unit
     ): PatchReport {
-        requireFreeSpaceForPatch(outputApk, inputApk.length())
+        requireFreeSpaceForPatch(context, outputApk, inputApk.length())
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
@@ -331,7 +332,7 @@ object ApkPatcher {
         outputStem: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
-        requireFreeSpaceForPatch(outputDir, baseApk.length() + splits.sumOf { it.length() })
+        requireFreeSpaceForPatch(context, outputDir, baseApk.length() + splits.sumOf { it.length() })
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
@@ -5102,10 +5103,14 @@ object ApkPatcher {
      * base APK plus per-entry compressed temp files plus the signed output —
      * about 3x the input. Callers turn this into a user-facing message.
      */
-    private fun requireFreeSpaceForPatch(outputDir: File, inputBytes: Long) {
+    private fun requireFreeSpaceForPatch(context: Context, outputDir: File, inputBytes: Long) {
         val required = inputBytes * 3L + 64L * 1024 * 1024
         val dir = outputDir.takeIf { it.isDirectory } ?: outputDir.parentFile ?: File(".")
-        val free = dir.freeSpace
+        // Allocatable bytes (free space the system can make available,
+        // including cache it may clear on our behalf) rather than raw
+        // freeSpace, which under-reports on nearly-full devices — the
+        // same measure FileUtil uses for import copies.
+        val free = FileUtil.allocatableBytes(context, dir)
         if (free < required) {
             throw IllegalStateException(
                 "Not enough free space: patching needs about " +

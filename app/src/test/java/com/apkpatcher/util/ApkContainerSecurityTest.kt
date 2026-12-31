@@ -72,6 +72,34 @@ class ApkContainerSecurityTest {
         assertEquals(bundle.workDir.canonicalFile, bundle.base.canonicalFile.parentFile)
     }
 
+    @Test
+    fun getDexFilesListsDexEntriesOfValidApkInOnePass() {
+        val apk = File(temp.root, "sample.apk")
+        apk.writeBytes(apkBytes("base"))
+        assertEquals(listOf("classes.dex"), ApkContainer.getDexFiles(apk))
+    }
+
+    @Test
+    fun getDexFilesRejectsArchiveWithoutManifest() {
+        // A .dex entry alone does not make an APK: the single-pass
+        // manifest validation must still gate the listing.
+        val notApk = File(temp.root, "not-an.apk")
+        writeBundle(notApk, listOf("classes.dex" to byteArrayOf(1, 2, 3)))
+        assertTrue(ApkContainer.getDexFiles(notApk).isEmpty())
+    }
+
+    @Test
+    fun getDexFilesReturnsEmptyForApkWithoutDex() {
+        val apk = File(temp.root, "split.apk")
+        java.util.zip.ZipOutputStream(apk.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zip.write("manifest".toByteArray())
+            zip.closeEntry()
+        }
+        assertTrue(ApkContainer.isApk(apk))
+        assertTrue(ApkContainer.getDexFiles(apk).isEmpty())
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun tooManyBundleEntriesAreRejected() {
         val archive = File(temp.root, "flood.apks")
