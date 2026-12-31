@@ -579,15 +579,41 @@ object DotNetAssemblyPatcher {
             return MethodRow(rva, implFlags, flags, nameIndex, sigIndex)
         }
 
-        /** Maps a 1-based MethodDef row index to its declaring type's full name. */
+        /**
+         * Maps a 1-based MethodDef row index to its declaring type's full name.
+         *
+         * In `#-` (uncompressed) metadata streams, TypeDef.MethodList indexes
+         * the MethodPtr table rather than MethodDef directly: each MethodPtr
+         * row holds the 1-based MethodDef row index it stands for. In `#~`
+         * streams there is no MethodPtr table and MethodList is direct.
+         */
         fun typeNamesByMethod(): Array<String?> {
             val result = arrayOfNulls<String>(rows[TABLE_METHODDEF] + 1)
-            val typeCount = minOf(rows[TABLE_TYPEDEF], 4096)
+            // No arbitrary cap: row counts were validated (<= 2,000,000) and
+            // the table region was validated to fit the stream at parse time,
+            // and the loop below also breaks at the file bounds. Capping here
+            // used to attribute every method past type #4096 to type #4096.
+            val typeCount = rows[TABLE_TYPEDEF]
             if (typeCount <= 0) return result
             val size = rowSizes[TABLE_TYPEDEF]
             val methodIndexSize = if (rows[TABLE_METHODDEF] > 0xFFFF) 4 else 2
             val fieldIndexSize = if (rows[TABLE_FIELD] > 0xFFFF) 4 else 2
             val typeDefOrRef = if (maxOf(rows[TABLE_TYPEDEF], rows[TABLE_TYPEREF], rows[TABLE_TYPESPEC]) <= 16383) 2 else 4
+            val methodPtrRows = rows[TABLE_METHODPTR]
+            val useMethodPtr = methodPtrRows > 0 && streams.containsKey("#-")
+
+            fun resolveMethodList(rawMethodList: Int): Int? {
+                if (!useMethodPtr) return rawMethodList
+                // One-past-the-end sentinel (last type owns no methods).
+                if (rawMethodList == methodPtrRows + 1) return rows[TABLE_METHODDEF] + 1
+                val ptrIndex = rawMethodList - 1
+                if (ptrIndex < 0 || ptrIndex >= methodPtrRows) return null
+                val ptrOff = tableOffsets[TABLE_METHODPTR].toLong() +
+                    ptrIndex.toLong() * methodIndexSize.toLong()
+                if (ptrOff < 0 || ptrOff + methodIndexSize > bytes.size.toLong()) return null
+                return readIndex(ptrOff.toInt(), methodIndexSize).takeIf { it > 0 }
+            }
+
             val starts = ArrayList<Pair<Int, String>>()
             for (i in 0 until typeCount) {
                 val off = tableOffsets[TABLE_TYPEDEF].toLong() + i.toLong() * size.toLong()
@@ -596,8 +622,9 @@ object DotNetAssemblyPatcher {
                 val nameIndex = readIndex(p + 4, stringsIndexSize)
                 val nsIndex = readIndex(p + 4 + stringsIndexSize, stringsIndexSize)
                 val methodListOffset = p + 4 + 2 * stringsIndexSize + typeDefOrRef + fieldIndexSize
-                val methodList = readIndex(methodListOffset, methodIndexSize)
-                if (nameIndex < 0 || methodList < 0) continue
+                val rawMethodList = readIndex(methodListOffset, methodIndexSize)
+                if (nameIndex < 0 || rawMethodList < 0) continue
+                val methodList = resolveMethodList(rawMethodList) ?: continue
                 val name = stringAt(nameIndex)
                 val ns = if (nsIndex >= 0) stringAt(nsIndex) else ""
                 val full = if (ns.isNotBlank()) "$ns.$name" else name

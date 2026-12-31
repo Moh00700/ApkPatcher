@@ -9,7 +9,6 @@ import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.iface.ClassDef
 import org.jf.dexlib2.iface.Method
-import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OffsetInstruction
@@ -1193,7 +1192,7 @@ object ApkAnalyzer {
                     // survives refreshes that call the setter with false.
                     val setterEligible = impl != null &&
                         (returnTypeName == "V" || returnTypeName == classType) &&
-                        paramCount > 0 && (hasBoolOrIntPut || hasPrefPutBoolean)
+                        paramCount > 0 && (hasBoolOrIntPut || hasPrefPutBoolean || hasStorageWriteCall)
                     val setterInfo = if (setterEligible) {
                         detectSetterForce(method, classType, effectiveContext, instructions, impl)
                     } else {
@@ -1567,13 +1566,7 @@ object ApkAnalyzer {
                             }
                             val targetReg = preg
                             instructions.any { ins ->
-                                (ins as? FiveRegisterInstruction)?.let { five ->
-                                    val regs = intArrayOf(
-                                        five.registerC, five.registerD, five.registerE,
-                                        five.registerF, five.registerG
-                                    )
-                                    regs.take(five.registerCount).contains(targetReg)
-                                } == true
+                                invokeArgRegisters(ins)?.contains(targetReg) == true
                             }
                         }
                     } else {
@@ -3111,9 +3104,9 @@ object ApkAnalyzer {
                 ref.definingClass == "Landroid/content/SharedPreferences;" &&
                     ref.name == "contains"
             if (!isMapLookup && !isPrefsContains) continue
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 2) continue
-            val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.size < 2) continue
+            val key = StringResolution.stringKeyBefore(instructions, i, regs[1]) ?: continue
             if (PREMIUM_FIELD.containsMatchIn(key)) return key
         }
         return null
@@ -3132,8 +3125,8 @@ object ApkAnalyzer {
             val isContainsKey = (ref.definingClass == "Ljava/util/Map;" ||
                 ref.definingClass == "Ljava/util/HashMap;") && ref.name == "containsKey"
             if (!isContainsKey) continue
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 2) continue
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.size < 2) continue
             var j = i - 1
             val floor = maxOf(0, i - 6)
             while (j >= floor) {
@@ -3142,7 +3135,7 @@ object ApkAnalyzer {
                 // invoke's move-result (the product-id call pattern above
                 // with an obfuscated/renamed billing API surface).
                 val prevOne = prev as? OneRegisterInstruction
-                if (prevOne != null && prevOne.registerA == five.registerD &&
+                if (prevOne != null && prevOne.registerA == regs[1] &&
                     prev.opcode.name.startsWith("move-result") &&
                     j - 1 >= floor &&
                     instructions[j - 1].opcode.name.startsWith("invoke")
@@ -3156,7 +3149,7 @@ object ApkAnalyzer {
                     prev.opcode.name.startsWith("invoke")
                 ) {
                     val result = instructions.getOrNull(j + 1) as? OneRegisterInstruction
-                    if (result != null && result.registerA == five.registerD) {
+                    if (result != null && result.registerA == regs[1]) {
                         return true
                     }
                 }
@@ -3208,12 +3201,12 @@ object ApkAnalyzer {
             val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
                 ?: continue
             if (ref.name != "booleanPreferencesKey") continue
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 1) continue
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.isEmpty()) continue
             val next = instructions.getOrNull(j + 1) as? OneRegisterInstruction
             if (next == null || next.registerA != keyRegister) continue
             if (instructions[j + 1].opcode != Opcode.MOVE_RESULT_OBJECT) continue
-            return StringResolution.stringKeyBefore(instructions, j, five.registerC)
+            return StringResolution.stringKeyBefore(instructions, j, regs[0])
         }
         return null
     }
@@ -3262,11 +3255,8 @@ object ApkAnalyzer {
                 }
                 else -> continue
             }
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < valueSlot + 1) continue
-            val regs = intArrayOf(
-                five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
-            )
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.size < valueSlot + 1) continue
             val key = if (dataStoreKey) {
                 dataStoreKeyNameBefore(instructions, i, regs[keySlot]) ?: continue
             } else {
@@ -3394,9 +3384,9 @@ object ApkAnalyzer {
                     ref.parameterTypes.map { it.toString() } ==
                     listOf("Ljava/lang/String;", "Z")
                 if (!isPrefsPut && !isMmkvEncode) continue
-                val five = ins as? FiveRegisterInstruction ?: continue
-                if (five.registerCount < 3 || five.registerE != paramRegister) continue
-                val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
+                val regs = invokeArgRegisters(ins) ?: continue
+                if (regs.size < 3 || regs[2] != paramRegister) continue
+                val key = StringResolution.stringKeyBefore(instructions, i, regs[1]) ?: continue
                 if (!PREMIUM_FIELD.containsMatchIn(key)) continue
                 val backend = if (isMmkvEncode) "MMKV" else "SharedPreferences"
                 return SetterInfo(i, paramRegister, key, "$backend.$key", true)
@@ -3421,15 +3411,14 @@ object ApkAnalyzer {
             ) {
                 continue
             }
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 3) continue
-            val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.size < 3) continue
+            val key = StringResolution.stringKeyBefore(instructions, i, regs[1]) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
-            // The default-value register is registerE (the third invoke
-            // argument: receiver, key, default), the same layout as
-            // SharedPreferences.Editor.putBoolean(key, value). registerG is
-            // the fifth argument slot and is zero for 3-register invokes.
-            val defaultReg = five.registerE
+            // The default-value register is the third invoke argument
+            // (receiver, key, default), the same layout as
+            // SharedPreferences.Editor.putBoolean(key, value).
+            val defaultReg = regs[2]
             if (i == 0) continue
             val prev = instructions[i - 1]
             val prevOne = prev as? OneRegisterInstruction ?: continue
@@ -3480,11 +3469,8 @@ object ApkAnalyzer {
                 }
                 else -> continue
             }
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < defaultSlot + 1) continue
-            val regs = intArrayOf(
-                five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
-            )
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.size < defaultSlot + 1) continue
             val key = StringResolution.stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
             if (i == 0) continue
@@ -3517,14 +3503,9 @@ object ApkAnalyzer {
             val ret = ref.returnType.toString()
             if (ret != "Z" && ret != BOXED_BOOLEAN) continue
             if (!PREF_WRAPPER_NAME.containsMatchIn(ref.name)) continue
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 1) continue
-            val regs = when (five.registerCount) {
-                1 -> intArrayOf(five.registerC)
-                2 -> intArrayOf(five.registerC, five.registerD)
-                else -> intArrayOf(five.registerC, five.registerD, five.registerE)
-            }
-            for (reg in regs) {
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.isEmpty()) continue
+            for (reg in regs.take(3)) {
                 val key = StringResolution.stringKeyBefore(instructions, i, reg) ?: continue
                 if (PREMIUM_FIELD.containsMatchIn(key)) return key
             }
@@ -3590,11 +3571,12 @@ object ApkAnalyzer {
             val ref = ins.reference as? MethodReference ?: continue
             if (!FEATURE_FLAG_SDK.any { ref.definingClass.startsWith(it) }) continue
             if (ref.name !in FEATURE_FLAG_METHODS) continue
-            val five = ins as? FiveRegisterInstruction ?: continue
-            if (five.registerCount < 2) continue
-            // The key register is whichever of C/D/E carries the String argument.
+            val regs = invokeArgRegisters(ins) ?: continue
+            if (regs.size < 2) continue
+            // The key register is whichever of the first three argument
+            // registers carries the String argument.
             var key: String? = null
-            for (reg in intArrayOf(five.registerC, five.registerD, five.registerE)) {
+            for (reg in regs.take(3)) {
                 key = StringResolution.stringKeyBefore(instructions, i, reg)
                 if (key != null) break
             }

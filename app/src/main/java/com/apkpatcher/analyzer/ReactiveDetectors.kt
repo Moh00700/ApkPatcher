@@ -2,7 +2,6 @@ package com.apkpatcher.analyzer
 
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.iface.Method
-import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
@@ -95,8 +94,8 @@ internal fun detectReactiveFlip(
         val ins = instructions[i]
         if (ins !is ReferenceInstruction) continue
         val ref = ins.reference as? MethodReference ?: continue
-        val five = ins as? FiveRegisterInstruction ?: continue
-        if (five.registerCount < 2) continue
+        val regs = invokeArgRegisters(ins) ?: continue
+        if (regs.size < 2) continue
         val params = ref.parameterTypes.map { it.toString() }
         // Erased generics: StateFlow<Boolean>/LiveData<Boolean> take the
         // boxed Boolean as Object (sget FALSE), primitive Z forms take a
@@ -107,11 +106,11 @@ internal fun detectReactiveFlip(
         // A premium string literal in the same method (SKU, prefs key,
         // log tag) is context enough for obfuscated holder classes.
         if (isStateFlowInit && (classContext || stringHit)) {
-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
                 return true
             }
             if (params == listOf("Ljava/lang/Object;") &&
-                prevSgetFalseInto(instructions, i, five.registerD)
+                prevSgetFalseInto(instructions, i, regs[1])
             ) {
                 return true
             }
@@ -120,12 +119,12 @@ internal fun detectReactiveFlip(
             ref.definingClass == "Landroidx/lifecycle/MutableLiveData;") &&
             (ref.name == "setValue" || ref.name == "postValue") &&
             (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
-        if (isLiveDataSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+        if (isLiveDataSet && receiverFieldIsPremium(instructions, i, regs[0])) {
+            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
                 return true
             }
             if (params == listOf("Ljava/lang/Object;") &&
-                prevSgetFalseInto(instructions, i, five.registerD)
+                prevSgetFalseInto(instructions, i, regs[1])
             ) {
                 return true
             }
@@ -133,8 +132,8 @@ internal fun detectReactiveFlip(
         val isRxOnNext = ref.name == "onNext" &&
             (ref.definingClass.contains("subjects/BehaviorSubject") ||
                 ref.definingClass.contains("subjects/ReplaySubject"))
-        if (isRxOnNext && prevSgetFalseInto(instructions, i, five.registerD) &&
-            receiverFieldIsPremium(instructions, i, five.registerC)
+        if (isRxOnNext && prevSgetFalseInto(instructions, i, regs[1]) &&
+            receiverFieldIsPremium(instructions, i, regs[0])
         ) {
             return true
         }
@@ -146,12 +145,12 @@ internal fun detectReactiveFlip(
                 (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
                     params == listOf("Ljava/lang/Object;"))
             )
-        if (isAtomicInit && storedIntoPremiumField(instructions, i, five.registerC)) {
-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+        if (isAtomicInit && storedIntoPremiumField(instructions, i, regs[0])) {
+            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
                 return true
             }
             if (params == listOf("Ljava/lang/Object;") &&
-                prevSgetFalseInto(instructions, i, five.registerD)
+                prevSgetFalseInto(instructions, i, regs[1])
             ) {
                 return true
             }
@@ -162,12 +161,12 @@ internal fun detectReactiveFlip(
                 (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
                     params == listOf("Ljava/lang/Object;"))
             )
-        if (isAtomicSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
+        if (isAtomicSet && receiverFieldIsPremium(instructions, i, regs[0])) {
+            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
                 return true
             }
             if (params == listOf("Ljava/lang/Object;") &&
-                prevSgetFalseInto(instructions, i, five.registerD)
+                prevSgetFalseInto(instructions, i, regs[1])
             ) {
                 return true
             }
@@ -180,7 +179,7 @@ internal fun detectReactiveFlip(
         val isMutableStateOf = ref.name == "mutableStateOf" &&
             ref.definingClass.contains("compose/runtime") &&
             params == listOf("Ljava/lang/Object;")
-        if (isMutableStateOf && prevSgetFalseInto(instructions, i, five.registerC) &&
+        if (isMutableStateOf && prevSgetFalseInto(instructions, i, regs[0]) &&
             mutableStateOfStoredPremium(instructions, i)
         ) {
             return true
@@ -188,8 +187,8 @@ internal fun detectReactiveFlip(
         // Jetpack Compose MutableState.value = false on a premium-named field.
         val isComposeSet = ref.definingClass == "Landroidx/compose/runtime/MutableState;" &&
             ref.name == "setValue" && params == listOf("Ljava/lang/Object;")
-        if (isComposeSet && receiverFieldIsPremium(instructions, i, five.registerC) &&
-            prevSgetFalseInto(instructions, i, five.registerD)
+        if (isComposeSet && receiverFieldIsPremium(instructions, i, regs[0]) &&
+            prevSgetFalseInto(instructions, i, regs[1])
         ) {
             return true
         }

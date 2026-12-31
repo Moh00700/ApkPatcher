@@ -197,4 +197,240 @@ class DotNetAssemblyPatcherTest {
         assertTrue(result.failed.isEmpty())
         assertTrue(original.contentEquals(result.bytes))
     }
+
+    // ------------------------------------------------------------------
+    // Synthetic assemblies: large TypeDef counts and #- (uncompressed)
+    // metadata streams whose MethodList indexes the MethodPtr table.
+    // ------------------------------------------------------------------
+
+    private fun putU16(buf: ByteArray, off: Int, value: Int) {
+        buf[off] = (value and 0xFF).toByte()
+        buf[off + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
+
+    private fun putU32(buf: ByteArray, off: Int, value: Int) {
+        putU16(buf, off, value)
+        putU16(buf, off + 2, value ushr 16)
+    }
+
+    private fun putU64(buf: ByteArray, off: Int, value: Long) {
+        for (i in 0 until 8) buf[off + i] = ((value ushr (8 * i)) and 0xFF).toByte()
+    }
+
+    private fun le16(value: Int): ByteArray =
+        byteArrayOf((value and 0xFF).toByte(), ((value ushr 8) and 0xFF).toByte())
+
+    private fun le32(value: Int): ByteArray = le16(value) + le16(value ushr 16)
+
+    /**
+     * Builds a minimal PE/CLI assembly the parser accepts. [types] are
+     * (namespace, name) per TypeDef row, [methodListByType] is the raw
+     * 1-based MethodList value per type, every method gets the same
+     * boolean signature and a tiny `ldc.i4.1; ret` body. When
+     * [methodPtrValues] is non-null the tables stream is emitted as `#-`
+     * (uncompressed) with MethodPtr rows holding those 1-based MethodDef
+     * indices in row order; otherwise it is a `#~` stream.
+     * MethodDef row size (14) and all index sizes are 2 bytes throughout
+     * (counts stay below the 4-byte thresholds in these fixtures).
+     */
+    private fun buildAssembly(
+        types: List<Pair<String, String>>,
+        methodListByType: List<Int>,
+        methodNames: List<String>,
+        methodPtrValues: List<Int>?
+    ): ByteArray {
+        require(types.size == methodListByType.size)
+        val stringsHeap = java.io.ByteArrayOutputStream()
+        stringsHeap.write(0)
+        val stringOffsets = HashMap<String, Int>()
+        fun stringIndex(s: String): Int {
+            if (s.isEmpty()) return 0
+            stringOffsets[s]?.let { return it }
+            val off = stringsHeap.size()
+            stringsHeap.write(s.toByteArray(Charsets.UTF_8))
+            stringsHeap.write(0)
+            stringOffsets[s] = off
+            return off
+        }
+        val moduleNameOff = stringIndex("test.dll")
+        val typeNameOffs = types.map { stringIndex(it.second) }
+        val typeNsOffs = types.map { stringIndex(it.first) }
+        val methodNameOffs = methodNames.map { stringIndex(it) }
+        val stringsBytes = stringsHeap.toByteArray()
+        val blobBytes = byteArrayOf(0, 3, 0x20, 0, 0x02) // sig: HASTHIS|DEFAULT, 0 params, bool
+        val usBytes = byteArrayOf(0)
+
+        val uncompressed = methodPtrValues != null
+        val tablesName = if (uncompressed) "#-" else "#~"
+        val validTableCount = 3 + (if (uncompressed) 1 else 0)
+
+        // Tables prefix: header + row counts + Module + TypeDef + MethodPtr
+        // rows. MethodDef rows are appended once body RVAs are known; their
+        // size is fixed, so the metadata size is computable up front.
+        val prefix = java.io.ByteArrayOutputStream()
+        val header = ByteArray(24 + 4 * validTableCount)
+        header[4] = 2 // major version
+        header[7] = 1 // reserved
+        putU64(
+            header, 8,
+            (1L shl 0) or (1L shl 2) or (1L shl 6) or
+                (if (uncompressed) (1L shl 5) else 0L)
+        )
+        putU32(header, 24, 1) // Module rows
+        putU32(header, 28, types.size) // TypeDef rows
+        var countPos = 32
+        if (uncompressed) {
+            putU32(header, countPos, methodPtrValues!!.size)
+            countPos += 4
+        }
+        putU32(header, countPos, methodNames.size) // MethodDef rows
+        prefix.write(header)
+        prefix.write(le16(0)); prefix.write(le16(moduleNameOff))
+        prefix.write(le16(0)); prefix.write(le16(0)); prefix.write(le16(0))
+        for (t in types.indices) {
+            prefix.write(le32(0))
+            prefix.write(le16(typeNameOffs[t]))
+            prefix.write(le16(typeNsOffs[t]))
+            prefix.write(le16(0))
+            prefix.write(le16(1))
+            prefix.write(le16(methodListByType[t]))
+        }
+        if (uncompressed) {
+            for (v in methodPtrValues!!) prefix.write(le16(v))
+        }
+        val tablesPrefixBytes = prefix.toByteArray()
+        val tablesSize = tablesPrefixBytes.size + methodNames.size * 14
+
+        // Metadata root layout: streams in #Strings, #US, #Blob, tables order.
+        val version = "v2.0.50727\u0000\u0000".toByteArray(Charsets.UTF_8) // 12 bytes
+        fun streamHeaderSize(name: String) = 8 + ((name.length + 1 + 3) and 3.inv())
+        val streamNames = listOf("#Strings", "#US", "#Blob", tablesName)
+        val headerSize = 16 + version.size + 4 + streamNames.sumOf { streamHeaderSize(it) }
+        val stringsOff = headerSize
+        val usOff = stringsOff + stringsBytes.size
+        val blobOff = usOff + usBytes.size
+        val tablesOff = blobOff + blobBytes.size
+        val metaSize = tablesOff + tablesSize
+        val streamOffsets = intArrayOf(stringsOff, usOff, blobOff, tablesOff)
+        val streamSizes = intArrayOf(stringsBytes.size, usBytes.size, blobBytes.size, tablesSize)
+
+        // MethodDef rows + bodies (bodies sit right after the metadata).
+        val sectionVa = 0x2000
+        val metaSectionOff = 0x100
+        val bodiesSectionOff = metaSectionOff + metaSize
+        val methodRows = java.io.ByteArrayOutputStream()
+        val bodies = java.io.ByteArrayOutputStream()
+        for (m in methodNames.indices) {
+            val bodyRva = sectionVa + bodiesSectionOff + bodies.size()
+            methodRows.write(le32(bodyRva))
+            methodRows.write(le16(0)) // ImplFlags
+            methodRows.write(le16(1)) // Flags
+            methodRows.write(le16(methodNameOffs[m]))
+            methodRows.write(le16(1)) // signature blob index
+            methodRows.write(le16(1)) // ParamList
+            bodies.write(byteArrayOf(0x0A, 0x17, 0x2A)) // tiny header (codeSize 2): ldc.i4.1; ret
+        }
+        val tablesBytes = tablesPrefixBytes + methodRows.toByteArray()
+        assertEquals(tablesSize, tablesBytes.size)
+        val streamDatas = listOf(stringsBytes, usBytes, blobBytes, tablesBytes)
+
+        val meta = ByteArray(metaSize)
+        System.arraycopy(byteArrayOf(0x42, 0x53, 0x4A, 0x42), 0, meta, 0, 4) // BSJB
+        putU16(meta, 4, 1); putU16(meta, 6, 1)
+        putU32(meta, 12, version.size)
+        version.copyInto(meta, 16)
+        var sp = 16 + version.size
+        putU16(meta, sp, 0)
+        putU16(meta, sp + 2, streamNames.size)
+        sp += 4
+        for (i in streamNames.indices) {
+            putU32(meta, sp, streamOffsets[i])
+            putU32(meta, sp + 4, streamSizes[i])
+            val nameBytes = streamNames[i].toByteArray(Charsets.UTF_8)
+            nameBytes.copyInto(meta, sp + 8)
+            sp += streamHeaderSize(streamNames[i])
+            streamDatas[i].copyInto(meta, streamOffsets[i])
+        }
+
+        // PE shell: one section at RVA 0x2000 backed at file offset 0x200,
+        // CLI header at the section start, metadata at section+0x100.
+        val rawPtr = 0x200
+        val sectionSize = bodiesSectionOff + bodies.size()
+        val fileBytes = ByteArray(rawPtr + sectionSize)
+        fileBytes[0] = 'M'.code.toByte(); fileBytes[1] = 'Z'.code.toByte()
+        val peOff = 0x80
+        putU32(fileBytes, 0x3C, peOff)
+        fileBytes[peOff] = 'P'.code.toByte(); fileBytes[peOff + 1] = 'E'.code.toByte()
+        val coff = peOff + 4
+        putU16(fileBytes, coff + 2, 1)
+        putU16(fileBytes, coff + 16, 224)
+        val opt = coff + 20
+        putU16(fileBytes, opt, 0x10B)
+        putU32(fileBytes, opt + 92, 16)
+        val cliDir = opt + 96 + 14 * 8
+        putU32(fileBytes, cliDir, sectionVa)
+        putU32(fileBytes, cliDir + 4, 72)
+        val sec = opt + 224
+        ".text\u0000\u0000\u0000".toByteArray(Charsets.UTF_8).copyInto(fileBytes, sec, 0, 8)
+        putU32(fileBytes, sec + 8, sectionSize)
+        putU32(fileBytes, sec + 12, sectionVa)
+        putU32(fileBytes, sec + 16, sectionSize)
+        putU32(fileBytes, sec + 20, rawPtr)
+        putU32(fileBytes, rawPtr, 72)
+        putU32(fileBytes, rawPtr + 8, sectionVa + metaSectionOff)
+        putU32(fileBytes, rawPtr + 12, metaSize)
+        meta.copyInto(fileBytes, rawPtr + metaSectionOff)
+        bodies.toByteArray().copyInto(fileBytes, rawPtr + bodiesSectionOff)
+        return fileBytes
+    }
+
+    @Test
+    fun largeTypeDefCountAttributesMethodsToCorrectTypes() {
+        // 5000 types; premium methods on type #4097 (index 4096) and the
+        // last type (#5000). Capping TypeDef iteration at 4096 used to
+        // attribute both to type #4096.
+        val typeCount = 5000
+        val types = (0 until typeCount).map { "Big" to "T$it" }
+        val starts = (0 until typeCount).map { t -> if (t <= 4096) 1 else 2 }
+        val asm = buildAssembly(types, starts, listOf("IsPremium", "IsPremium"), methodPtrValues = null)
+        val inspection = DotNetAssemblyPatcher.inspect(asm)
+        assertTrue(inspection.valid)
+        val labels = inspection.candidates.map { it.label }.toSet()
+        assertEquals(setOf("Big.T4096.IsPremium", "Big.T4999.IsPremium"), labels)
+    }
+
+    @Test
+    fun uncompressedStreamAttributionFollowsMethodPtrTable() {
+        // #- stream: MethodPtr rows are [2, 1]; Alpha.MethodList=2 (ptr row
+        // 2 -> MethodDef 1), Beta.MethodList=1 (ptr row 1 -> MethodDef 2).
+        // Reading MethodList as a direct MethodDef index would swap them.
+        val asm = buildAssembly(
+            types = listOf("Ns" to "Alpha", "Ns" to "Beta"),
+            methodListByType = listOf(2, 1),
+            methodNames = listOf("IsPremium", "IsPremium"),
+            methodPtrValues = listOf(2, 1)
+        )
+        val inspection = DotNetAssemblyPatcher.inspect(asm)
+        assertTrue(inspection.valid)
+        assertEquals(
+            setOf("Ns.Alpha.IsPremium", "Ns.Beta.IsPremium"),
+            inspection.candidates.map { it.label }.toSet()
+        )
+    }
+
+    @Test
+    fun compressedStreamAttributionUnchanged() {
+        val asm = buildAssembly(
+            types = listOf("Ns" to "Alpha", "Ns" to "Beta"),
+            methodListByType = listOf(1, 2),
+            methodNames = listOf("IsPremium", "IsPremium"),
+            methodPtrValues = null
+        )
+        val inspection = DotNetAssemblyPatcher.inspect(asm)
+        assertTrue(inspection.valid)
+        assertEquals(
+            setOf("Ns.Alpha.IsPremium", "Ns.Beta.IsPremium"),
+            inspection.candidates.map { it.label }.toSet()
+        )
+    }
 }

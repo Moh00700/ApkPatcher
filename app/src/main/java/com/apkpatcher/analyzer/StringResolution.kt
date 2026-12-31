@@ -2,7 +2,6 @@ package com.apkpatcher.analyzer
 
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.iface.Method
-import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
@@ -118,27 +117,29 @@ internal fun reconstructStringFromProducer(
     val ins = instructions.getOrNull(producerIndex) ?: return null
     val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
         ?: return null
-    val five = ins as? FiveRegisterInstruction ?: return null
+    val regs = invokeArgRegisters(ins) ?: return null
     return when {
         ref.definingClass == "Ljava/lang/StringBuilder;" && ref.name == "toString" -> {
-            val builderReg = five.registerC
+            val builderReg = regs.firstOrNull() ?: return null
             val parts = ArrayList<String>()
             var k = producerIndex - 1
             val floor = maxOf(0, producerIndex - 40)
             while (k >= floor) {
                 val surr = (instructions[k] as? ReferenceInstruction)?.reference
                     as? MethodReference
-                val sfive = instructions[k] as? FiveRegisterInstruction
-                if (surr != null && sfive != null && sfive.registerC == builderReg) {
+                val sregs = invokeArgRegisters(instructions[k])
+                if (surr != null && sregs != null && sregs.firstOrNull() == builderReg) {
                     val firstParam = surr.parameterTypes.firstOrNull()?.toString()
                     if (surr.name == "append" &&
                         (firstParam == "Ljava/lang/String;" ||
                             firstParam == "Ljava/lang/CharSequence;")
                     ) {
-                        val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
+                        val frag = sregs.getOrNull(1)
+                            ?.let { resolvedStringBefore(instructions, k, it, depth + 1) }
                         if (frag != null) parts.add(frag)
                     } else if (surr.name == "<init>" && firstParam == "Ljava/lang/String;") {
-                        val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
+                        val frag = sregs.getOrNull(1)
+                            ?.let { resolvedStringBefore(instructions, k, it, depth + 1) }
                         if (frag != null) parts.add(frag)
                         break
                     }
@@ -148,14 +149,17 @@ internal fun reconstructStringFromProducer(
             parts.asReversed().joinToString("").takeIf { it.isNotEmpty() }
         }
         ref.definingClass == "Ljava/lang/String;" && ref.name == "concat" -> {
-            val recv = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
-            val arg = resolvedStringBefore(instructions, producerIndex, five.registerD, depth + 1)
+            val recv = regs.getOrNull(0)
+                ?.let { resolvedStringBefore(instructions, producerIndex, it, depth + 1) }
+            val arg = regs.getOrNull(1)
+                ?.let { resolvedStringBefore(instructions, producerIndex, it, depth + 1) }
             if (recv == null || arg == null) null else recv + arg
         }
         ref.name == "decode" && ref.definingClass.contains("Base64") -> {
             // android.util.Base64.decode(String, int) is static: the
             // encoded text is the first argument register (C).
-            val encoded = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
+            val encoded = regs.firstOrNull()
+                ?.let { resolvedStringBefore(instructions, producerIndex, it, depth + 1) }
             encoded?.let { decodeBase64TextOrNull(it) }
         }
         else -> null
