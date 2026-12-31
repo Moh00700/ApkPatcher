@@ -12,6 +12,7 @@ import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
 import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+import org.jf.dexlib2.iface.instruction.OffsetInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.instruction.ThreeRegisterInstruction
@@ -392,7 +393,9 @@ object ApkAnalyzer {
         val getterFieldRef: String? = null
     )
 
-    private data class Body(
+    // Internal (not private) so detector regressions can be unit-tested
+    // directly, like detectAppRoots/isAppOwn elsewhere in this file.
+    internal data class Body(
         var hasConstTrue: Boolean = false,
         var hasConstFalse: Boolean = false,
         var hasReturn: Boolean = false,
@@ -3702,7 +3705,11 @@ object ApkAnalyzer {
                 instr is Instruction21t && instr.registerA == boolReg
             ) {
                 val branchOffset = offsets[index]
-                val delta = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: continue
+                // Instruction21t carries its branch target as a code-unit
+                // offset (OffsetInstruction), not a literal: casting to
+                // NarrowLiteralInstruction here always yielded null, so no
+                // BRANCH_FLIP candidate was ever detected.
+                val delta = (instr as? OffsetInstruction)?.codeOffset ?: continue
                 val targetOffset = branchOffset + delta
                 val targetIndex = offsets.binarySearch(targetOffset)
                 if (targetIndex < 0) continue
@@ -3718,7 +3725,7 @@ object ApkAnalyzer {
         }
     }
 
-    private fun analyzeBody(instructions: List<Instruction>): Body {
+    internal fun analyzeBody(instructions: List<Instruction>): Body {
         val body = Body(instrCount = instructions.size)
 
         instructions.forEachIndexed { index, instr ->
