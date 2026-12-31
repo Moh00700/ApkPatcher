@@ -1920,6 +1920,7 @@ class ScannerViewModel @Inject constructor(
                         }
                         jobs += async { analyzeNativeResources(bundle.allApks, thisJob) }
                         jobs += async { analyzeTls(bundle.allApks, thisJob) }
+                        jobs += async { analyzeAds(bundle.allApks, thisJob) }
                         jobs += async { analyzeEngine(bundle.allApks, engine, thisJob) }
                         jobs.awaitAll()
                     }
@@ -2102,6 +2103,26 @@ class ScannerViewModel @Inject constructor(
         } catch (e: Throwable) {
             // TLS scanning is best-effort; never fail the dex scan.
             Log.w("ApkPatcher", "TLS scan failed", e)
+        }
+    }
+
+    private suspend fun analyzeAds(apks: List<File>, job: Job?) {
+        setScanPhase("Scanning ad SDKs…")
+        try {
+            val findings = com.apkpatcher.analyzer.AdTrackerBypassScanner.scan(apks)
+            if (findings.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (currentJob === job) {
+                        val seen = results.map { it.methodSignature }.toSet()
+                        results.addAll(findings.filter { it.methodSignature !in seen })
+                    }
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (e: Throwable) {
+            // Ad/tracker scanning is best-effort; never fail the dex scan.
+            Log.w("ApkPatcher", "Ad SDK scan failed", e)
         }
     }
 
