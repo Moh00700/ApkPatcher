@@ -239,4 +239,85 @@ class TamperDetectorTest {
             dir.deleteRecursively()
         }
     }
+
+    private fun stringCheckClass(
+        classType: String,
+        methodName: String,
+        value: String
+    ) = clazz(
+        classType,
+        listOf(
+            method(
+                classType, methodName, "Z",
+                MutableMethodImplementation(2).apply {
+                    addInstruction(constString(0, value))
+                    addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
+                    addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+                }
+            )
+        )
+    )
+
+    @Test
+    fun modernRaspAndRootVariantsAreFlagged() = runBlocking {
+        val dir = Files.createTempDirectory("tamper-rasp").toFile()
+        try {
+            val promon = clazz(
+                "Lcom/promon/shield/Foo;",
+                listOf(
+                    method(
+                        "Lcom/promon/shield/Foo;", "init", "V",
+                        MutableMethodImplementation(1).apply {
+                            addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+                        }
+                    )
+                )
+            )
+            val apk = writeApk(
+                dir, "base.apk",
+                mapOf(
+                    "classes.dex" to dexBytes(
+                        listOf(
+                            promon,
+                            stringCheckClass("Ltest/app/RootCheck;", "checkRoot", "/data/adb/ksu"),
+                            stringCheckClass("Ltest/app/TraceCheck;", "isTraced", "TracerPid"),
+                            stringCheckClass("Ltest/app/FridaCheck;", "scanPorts", "27042")
+                        )
+                    ),
+                    "lib/arm64-v8a/libijmDataEncryption.so" to byteArrayOf(0x7F, 'E'.code.toByte())
+                )
+            )
+            val risks = TamperDetector.detect(apk)
+            assertTrue(
+                "Promon class must be RASP_SDK, got: $risks",
+                risks.any {
+                    it.kind == TamperRisk.Kind.RASP_SDK && it.location.contains("promon")
+                }
+            )
+            assertTrue(
+                "KernelSU path string must be ROOT_CHECK, got: $risks",
+                risks.any {
+                    it.kind == TamperRisk.Kind.ROOT_CHECK && it.location.contains("RootCheck")
+                }
+            )
+            assertTrue(
+                "TracerPid read must be DEBUGGER_CHECK, got: $risks",
+                risks.any {
+                    it.kind == TamperRisk.Kind.DEBUGGER_CHECK && it.location.contains("TraceCheck")
+                }
+            )
+            assertTrue(
+                "Frida port probe must be HOOK_CHECK, got: $risks",
+                risks.any {
+                    it.kind == TamperRisk.Kind.HOOK_CHECK && it.location.contains("FridaCheck")
+                }
+            )
+            assertTrue(
+                "Ijiami native lib must be PACKER, got: $risks",
+                risks.any { it.kind == TamperRisk.Kind.PACKER }
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

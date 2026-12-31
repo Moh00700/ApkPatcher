@@ -1,5 +1,8 @@
 package com.apkpatcher.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import com.apkpatcher.R
 
 import androidx.compose.ui.res.stringResource
@@ -21,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -38,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apkpatcher.analyzer.FridaHookGenerator
 import com.apkpatcher.analyzer.TamperRisk
 
 @Composable
@@ -97,6 +103,30 @@ fun TamperCard(risks: List<TamperRisk>) {
                 risks.forEach { risk ->
                     Spacer(Modifier.height(10.dp))
                     RiskRow(risk)
+                }
+                val context = LocalContext.current
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = {
+                    val clipboard =
+                        context.getSystemService(ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(
+                        ClipData.newPlainText(
+                            "ApkPatcher Frida tamper bypass",
+                            FridaHookGenerator.forTamperRisks(risks)
+                        )
+                    )
+                    Toast.makeText(
+                        context,
+                        "Frida tamper bypass script copied",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }) {
+                    Text(
+                        "Copy Frida tamper bypass",
+                        color = color,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 11.5.sp
+                    )
                 }
             }
         }

@@ -31,7 +31,8 @@ data class TamperRisk(
         HOOK_CHECK,
         PACKER,
         GOOGLE_SIGNIN,
-        TLS_PINNING
+        TLS_PINNING,
+        RASP_SDK
     }
 
     enum class Severity { HIGH, MEDIUM, LOW }
@@ -67,7 +68,10 @@ object TamperDetector {
         "(/system/app/superuser\\.apk|/system/xbin/su|/system/bin/su|/sbin/su|" +
             "/data/local/su|/data/local/bin/su|/data/local/xbin/su|/system/sd/xbin/su|" +
             "/system/bin/failsafe/su|/su/bin/su|/magisk|/sbin/\\.magisk|/data/adb/modules|" +
-            "test-keys|busybox|superuser|rootbeer|rooted|daemonsu)",
+            "test-keys|busybox|superuser|rootbeer|rooted|daemonsu|" +
+            // KernelSU / APatch / Zygisk era root stacks (specific tokens).
+            "me\\.weishu\\.kernelsu|kernelsu|/data/adb/ksu|\\bapatch\\b|me\\.bmax\\.apatch|" +
+            "zygisk|/data/adb/zygisk|magisk)",
         RegexOption.IGNORE_CASE
     )
     // No bare "emulator" alternative: help text and docs mention emulators
@@ -77,7 +81,31 @@ object TamperDetector {
         RegexOption.IGNORE_CASE
     )
     private val HOOK_STRING = Regex(
-        "(frida|xposed|substrate|lsposed|/proc/self/maps)",
+        "(frida|xposed|substrate|lsposed|/proc/self/maps|" +
+            // Frida server / D-Bus detection fingerprints: the default
+            // `frida-server` listens on TCP 27042 (gadget 27043) and speaks
+            // D-Bus; thread names gmain/gdbus/pool-frida are its telltales.
+            "frida-server|re\\.frida\\.server|gum-js|frida-agent|linjector|" +
+            "27042|27043|pool-frida|gdbus|gmain|/data/local/tmp/frida)",
+        RegexOption.IGNORE_CASE
+    )
+    // Anti-debug via /proc/self/status TracerPid or a direct ptrace() call.
+    private val TRACER_STRING = Regex(
+        "(tracerpid|/proc/self/status|\\bptrace\\b)",
+        RegexOption.IGNORE_CASE
+    )
+    private val TRACER_NAME = Regex(
+        "(tracerpid|ptrace|beingtraced|istrac)",
+        RegexOption.IGNORE_CASE
+    )
+    // Runtime self-protection (RASP) SDK names in string literals.
+    private val RASP_STRING = Regex(
+        "(promon|appdome|dexguard|guardsquare|talsec|freerasp|free-rasp)",
+        RegexOption.IGNORE_CASE
+    )
+    // Packer/shell vendor names in string literals.
+    private val PACKER_VENDOR_STRING = Regex(
+        "(ijiami|dexprotector|secneo|legu|乐固)",
         RegexOption.IGNORE_CASE
     )
 
@@ -96,7 +124,8 @@ object TamperDetector {
         RegexOption.IGNORE_CASE
     )
     private val ROOT_NAME = Regex(
-        "(isrooted|checkroot|rootcheck|detectroot|issuperuser|roottools|superuser)",
+        "(isrooted|checkroot|rootcheck|detectroot|issuperuser|roottools|superuser|" +
+            "kernelsu|apatch|zygisk|magisk)",
         RegexOption.IGNORE_CASE
     )
     private val EMULATOR_NAME = Regex(
@@ -108,7 +137,10 @@ object TamperDetector {
         RegexOption.IGNORE_CASE
     )
     private val HOOK_NAME = Regex(
-        "(frida|xposed|substrate|lsposed|hookdetect|detecthook|antihook)",
+        "(frida|xposed|substrate|lsposed|hookdetect|detecthook|antihook|" +
+            "antifrida|isfrida|fridadetect|checkfrida|fridac)|" +
+            "(?i)(check|detect|scan|is)[a-z0-9_]*(frida|xposed|hook)" +
+            "[a-z0-9_]*(port|thread|process|server|detect|check)?",
         RegexOption.IGNORE_CASE
     )
 
@@ -146,7 +178,18 @@ object TamperDetector {
         "libsgsecuritybody",
         "libnesec",
         "libkwscmm",
-        "libappguard"
+        "libappguard",
+        // DexProtector / SecNeo / Ijiami / Promon / AppDome / DexGuard /
+        // Talsec native components (prefix match, case-insensitive).
+        "libijm",
+        "libdexprotector",
+        "libsecneo",
+        "libpromon",
+        "libappdome",
+        "libdexguard",
+        "libtalsec",
+        "libfreerasp",
+        "liblegu"
     )
 
     suspend fun detect(apk: File): List<TamperRisk> = detect(listOf(apk))
@@ -250,6 +293,8 @@ object TamperDetector {
         var integrityRef = false
         var licenseRef = false
         var packerRef = false
+        var raspRef = false
+        var tracerHit = false
         var googleAuthRef = false
 
         val stringHits = LinkedHashSet<String>()
@@ -269,6 +314,7 @@ object TamperDetector {
                 ROOT_NAME.containsMatchIn(name) ||
                 EMULATOR_NAME.containsMatchIn(name) ||
                 DEBUGGER_NAME.containsMatchIn(name) ||
+                TRACER_NAME.containsMatchIn(name) ||
                 HOOK_NAME.containsMatchIn(name)
             ) {
                 methodNames.add(name)
@@ -281,6 +327,7 @@ object TamperDetector {
             var mSignatureClassRef = false
             var mSignatureFieldRef = false
             var mSignatureString = false
+            var mTracer = false
 
             val impl = method.implementation ?: continue
             val instructions = try {
@@ -298,6 +345,9 @@ object TamperDetector {
                         if (checkReturn && SIGNATURE_STRING.containsMatchIn(s)) {
                             mSignatureString = true
                         }
+                        if (checkReturn && TRACER_STRING.containsMatchIn(s)) {
+                            mTracer = true
+                        }
                         // No bare-"su" trigger: the two-letter string is
                         // far too ambiguous (abbreviations, UI text); the
                         // ROOT_STRING paths above are the real signal.
@@ -306,6 +356,9 @@ object TamperDetector {
                             LICENSE_STRING.containsMatchIn(s) ||
                             ROOT_STRING.containsMatchIn(s) ||
                             EMULATOR_STRING.containsMatchIn(s) ||
+                            TRACER_STRING.containsMatchIn(s) ||
+                            RASP_STRING.containsMatchIn(s) ||
+                            PACKER_VENDOR_STRING.containsMatchIn(s) ||
                             HOOK_STRING.containsMatchIn(s)
                         ) {
                             if (stringHits.size < 8) stringHits.add(s)
@@ -357,6 +410,19 @@ object TamperDetector {
                                 packerRef = true
                                 methodRefs.add("pairip")
                             }
+                            dc.startsWith("Lcom/promon/") ||
+                                dc.startsWith("Lcom/appdome/") ||
+                                dc.startsWith("Lcom/guardsquare/") ||
+                                dc.startsWith("Lcom/talsec/") -> {
+                                raspRef = true
+                                methodRefs.add(dc.substringAfterLast('/').removeSuffix(";"))
+                            }
+                            dc.startsWith("Lcom/dexprotector/") ||
+                                dc.startsWith("Lcom/secneo/") ||
+                                dc.startsWith("Lcom/tencent/StubShell/") -> {
+                                packerRef = true
+                                methodRefs.add(dc.substringAfterLast('/').removeSuffix(";"))
+                            }
                             dc.startsWith("Lcom/google/android/gms/auth/") ||
                                 dc.startsWith("Lcom/google/firebase/auth/") -> {
                                 googleAuthRef = true
@@ -396,6 +462,7 @@ object TamperDetector {
             ) {
                 signatureCheck = true
             }
+            if (mTracer) tracerHit = true
         }
 
         val integrityString = stringHits.any { INTEGRITY_STRING.containsMatchIn(it) }
@@ -403,12 +470,15 @@ object TamperDetector {
         val rootString = stringHits.any { ROOT_STRING.containsMatchIn(it) }
         val emulatorString = stringHits.any { EMULATOR_STRING.containsMatchIn(it) }
         val hookString = stringHits.any { HOOK_STRING.containsMatchIn(it) }
+        val raspString = stringHits.any { RASP_STRING.containsMatchIn(it) }
+        val packerVendorString = stringHits.any { PACKER_VENDOR_STRING.containsMatchIn(it) }
 
         val integrityName = methodNames.any { INTEGRITY_NAME.containsMatchIn(it) }
         val licenseName = methodNames.any { LICENSE_NAME.containsMatchIn(it) }
         val rootName = methodNames.any { ROOT_NAME.containsMatchIn(it) }
         val emulatorName = methodNames.any { EMULATOR_NAME.containsMatchIn(it) }
         val debuggerName = methodNames.any { DEBUGGER_NAME.containsMatchIn(it) }
+        val tracerName = methodNames.any { TRACER_NAME.containsMatchIn(it) }
         val hookName = methodNames.any { HOOK_NAME.containsMatchIn(it) }
 
         val evidence = ArrayList<String>()
@@ -430,8 +500,12 @@ object TamperDetector {
             add(risks, makeRisk(TamperRisk.Kind.LICENSE_CHECK, dotted, evidence))
         }
 
-        if (packerRef) {
+        if (packerRef || packerVendorString) {
             add(risks, makeRisk(TamperRisk.Kind.PACKER, dotted, evidence))
+        }
+
+        if (raspRef || raspString) {
+            add(risks, makeRisk(TamperRisk.Kind.RASP_SDK, dotted, evidence))
         }
 
         if (googleAuthRef) {
@@ -449,7 +523,7 @@ object TamperDetector {
             add(risks, makeRisk(TamperRisk.Kind.EMULATOR_CHECK, dotted, evidence))
         }
 
-        if (debuggerCall || debuggerName) {
+        if (debuggerCall || debuggerName || tracerHit || tracerName) {
             add(risks, makeRisk(TamperRisk.Kind.DEBUGGER_CHECK, dotted, evidence))
         }
 
@@ -466,6 +540,14 @@ object TamperDetector {
         classType.startsWith("Lcom/google/android/vending/licensing/") ->
             TamperRisk.Kind.LICENSE_CHECK
         classType.startsWith("Lcom/pairip/") -> TamperRisk.Kind.PACKER
+        // Modern RASP / app-shielding SDKs.
+        classType.startsWith("Lcom/promon/") -> TamperRisk.Kind.RASP_SDK
+        classType.startsWith("Lcom/appdome/") -> TamperRisk.Kind.RASP_SDK
+        classType.startsWith("Lcom/guardsquare/") -> TamperRisk.Kind.RASP_SDK
+        classType.startsWith("Lcom/talsec/") -> TamperRisk.Kind.RASP_SDK
+        classType.startsWith("Lcom/dexprotector/") -> TamperRisk.Kind.PACKER
+        classType.startsWith("Lcom/secneo/") -> TamperRisk.Kind.PACKER
+        classType.startsWith("Lcom/tencent/StubShell/") -> TamperRisk.Kind.PACKER
         classType.startsWith("Lcom/google/android/gms/auth/api/signin/") ->
             TamperRisk.Kind.GOOGLE_SIGNIN
         classType.startsWith("Lcom/google/firebase/auth/") ->
@@ -578,6 +660,7 @@ object TamperDetector {
             TamperRisk.Kind.PLAY_INTEGRITY,
             TamperRisk.Kind.LICENSE_CHECK,
             TamperRisk.Kind.TLS_PINNING,
+            TamperRisk.Kind.RASP_SDK,
             TamperRisk.Kind.PACKER -> TamperRisk.Severity.HIGH
             TamperRisk.Kind.ROOT_CHECK,
             TamperRisk.Kind.DEBUGGER_CHECK,
@@ -596,6 +679,7 @@ object TamperDetector {
             TamperRisk.Kind.PACKER -> "Native packer / anti-tamper"
             TamperRisk.Kind.GOOGLE_SIGNIN -> "Google sign-in (breaks after re-signing)"
             TamperRisk.Kind.TLS_PINNING -> "TLS certificate pinning / custom trust manager"
+            TamperRisk.Kind.RASP_SDK -> "RASP / app-shielding SDK"
         }
         val description = when (kind) {
             TamperRisk.Kind.SIGNATURE_CHECK ->
@@ -605,19 +689,21 @@ object TamperDetector {
             TamperRisk.Kind.LICENSE_CHECK ->
                 "The app uses Google Play Licensing (LVL) or a similar license validator. Re-signing breaks the license response."
             TamperRisk.Kind.ROOT_CHECK ->
-                "Looks for su binaries, Magisk, test-keys or root packages. A rooted test device may be rejected even if the patch is correct."
+                "Looks for su binaries, Magisk, KernelSU, APatch, Zygisk, test-keys or root packages. A rooted test device may be rejected even if the patch is correct."
             TamperRisk.Kind.EMULATOR_CHECK ->
                 "Looks for emulator fingerprints or QEMU properties. Test the patched APK on a physical device."
             TamperRisk.Kind.DEBUGGER_CHECK ->
-                "Checks whether a debugger is attached. Detach debuggers while testing the patched build."
+                "Checks whether a debugger is attached (Debug.isDebuggerConnected, TracerPid in /proc/self/status, or ptrace). Detach debuggers while testing the patched build."
             TamperRisk.Kind.HOOK_CHECK ->
-                "Looks for Frida, Xposed/LSPosed, Substrate or suspicious memory maps. Hooking tools may make the app refuse to run."
+                "Looks for Frida (server port 27042/gadget 27043, D-Bus handshake, gum/gmain/gdbus threads), Xposed/LSPosed, Substrate or suspicious memory maps. Hooking tools may make the app refuse to run."
             TamperRisk.Kind.PACKER ->
                 "A native hardening library protects the dex and may verify integrity at startup. Surgical dex patching often produces an APK that will not launch."
             TamperRisk.Kind.GOOGLE_SIGNIN ->
                 "This app offers Google sign-in. Google issues sign-in tokens only for the developer's original signing certificate, so after ApkPatcher re-signs the APK, Google login will fail (usually DEVELOPER_ERROR) even though the patch itself is fine."
             TamperRisk.Kind.TLS_PINNING ->
                 "The app verifies TLS certificates beyond the system trust store (OkHttp CertificatePinner, a custom X509TrustManager, a WebView SSL-error handler, or <pin-set> in network_security_config.xml). A proxy with a user-installed CA will be rejected until the check is bypassed."
+            TamperRisk.Kind.RASP_SDK ->
+                "A runtime self-protection SDK (Promon SHIELD, AppDome, DexGuard/Guardsquare, Talsec FreeRASP, ...) monitors integrity, hooks and debugging at runtime and can kill or cripple a re-signed or instrumented app even when static patches look clean."
         }
         val recommendation = when (kind) {
             TamperRisk.Kind.SIGNATURE_CHECK ->
@@ -640,6 +726,8 @@ object TamperDetector {
                 "Continue as guest or use email/another login in the patched app. Local premium patches still work in guest mode; account and server features need the original, unmodified app."
             TamperRisk.Kind.TLS_PINNING ->
                 "Apply the AUTO-PATCH TLS bypass findings (CertificatePinner/custom TrustManager neutralized, WebView handler.proceed(), network security config rewritten to trust user CAs), install the proxy CA as a user certificate, and re-test."
+            TamperRisk.Kind.RASP_SDK ->
+                "Generate the Frida tamper-bypass script below (vendor hooks plus generic root/debugger/hook hiding) and run the app under Frida; expect native checks to need per-build tuning. Static patching alone often cannot satisfy RASP."
         }
         return TamperRisk(kind, severity, title, location, evidence.take(6), description, recommendation)
     }

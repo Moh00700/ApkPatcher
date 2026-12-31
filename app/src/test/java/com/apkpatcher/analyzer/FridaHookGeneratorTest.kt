@@ -127,6 +127,85 @@ class FridaHookGeneratorTest {
         assertTrue(!script.contains("MemberStatus\")[\"PATRON\"]"))
     }
 
+    private fun risk(
+        kind: TamperRisk.Kind,
+        location: String = "com.example.Checker",
+        evidence: List<String> = emptyList()
+    ) = TamperRisk(
+        kind = kind,
+        severity = TamperRisk.Severity.HIGH,
+        title = "Test $kind",
+        location = location,
+        evidence = evidence,
+        description = "test risk",
+        recommendation = "test"
+    )
+
+    @Test
+    fun tamperScriptCoversRootTracerAndFridaPortSections() {
+        val script = FridaHookGenerator.forTamperRisks(
+            listOf(
+                risk(
+                    TamperRisk.Kind.ROOT_CHECK,
+                    evidence = listOf("string \"/data/adb/ksu kernelsu detected\"")
+                ),
+                risk(
+                    TamperRisk.Kind.DEBUGGER_CHECK,
+                    evidence = listOf("string \"/proc/self/status TracerPid\"")
+                ),
+                risk(
+                    TamperRisk.Kind.HOOK_CHECK,
+                    evidence = listOf("string \"connect 27042 gdbus\"")
+                )
+            )
+        )
+        assertTrue(script.contains("Java.perform"))
+        assertTrue("kernelsu path hiding expected:\n$script", script.contains("kernelsu"))
+        assertTrue("KernelSU note expected:\n$script", script.contains("KernelSU detected"))
+        assertTrue("ptrace hook expected:\n$script", script.contains("ptrace"))
+        assertTrue("TracerPid note expected:\n$script", script.contains("TracerPid"))
+        assertTrue("27042 port block expected:\n$script", script.contains("27042"))
+        assertTrue("strstr hiding expected:\n$script", script.contains("strstr"))
+        assertTrue("frida-server machine name absent is fine", script.contains("frida"))
+    }
+
+    @Test
+    fun tamperScriptVendorSectionsAndDedupe() {
+        val script = FridaHookGenerator.forTamperRisks(
+            listOf(
+                risk(
+                    TamperRisk.Kind.RASP_SDK,
+                    location = "com.promon.shield.Foo",
+                    evidence = listOf("class com.promon.shield.Foo")
+                ),
+                risk(
+                    TamperRisk.Kind.RASP_SDK,
+                    location = "com.talsec.security.freerasp.Bar",
+                    evidence = listOf("talsec freerasp")
+                ),
+                risk(
+                    TamperRisk.Kind.PACKER,
+                    location = "com.secneo.apkwrapper.AW",
+                    evidence = listOf("libDexHelper.so")
+                ),
+                risk(TamperRisk.Kind.TLS_PINNING, location = "okhttp3.CertificatePinner")
+            )
+        )
+        assertTrue(script.contains("Promon SHIELD"))
+        assertTrue(script.contains("com.talsec.security.Talsec"))
+        // Both "talsec" and "freerasp" keywords present: section emitted once.
+        assertEquals(1, script.split("com.talsec.security.Talsec").size - 1)
+        assertTrue(script.contains("SecNeo"))
+        assertTrue(script.contains("CertificatePinner"))
+    }
+
+    @Test
+    fun tamperScriptEmptyRisksIsHarmless() {
+        val script = FridaHookGenerator.forTamperRisks(emptyList())
+        assertTrue(script.contains("Java.perform"))
+        assertTrue(script.contains("No tamper risks detected"))
+    }
+
     @Test
     fun paramParserHandlesArraysAndRejectsGarbage() {
         assertEquals(
