@@ -526,7 +526,7 @@ internal fun ResultsContent(
             }
             Spacer(Modifier.height(8.dp))
             } // header item
-            items(filtered, key = { it.methodSignature }) { r ->
+            items(filtered, key = { "${it.type.name}:${it.methodSignature.ifBlank { it.location }}:${it.assetPath.orEmpty()}" }) { r ->
                     ResultCard(
                         r = r,
                         plan = plan[r.methodSignature],

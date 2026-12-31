@@ -770,7 +770,7 @@ internal fun PatchContent(
                 }
             }
             } // patch-controls item
-            items(patchable, key = { it.methodSignature }) { r ->
+            items(patchable, key = { "${it.type.name}:${it.methodSignature.ifBlank { it.location }}:${it.assetPath.orEmpty()}" }) { r ->
                     val planned = plan[r.methodSignature]
                     val checked = isSelected(r)
                     val color = typeColor(r.type)
