@@ -373,6 +373,7 @@ object ApkAnalyzer {
         val enumSourceGate: Boolean = false,
         val mapPremiumGate: Boolean = false,
         val purchaseMapGate: Boolean = false,
+        val dtoDefaultFlip: Boolean = false,
         val longExpiryGate: Boolean = false,
         val reactiveAccessor: Boolean = false,
         val reactiveFlip: Boolean = false,
@@ -900,6 +901,16 @@ object ApkAnalyzer {
                                     ) {
                                         evidence.add("billing v6+ async API $refName")
                                     }
+                                    // Play Billing Library 7/8: purchases are
+                                    // gated on BillingResult response codes and
+                                    // acknowledgePurchase acknowledgements.
+                                    if ((refName == "acknowledgePurchase" ||
+                                            refName == "getResponseCode" ||
+                                            refName == "getPurchaseState" ||
+                                            refName == "isAcknowledged") && evidence.size < 6
+                                    ) {
+                                        evidence.add("Play Billing v7+ response/ack path $refName")
+                                    }
                                 }
                                 if (dc.startsWith("Lcom/revenuecat/purchases")) {
                                     revenueCatTouch = true
@@ -915,6 +926,13 @@ object ApkAnalyzer {
                                     dc.startsWith("Lcom/superwall/") -> "Superwall"
                                     dc.startsWith("Lcom/qonversion/") -> "Qonversion"
                                     dc.startsWith("Lcom/purchasely/") -> "Purchasely"
+                                    dc.startsWith("Lcom/stripe/") -> "Stripe"
+                                    dc.startsWith("Lcom/braintreepayments/") -> "Braintree"
+                                    dc.startsWith("Lcom/paddle/") -> "Paddle"
+                                    dc.startsWith("Lcom/glassfy/") -> "Glassfy"
+                                    dc.startsWith("Lcom/apphud/") -> "Apphud"
+                                    dc.startsWith("Lru/rustore/") -> "RuStore"
+                                    dc.startsWith("Lcom/onestore/") -> "OneStore"
                                     dc.startsWith("Lcom/nami") -> "Nami"
                                     dc.startsWith("Lcom/unity/purchasing/") ||
                                         dc.startsWith("Lcom/unity/services/purchasing/") -> "Unity IAP"
@@ -1122,6 +1140,13 @@ object ApkAnalyzer {
                                 wdc.contains("EncryptedSharedPreferences") ||
                                 wdc.startsWith("Lcom/revenuecat/") ||
                                 wdc.startsWith("Lcom/adapty/") ||
+                                wdc.startsWith("Lcom/stripe/") ||
+                                wdc.startsWith("Lcom/braintreepayments/") ||
+                                wdc.startsWith("Lcom/paddle/") ||
+                                wdc.startsWith("Lcom/glassfy/") ||
+                                wdc.startsWith("Lcom/apphud/") ||
+                                wdc.startsWith("Lru/rustore/") ||
+                                wdc.startsWith("Lcom/onestore/") ||
                                 wdc.startsWith("Lcom/superwall/") ||
                                 wdc.startsWith("Lcom/qonversion/") ||
                                 wdc.startsWith("Lcom/purchasely/") ||
@@ -2048,6 +2073,92 @@ object ApkAnalyzer {
                     )
                 }
             }
+
+            // ---- Entitlement DTO default gates (Retrofit/Moshi/kotlinx) ----
+            // DTOs deserialize server responses into annotated classes; a
+            // premium boolean field whose constructor default is false reads
+            // unentitled whenever the server omits the field. Flipping the
+            // constructor's const-0 -> 1 (FIELD_TRUE) makes absent fields
+            // start entitled. Runs inside Pass 1 (dex already loaded).
+            for (cls in dexFile.classes) {
+                currentCoroutineContext().ensureActive()
+                val annTypes = try {
+                    cls.annotations.map { it.type }
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                val premiumBoolFields = cls.fields.filter { f ->
+                    (f.type == "Z" || f.type == "Ljava/lang/Boolean;") &&
+                        PREMIUM_FIELD.containsMatchIn(f.name)
+                }
+                if (premiumBoolFields.isEmpty()) continue
+                val dtoKind = when {
+                    annTypes.any { it == "Lcom/squareup/moshi/JsonClass;" } -> "Moshi DTO"
+                    annTypes.any { it == "Lkotlinx/serialization/Serializable;" } -> "kotlinx DTO"
+                    cls.fields.any { f ->
+                        try {
+                            f.annotations.any {
+                                it.type == "Lcom/google/gson/annotations/SerializedName;"
+                            }
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    } -> "Gson DTO"
+                    else -> null
+                } ?: continue
+                val dtoDotted = cls.type.replace('/', '.')
+                    .removePrefix("L").removeSuffix(";")
+                for (method in cls.methods) {
+                    if (method.name != "<init>") continue
+                    val impl = method.implementation ?: continue
+                    val instructions = try {
+                        impl.instructions.toList()
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    val write = detectBooleanFieldWrite(instructions) ?: continue
+                    if (premiumBoolFields.none { it.name == write.fieldName }) continue
+                    val paramsString =
+                        method.parameterTypes.joinToString("") { it.toString() }
+                    val signature = "${cls.type}-><init>($paramsString)V"
+                    // The main pass may already have a plain <init> candidate
+                    // for this constructor (via its field-write detection);
+                    // upgrade it in place so DTO evidence/sdkName win.
+                    if (candidates[signature]?.dtoDefaultFlip == true) continue
+                    sourceBySignature[signature] = sourceApk.name
+                    candidates[signature] = CandidateInfo(
+                        classType = cls.type,
+                        dottedClass = dtoDotted,
+                        methodName = "<init>",
+                        returnType = "V",
+                        params = paramsString,
+                        signature = signature,
+                        paramCount = method.parameterTypes.size,
+                        nameMatch = false,
+                        classContext = true,
+                        hasImplementation = true,
+                        body = runCatching { analyzeBody(instructions) }
+                            .getOrDefault(Body()),
+                        evidence = listOf(
+                            "$dtoKind constructor defaults premium field ${write.fieldName} to false"
+                        ),
+                        billingTouch = false,
+                        prefTouch = false,
+                        remoteConfigTouch = false,
+                        stringHit = false,
+                        invokesAnything = true,
+                        writesField = true,
+                        licenseTouch = false,
+                        cryptoTouch = false,
+                        coroutineTouch = false,
+                        suspendMethod = false,
+                        flowReturn = false,
+                        fieldWrite = write,
+                        dtoDefaultFlip = true,
+                        sdkName = dtoKind
+                    )
+                }
+            }
         }
         if (candidates.isEmpty()) return@withContext
 
@@ -2229,6 +2340,7 @@ object ApkAnalyzer {
                 c.enumStateGate ||
                 c.mapPremiumGate ||
                 c.purchaseMapGate ||
+                c.dtoDefaultFlip ||
                 c.annotationGate ||
                 c.entitlementFlag ||
                 c.featureGate ||
@@ -2296,6 +2408,7 @@ object ApkAnalyzer {
             if (c.billingTouch) bonus(28, "billing/SDK touch")
             if (c.licenseTouch) bonus(24, "license SDK touch")
             if (fieldGate) bonus(32, "writes premium-named field")
+            if (c.dtoDefaultFlip) bonus(24, "DTO constructor default flip")
             if (c.cryptoTouch) bonus(14, "crypto/signature API touch")
             if (c.remoteConfigTouch) bonus(20, "remote config touch")
             if (c.prefTouch && c.stringHit) bonus(22, "stored value + premium string")
@@ -2688,7 +2801,14 @@ object ApkAnalyzer {
                         val dc = ref.definingClass
                         if (dc.startsWith("Lcom/android/billingclient/") ||
                             dc.startsWith("Lcom/revenuecat/purchases") ||
-                            dc.startsWith("Lcom/adapty/")
+                            dc.startsWith("Lcom/adapty/") ||
+                            dc.startsWith("Lcom/stripe/") ||
+                            dc.startsWith("Lcom/braintreepayments/") ||
+                            dc.startsWith("Lcom/paddle/") ||
+                            dc.startsWith("Lcom/glassfy/") ||
+                            dc.startsWith("Lcom/apphud/") ||
+                            dc.startsWith("Lru/rustore/") ||
+                            dc.startsWith("Lcom/onestore/")
                         ) {
                             return true to cache
                         }
@@ -3916,6 +4036,7 @@ object ApkAnalyzer {
             candidate.expiryGate -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.adShowGate -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.jsonDefaultFlip -> AnalysisResult.Type.FLAG_TOGGLE
+            candidate.dtoDefaultFlip -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.featureFlagSdk -> AnalysisResult.Type.BILLING_GATE
             candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
@@ -4018,6 +4139,8 @@ object ApkAnalyzer {
                     "Ad-visibility gate `${candidate.methodName}()`. $callerTrace. Its boolean means \"show an ad\", so forcing it to false hides ad slots."
                 } else if (candidate.jsonDefaultFlip) {
                     "JSON default flip under key `${candidate.setterFieldName}`. $callerTrace. The app parses `JSONObject.optBoolean/optInt(key, default)` with a false/0 default, so the local parse starts unentitled when the server field is missing. Flip the default to true/1 so the parse starts entitled."
+                } else if (candidate.dtoDefaultFlip) {
+                    "Entitlement DTO constructor defaults `${writtenField?.fieldRef}` to false. $callerTrace. When the server response omits the field, deserialization uses this constructor default and the app reads unentitled; flip the default to true so absent fields start entitled."
                 } else if (candidate.setterForce) {
                     "Boolean setter in app code. $callerTrace. It stores its argument into `${candidate.setterFieldName}`, so a billing/server refresh calling it with false re-locks the feature. The patch forces the stored value to true regardless of the argument."
                 } else if (candidate.prefWrite) {
@@ -4122,6 +4245,8 @@ object ApkAnalyzer {
                     "Force ${candidate.methodName} to return false so no ad slot is shown."
                 } else if (candidate.jsonDefaultFlip) {
                     "Change the `JSONObject.optBoolean/optInt(key, default)` default literal at instruction #${info?.constIndex ?: 0} from `0x0` to `0x1` so the `${candidate.setterFieldName}` parse starts entitled."
+                } else if (candidate.dtoDefaultFlip && info != null) {
+                    "Change `const/4 v${info.register}, 0x0` at instruction #${info.constIndex} to `0x1` so the DTO field `${info.fieldRef}` defaults to true when the server omits it."
                 } else if (candidate.setterForce) {
                     "Insert `const/4 vX, 0x1` immediately before instruction #${candidate.setterIndex} so `${candidate.setterFieldName}` is always stored true, whatever argument the caller passes."
                 } else if (candidate.prefWrite) {
@@ -4441,6 +4566,9 @@ object ApkAnalyzer {
                 } else if (candidate.jsonDefaultFlip) {
                     steps += "Locate `const/4 v${info?.register ?: 0}, 0x0` (instruction #${info?.constIndex ?: 0}) immediately before the `JSONObject.optBoolean/optInt(key, default)` call."
                     steps += "Change the literal `0x0` to `0x1` so the `${candidate.setterFieldName}` parse starts entitled; AUTO-PATCH performs this same-size rewrite."
+                } else if (candidate.dtoDefaultFlip && info != null) {
+                    steps += "Locate `const/4 v${info.register}, 0x0` (instruction #${info.constIndex}) immediately before the constructor write to `${info.fieldRef}`."
+                    steps += "Change the literal `0x0` to `0x1` so the DTO field defaults to true when the server response omits it; AUTO-PATCH performs this same-size rewrite."
                 } else if (candidate.setterForce) {
                     steps += "Locate the store at instruction #${candidate.setterIndex} (`${candidate.setterFieldName}`)."
                     steps += "AUTO-PATCH inserts `const/4 vX, 0x1` immediately before it, overwriting the passed boolean register, so the stored value is always true even when a refresh passes false."

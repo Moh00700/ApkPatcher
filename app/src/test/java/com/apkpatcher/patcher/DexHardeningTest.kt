@@ -15,6 +15,10 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction31c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+import org.jf.dexlib2.Opcodes
+import org.jf.dexlib2.immutable.ImmutableAnnotation
+import org.jf.dexlib2.immutable.ImmutableClassDef
+import org.jf.dexlib2.immutable.ImmutableField
 import org.jf.dexlib2.immutable.ImmutableMethod
 import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
 import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
@@ -24,6 +28,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import org.jf.dexlib2.writer.io.FileDataStore
+import org.jf.dexlib2.writer.pool.DexPool
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Pure-JVM regression tests for the dex boolean-gate strategy used by
@@ -2288,6 +2299,155 @@ class DexHardeningTest {
             assertNull(ApkPatcher.zip64LimitWarning(apk))
         } finally {
             apk.delete()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Billing/paywall SDK coverage: Stripe wrapper + Moshi DTO defaults
+    // ---------------------------------------------------------------------
+
+    private fun poolDexBytes(classes: List<ImmutableClassDef>): ByteArray {
+        val tmp = File.createTempFile("billing-fixture", ".dex")
+        try {
+            val pool = DexPool(Opcodes.getDefault())
+            classes.forEach { pool.internClass(it) }
+            val store = FileDataStore(tmp)
+            try {
+                pool.writeTo(store)
+            } finally {
+                store.close()
+            }
+            return tmp.readBytes()
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun writeScanApk(dir: File, entries: Map<String, ByteArray>): File {
+        val apk = File(dir, "base.apk")
+        ZipOutputStream(apk.outputStream()).use { zip ->
+            entries.forEach { (path, bytes) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return apk
+    }
+
+    private fun scanFindings(apk: File): List<AnalysisResult> {
+        val out = ArrayList<AnalysisResult>()
+        runBlocking { ApkAnalyzer.scan(apk) { out.add(it) } }
+        return out
+    }
+
+    @Test
+    fun stripeWrapperIsBillingGateWithSdkName() {
+        val dir = Files.createTempDirectory("stripe-scan").toFile()
+        try {
+            val gate = ImmutableClassDef(
+                "Ltest/app/StripeGate;", 0x1, "Ljava/lang/Object;", emptyList(), null,
+                emptySet(), emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        "Ltest/app/StripeGate;", "isPremium", emptyList(), "Z", 0x1,
+                        emptySet(), emptySet(),
+                        MutableMethodImplementation(3).apply {
+                            addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+                            addInstruction(
+                                BuilderInstruction35c(
+                                    Opcode.INVOKE_VIRTUAL, 1, 0, 0, 0, 0, 0,
+                                    ImmutableMethodReference(
+                                        "Lcom/stripe/android/PaymentSheet;", "<init>",
+                                        listOf("Lcom/stripe/android/PaymentSheet\$CustomerConfig;"),
+                                        "V"
+                                    )
+                                )
+                            )
+                            addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 0))
+                            addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+                        }
+                    )
+                )
+            )
+            val apk = writeScanApk(
+                dir,
+                mapOf(
+                    "classes.dex" to poolDexBytes(listOf(gate)),
+                    "AndroidManifest.xml" to byteArrayOf(0)
+                )
+            )
+            val finding = scanFindings(apk)
+                .firstOrNull { it.methodSignature.contains("StripeGate") }
+            assertNotNull("Stripe wrapper finding missing", finding)
+            assertEquals(AnalysisResult.Type.BILLING_GATE, finding!!.type)
+            assertEquals("Stripe", finding.sdkName)
+            assertTrue(finding.patchable)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun moshiDtoConstructorDefaultFlipsToFieldTrue() {
+        val dir = Files.createTempDirectory("dto-scan").toFile()
+        try {
+            val ctor = ImmutableMethod(
+                "Ltest/app/EntitlementDto;", "<init>", emptyList(), "V", 0x1,
+                emptySet(), emptySet(),
+                MutableMethodImplementation(2).apply {
+                    addInstruction(
+                        BuilderInstruction35c(
+                            Opcode.INVOKE_DIRECT, 1, 0, 0, 0, 0, 0,
+                            ImmutableMethodReference(
+                                "Ljava/lang/Object;", "<init>", emptyList(), "V"
+                            )
+                        )
+                    )
+                    addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
+                    addInstruction(
+                        BuilderInstruction22c(
+                            Opcode.IPUT_BOOLEAN, 1, 0,
+                            ImmutableFieldReference(
+                                "Ltest/app/EntitlementDto;", "isPremium", "Z"
+                            )
+                        )
+                    )
+                    addInstruction(BuilderInstruction10x(Opcode.RETURN_VOID))
+                }
+            )
+            val dto = ImmutableClassDef(
+                "Ltest/app/EntitlementDto;", 0x1, "Ljava/lang/Object;", emptyList(), null,
+                setOf(ImmutableAnnotation(1, "Lcom/squareup/moshi/JsonClass;", emptyList())),
+                listOf(
+                    ImmutableField(
+                        "Ltest/app/EntitlementDto;", "isPremium", "Z", 0x1,
+                        null, emptySet(), emptySet()
+                    )
+                ),
+                listOf(ctor)
+            )
+            val apk = writeScanApk(
+                dir,
+                mapOf(
+                    "classes.dex" to poolDexBytes(listOf(dto)),
+                    "AndroidManifest.xml" to byteArrayOf(0)
+                )
+            )
+            val finding = scanFindings(apk).firstOrNull {
+                it.methodSignature.contains("EntitlementDto") && it.method.contains("<init>")
+            }
+            assertNotNull("DTO constructor finding missing", finding)
+            assertEquals(AnalysisResult.Type.FLAG_TOGGLE, finding!!.type)
+            assertEquals("Moshi DTO", finding.sdkName)
+            assertTrue(finding.patchable)
+
+            val (strategy, _) = ApkPatcher.chooseStrategy(
+                ctor, AnalysisResult.Type.FLAG_TOGGLE
+            )
+            assertEquals(ApkPatcher.Strategy.FIELD_TRUE, strategy)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 
