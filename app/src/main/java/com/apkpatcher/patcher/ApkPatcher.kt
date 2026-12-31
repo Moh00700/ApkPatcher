@@ -305,6 +305,7 @@ object ApkPatcher {
         renameTo: String? = null,
         newPackage: String? = null,
         installerTarget: String = INSTALLER_PACKAGE,
+        spoofSignature: Boolean = false,
         onProgress: (String) -> Unit
     ): PatchReport {
         zip64LimitWarning(inputApk)?.let { throw IllegalStateException(it) }
@@ -313,10 +314,13 @@ object ApkPatcher {
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
         pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
-        if (wanted.isEmpty() && newLabel == null && pkg == null) {
+        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature) {
             throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
-        return patchSingle(context, inputApk, outputApk, wanted, newLabel, pkg, onProgress, installerTarget = installerTarget)
+        return patchSingle(
+            context, inputApk, outputApk, wanted, newLabel, pkg, onProgress,
+            installerTarget = installerTarget, spoofSignature = spoofSignature
+        )
     }
 
     /**
@@ -332,6 +336,7 @@ object ApkPatcher {
         renameTo: String? = null,
         newPackage: String? = null,
         installerTarget: String = INSTALLER_PACKAGE,
+        spoofSignature: Boolean = false,
         outputStem: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
@@ -343,7 +348,7 @@ object ApkPatcher {
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
         pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
-        if (wanted.isEmpty() && newLabel == null && pkg == null) {
+        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature) {
             throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
 
@@ -440,7 +445,8 @@ object ApkPatcher {
 
         try {
             val baseHasPairIpManifest = anyPairIp && pairIpManifestNeedsPatch(baseApk)
-            val patchBase = baseWanted.isNotEmpty() || newLabel != null || pkg != null || baseHasPairIpManifest
+            val patchBase = baseWanted.isNotEmpty() || newLabel != null || pkg != null ||
+                baseHasPairIpManifest || spoofSignature
             val baseOut = File(outputDir, "base-$stamp.apk")
             val report: PatchReport
             if (patchBase) {
@@ -454,7 +460,8 @@ object ApkPatcher {
                     pkg,
                     onProgress,
                     installerTarget = installerTarget,
-                    pairIpRequested = anyPairIp
+                    pairIpRequested = anyPairIp,
+                    spoofSignature = spoofSignature
                 )
                 applied.addAll(report.applied)
                 skipped.addAll(report.skipped)
@@ -480,11 +487,11 @@ object ApkPatcher {
             splits.forEachIndexed { index, split ->
                 val out = File(outputDir, "split-${index + 1}-$stamp.apk")
                 val splitFindings = splitWanted[split]
-                val needsSplitPatch = !splitFindings.isNullOrEmpty() &&
+                val needsSplitPatch = spoofSignature || (!splitFindings.isNullOrEmpty() &&
                     splitFindings.values.any { f ->
                         f.patchEngine != PairIpNativePatcher.PATCH_ENGINE ||
                             nativeAssetRequiresLocalPatch(split, f.assetPath.orEmpty())
-                    }
+                    })
                 if (!needsSplitPatch) {
                     onProgress("Re-signing split ${index + 1}/${splits.size}…")
                     resign(context, split, out, pkg)
@@ -515,7 +522,8 @@ object ApkPatcher {
                         pkg,
                         onProgress,
                         installerTarget = installerTarget,
-                        pairIpRequested = anyPairIp
+                        pairIpRequested = anyPairIp,
+                        spoofSignature = spoofSignature
                     )
                     val tag = "split ${split.name}"
                     applied.addAll(splitReport.applied.map { "$tag: $it" })
@@ -625,7 +633,8 @@ object ApkPatcher {
         newPackage: String?,
         onProgress: (String) -> Unit,
         pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) },
-        installerTarget: String = INSTALLER_PACKAGE
+        installerTarget: String = INSTALLER_PACKAGE,
+        spoofSignature: Boolean = false
     ): PatchReport = withContext(Dispatchers.IO) {
         val tempDir = File(
             context.cacheDir,
@@ -698,6 +707,92 @@ object ApkPatcher {
                     ) {
                         skipped.add(
                             "$sig — no app-owned call site with a captured boolean result in this APK"
+                        )
+                    }
+                }
+            }
+
+            if (spoofSignature) {
+                // Route PackageManager signature checks through the injected
+                // SignatureSpoofer helper so self-certificate checks still
+                // pass after re-signing. Operates on top of any dex patch
+                // already produced above (patchedDex wins over the original).
+                onProgress("Injecting signature spoof…")
+                val cert = try {
+                    CertificateReader.read(inputApk)
+                } catch (_: Throwable) {
+                    null
+                }
+                val targetPkg = newPackage ?: try {
+                    ManifestRenamer.manifestIdentity(readManifestBytes(inputApk))?.packageName
+                } catch (_: Throwable) {
+                    null
+                }
+                if (cert == null || cert.derBase64.isBlank() || targetPkg.isNullOrBlank()) {
+                    skipped.add(
+                        "signature spoof — could not read the original certificate or package name; toggle skipped"
+                    )
+                } else {
+                    var helperInjected = false
+                    var totalSites = 0
+                    val spoofFailures = ArrayList<String>()
+                    ZipFile(inputApk).use { zip ->
+                        val entries = zip.entries().asSequence()
+                            .filter { !it.isDirectory && isRootDexEntry(it.name) }.toList()
+                        for (entry in entries) {
+                            val sourceBytes = patchedDex[entry.name]
+                                ?: zip.getInputStream(entry).use { it.readBytes() }
+                            val tmp = File(
+                                tempDir,
+                                "spoof_${entry.name.replace('/', '_').replace('\\', '_')}"
+                            )
+                            tmp.writeBytes(sourceBytes)
+                            try {
+                                val head = sourceBytes.copyOfRange(0, minOf(8, sourceBytes.size))
+                                val dex = DexFileFactory.loadDexFile(tmp, dexOpcodes(head))
+                                val result = SignatureSpoofing.rewriteDex(
+                                    dex, targetPkg, cert.derBase64,
+                                    injectHelper = !helperInjected
+                                )
+                                if (result != null) {
+                                    patchedDex[entry.name] = result.bytes
+                                    totalSites += result.sites
+                                    if (result.helperInjected) helperInjected = true
+                                    verification.add(
+                                        "${entry.name} ok: signature spoof rewrote ${result.sites} " +
+                                            "PackageManager call site(s)" +
+                                            if (result.helperInjected) " (+ SignatureSpoofer helper class)" else ""
+                                    )
+                                    if (result.remainingSites > 0) {
+                                        spoofFailures.add(
+                                            "${entry.name}: ${result.remainingSites} PackageManager " +
+                                                "signature call site(s) left unrewritten"
+                                        )
+                                    }
+                                }
+                            } catch (t: Throwable) {
+                                if (t is kotlinx.coroutines.CancellationException) throw t
+                                spoofFailures.add("${entry.name}: ${t.message ?: t.toString()}")
+                            } finally {
+                                tmp.delete()
+                            }
+                        }
+                    }
+                    if (spoofFailures.isNotEmpty()) {
+                        throw IllegalStateException(
+                            "Signature spoof failed verification: " +
+                                spoofFailures.take(6).joinToString("\n")
+                        )
+                    }
+                    if (totalSites > 0) {
+                        applied.add(
+                            "Signature spoof: rewrote $totalSites PackageManager signature call " +
+                                "site(s) through SignatureSpoofer for $targetPkg " +
+                                "(original cert ${cert.sha256.take(16)}…)"
+                        )
+                    } else {
+                        skipped.add(
+                            "signature spoof — no PackageManager.getPackageInfo/getPackageArchiveInfo/checkSignatures call sites found"
                         )
                     }
                 }

@@ -16,7 +16,9 @@ data class OriginalCertificate(
     val sha1Base64: String,
     val subject: String,
     val issuer: String,
-    val scheme: String
+    val scheme: String,
+    /** DER encoding of the signing certificate, Base64 (no wrapping). */
+    val derBase64: String = ""
 )
 
 object CertificateReader {
@@ -43,6 +45,7 @@ object CertificateReader {
                 else -> "unverified"
             }
             OriginalCertificate(
+                derBase64 = java.util.Base64.getEncoder().encodeToString(cert.encoded),
                 sha256 = sha,
                 // java.util.Base64 does not wrap; APK signature digests are short
                 // enough that Android's Base64.DEFAULT output differs only by the

@@ -25,6 +25,7 @@ object SettingsKeys {
     val LEARN_PER_PACKAGE = booleanPreferencesKey("learn_per_package")
     val PACKAGE_MEMORY = stringPreferencesKey("package_memory_v1")
     val SPOOF_INSTALL_SOURCE = booleanPreferencesKey("spoof_install_source")
+    val SPOOF_SIGNATURE = booleanPreferencesKey("spoof_signature")
     val SAVE_HISTORY = booleanPreferencesKey("save_history")
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val THEME_STYLE = stringPreferencesKey("theme_style")
@@ -48,6 +49,7 @@ object SettingsKeys {
 data class TypedSettings(
     val autoSelectAll: Boolean = true,
     val spoofInstallSource: Boolean = false,
+    val spoofSignature: Boolean = false,
     val installerTarget: String = "com.android.vending",
     val saveHistory: Boolean = true,
     val learnPerPackage: Boolean = true,
@@ -81,6 +83,7 @@ class SettingsRepository(context: Context) {
         return TypedSettings(
             autoSelectAll = prefs[SettingsKeys.AUTO_SELECT] ?: true,
             spoofInstallSource = prefs[SettingsKeys.SPOOF_INSTALL_SOURCE] ?: false,
+            spoofSignature = prefs[SettingsKeys.SPOOF_SIGNATURE] ?: false,
             installerTarget = prefs[SettingsKeys.INSTALLER_TARGET]
                 ?.trim()?.takeIf { it.isNotEmpty() } ?: "com.android.vending",
             saveHistory = prefs[SettingsKeys.SAVE_HISTORY] ?: true,

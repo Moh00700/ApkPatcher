@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -101,12 +103,75 @@ private fun currentPatchGroups(): List<PatchGroup> = listOf(
 )
 
 @Composable
+private fun SignatureSpoofCard(
+    checked: Boolean,
+    canEdit: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(
+            1.dp,
+            if (checked) tealColor().copy(alpha = 0.55f) else scheme.outlineVariant
+        ),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(
+                stringResource(R.string.scan_spoof_signature),
+                color = scheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.scan_spoof_signature_sub),
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = canEdit) { onChange(!checked) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = canEdit,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = scheme.onPrimary,
+                        checkedTrackColor = scheme.primary,
+                        uncheckedThumbColor = scheme.onSurfaceVariant,
+                        uncheckedTrackColor = scheme.surfaceVariant
+                    )
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(R.string.scan_spoof_signature),
+                    color = if (checked) tealColor() else scheme.onSurfaceVariant,
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun PatchContent(
     results: List<AnalysisResult>,
     plan: Map<String, ApkPatcher.PlannedPatch>,
     selected: Map<String, Boolean>,
     autoSelectAll: Boolean,
     spoofInstallSource: Boolean,
+    spoofSignature: Boolean,
     profile: AppProfile?,
     appInfo: AppInfo?,
     targetName: String?,
@@ -124,6 +189,7 @@ internal fun PatchContent(
     onRenameLabelChange: (String) -> Unit,
     onPackageIdChange: (String) -> Unit,
     onSpoofInstallSourceChange: (Boolean) -> Unit,
+    onSpoofSignatureChange: (Boolean) -> Unit,
     installerTarget: String,
     onInstallerTargetChange: (String) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
@@ -498,6 +564,14 @@ internal fun PatchContent(
             onChange = onSpoofInstallSourceChange
         )
 
+        }
+        item {
+        Spacer(Modifier.height(18.dp))
+        SignatureSpoofCard(
+            checked = spoofSignature,
+            canEdit = canEdit,
+            onChange = onSpoofSignatureChange
+        )
         }
         item {
         Spacer(Modifier.height(18.dp))

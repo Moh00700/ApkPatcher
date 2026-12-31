@@ -204,6 +204,7 @@ class ScannerViewModel @Inject constructor(
     val learnedPackageCount = mutableIntStateOf(0)
     internal var packageMemory: MutableMap<String, PackageMemoryEntry> = mutableMapOf()
     val spoofInstallSource = mutableStateOf(false)
+    val spoofSignature = mutableStateOf(false)
     val installerTarget = mutableStateOf("com.android.vending")
     val cacheSizeBytes = mutableLongStateOf(0L)
     val keystoreFileName = mutableStateOf<String?>(null)
@@ -357,6 +358,7 @@ class ScannerViewModel @Inject constructor(
     private fun applySettingsSnapshot(s: TypedSettings) {
         autoSelectAll.value = s.autoSelectAll
         spoofInstallSource.value = s.spoofInstallSource
+        spoofSignature.value = s.spoofSignature
         installerTarget.value = s.installerTarget
         saveHistory.value = s.saveHistory
         learnPerPackage.value = s.learnPerPackage
@@ -677,7 +679,8 @@ class ScannerViewModel @Inject constructor(
                     ApkPatcher.patchedOutputName(stem, System.currentTimeMillis(), "apk")
                 )
                 val report = ApkPatcher.patch(
-                    appContext, bundle.base, out, recommended, null, null, installerTarget.value
+                    appContext, bundle.base, out, recommended, null, null, installerTarget.value,
+                    spoofSignature = spoofSignature.value
                 ) { }
                 setBatchItem(
                     id, BatchItemStatus.DONE,
@@ -687,7 +690,8 @@ class ScannerViewModel @Inject constructor(
             } else {
                 val bundleReport = ApkPatcher.patchBundle(
                     appContext, bundle.base, bundle.activeSplits, outDir,
-                    recommended, null, null, installerTarget.value, outputStem = stem
+                    recommended, null, null, installerTarget.value,
+                    spoofSignature = spoofSignature.value, outputStem = stem
                 ) { }
                 setBatchItem(
                     id, BatchItemStatus.DONE,
@@ -1153,6 +1157,11 @@ class ScannerViewModel @Inject constructor(
     fun onSpoofInstallSourceChange(enabled: Boolean) {
         spoofInstallSource.value = enabled
         persistSetting { settingsRepository.set(SettingsKeys.SPOOF_INSTALL_SOURCE, enabled) }
+    }
+
+    fun onSpoofSignatureChange(enabled: Boolean) {
+        spoofSignature.value = enabled
+        persistSetting { settingsRepository.set(SettingsKeys.SPOOF_SIGNATURE, enabled) }
     }
 
     fun onSaveHistoryChange(enabled: Boolean) {
@@ -2376,6 +2385,7 @@ class ScannerViewModel @Inject constructor(
                         newLabel,
                         pkg,
                         installerTarget = installerTargetValue,
+                        spoofSignature = spoofSignature.value,
                         outputStem = outputStem()
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
@@ -2418,7 +2428,8 @@ class ScannerViewModel @Inject constructor(
                         findings,
                         newLabel,
                         pkg,
-                        installerTarget = installerTargetValue
+                        installerTarget = installerTargetValue,
+                        spoofSignature = spoofSignature.value
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) {
