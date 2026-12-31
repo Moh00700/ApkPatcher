@@ -212,6 +212,57 @@ class HermesBytecodeTest {
     }
 
     @Test
+    fun overflowed12ByteHeaderIsSkipped() {
+        // HBC v99 small headers are 12 bytes; the flags byte (bit 5 =
+        // overflowed) is the last byte at header+11. An overflowed header
+        // stores a large-header offset in place of bytecode offset/size,
+        // so it must be skipped even when those words look like a valid
+        // bytecode range.
+        val funcs = listOf(
+            byteArrayOf(150.toByte(), 0, 118, 0),
+            byteArrayOf(16, 0, 1, 118, 0),
+            byteArrayOf(118, 0)
+        )
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            funcs
+        )
+        val mutated = bytes.copyOf()
+        val flagPos = 128 + 12 + 11
+        mutated[flagPos] = (mutated[flagPos].toInt() or 0x20).toByte()
+        val bundle = HermesBytecode.parse(mutated)
+        assertNotNull(bundle)
+        assertEquals(listOf(0, 2), bundle!!.functions.map { it.index })
+    }
+
+    @Test
+    fun overflowed16ByteHeaderIsSkipped() {
+        // HBC <= 96 small headers are 16 bytes; the flags byte is at
+        // header+15, again with overflowed at bit 5.
+        val funcs = listOf(
+            byteArrayOf(150.toByte(), 0, 118, 0),
+            byteArrayOf(16, 0, 1, 118, 0),
+            byteArrayOf(118, 0)
+        )
+        val bytes = buildHbc(
+            94, 16,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            funcs
+        )
+        val mutated = bytes.copyOf()
+        val flagPos = 128 + 16 + 15
+        mutated[flagPos] = (mutated[flagPos].toInt() or 0x20).toByte()
+        val bundle = HermesBytecode.parse(mutated)
+        assertNotNull(bundle)
+        assertEquals(listOf(0, 2), bundle!!.functions.map { it.index })
+    }
+
+    @Test
     fun ranksXrefCandidatesByHitCount() {
         val bytes = v94Fixture()
         val bundle = HermesBytecode.parse(bytes)

@@ -339,8 +339,8 @@ object HermesBytecode {
 
     /**
      * Decodes small function headers into bytecode ranges. Headers whose range
-     * falls outside the file, overlaps the header/table region, or (HBC <= 96)
-     * is marked overflowed are skipped rather than guessed.
+     * falls outside the file, overlaps the header/table region, or is marked
+     * overflowed are skipped rather than guessed.
      */
     private fun parseFunctions(
         bytes: ByteArray,
@@ -363,8 +363,15 @@ object HermesBytecode {
             if (bytecodeOffset < HEADER_SIZE) continue
             if (bytecodeOffset.toLong() < storageOffset) continue
             if (bytecodeOffset.toLong() + bytecodeSize.toLong() > total) continue
-            if (header.functionHeaderSize >= 16 && p + 15 < bytes.size) {
-                val flags = u8(bytes, p + 15)
+            // The flags byte is the last byte of the small header in every
+            // layout: p+15 for 16-byte headers (HBC <= 96) and p+11 for
+            // 12-byte headers (HBC 97+). Bit 5 is `overflowed`; an overflowed
+            // small header stores a large-header offset in place of the
+            // bytecode offset/size fields, so its first two words must never
+            // be read as a bytecode range.
+            val flagPos = p + header.functionHeaderSize - 1
+            if (flagPos in bytes.indices) {
+                val flags = u8(bytes, flagPos)
                 if ((flags shr 5 and 1) == 1) continue
             }
             functions.add(FunctionInfo(index, bytecodeOffset, bytecodeSize, nameStringId))
