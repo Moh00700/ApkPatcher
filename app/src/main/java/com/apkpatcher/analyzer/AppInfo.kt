@@ -26,6 +26,26 @@ data class AppInfo(
 
 /** Reads package label, icon, version and SDK levels straight from the APK archive. */
 object AppInfoReader {
+
+    /**
+     * Lenient package-name shape check: non-blank, at most 255 chars, only
+     * ASCII letters/digits/underscore/dot, and no leading, trailing or
+     * doubled dots (which would mean an empty segment). Deliberately looser
+     * than a strict reverse-domain regex and with no android./com.android.
+     * blacklist — PackageManager has already parsed the manifest, and those
+     * prefixes can be legitimate patch targets. This only rejects shapes
+     * that indicate a corrupted/malformed manifest.
+     */
+    private fun isValidPackageName(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank() || packageName.length > 255) return false
+        if (packageName.startsWith('.') || packageName.endsWith('.') || ".." in packageName) {
+            return false
+        }
+        return packageName.all { ch ->
+            ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '_' || ch == '.'
+        }
+    }
+
     fun read(context: Context, baseApk: File, sourceFile: File, splitCount: Int): AppInfo {
         val fallback = AppInfo(
             apkSizeBytes = sourceFile.length(),
@@ -34,6 +54,8 @@ object AppInfoReader {
         return try {
             val pm = context.packageManager
             val info = pm.getPackageArchiveInfo(baseApk.absolutePath, 0) ?: return fallback
+            val packageName = info.packageName
+            if (!isValidPackageName(packageName)) return fallback
             val app = info.applicationInfo
             var label: String? = null
             var icon: Bitmap? = null
@@ -59,7 +81,7 @@ object AppInfoReader {
             }
             AppInfo(
                 label = label,
-                packageName = info.packageName,
+                packageName = packageName,
                 versionName = info.versionName,
                 versionCode = code,
                 minSdk = app?.minSdkVersion,

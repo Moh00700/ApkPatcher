@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.zip.ZipFile
 
 /** Largest picked file we copy into cache before analysing. */
 private const val MAX_PICK_BYTES = 2L * 1024 * 1024 * 1024
@@ -75,6 +76,13 @@ object FileUtil {
                     }
                 }
             }
+            // Every supported pick (.apk/.apks/.xapk/.apkm/.zip) is a ZIP
+            // archive. Opening the copy just written validates its central
+            // directory, so a truncated/corrupt copy fails here with a clear
+            // message instead of a cryptic manifest error later.
+            zipError(cacheFile)?.let { problem ->
+                throw IllegalStateException(problem)
+            }
             cacheFile
         } catch (e: CancellationException) {
             dir.deleteRecursively()
@@ -85,6 +93,29 @@ object FileUtil {
         } catch (e: Exception) {
             dir.deleteRecursively()
             null
+        }
+    }
+
+    /**
+     * Null when [file] opens as a non-empty ZIP archive, otherwise a short
+     * human-readable reason. A valid empty ZIP is 22 bytes, so anything
+     * shorter cannot be a complete archive.
+     */
+    private fun zipError(file: File): String? {
+        if (!file.isFile || file.length() < 22L) {
+            return "The selected file is empty or incomplete. Please select it again."
+        }
+        return try {
+            ZipFile(file).use { zip ->
+                if (!zip.entries().hasMoreElements()) {
+                    "The selected file is an empty archive. Please select an APK or bundle that contains an APK."
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            "The selected file is not a valid APK/ZIP archive (corrupted or truncated): " +
+                (e.message ?: e.javaClass.simpleName)
         }
     }
 
