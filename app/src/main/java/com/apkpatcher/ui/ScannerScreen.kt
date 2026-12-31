@@ -720,6 +720,7 @@ fun ScannerScreen(
                     )
                 }
                 } // SaveableStateProvider
+                } // AnimatedContent
             }
             if (!isExpanded) {
                 Box(
