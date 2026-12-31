@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -120,7 +121,7 @@ internal val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold)
 )
 
-enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT }
+enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT, NORD, AURORA }
 
 fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.CLASSIC -> "Classic"
@@ -133,6 +134,8 @@ fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.CYBER -> "Cyber"
     ThemeMode.SAND -> "Sand"
     ThemeMode.MINT -> "Mint"
+    ThemeMode.NORD -> "Nord"
+    ThemeMode.AURORA -> "Aurora"
 }
 
 enum class ThemeStyle { DARK, LIGHT, SYSTEM }
@@ -147,8 +150,9 @@ fun ThemeStyle.displayName(): String = when (this) {
  * One colour theme, mirroring il2patch's Palette data exactly: page
  * background (bgEnd != bg = soft diagonal gradient), card fills, border,
  * accent pair, text pair, selection container and the opaque dialog colour.
- * Named themes force their own Dark/Light variant; Classic follows the
- * Dark/Light/System style chips.
+ * Every theme follows the Dark/Light/System style chips: palettes authored
+ * in the requested mode are used as-is, the opposite mode is derived from
+ * the palette's own colours by [variantFor].
  */
 internal data class Palette(
     val bg: Color, val bgEnd: Color,
@@ -167,6 +171,16 @@ private fun paletteScheme(p: Palette): androidx.compose.material3.ColorScheme {
     val onError = if (p.dark) Color(0xFF601410) else Color(0xFFFFFFFF)
     val errorContainer = if (p.dark) Color(0xFF3D2323) else Color(0xFFFDECEA)
     val onErrorContainer = if (p.dark) error else Color(0xFF93000A)
+    // inversePrimary sits on inverseSurface (Snackbars): in dark schemes
+    // inverseSurface is the light onSurface, so the (pastel) primary must
+    // be darkened to stay readable on it; in light schemes it is the dark
+    // onSurface, so the primary must be lightened. Using the raw primary
+    // failed contrast on that surface in both modes.
+    val inversePrimary = if (p.dark) {
+        lerp(p.primary, Color.Black, 0.6f)
+    } else {
+        lerp(p.primary, Color.White, 0.6f)
+    }
     val scheme = if (p.dark) {
         darkColorScheme(
             primary = p.primary, onPrimary = p.onPrimary,
@@ -184,7 +198,7 @@ private fun paletteScheme(p: Palette): androidx.compose.material3.ColorScheme {
             surfaceContainer = p.card, surfaceContainerHigh = p.dialog,
             surfaceContainerHighest = p.card2,
             scrim = Color.Black,
-            inverseSurface = p.onSurface, inverseOnSurface = p.bg, inversePrimary = p.primary,
+            inverseSurface = p.onSurface, inverseOnSurface = p.bg, inversePrimary = inversePrimary,
             error = error, onError = onError,
             errorContainer = errorContainer, onErrorContainer = onErrorContainer
         )
@@ -205,7 +219,7 @@ private fun paletteScheme(p: Palette): androidx.compose.material3.ColorScheme {
             surfaceContainer = p.card, surfaceContainerHigh = p.dialog,
             surfaceContainerHighest = p.card2,
             scrim = Color.Black,
-            inverseSurface = p.onSurface, inverseOnSurface = p.bg, inversePrimary = p.primary,
+            inverseSurface = p.onSurface, inverseOnSurface = p.bg, inversePrimary = inversePrimary,
             error = error, onError = onError,
             errorContainer = errorContainer, onErrorContainer = onErrorContainer
         )
@@ -297,6 +311,24 @@ private val MintPalette = Palette(
     primaryContainer = Color(0xFFCDE9D9), dialog = Color(0xFFF2FBF6), dark = false
 )
 
+/** Nord — cool arctic blue-gray surfaces with an icy blue accent. */
+private val NordPalette = Palette(
+    bg = Color(0xFF0F1419), bgEnd = Color(0xFF0F1419),
+    card = Color(0xFF1A2129), card2 = Color(0xFF24303C),
+    border = Color(0xFF3B4A5A), primary = Color(0xFF88C0D0), onPrimary = Color(0xFF0B1B20),
+    onSurface = Color(0xFFECEFF4), onVariant = Color(0xFFA7B4C2),
+    primaryContainer = Color(0xFF24303C), dialog = Color(0xFF24303C), dark = true
+)
+
+/** Aurora — deep night sky surfaces with a violet accent. */
+private val AuroraPalette = Palette(
+    bg = Color(0xFF0B0F1A), bgEnd = Color(0xFF0B0F1A),
+    card = Color(0xFF131A2B), card2 = Color(0xFF1C2540),
+    border = Color(0xFF33406A), primary = Color(0xFFB18CFF), onPrimary = Color(0xFF160B2E),
+    onSurface = Color(0xFFEEF0FF), onVariant = Color(0xFFA8B0D0),
+    primaryContainer = Color(0xFF1C2540), dialog = Color(0xFF1C2540), dark = true
+)
+
 // il2patch design-token radii: compact controls 10, fields 14, pills and
 // accent cards 20, cards 24, dialogs and pill buttons 28. Call sites also
 // set explicit radii from the same tokens.
@@ -377,19 +409,72 @@ private val AppTypography: Typography = Typography().let { base ->
     )
 }
 
-/** The palette for a theme: Classic follows the Dark/Light style, named
- *  themes force their own variant (the [dark] argument is ignored for them). */
-internal fun paletteFor(mode: ThemeMode, dark: Boolean): Palette = when (mode) {
-    ThemeMode.CLASSIC -> if (dark) ClassicDarkPalette else ClassicLightPalette
-    ThemeMode.GLASS -> GlassPalette
-    ThemeMode.FROST -> FrostPalette
-    ThemeMode.MIDNIGHT -> MidnightPalette
-    ThemeMode.OCEAN -> OceanPalette
-    ThemeMode.FOREST -> ForestPalette
-    ThemeMode.SUNSET -> SunsetPalette
-    ThemeMode.CYBER -> CyberPalette
-    ThemeMode.SAND -> SandPalette
-    ThemeMode.MINT -> MintPalette
+/** The palette for a theme in the requested Dark/Light variant. Classic
+ *  ships both authored variants; named themes ship one authored variant
+ *  and derive the opposite with [variantFor], so the style chips apply
+ *  to every theme. */
+internal fun paletteFor(mode: ThemeMode, dark: Boolean): Palette {
+    val base = when (mode) {
+        ThemeMode.CLASSIC -> if (dark) ClassicDarkPalette else ClassicLightPalette
+        ThemeMode.GLASS -> GlassPalette
+        ThemeMode.FROST -> FrostPalette
+        ThemeMode.MIDNIGHT -> MidnightPalette
+        ThemeMode.OCEAN -> OceanPalette
+        ThemeMode.FOREST -> ForestPalette
+        ThemeMode.SUNSET -> SunsetPalette
+        ThemeMode.CYBER -> CyberPalette
+        ThemeMode.SAND -> SandPalette
+        ThemeMode.MINT -> MintPalette
+        ThemeMode.NORD -> NordPalette
+        ThemeMode.AURORA -> AuroraPalette
+    }
+    return variantFor(base, dark)
+}
+
+/**
+ * Derives the opposite-mode variant of [p] from its own colours when the
+ * requested mode differs from the authored one. Surfaces swap through the
+ * palette's text colour (bg becomes the old onSurface and vice versa, with
+ * card/card2/border tinted between the two), the accent is shifted toward
+ * the new page colour until it stays readable on it (darkened 65% toward
+ * the old dark bg for light variants, lightened 35% toward the old light
+ * bg for dark variants), and translucent card alphas (Glass/Frost) are
+ * preserved. The dialog surface always stays opaque. Contrast of every
+ * derived pair is pinned by ThemePaletteTest.
+ */
+private fun variantFor(p: Palette, dark: Boolean): Palette {
+    if (p.dark == dark) return p
+    fun Color.withAlphaOf(other: Color): Color = copy(alpha = other.alpha)
+    val card2 = lerp(p.onSurface, p.bg, 0.20f).withAlphaOf(p.card2)
+    return if (dark) {
+        Palette(
+            bg = p.onSurface, bgEnd = p.onSurface,
+            card = lerp(p.onSurface, p.bg, 0.10f).withAlphaOf(p.card),
+            card2 = card2,
+            border = lerp(p.onSurface, p.bg, 0.35f).withAlphaOf(p.border),
+            primary = lerp(p.primary, p.bg, 0.35f),
+            onPrimary = p.onSurface,
+            onSurface = p.bg,
+            onVariant = lerp(p.bg, p.onVariant, 0.35f),
+            primaryContainer = card2,
+            dialog = card2.copy(alpha = 1f),
+            dark = true
+        )
+    } else {
+        Palette(
+            bg = p.onSurface, bgEnd = p.onSurface,
+            card = lerp(p.onSurface, p.bg, 0.10f).withAlphaOf(p.card),
+            card2 = card2,
+            border = lerp(p.onSurface, p.bg, 0.35f).withAlphaOf(p.border),
+            primary = lerp(p.primary, p.bg, 0.65f),
+            onPrimary = Color.White,
+            onSurface = p.bg,
+            onVariant = lerp(p.bg, p.onVariant, 0.35f),
+            primaryContainer = card2,
+            dialog = card2.copy(alpha = 1f),
+            dark = false
+        )
+    }
 }
 
 /** Returns the real brand scheme for a theme and Dark/Light style. */

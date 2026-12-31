@@ -12,7 +12,8 @@ import kotlin.math.max
  * il2patch palette invariants: every theme keeps body text readable on the
  * page background and on its (opaque) dialog surface, button text readable
  * on the accent, and the accent itself visible on the page. Classic ships
- * both Dark and Light variants; named themes force their own.
+ * both Dark and Light variants; named themes ship one authored variant —
+ * the opposite is derived, and every derived pair must stay readable too.
  */
 class ThemePaletteTest {
 
@@ -22,16 +23,13 @@ class ThemePaletteTest {
         return (max(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
     }
 
-    private fun allPalettes(): List<Pair<String, Palette>> {
-        val named = ThemeMode.entries
-            .filter { it != ThemeMode.CLASSIC }
-            .map { it.name to paletteFor(it, dark = true) }
-        val classic = listOf(
-            "CLASSIC/dark" to paletteFor(ThemeMode.CLASSIC, dark = true),
-            "CLASSIC/light" to paletteFor(ThemeMode.CLASSIC, dark = false)
-        )
-        return classic + named
-    }
+    private fun allPalettes(): List<Pair<String, Palette>> =
+        ThemeMode.entries.flatMap { mode ->
+            listOf(
+                "${mode.name}/dark" to paletteFor(mode, dark = true),
+                "${mode.name}/light" to paletteFor(mode, dark = false)
+            )
+        }
 
     @Test
     fun textIsReadableOnEveryPalette() {
@@ -53,27 +51,45 @@ class ThemePaletteTest {
     }
 
     @Test
-    fun darkFlagMatchesBackgroundAndNamedThemesForceTheirVariant() {
+    fun darkFlagMatchesBackgroundAndVariantsFollowStyle() {
         for ((label, p) in allPalettes()) {
             assertEquals(label, p.dark, p.bg.luminance() < 0.4f)
         }
-        // Named themes ignore the Dark/Light style argument entirely.
-        for (mode in ThemeMode.entries.filter { it != ThemeMode.CLASSIC }) {
-            assertEquals(mode.name, paletteFor(mode, dark = true), paletteFor(mode, dark = false))
+        // Every theme now follows the style argument: Dark and Light
+        // variants differ (authored for Classic, derived for named).
+        for (mode in ThemeMode.entries) {
+            assertNotEquals(
+                "$mode dark/light variants must differ",
+                paletteFor(mode, dark = true),
+                paletteFor(mode, dark = false)
+            )
         }
-        // Classic follows the style argument: its two variants differ.
-        assertNotEquals(
-            paletteFor(ThemeMode.CLASSIC, dark = true),
-            paletteFor(ThemeMode.CLASSIC, dark = false)
-        )
+    }
+
+    @Test
+    fun inverseColorsStayReadableOnInverseSurface() {
+        // Snackbars render inversePrimary (actions) and inverseOnSurface
+        // (text) on inverseSurface; the raw primary failed this in both
+        // modes (pastel-on-light in dark schemes, dark-on-dark in light).
+        for ((label, p) in allPalettes()) {
+            val mode = ThemeMode.valueOf(label.substringBefore('/'))
+            val scheme = paletteSchemeFor(mode, dark = p.dark)
+            assertTrue(
+                "$label inversePrimary on inverseSurface",
+                contrast(scheme.inversePrimary, scheme.inverseSurface) >= 4.5f
+            )
+            assertTrue(
+                "$label inverseOnSurface on inverseSurface",
+                contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 4.5f
+            )
+        }
     }
 
     @Test
     fun schemeMapsPaletteTokens() {
         for ((label, p) in allPalettes()) {
             val scheme = paletteSchemeFor(
-                if (label.startsWith("CLASSIC")) ThemeMode.CLASSIC
-                else ThemeMode.valueOf(label),
+                ThemeMode.valueOf(label.substringBefore('/')),
                 dark = p.dark
             )
             assertEquals("$label background", p.bg, scheme.background)

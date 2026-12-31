@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -475,6 +476,12 @@ fun ScannerScreen(
                     )
                 }
                 val tabMotionEnabled = rememberMotionEnabled()
+                // Per-tab saveable-state scopes: without this, switching
+                // tabs disposes the outgoing tab's composition and loses
+                // its scroll position, search query, filters and expanded
+                // cards (rememberSaveable values are keyed to the holder
+                // entry for the tab, restored on return).
+                val tabStateHolder = rememberSaveableStateHolder()
                 AnimatedContent(
                     targetState = if (showSettings) BottomTab.SETTINGS else currentTab,
                     transitionSpec = {
@@ -488,6 +495,7 @@ fun ScannerScreen(
                     },
                     label = "tabContent"
                 ) { tab ->
+                tabStateHolder.SaveableStateProvider(tab.name) {
                 // Branch on the AnimatedContent target, not the outer state:
                 // otherwise both outgoing and incoming sides render the new
                 // screen and the transition has nothing to animate.
@@ -711,7 +719,7 @@ fun ScannerScreen(
                         onDismissError = onDismissError
                     )
                 }
-                }
+                } // SaveableStateProvider
             }
             if (!isExpanded) {
                 Box(

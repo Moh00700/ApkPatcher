@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -225,19 +227,30 @@ internal fun SideNavRail(
         modifier = modifier,
         containerColor = scheme.surfaceVariant
     ) {
-        SideNavRailItem(BottomTab.START, selected, stringResource(R.string.nav_start), onStart) { color ->
-            Icon(painterResource(R.drawable.ic_nav_start), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        // The upper items live in a scrollable sub-column bounded by the
+        // weighted outer column: on short landscape windows (~360dp tall,
+        // width >= 600dp so the rail shows) the rail items can overflow
+        // the height, and a non-scrollable rail clips Settings off-screen.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            SideNavRailItem(BottomTab.START, selected, stringResource(R.string.nav_start), onStart) { color ->
+                Icon(painterResource(R.drawable.ic_nav_start), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            }
+            SideNavRailItem(BottomTab.SCAN, selected, stringResource(R.string.nav_scan), onScanTab) { color ->
+                Icon(painterResource(R.drawable.ic_nav_find), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            }
+            SideNavRailItem(BottomTab.PATCH, selected, stringResource(R.string.nav_patch), onPatch, patchCount) { color ->
+                Icon(painterResource(R.drawable.ic_nav_patch), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            }
+            SideNavRailItem(BottomTab.HISTORY, selected, stringResource(R.string.nav_history), onHistory) { color ->
+                Icon(painterResource(R.drawable.ic_nav_history), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            }
         }
-        SideNavRailItem(BottomTab.SCAN, selected, stringResource(R.string.nav_scan), onScanTab) { color ->
-            Icon(painterResource(R.drawable.ic_nav_find), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-        }
-        SideNavRailItem(BottomTab.PATCH, selected, stringResource(R.string.nav_patch), onPatch, patchCount) { color ->
-            Icon(painterResource(R.drawable.ic_nav_patch), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-        }
-        SideNavRailItem(BottomTab.HISTORY, selected, stringResource(R.string.nav_history), onHistory) { color ->
-            Icon(painterResource(R.drawable.ic_nav_history), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-        }
-        Spacer(Modifier.weight(1f))
         SideNavRailItem(BottomTab.SETTINGS, selected, stringResource(R.string.nav_settings), onSettings) { color ->
             Icon(painterResource(R.drawable.ic_nav_settings), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
         }

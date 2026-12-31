@@ -80,7 +80,7 @@
     <string name="settings_theme_title">Theme</string>
     <string name="settings_colour_theme">Colour theme: %1$s</string>
     <string name="settings_style_title">Style</string>
-    <string name="settings_style_sub">Dark, Light or System for the Classic theme. System follows your device setting.</string>
+    <string name="settings_style_sub">Dark, Light or System for every theme. System follows your device setting.</string>
     <string name="settings_effect_title">Effect</string>
     <string name="settings_seasonal_note">Seasonal auto picks snow, sakura, leaves, fireworks and more by the date.</string>
     <string name="settings_size_title">Size</string>
@@ -266,7 +266,7 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="batch_clear">Clear</string>
     <string name="start_choose_splits" tools:ignore="PluralsCandidate">Choose splits (%1$d of %2$d included)</string>
     <string name="start_update_available">ApkPatcher v%1$s is available</string>
-    <string name="start_update_yours">You have v%1$s. Tap to open the release page.</string>
+    <string name="start_update_yours">You have %1$s. Tap to open the release page.</string>
     <string name="start_updates_available">Updates available</string>
     <string name="start_update_line">%1$s v%2$s → v%3$s</string>
     <string name="start_go_to_start">Go to Start</string>

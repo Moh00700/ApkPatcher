@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -616,6 +618,10 @@ fun SettingsContent(
     var showWhatsNew by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     var textSizeDraft by remember(textSizePercent) { mutableIntStateOf(textSizePercent) }
+    // Drafts for the particle sliders: local state updates per drag tick,
+    // DataStore persistence only on drag finish (like text size above).
+    var particleSizeDraft by remember(particleSizeScale) { mutableFloatStateOf(particleSizeScale) }
+    var particleGlowDraft by remember(particleGlowScale) { mutableFloatStateOf(particleGlowScale) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
@@ -628,6 +634,8 @@ fun SettingsContent(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
+            // Keep password/last fields visible above the keyboard.
+            .imePadding()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         item {
@@ -735,7 +743,8 @@ fun SettingsContent(
                         }
                     }
                 }
-                if (themeMode == ThemeMode.CLASSIC) {
+                // Style applies to every theme now (named themes derive
+                // their opposite variant), so the chips always show.
                 Spacer(Modifier.height(18.dp))
                 Text(
                     stringResource(R.string.settings_style_title),
@@ -773,7 +782,6 @@ fun SettingsContent(
                         onSelect = { style -> haptics(AppHaptic.SELECT); onThemeStyleChange(style) },
                         modifier = Modifier.weight(1f)
                     )
-                }
                 }
                 PreferenceDivider()
                 PreferenceRow(
@@ -879,18 +887,20 @@ fun SettingsContent(
                         }
                         ParticleSliderRow(
                             title = stringResource(R.string.settings_size_title),
-                            percent = (particleSizeScale * 100f).roundToInt(),
-                            value = particleSizeScale,
+                            percent = (particleSizeDraft * 100f).roundToInt(),
+                            value = particleSizeDraft,
                             valueRange = 0.5f..2f,
-                            onValueChange = onParticleSizeChange
+                            onValueChange = { particleSizeDraft = it },
+                            onValueChangeFinished = { onParticleSizeChange(particleSizeDraft) }
                         )
                         if (glowApplies) {
                             ParticleSliderRow(
                                 title = stringResource(R.string.settings_glow_title),
-                                percent = (particleGlowScale * 100f).roundToInt(),
-                                value = particleGlowScale,
+                                percent = (particleGlowDraft * 100f).roundToInt(),
+                                value = particleGlowDraft,
                                 valueRange = 0f..2f,
-                                onValueChange = onParticleGlowChange
+                                onValueChange = { particleGlowDraft = it },
+                                onValueChangeFinished = { onParticleGlowChange(particleGlowDraft) }
                             )
                         } else {
                             Text(
@@ -1624,6 +1634,14 @@ fun SplitPickerDialog(
                     lineHeight = 17.sp
                 )
                 Spacer(Modifier.height(10.dp))
+                // Bounded, scrollable list: bundles with many ABI/language
+                // splits must not push the dialog off-screen.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                 splits.forEach { split ->
                     Row(
                         modifier = Modifier
@@ -1657,6 +1675,7 @@ fun SplitPickerDialog(
                             )
                         }
                     }
+                }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
