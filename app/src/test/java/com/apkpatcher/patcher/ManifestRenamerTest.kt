@@ -629,6 +629,55 @@ class ManifestRenamerTest {
         assertTrue(text.contains("com.example.newclone.DYNAMIC_PERMISSION"))
     }
 
+    @Test
+    fun applicationBooleanFlagsInsertRewriteAndFlip() {
+        val manifest = syntheticCloneManifest()
+        val flagged = ManifestRenamer.setApplicationBooleanFlags(
+            manifest, debuggable = true, allowBackup = true
+        )
+        assertFalse(flagged.contentEquals(manifest))
+        val text = String(flagged, Charsets.ISO_8859_1)
+        assertTrue("debuggable in pool: $text", text.contains("debuggable"))
+        assertTrue("allowBackup in pool: $text", text.contains("allowBackup"))
+        assertEquals(
+            "com.example.old",
+            ManifestRenamer.manifestIdentity(flagged)?.packageName
+        )
+
+        // Idempotent: already-true flags leave bytes untouched.
+        val again = ManifestRenamer.setApplicationBooleanFlags(
+            flagged, debuggable = true, allowBackup = true
+        )
+        assertTrue(again.contentEquals(flagged))
+
+        // Flip to false rewrites the typed values; flipping back restores.
+        val unflagged = ManifestRenamer.setApplicationBooleanFlags(
+            flagged, debuggable = false, allowBackup = false
+        )
+        assertFalse(unflagged.contentEquals(flagged))
+        val reflaged = ManifestRenamer.setApplicationBooleanFlags(
+            unflagged, debuggable = true, allowBackup = true
+        )
+        assertTrue(reflaged.contentEquals(flagged))
+    }
+
+    @Test
+    fun applicationBooleanFlagsNoopCases() {
+        val manifest = syntheticCloneManifest()
+        // No flags requested.
+        assertTrue(
+            ManifestRenamer.setApplicationBooleanFlags(manifest)
+                .contentEquals(manifest)
+        )
+        // Garbage input is returned untouched.
+        val garbage = byteArrayOf(1, 2, 3, 4)
+        assertTrue(
+            ManifestRenamer.setApplicationBooleanFlags(
+                garbage, debuggable = true, allowBackup = true
+            ).contentEquals(garbage)
+        )
+    }
+
     /**
      * Binary manifest (UTF-8 pool) with uses-permission, two providers and
      * a permission element rooted at com.example.old, for clone tests.

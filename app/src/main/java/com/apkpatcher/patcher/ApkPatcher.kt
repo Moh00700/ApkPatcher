@@ -14,6 +14,7 @@ import com.apkpatcher.analyzer.PairIpNativePatcher
 import com.apkpatcher.analyzer.TlsBypassScanner
 import com.apkpatcher.analyzer.OriginalCertificate
 import com.apkpatcher.util.ApkContainer
+import com.apkpatcher.util.ApkMerger
 import com.apkpatcher.util.FileUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -306,6 +307,7 @@ object ApkPatcher {
         newPackage: String? = null,
         installerTarget: String = INSTALLER_PACKAGE,
         spoofSignature: Boolean = false,
+        debuggableBackup: Boolean = false,
         onProgress: (String) -> Unit
     ): PatchReport {
         zip64LimitWarning(inputApk)?.let { throw IllegalStateException(it) }
@@ -314,12 +316,13 @@ object ApkPatcher {
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
         pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
-        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature) {
+        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature && !debuggableBackup) {
             throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
         return patchSingle(
             context, inputApk, outputApk, wanted, newLabel, pkg, onProgress,
-            installerTarget = installerTarget, spoofSignature = spoofSignature
+            installerTarget = installerTarget, spoofSignature = spoofSignature,
+            debuggableBackup = debuggableBackup
         )
     }
 
@@ -337,6 +340,7 @@ object ApkPatcher {
         newPackage: String? = null,
         installerTarget: String = INSTALLER_PACKAGE,
         spoofSignature: Boolean = false,
+        debuggableBackup: Boolean = false,
         outputStem: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
@@ -348,7 +352,7 @@ object ApkPatcher {
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
         pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
-        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature) {
+        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature && !debuggableBackup) {
             throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
 
@@ -446,7 +450,7 @@ object ApkPatcher {
         try {
             val baseHasPairIpManifest = anyPairIp && pairIpManifestNeedsPatch(baseApk)
             val patchBase = baseWanted.isNotEmpty() || newLabel != null || pkg != null ||
-                baseHasPairIpManifest || spoofSignature
+                baseHasPairIpManifest || spoofSignature || debuggableBackup
             val baseOut = File(outputDir, "base-$stamp.apk")
             val report: PatchReport
             if (patchBase) {
@@ -461,7 +465,8 @@ object ApkPatcher {
                     onProgress,
                     installerTarget = installerTarget,
                     pairIpRequested = anyPairIp,
-                    spoofSignature = spoofSignature
+                    spoofSignature = spoofSignature,
+                    debuggableBackup = debuggableBackup
                 )
                 applied.addAll(report.applied)
                 skipped.addAll(report.skipped)
@@ -487,7 +492,7 @@ object ApkPatcher {
             splits.forEachIndexed { index, split ->
                 val out = File(outputDir, "split-${index + 1}-$stamp.apk")
                 val splitFindings = splitWanted[split]
-                val needsSplitPatch = spoofSignature || (!splitFindings.isNullOrEmpty() &&
+                val needsSplitPatch = spoofSignature || debuggableBackup || (!splitFindings.isNullOrEmpty() &&
                     splitFindings.values.any { f ->
                         f.patchEngine != PairIpNativePatcher.PATCH_ENGINE ||
                             nativeAssetRequiresLocalPatch(split, f.assetPath.orEmpty())
@@ -523,7 +528,8 @@ object ApkPatcher {
                         onProgress,
                         installerTarget = installerTarget,
                         pairIpRequested = anyPairIp,
-                        spoofSignature = spoofSignature
+                        spoofSignature = spoofSignature,
+                        debuggableBackup = debuggableBackup
                     )
                     val tag = "split ${split.name}"
                     applied.addAll(splitReport.applied.map { "$tag: $it" })
@@ -624,6 +630,147 @@ object ApkPatcher {
         true
     }
 
+    /**
+     * Merges a split bundle (base + splits from a .apks/.xapk) into a single
+     * standalone signed APK using [ApkMerger]'s plan: base entries win,
+     * split dexes are renumbered, split libs/assets/resources are copied,
+     * split manifests/resource tables are skipped. Best effort for
+     * split-only resources (they cannot resolve without an aapt2 relink).
+     */
+    suspend fun mergeBundle(
+        context: Context,
+        baseApk: File,
+        splits: List<File>,
+        outputApk: File,
+        onProgress: (String) -> Unit
+    ): PatchReport = withContext(Dispatchers.IO) {
+        val inputs = listOf(baseApk) + splits
+        for (candidate in inputs) {
+            zip64LimitWarning(candidate)?.let { throw IllegalStateException(it) }
+        }
+        val totalBytes = inputs.sumOf { it.length() }
+        if (totalBytes >= ZIP64_WARN_BYTES) {
+            throw IllegalStateException(
+                "Combined bundle is ${totalBytes / (1024 * 1024)} MB, approaching the 4 GiB " +
+                    "limit of the non-Zip64 repacker. This bundle cannot be merged by ApkPatcher."
+            )
+        }
+        requireFreeSpaceForPatch(context, outputApk, totalBytes)
+        val plan = ApkMerger.plan(baseApk, splits)
+
+        val tempDir: File = File(
+            context.cacheDir,
+            "merge_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+        ).apply { mkdirs() }
+        try {
+            onProgress("Merging ${splits.size} split(s) into ${baseApk.name}…")
+            val unsigned = File(tempDir, "merged-unsigned.apk")
+            val zips = inputs.map { ZipFile(it) }
+            try {
+                val outEntries = ArrayList<OutEntry>()
+                var counter = 0
+                for (planned in plan.entries) {
+                    val zip = zips[planned.sourceIndex]
+                    val entry = zip.getEntry(planned.sourceEntry) ?: continue
+                    val name = planned.outputName
+                    val forceStored = entry.method == ZipEntry.STORED ||
+                        name == "resources.arsc" || name.endsWith(".so")
+                    if (forceStored) {
+                        val alignment = if (name.endsWith(".so")) SO_ALIGNMENT_BYTES else 4
+                        val (storedTime, storedDate) = dosTimeDateFromMillis(entry.time)
+                        outEntries.add(
+                            OutEntry(
+                                name, ZipEntry.STORED, alignment,
+                                entry.crc, entry.size, entry.size,
+                                dosTime = storedTime, dosDate = storedDate
+                            ) { zip.getInputStream(entry) }
+                        )
+                    } else {
+                        val tmp: File = File(tempDir, "compressed_${counter++}")
+                        val crc = CRC32()
+                        var size = 0L
+                        FileOutputStream(tmp).use { fos ->
+                            val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+                            try {
+                                val dos = DeflaterOutputStream(fos, deflater, 64 * 1024)
+                                zip.getInputStream(entry).use { input ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n < 0) break
+                                        crc.update(buf, 0, n)
+                                        size += n
+                                        dos.write(buf, 0, n)
+                                    }
+                                }
+                                dos.finish()
+                                dos.flush()
+                            } finally {
+                                deflater.end()
+                            }
+                        }
+                        val (deflatedTime, deflatedDate) = dosTimeDateFromMillis(entry.time)
+                        outEntries.add(
+                            OutEntry(
+                                name, ZipEntry.DEFLATED, 0, crc.value, tmp.length(), size,
+                                dosTime = deflatedTime, dosDate = deflatedDate
+                            ) { tmp.inputStream() }
+                        )
+                    }
+                }
+                writeZip(unsigned, outEntries)
+            } finally {
+                zips.forEach { runCatching { it.close() } }
+            }
+
+            onProgress("Signing merged APK…")
+            outputApk.parentFile?.mkdirs()
+            signApk(unsigned, outputApk)
+
+            val verification = ArrayList<String>()
+            verifyApk(outputApk, verification)
+            verifyManifestParses(context, outputApk, verification)
+
+            val identity = try {
+                ManifestRenamer.manifestIdentity(readManifestBytes(baseApk))
+            } catch (_: Throwable) {
+                null
+            }
+            val applied = ArrayList<String>()
+            applied.add(
+                "Merged ${baseApk.name} + ${splits.size} split(s) into ${outputApk.name} " +
+                    "(${plan.entries.size} entries)"
+            )
+            applied.add(
+                "Dex files: ${plan.dexCount} total, ${plan.splitDexCount} merged from splits (renumbered)"
+            )
+            if (plan.skippedConflicts.isNotEmpty()) {
+                applied.add(
+                    "${plan.skippedConflicts.size} conflicting entr(ies) kept from base: " +
+                        plan.skippedConflicts.take(6).joinToString(", ")
+                )
+            }
+            val skipped = ArrayList<String>()
+            skipped.add(
+                "Split manifests/resources.arsc left out (${plan.skippedSplitInternals} entries): " +
+                    "split-only resources may not resolve in the merged APK (best-effort merge; " +
+                    "aapt2 relink would be needed for full fidelity)"
+            )
+            PatchReport(
+                applied = applied,
+                skipped = skipped,
+                verification = verification,
+                output = outputApk.absolutePath,
+                packageName = identity?.packageName ?: "",
+                sourceSha256 = sha256HexOfFile(baseApk),
+                outputSha256 = sha256HexOfFile(outputApk),
+                entryHashes = changedEntryHashes(baseApk, outputApk)
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     private suspend fun patchSingle(
         context: Context,
         inputApk: File,
@@ -634,7 +781,8 @@ object ApkPatcher {
         onProgress: (String) -> Unit,
         pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) },
         installerTarget: String = INSTALLER_PACKAGE,
-        spoofSignature: Boolean = false
+        spoofSignature: Boolean = false,
+        debuggableBackup: Boolean = false
     ): PatchReport = withContext(Dispatchers.IO) {
         val tempDir = File(
             context.cacheDir,
@@ -814,10 +962,11 @@ object ApkPatcher {
             } else {
                 null
             }
-            if (newLabel != null || newPackage != null || redirectTarget != null || pairIpRequested) {
+            if (newLabel != null || newPackage != null || redirectTarget != null || pairIpRequested || debuggableBackup) {
                 if (newLabel != null) onProgress("Renaming app to \"$newLabel\"…")
                 if (newPackage != null) onProgress("Changing package ID to $newPackage…")
                 if (redirectTarget != null) onProgress("Redirecting PairIP startup to $redirectTarget…")
+                if (debuggableBackup) onProgress("Enabling debuggable + allowBackup…")
                 val manifest = rewriteManifest(
                     inputApk,
                     newLabel,
@@ -868,6 +1017,22 @@ object ApkPatcher {
                             manifest.removedComponents.joinToString(", ") +
                             " (AndroidManifest.xml)"
                     )
+                }
+                if (debuggableBackup) {
+                    val flagged = ManifestRenamer.setApplicationBooleanFlags(
+                        manifest.bytes, debuggable = true, allowBackup = true
+                    )
+                    if (!flagged.contentEquals(manifest.bytes)) {
+                        patchedAssets["AndroidManifest.xml"] = flagged
+                        applied.add("Debuggable + allowBackup enabled (AndroidManifest.xml)")
+                    } else {
+                        if (!manifestChanged) {
+                            // Force a repack so a debuggable-only patch still
+                            // re-signs instead of failing "nothing patched".
+                            patchedAssets["AndroidManifest.xml"] = manifest.bytes
+                        }
+                        applied.add("Debuggable + allowBackup already enabled (AndroidManifest.xml)")
+                    }
                 }
             }
 

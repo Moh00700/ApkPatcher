@@ -205,6 +205,7 @@ class ScannerViewModel @Inject constructor(
     internal var packageMemory: MutableMap<String, PackageMemoryEntry> = mutableMapOf()
     val spoofInstallSource = mutableStateOf(false)
     val spoofSignature = mutableStateOf(false)
+    val debuggableBackup = mutableStateOf(false)
     val installerTarget = mutableStateOf("com.android.vending")
     val cacheSizeBytes = mutableLongStateOf(0L)
     val keystoreFileName = mutableStateOf<String?>(null)
@@ -680,7 +681,8 @@ class ScannerViewModel @Inject constructor(
                 )
                 val report = ApkPatcher.patch(
                     appContext, bundle.base, out, recommended, null, null, installerTarget.value,
-                    spoofSignature = spoofSignature.value
+                    spoofSignature = spoofSignature.value,
+                    debuggableBackup = debuggableBackup.value
                 ) { }
                 setBatchItem(
                     id, BatchItemStatus.DONE,
@@ -691,7 +693,8 @@ class ScannerViewModel @Inject constructor(
                 val bundleReport = ApkPatcher.patchBundle(
                     appContext, bundle.base, bundle.activeSplits, outDir,
                     recommended, null, null, installerTarget.value,
-                    spoofSignature = spoofSignature.value, outputStem = stem
+                    spoofSignature = spoofSignature.value,
+                    debuggableBackup = debuggableBackup.value, outputStem = stem
                 ) { }
                 setBatchItem(
                     id, BatchItemStatus.DONE,
@@ -1162,6 +1165,78 @@ class ScannerViewModel @Inject constructor(
     fun onSpoofSignatureChange(enabled: Boolean) {
         spoofSignature.value = enabled
         persistSetting { settingsRepository.set(SettingsKeys.SPOOF_SIGNATURE, enabled) }
+    }
+
+    fun onDebuggableBackupChange(enabled: Boolean) {
+        debuggableBackup.value = enabled
+    }
+
+    private var mergeJob: Job? = null
+
+    /**
+     * Merges a picked .apks/.xapk bundle into one standalone signed APK and
+     * surfaces it through the normal patched-APK/report state (Patch tab
+     * install/share actions then apply to the merged file).
+     */
+    fun onMergeBundlePicked(uri: Uri?) {
+        if (uri == null) return
+        mergeJob?.cancel()
+        mergeJob = viewModelScope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
+            var bundle: ApkBundle? = null
+            try {
+                isPatching.value = true
+                patchStatus.value = "Merging bundle…"
+                errorMessage.value = null
+                val file = FileUtil.copyUriToCache(uri, appContext, job = thisJob)
+                    ?: throw IllegalStateException("Could not read the selected bundle file")
+                bundle = ApkContainer.open(file, appContext.cacheDir)
+                if (!bundle.isContainer || bundle.splits.isEmpty()) {
+                    throw IllegalStateException(
+                        "This file is already a single APK — nothing to merge. " +
+                            "Pick a .apks or .xapk bundle file."
+                    )
+                }
+                val outDir = File(
+                    appContext.getExternalFilesDir(null) ?: appContext.filesDir, "patched"
+                ).apply { mkdirs() }
+                val stem = file.nameWithoutExtension.ifBlank { "merged" }
+                val out = File(
+                    outDir,
+                    ApkPatcher.patchedOutputName(
+                        "$stem-merged", System.currentTimeMillis(), "apk"
+                    )
+                )
+                val report = ApkPatcher.mergeBundle(
+                    appContext, bundle.base, bundle.splits, out
+                ) { msg ->
+                    patchStatus.value = msg
+                }
+                withContext(Dispatchers.Main) {
+                    if (mergeJob === thisJob) {
+                        patchedApk.value = out
+                        patchReport.value = enrichReport(report)
+                        patchStatus.value = null
+                    }
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (mergeJob === thisJob) {
+                        patchStatus.value = null
+                        errorMessage.value = "Merge failed: ${t.message ?: t.toString()}"
+                    }
+                }
+            } finally {
+                if (bundle?.isContainer == true) {
+                    bundle.workDir.deleteRecursively()
+                }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (mergeJob === thisJob) isPatching.value = false
+                }
+            }
+        }
     }
 
     fun onSaveHistoryChange(enabled: Boolean) {
@@ -2386,6 +2461,7 @@ class ScannerViewModel @Inject constructor(
                         pkg,
                         installerTarget = installerTargetValue,
                         spoofSignature = spoofSignature.value,
+                        debuggableBackup = debuggableBackup.value,
                         outputStem = outputStem()
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
@@ -2429,7 +2505,8 @@ class ScannerViewModel @Inject constructor(
                         newLabel,
                         pkg,
                         installerTarget = installerTargetValue,
-                        spoofSignature = spoofSignature.value
+                        spoofSignature = spoofSignature.value,
+                        debuggableBackup = debuggableBackup.value
                     ) { msg ->
                         viewModelScope.launch(Dispatchers.Main) {
                             if (patchJob === thisJob) {

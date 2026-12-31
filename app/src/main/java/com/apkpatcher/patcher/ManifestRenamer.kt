@@ -22,6 +22,7 @@ object ManifestRenamer {
     private const val CHUNK_START_ELEMENT = 0x0102
     private const val CHUNK_END_ELEMENT = 0x0103
     private const val TYPE_STRING = 0x03
+    private const val TYPE_BOOLEAN = 0x12
     private const val ATTR_LABEL_ID = 0x01010001
     private const val ATTR_NAME_ID = 0x01010003
     private const val PAIRIP_APPLICATION = "com.pairip.application.Application"
@@ -417,6 +418,177 @@ object ManifestRenamer {
             piece.copyInto(out, pos)
             pos += piece.size
         }
+        return out
+    }
+
+    /**
+     * Sets boolean attributes on the `<application>` element (e.g.
+     * `android:debuggable`, `android:allowBackup`) to the requested values,
+     * inserting the attribute when absent (string-pool appends via the same
+     * append-only rebuild as [renamePackage]) and rewriting the typed value
+     * in place (TYPE_BOOLEAN, data -1/0) when present. Null flags are left
+     * alone. Returns the original bytes unchanged when nothing needs to
+     * change or the manifest cannot be parsed — callers compare bytes to
+     * decide whether anything was applied.
+     */
+    fun setApplicationBooleanFlags(
+        manifest: ByteArray,
+        debuggable: Boolean? = null,
+        allowBackup: Boolean? = null
+    ): ByteArray {
+        return try {
+        val flags = ArrayList<Pair<String, Boolean>>()
+        if (debuggable != null) flags.add("debuggable" to debuggable)
+        if (allowBackup != null) flags.add("allowBackup" to allowBackup)
+        if (flags.isEmpty()) return manifest
+        if (manifest.size < 8 || u16(manifest, 0) != 0x0003) return manifest
+        val xmlHeaderSize = u16(manifest, 2)
+        if (xmlHeaderSize < 8 || xmlHeaderSize > manifest.size) return manifest
+
+        val chunks = ArrayList<Chunk>()
+        var offset = xmlHeaderSize
+        while (offset + 8 <= manifest.size) {
+            val type = u16(manifest, offset)
+            val headerSize = u16(manifest, offset + 2)
+            val size = u32(manifest, offset + 4)
+            if (headerSize < 8 || size < 8 || offset + size > manifest.size) return manifest
+            chunks.add(Chunk(type, offset, size))
+            offset += size
+        }
+
+        val poolIndex = chunks.indexOfFirst { it.type == CHUNK_STRING_POOL }
+        if (poolIndex < 0) return manifest
+        val poolChunk = manifest.copyOfRange(
+            chunks[poolIndex].start,
+            chunks[poolIndex].start + chunks[poolIndex].size
+        )
+        val strings = decodeStrings(poolChunk)
+
+        fun elementNameAt(index: Int): String? {
+            val chunk = chunks[index]
+            if (chunk.type != CHUNK_START_ELEMENT) return null
+            return strings.getOrNull(elementName(manifest, chunk))
+        }
+
+        val appIndex = chunks.indices.firstOrNull { elementNameAt(it) == "application" }
+            ?: return manifest
+
+        val added = ArrayList<String>()
+        fun ensureIndex(value: String): Int {
+            val existing = strings.indexOf(value)
+            if (existing >= 0) return existing
+            val queued = added.indexOf(value)
+            if (queued >= 0) return strings.size + queued
+            added.add(value)
+            return strings.size + added.size - 1
+        }
+
+        var appChunk = manifest.copyOfRange(
+            chunks[appIndex].start,
+            chunks[appIndex].start + chunks[appIndex].size
+        )
+        var changed = false
+        for ((attrName, value) in flags) {
+            val existing = findPlainAttribute(appChunk, strings, attrName, androidNsAllowed = true)
+            if (existing != null) {
+                val current = booleanAttributeValue(appChunk, existing, strings)
+                if (current != value) {
+                    appChunk = setBooleanAttribute(appChunk, existing, value)
+                    changed = true
+                }
+            } else {
+                val nameIndex = ensureIndex(attrName)
+                val nsIndex = ensureIndex(ANDROID_NS)
+                appChunk = insertBooleanAttribute(appChunk, nameIndex, nsIndex, value)
+                changed = true
+            }
+        }
+        if (!changed) return manifest
+
+        val newPool = if (added.isEmpty()) poolChunk else appendStrings(poolChunk, added)
+        val header = manifest.copyOfRange(0, xmlHeaderSize)
+        val pieces = ArrayList<ByteArray>(chunks.size + 1)
+        pieces.add(header)
+        for ((index, chunk) in chunks.withIndex()) {
+            val bytes = when {
+                index == poolIndex -> newPool
+                index == appIndex -> appChunk
+                else -> manifest.copyOfRange(chunk.start, chunk.start + chunk.size)
+            }
+            pieces.add(bytes)
+        }
+        val total = pieces.sumOf { it.size }
+        val headerOut = header.copyOf()
+        putU32(headerOut, 4, total)
+        pieces[0] = headerOut
+        val out = ByteArray(total)
+        var pos = 0
+        for (piece in pieces) {
+            piece.copyInto(out, pos)
+            pos += piece.size
+        }
+        out
+        } catch (_: Throwable) {
+            manifest
+        }
+    }
+
+    /** Current boolean value of an attribute record, or null if not boolean-shaped. */
+    private fun booleanAttributeValue(chunk: ByteArray, off: Int, strings: List<String>): Boolean? {
+        val dataType = chunk[off + 15].toInt() and 0xFF
+        return when (dataType) {
+            TYPE_BOOLEAN -> u32(chunk, off + 16) != 0
+            TYPE_STRING -> {
+                val idx = u32(chunk, off + 16)
+                when (strings.getOrNull(idx)?.lowercase()) {
+                    "true" -> true
+                    "false" -> false
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun writeBooleanTypedValue(out: ByteArray, off: Int, value: Boolean) {
+        putU32(out, off + 8, -1) // rawValue: none for typed booleans
+        putU16(out, off + 12, 8)
+        out[off + 14] = 0
+        out[off + 15] = TYPE_BOOLEAN.toByte()
+        putU32(out, off + 16, if (value) -1 else 0)
+    }
+
+    private fun setBooleanAttribute(chunk: ByteArray, off: Int, value: Boolean): ByteArray {
+        val out = chunk.copyOf()
+        writeBooleanTypedValue(out, off, value)
+        return out
+    }
+
+    private fun insertBooleanAttribute(
+        chunk: ByteArray,
+        nameIndex: Int,
+        androidNsIndex: Int,
+        value: Boolean
+    ): ByteArray {
+        val ext = chunkAttrExtOffset(chunk)
+        val attrStartRel = u16(chunk, ext + 8)
+        val attrSize = attributeSize(chunk, ext)
+        val attrCount = u16(chunk, ext + 12)
+        val insertAt = ext + attrStartRel + attrCount * attrSize
+        if (insertAt < ext || insertAt > chunk.size) {
+            throw IllegalStateException("Invalid <application> attribute table")
+        }
+        val out = ByteArray(chunk.size + attrSize)
+        chunk.copyInto(out, 0, 0, insertAt)
+        val attr = ByteArray(attrSize)
+        putU32(attr, 0, androidNsIndex)
+        putU32(attr, 4, nameIndex)
+        writeBooleanTypedValue(attr, 0, value)
+        attr.copyInto(out, insertAt)
+        val tailLen = chunk.size - insertAt
+        if (tailLen > 0) chunk.copyInto(out, insertAt + attrSize, insertAt, chunk.size)
+        putU16(out, ext + 12, attrCount + 1)
+        putU32(out, 4, out.size)
         return out
     }
 

@@ -165,6 +165,68 @@ private fun SignatureSpoofCard(
 }
 
 @Composable
+private fun ManifestFlagsCard(
+    checked: Boolean,
+    canEdit: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(
+            1.dp,
+            if (checked) tealColor().copy(alpha = 0.55f) else scheme.outlineVariant
+        ),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(
+                stringResource(R.string.scan_debuggable_backup),
+                color = scheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.scan_debuggable_backup_sub),
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = canEdit) { onChange(!checked) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = canEdit,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = scheme.onPrimary,
+                        checkedTrackColor = scheme.primary,
+                        uncheckedThumbColor = scheme.onSurfaceVariant,
+                        uncheckedTrackColor = scheme.surfaceVariant
+                    )
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(R.string.scan_debuggable_backup),
+                    color = if (checked) tealColor() else scheme.onSurfaceVariant,
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun PatchContent(
     results: List<AnalysisResult>,
     plan: Map<String, ApkPatcher.PlannedPatch>,
@@ -172,6 +234,7 @@ internal fun PatchContent(
     autoSelectAll: Boolean,
     spoofInstallSource: Boolean,
     spoofSignature: Boolean,
+    debuggableBackup: Boolean,
     profile: AppProfile?,
     appInfo: AppInfo?,
     targetName: String?,
@@ -190,6 +253,7 @@ internal fun PatchContent(
     onPackageIdChange: (String) -> Unit,
     onSpoofInstallSourceChange: (Boolean) -> Unit,
     onSpoofSignatureChange: (Boolean) -> Unit,
+    onDebuggableBackupChange: (Boolean) -> Unit,
     installerTarget: String,
     onInstallerTargetChange: (String) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
@@ -571,6 +635,14 @@ internal fun PatchContent(
             checked = spoofSignature,
             canEdit = canEdit,
             onChange = onSpoofSignatureChange
+        )
+        }
+        item {
+        Spacer(Modifier.height(18.dp))
+        ManifestFlagsCard(
+            checked = debuggableBackup,
+            canEdit = canEdit,
+            onChange = onDebuggableBackupChange
         )
         }
         item {

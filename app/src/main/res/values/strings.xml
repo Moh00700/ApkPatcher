@@ -199,6 +199,9 @@
     <string name="scan_spoof_install_source_sub">Fake the install store (default: Google Play).</string>
     <string name="scan_spoof_signature">Spoof original signature</string>
     <string name="scan_spoof_signature_sub">Route PackageManager signature checks through a helper returning the original certificate, so self-checks still pass after re-signing.</string>
+    <string name="scan_debuggable_backup">Debuggable + allowBackup</string>
+    <string name="scan_debuggable_backup_sub">Set android:debuggable="true" and android:allowBackup="true" in the manifest for runtime inspection (adb run-as / backup extraction). Sideload-only builds; Play rejects debuggable APKs.</string>
+    <string name="start_merge_bundle">Merge .apks / .xapk bundle</string>
     <string name="scan_install_source_settings_cd">Install source settings</string>
     <string name="scan_collapse_install_source">Collapse install source card</string>
     <string name="scan_expand_install_source">Expand install source card</string>

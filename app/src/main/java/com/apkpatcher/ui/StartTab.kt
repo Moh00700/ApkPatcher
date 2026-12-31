@@ -189,6 +189,7 @@ internal fun StartContent(
     profile: AppProfile?,
     isHistoryView: Boolean,
     onPickApk: () -> Unit,
+    onPickMergeBundle: () -> Unit = {},
     onDismissError: () -> Unit,
     onOpenCurrent: () -> Unit,
     installedApps: List<InstalledAppItem> = emptyList(),
@@ -220,6 +221,7 @@ internal fun StartContent(
         item {
         ImportCard(
             onPickApk = onPickApk,
+            onPickMergeBundle = onPickMergeBundle,
             onPickInstalled = {
                 showInstalledPicker = true
                 onLoadInstalledApps()
@@ -452,7 +454,11 @@ internal fun NoScanContent(
 }
 
 @Composable
-private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) {
+private fun ImportCard(
+    onPickApk: () -> Unit,
+    onPickInstalled: () -> Unit = {},
+    onPickMergeBundle: () -> Unit = {}
+) {
     val scheme = MaterialTheme.colorScheme
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -498,6 +504,16 @@ private fun ImportCard(onPickApk: () -> Unit, onPickInstalled: () -> Unit = {}) 
                 shape = RoundedCornerShape(28.dp)
             ) {
                 Text(stringResource(R.string.start_pick_installed), fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onPickMergeBundle,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(28.dp)
+            ) {
+                Text(stringResource(R.string.start_merge_bundle), fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
             }
         }
     }

@@ -51,6 +51,10 @@ class MainActivity : ComponentActivity() {
         viewModel.onApkPicked(uri)
     }
 
+    private val pickMergeBundle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        viewModel.onMergeBundlePicked(uri)
+    }
+
     private val pickBatchFiles = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
@@ -151,6 +155,7 @@ class MainActivity : ComponentActivity() {
                     autoSelectAll = viewModel.autoSelectAll.value,
                     spoofInstallSource = viewModel.spoofInstallSource.value,
                     spoofSignature = viewModel.spoofSignature.value,
+                    debuggableBackup = viewModel.debuggableBackup.value,
                     installerTarget = viewModel.installerTarget.value,
                     saveHistory = viewModel.saveHistory.value,
                     learnPerPackage = viewModel.learnPerPackage.value,
@@ -207,6 +212,8 @@ class MainActivity : ComponentActivity() {
                     onAutoSelectAllChange = viewModel::onAutoSelectAllChange,
                     onSpoofInstallSourceChange = viewModel::onSpoofInstallSourceChange,
                     onSpoofSignatureChange = viewModel::onSpoofSignatureChange,
+                    onDebuggableBackupChange = viewModel::onDebuggableBackupChange,
+                    onPickMergeBundle = { pickMergeBundle.launch(arrayOf("*/*")) },
                     onInstallerTargetChange = viewModel::onInstallerTargetChange,
                     onSaveHistoryChange = viewModel::onSaveHistoryChange,
                     onLearnPerPackageChange = viewModel::onLearnPerPackageChange,
