@@ -1932,6 +1932,7 @@ object ApkAnalyzer {
                             ?: buildConfigWrite?.fieldName
                             ?: (if (jsonDefaultFlip) jsonDefaultKey else null)
                             ?: (if (prefReadDefaultFlip) prefReadKey else null)
+                            ?: (if (prefWrapperGate) prefWrapperKey else null)
                             ?: (if (featureFlagSdk) featureFlagKey else null),
                         riskyGetter = isSimpleGetter && strong && riskyCompanionField,
                         branchFlip = body.branchFlipIndex >= 0,
@@ -2200,6 +2201,7 @@ object ApkAnalyzer {
                 c.jsonDefaultFlip ||
                 c.featureFlagSdk ||
                 c.prefReadDefaultFlip ||
+                c.prefWrapperGate ||
                 c.flowGate ||
                 c.tierSwitchGate ||
                 c.longExpiryGate ||
@@ -2306,6 +2308,7 @@ object ApkAnalyzer {
             if (c.jsonDefaultFlip) bonus(18, "JSON false-default flip")
             if (c.featureFlagSdk) bonus(18, "feature-flag SDK wrapper")
             if (c.prefReadDefaultFlip) bonus(18, "storage false-default flip")
+            if (c.prefWrapperGate) bonus(18, "premium prefs-wrapper load")
             if (c.flowGate) bonus(18, "premium Flow gate")
             if (c.tierSwitchGate) bonus(18, "tier-switch limits factory")
             if (c.enumSourceGate) bonus(18, "enum tier source mapper")
@@ -3872,6 +3875,7 @@ object ApkAnalyzer {
             candidate.featureGate -> AnalysisResult.Type.BILLING_GATE
             candidate.setterForce -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.prefReadDefaultFlip -> AnalysisResult.Type.PREF_GATE
+            candidate.prefWrapperGate -> AnalysisResult.Type.PREF_GATE
             candidate.prefWrite -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.longExpiryGate -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.expiryGate -> AnalysisResult.Type.FLAG_TOGGLE
@@ -3955,7 +3959,9 @@ object ApkAnalyzer {
                     "Reads Google Play Billing state (queryPurchases / Purchase.getPurchaseState). $callerTrace. Force this check to report a purchased state."
                 }
             AnalysisResult.Type.PREF_GATE ->
-                if (candidate.prefReadDefaultFlip) {
+                if (candidate.prefWrapperGate) {
+                    "Delegates to a boolean preference loader under premium key `${candidate.setterFieldName}`. $callerTrace. Force the returned value to true so the wrapper reports entitled whatever the loader (or a later billing/server sync) stored."
+                } else if (candidate.prefReadDefaultFlip) {
                     "Reads a stored boolean via ${candidate.storageBackend ?: "storage"} with a false default under key `${candidate.setterFieldName}`. $callerTrace. Flip the false default to true so the read starts entitled when the key was never written."
                 } else if (candidate.dataStoreTouch) {
                     "Reads a stored boolean from DataStore whose key looks premium-related. $callerTrace. Force the returned value to true so the stored preference starts entitled."
