@@ -14,7 +14,9 @@ class FridaHookGeneratorTest {
         returnType: String = "Z",
         signature: String = "Lcom/example/PremiumGate;->isPremium()Z",
         type: AnalysisResult.Type = AnalysisResult.Type.PREMIUM_CHECK,
-        enumConstant: String? = null
+        enumConstant: String? = null,
+        enumDeclaringClass: String? = null,
+        enumFieldName: String? = null
     ): AnalysisResult =
         AnalysisResult(
             type = type,
@@ -27,14 +29,16 @@ class FridaHookGeneratorTest {
             classType = classType,
             methodSignature = signature,
             returnType = returnType,
-            enumConstant = enumConstant
+            enumConstant = enumConstant,
+            enumDeclaringClass = enumDeclaringClass,
+            enumFieldName = enumFieldName
         )
 
     @Test
     fun booleanGetterHookReturnsTrueWithOverload() {
         val script = FridaHookGenerator.generate(finding())
         assertTrue(script.contains("Java.use(\"com.example.PremiumGate\")"))
-        assertTrue(script.contains(".isPremium\n        .overload()"))
+        assertTrue(script.contains("clazz[\"isPremium\"]\n        .overload()"))
         assertTrue(script.contains("return true;"))
     }
 
@@ -85,7 +89,42 @@ class FridaHookGeneratorTest {
             )
         )
         assertTrue(script.contains("Java.use(\"com.example.Gate\")"))
-        assertTrue(script.contains("Java.use(\"com.example.Entitlement\").PREMIUM.value"))
+        assertTrue(script.contains("Java.use(\"com.example.Entitlement\")[\"PREMIUM\"].value"))
+    }
+
+    @Test
+    fun keywordAndDashedMethodNamesUseBracketAccess() {
+        // `in` is a JS keyword and `do-thing` is not a valid identifier:
+        // dot access would emit invalid JS for both.
+        val keyword = FridaHookGenerator.generate(
+            finding(method = "in", signature = "Lcom/example/PremiumGate;->in()Z")
+        )
+        assertTrue(keyword.contains("clazz[\"in\"]"))
+        assertTrue(!keyword.contains("clazz.in"))
+
+        val dashed = FridaHookGenerator.generate(
+            finding(method = "do-thing", signature = "Lcom/example/PremiumGate;->do-thing()Z")
+        )
+        assertTrue(dashed.contains("clazz[\"do-thing\"]"))
+    }
+
+    @Test
+    fun sealedTierReturnUsesDeclaringClassSingletonField() {
+        // Sealed premium tier: the constant lives on the declaring
+        // subclass (MemberStatus$Patron.INSTANCE), not on the sealed
+        // return type (MemberStatus.PATRON does not exist).
+        val script = FridaHookGenerator.generate(
+            finding(
+                method = "state",
+                returnType = "Lcom/example/MemberStatus;",
+                signature = "Lcom/example/Gate;->state()Lcom/example/MemberStatus;",
+                enumConstant = "PATRON",
+                enumDeclaringClass = "Lcom/example/MemberStatus\$Patron;",
+                enumFieldName = "INSTANCE"
+            )
+        )
+        assertTrue(script.contains("Java.use(\"com.example.MemberStatus\$Patron\")[\"INSTANCE\"].value"))
+        assertTrue(!script.contains("MemberStatus\")[\"PATRON\"]"))
     }
 
     @Test

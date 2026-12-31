@@ -66,7 +66,12 @@ internal val NON_APP_PACKAGES = listOf(
         "com.pangle.", "com.tencent.", "com.adjust.", "com.appsflyer.", "com.onesignal.",
         "com.amplitude.", "com.mixpanel.", "com.segment.", "com.braze.", "com.clevertap.",
         "com.sentry.", "io.sentry.", "com.bugsnag.", "com.crashlytics.", "com.flurry.",
-        "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.", "com.github.",
+        "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.",
+        // Deliberately no "com.github.": countless open-source apps use
+        // com.github.<author>.<app> as their own applicationId, so a
+        // blanket prefix marks the app's own code as third-party.
+        // GitHub-hosted libraries in normal apps are still excluded by
+        // app-root matching (isAppOwn), not by this list.
         "com.iab.", "com.bykv.", "com.pgl.", "com.apm.", "org.chromium.",
         "dagger.", "io.reactivex.", "org.reactivestreams.", "org.greenrobot."
     )
@@ -201,7 +206,8 @@ internal val LIBRARY_PREFIXES = listOf(
         "Lcom/onesignal/", "Lcom/amplitude/", "Lcom/mixpanel/", "Lcom/segment/",
         "Lcom/braze/", "Lcom/clevertap/", "Lcom/sentry/", "Lio/sentry/",
         "Lcom/bugsnag/", "Lcom/crashlytics/", "Lcom/flurry/", "Lcom/huawei/",
-        "Lcom/bumptech/", "Lcom/airbnb/", "Lcom/jakewharton/", "Lcom/github/",
+        "Lcom/bumptech/", "Lcom/airbnb/", "Lcom/jakewharton/",
+        // Deliberately no "Lcom/github/" (see NON_APP_PACKAGES above).
         "Ldagger/", "Lio/reactivex/", "Lorg/reactivestreams/", "Lorg/greenrobot/",
         // Large ad-mediation / measurement SDKs whose class counts can rival
         // the app's own code (e.g. Lumii ships ~425 com/iab classes vs ~472

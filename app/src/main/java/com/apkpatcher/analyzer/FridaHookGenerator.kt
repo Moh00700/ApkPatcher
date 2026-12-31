@@ -26,7 +26,10 @@ object FridaHookGenerator {
             appendLine("// ${result.type} · ${result.confidence}% confidence — for manual runtime hooking on a device you own.")
             appendLine("Java.perform(function () {")
             appendLine("  var clazz = Java.use(\"$className\");")
-            appendLine("  clazz.$methodName$overload.implementation = function ($args) {")
+            // Bracket access, not dot notation: R8-obfuscated names may
+            // contain '-' or be JS keywords (in/do/for/...), which are
+            // invalid (or worse, silently wrong) after a dot.
+            appendLine("  clazz[\"${jsStringContent(methodName)}\"]$overload.implementation = function ($args) {")
             appendLine(body)
             appendLine("  };")
             appendLine("});")
@@ -58,8 +61,14 @@ object FridaHookGenerator {
             else ->
                 "        return \"\";"
         }
+        // Sealed tiers: the premium constant is a singleton field on the
+        // declaring subclass (e.g. MemberStatus$Patron.INSTANCE), not a
+        // field of the sealed return type itself.
+        result.enumDeclaringClass != null && result.enumFieldName != null &&
+            result.returnType.startsWith("L") ->
+            "        return Java.use(\"${dottedType(result.enumDeclaringClass)}\")[\"${jsStringContent(result.enumFieldName)}\"].value;"
         result.enumConstant != null && result.returnType.startsWith("L") ->
-            "        return Java.use(\"${dottedType(result.returnType)}\").${result.enumConstant}.value;"
+            "        return Java.use(\"${dottedType(result.returnType)}\")[\"${jsStringContent(result.enumConstant)}\"].value;"
         else ->
             "        return null;"
     }
@@ -73,6 +82,20 @@ object FridaHookGenerator {
 
     private fun dottedType(internalType: String): String =
         internalType.removePrefix("L").removeSuffix(";").replace('/', '.')
+
+    /** Escapes a value for embedding inside a double-quoted JS string literal. */
+    private fun jsStringContent(value: String): String = buildString {
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
 
     private fun signatureMethodName(signature: String): String {
         val afterArrow = signature.substringAfter("->", signature)

@@ -2783,7 +2783,8 @@ object ApkAnalyzer {
         return null
     }
 
-    private fun parseStringPool(data: ByteArray): List<String> {
+    // Internal for direct regression tests of the untrusted-count guard.
+    internal fun parseStringPool(data: ByteArray): List<String> {
         fun u8(o: Int) = data[o].toInt() and 0xFF
         fun u16(o: Int) = u8(o) or (u8(o + 1) shl 8)
         fun u32(o: Int): Long = u16(o).toLong() or (u16(o + 2).toLong() shl 16)
@@ -2801,7 +2802,14 @@ object ApkAnalyzer {
             if (chunkSize <= 0 || offset + chunkSize > data.size) break
 
             if (type == 0x0001) { // RES_STRING_POOL_TYPE
-                val stringCount = u32(offset + 8).toInt()
+                // stringCount is untrusted: never size an allocation from
+                // it directly (a huge count OOMs before the loop's bounds
+                // check can break). The offsets array must fit inside this
+                // chunk (4 bytes per string), which bounds the count.
+                val stringCountLong = u32(offset + 8)
+                val maxStrings = ((chunkSize - headerSize).coerceAtLeast(0)) / 4
+                if (stringCountLong > maxStrings.toLong()) return emptyList()
+                val stringCount = stringCountLong.toInt()
                 val flags = u32(offset + 16).toInt()
                 val stringsStart = u32(offset + 20).toInt()
                 val offsetsBase = offset + headerSize

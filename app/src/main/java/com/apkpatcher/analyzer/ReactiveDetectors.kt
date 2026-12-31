@@ -6,6 +6,8 @@ import org.jf.dexlib2.iface.instruction.Instruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.instruction.ThreeRegisterInstruction
+import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction
 import org.jf.dexlib2.iface.reference.FieldReference
 import org.jf.dexlib2.iface.reference.MethodReference
 
@@ -95,8 +97,25 @@ internal fun detectReactiveFlip(
         if (ins !is ReferenceInstruction) continue
         val ref = ins.reference as? MethodReference ?: continue
         val regs = invokeArgRegisters(ins) ?: continue
-        if (regs.size < 2) continue
         val params = ref.parameterTypes.map { it.toString() }
+        // Kotlin's MutableStateFlow(value) is a static factory
+        // (StateFlowKt.MutableStateFlow), not a constructor: the value is
+        // the ONLY argument register (no receiver), so it must be checked
+        // before the >=2-register guard below.
+        val isStateFlowFactory = ref.name == "MutableStateFlow" &&
+            ref.definingClass == "Lkotlinx/coroutines/flow/StateFlowKt;" &&
+            (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
+        if (isStateFlowFactory && regs.isNotEmpty() && (classContext || stringHit)) {
+            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[0])) {
+                return true
+            }
+            if (params == listOf("Ljava/lang/Object;") &&
+                prevSgetFalseInto(instructions, i, regs[0])
+            ) {
+                return true
+            }
+        }
+        if (regs.size < 2) continue
         // Erased generics: StateFlow<Boolean>/LiveData<Boolean> take the
         // boxed Boolean as Object (sget FALSE), primitive Z forms take a
         // const 0. Both shapes are gated false sites.
@@ -196,23 +215,62 @@ internal fun detectReactiveFlip(
     return false
 }
 
+/**
+ * True when [register] provably holds a literal `0` at [index]: a
+ * const/4|16 0 load within the preceding 16 instructions (mirroring
+ * ApkAnalyzer.findZeroConstBefore), stopping at any other write to the
+ * register. A conditional const-1 load does not stop the scan — the
+ * default-false load may precede it.
+ */
 internal fun prevConstZeroInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
-    if (index <= 0) return false
-    val prev = instructions[index - 1]
-    val one = prev as? OneRegisterInstruction ?: return false
-    val narrow = prev as? NarrowLiteralInstruction ?: return false
-    return one.registerA == register &&
-        (prev.opcode == Opcode.CONST_4 || prev.opcode == Opcode.CONST_16) &&
-        narrow.narrowLiteral == 0
+    var j = index - 1
+    val floor = maxOf(0, index - 16)
+    while (j >= floor) {
+        val ins = instructions[j]
+        val one = ins as? OneRegisterInstruction
+        val narrow = ins as? NarrowLiteralInstruction
+        if (one != null && narrow != null && one.registerA == register &&
+            (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
+        ) {
+            if (narrow.narrowLiteral == 0) return true
+            // Conditional true load: keep scanning for the default false.
+        } else if (writesRegister(ins, register)) {
+            return false
+        }
+        j--
+    }
+    return false
 }
 
+/**
+ * True when [register] provably holds `Boolean.FALSE` at [index]: an
+ * sget-object FALSE within the preceding 16 instructions (mirroring
+ * ApkAnalyzer.findFalseLoadBefore), stopping at any other write to the
+ * register.
+ */
 internal fun prevSgetFalseInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
-    if (index <= 0) return false
-    val prev = instructions[index - 1]
-    val one = prev as? OneRegisterInstruction ?: return false
-    if (one.registerA != register || prev.opcode != Opcode.SGET_OBJECT) return false
-    val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
-    return ref.definingClass == BOXED_BOOLEAN && ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
+    var j = index - 1
+    val floor = maxOf(0, index - 16)
+    while (j >= floor) {
+        val ins = instructions[j]
+        val one = ins as? OneRegisterInstruction
+        if (one != null && one.registerA == register) {
+            if (ins.opcode != Opcode.SGET_OBJECT) return false
+            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+            return ref.definingClass == BOXED_BOOLEAN && ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
+        }
+        if (writesRegister(ins, register)) return false
+        j--
+    }
+    return false
+}
+
+/** True when [ins] writes [register] as its primary (registerA) destination. */
+private fun writesRegister(ins: Instruction, register: Int): Boolean = when (ins) {
+    is OneRegisterInstruction -> ins.registerA == register
+    is TwoRegisterInstruction -> ins.registerA == register
+    is ThreeRegisterInstruction -> ins.registerA == register
+    else -> false
 }
 
 internal fun storedIntoPremiumField(

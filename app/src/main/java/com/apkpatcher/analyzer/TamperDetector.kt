@@ -1,5 +1,6 @@
 package com.apkpatcher.analyzer
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jf.dexlib2.DexFileFactory
@@ -52,8 +53,11 @@ object TamperDetector {
             "\\bmessage ?digest\\b)",
         RegexOption.IGNORE_CASE
     )
+    // Bare "integrity"/"attest" substrings match unrelated strings
+    // ("data integrity", key attestation, ...); require a Play
+    // Integrity / SafetyNet context.
     private val INTEGRITY_STRING = Regex(
-        "(integrity|attest|safetynet|recaptcha)",
+        "(safetynet|recaptcha|play.?core[^\\s]*integrity|integrity[^\\s]*(manager|token|verdict|api)|device.?integrity|app.?integrity)",
         RegexOption.IGNORE_CASE
     )
     private val LICENSE_STRING = Regex(
@@ -67,8 +71,10 @@ object TamperDetector {
             "test-keys|busybox|superuser|rootbeer|rooted|daemonsu)",
         RegexOption.IGNORE_CASE
     )
+    // No bare "emulator" alternative: help text and docs mention emulators
+    // innocuously. Specific emulator fingerprints only.
     private val EMULATOR_STRING = Regex(
-        "(goldfish|ro\\.kernel\\.qemu|sdk_gphone|generic_x86|vbox86|genymotion|emulator)",
+        "(goldfish|ro\\.kernel\\.qemu|sdk_gphone|generic_x86|generic_arm64|vbox86|genymotion|qemu)",
         RegexOption.IGNORE_CASE
     )
     private val HOOK_STRING = Regex(
@@ -82,7 +88,8 @@ object TamperDetector {
             "(signature|signing|certificate|cert)[a-z0-9_]*(check|verify|valid|match|mismatch|fail|invalid)"
     )
     private val INTEGRITY_NAME = Regex(
-        "(integrity|attest|safetynet|recaptcha)",
+        "(integrity(manager|token|verdict|api|check|verify)|" +
+            "(check|verify|request|get)([a-z0-9_]*)integrity|playintegrity|safetynet|deviceintegrity|appintegrity)",
         RegexOption.IGNORE_CASE
     )
     private val LICENSE_NAME = Regex(
@@ -143,7 +150,34 @@ object TamperDetector {
         "libappguard"
     )
 
-    suspend fun detect(apk: File): List<TamperRisk> = withContext(Dispatchers.IO) { scan(apk) }
+    suspend fun detect(apk: File): List<TamperRisk> = detect(listOf(apk))
+
+    /**
+     * Bundle-aware scan: runs [scan] over the base APK *and every split*,
+     * so native protections that live only in ABI/feature splits
+     * (e.g. `libpairipcore.so` or a packer `.so` in
+     * `split_config.arm64_v8a.apk`) are found even when the base APK is
+     * clean. Results are de-duplicated by kind+location and capped the
+     * same way as single-APK scans. A failure on one file never drops
+     * the findings from the others.
+     */
+    suspend fun detect(apks: List<File>): List<TamperRisk> = withContext(Dispatchers.IO) {
+        val risks = LinkedHashMap<String, TamperRisk>()
+        for (apk in apks) {
+            val perApk = try {
+                scan(apk)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                emptyList()
+            }
+            for (risk in perApk) {
+                add(risks, risk)
+            }
+        }
+        risks.values
+            .sortedWith(compareBy<TamperRisk>({ severityRank(it.severity) }, { it.kind.name }, { it.location }))
+            .take(MAX_RISKS)
+    }
 
     private fun scan(apk: File): List<TamperRisk> {
         val risks = LinkedHashMap<String, TamperRisk>()
@@ -207,12 +241,11 @@ object TamperDetector {
         }
         if (!ApkAnalyzer.isAppOwn(cls.type, roots)) return
 
-        var packageInfoCall = false
-        var checkSignaturesCall = false
-        var signatureClassRef = false
-        var signatureFieldRef = false
-        var signatureStringInCheck = false
-        var signatureNameInCheck = false
+        // Signature evidence is correlated PER METHOD below: a
+        // getPackageInfo() call in one method plus the word "signature"
+        // in another (or a signature-ish method name elsewhere in the
+        // class) must not combine into a SIGNATURE_CHECK finding.
+        var signatureCheck = false
         var debuggerCall = false
         var execCall = false
         var fileExistsCall = false
@@ -243,9 +276,14 @@ object TamperDetector {
             ) {
                 methodNames.add(name)
             }
-            if (checkReturn && SIGNATURE_NAME.containsMatchIn(name)) {
-                signatureNameInCheck = true
-            }
+            val signatureNameInCheck = checkReturn && SIGNATURE_NAME.containsMatchIn(name)
+
+            // Per-method signature signals (see signatureCheck above).
+            var mPackageInfoCall = false
+            var mCheckSignaturesCall = false
+            var mSignatureClassRef = false
+            var mSignatureFieldRef = false
+            var mSignatureString = false
 
             val impl = method.implementation ?: continue
             val instructions = try {
@@ -261,15 +299,17 @@ object TamperDetector {
                     is StringReference -> {
                         val s = ref.string
                         if (checkReturn && SIGNATURE_STRING.containsMatchIn(s)) {
-                            signatureStringInCheck = true
+                            mSignatureString = true
                         }
+                        // No bare-"su" trigger: the two-letter string is
+                        // far too ambiguous (abbreviations, UI text); the
+                        // ROOT_STRING paths above are the real signal.
                         if (SIGNATURE_STRING.containsMatchIn(s) ||
                             INTEGRITY_STRING.containsMatchIn(s) ||
                             LICENSE_STRING.containsMatchIn(s) ||
                             ROOT_STRING.containsMatchIn(s) ||
                             EMULATOR_STRING.containsMatchIn(s) ||
-                            HOOK_STRING.containsMatchIn(s) ||
-                            s.equals("su", ignoreCase = true)
+                            HOOK_STRING.containsMatchIn(s)
                         ) {
                             if (stringHits.size < 8) stringHits.add(s)
                         }
@@ -282,13 +322,13 @@ object TamperDetector {
                             dc == "Landroid/content/pm/PackageManager;" &&
                                 n in PACKAGE_SIGNATURE_METHODS -> {
                                 if (checkReturn) {
-                                    if (n == "checkSignatures") checkSignaturesCall = true
-                                    packageInfoCall = true
+                                    if (n == "checkSignatures") mCheckSignaturesCall = true
+                                    mPackageInfoCall = true
                                 }
                                 methodRefs.add("PackageManager.$n")
                             }
                             dc == "Landroid/content/pm/Signature;" -> {
-                                if (checkReturn) signatureClassRef = true
+                                if (checkReturn) mSignatureClassRef = true
                                 methodRefs.add("Signature.$n")
                             }
                             dc == "Landroid/os/Debug;" &&
@@ -334,7 +374,7 @@ object TamperDetector {
                         if (dc == "Landroid/content/pm/PackageInfo;" &&
                             (n == "signatures" || n == "signingInfo")
                         ) {
-                            if (checkReturn) signatureFieldRef = true
+                            if (checkReturn) mSignatureFieldRef = true
                             fieldRefs.add("PackageInfo.$n")
                         }
                         if (dc == "Landroid/os/Build;" && n in BUILD_FIELDS) {
@@ -344,19 +384,26 @@ object TamperDetector {
                         if (dc == "Landroid/content/pm/PackageManager;" &&
                             (n == "GET_SIGNATURES" || n == "GET_SIGNING_CERTIFICATES")
                         ) {
-                            if (checkReturn) signatureFieldRef = true
+                            if (checkReturn) mSignatureFieldRef = true
                             fieldRefs.add("PackageManager.$n")
                         }
                     }
                 }
             }
+
+            // Per-method correlation: strong signature signals count on
+            // their own; a bare getPackageInfo() only counts when THIS
+            // method also carries signature evidence (string or name).
+            if (mCheckSignaturesCall || mSignatureClassRef || mSignatureFieldRef ||
+                (mPackageInfoCall && (mSignatureString || signatureNameInCheck))
+            ) {
+                signatureCheck = true
+            }
         }
 
         val integrityString = stringHits.any { INTEGRITY_STRING.containsMatchIn(it) }
         val licenseString = stringHits.any { LICENSE_STRING.containsMatchIn(it) }
-        val rootString = stringHits.any {
-            ROOT_STRING.containsMatchIn(it) || it.equals("su", ignoreCase = true)
-        }
+        val rootString = stringHits.any { ROOT_STRING.containsMatchIn(it) }
         val emulatorString = stringHits.any { EMULATOR_STRING.containsMatchIn(it) }
         val hookString = stringHits.any { HOOK_STRING.containsMatchIn(it) }
 
@@ -374,8 +421,6 @@ object TamperDetector {
         methodNames.take(2).forEach { evidence.add("method $it") }
         if (evidence.isEmpty()) evidence.add("class $dotted")
 
-        val signatureCheck = checkSignaturesCall || signatureClassRef || signatureFieldRef ||
-            (packageInfoCall && (signatureStringInCheck || signatureNameInCheck))
         if (signatureCheck) {
             add(risks, makeRisk(TamperRisk.Kind.SIGNATURE_CHECK, dotted, evidence))
         }

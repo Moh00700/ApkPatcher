@@ -2049,19 +2049,17 @@ class ScannerViewModel @Inject constructor(
     }
 
     private suspend fun detectTamper(apks: List<File>): List<TamperRisk> {
-        val out = LinkedHashMap<String, TamperRisk>()
-        for (apk in apks) {
-            try {
-                for (risk in TamperDetector.detect(apk)) {
-                    out.putIfAbsent("${risk.kind}|${risk.location}", risk)
-                }
-            } catch (e: Throwable) {
-                if (e is CancellationException) throw e
-                // Tamper detection is advisory; never fail the scan.
-                Log.w("ApkPatcher", "Tamper detection failed for ${apk.name}", e)
-            }
+        // Bundle-aware: TamperDetector scans the base APK and every split
+        // (native packer/cert libs often live only in ABI splits).
+        val risks = try {
+            TamperDetector.detect(apks)
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            // Tamper detection is advisory; never fail the scan.
+            Log.w("ApkPatcher", "Tamper detection failed", e)
+            emptyList()
         }
-        return out.values
+        return risks
             .sortedWith(compareBy<TamperRisk>({ it.severity.ordinal }, { it.kind.ordinal }, { it.location }))
             .take(12)
     }

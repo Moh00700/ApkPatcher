@@ -1,6 +1,7 @@
 package com.apkpatcher.analyzer
 
 import org.jf.dexlib2.Opcode
+import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
@@ -11,6 +12,7 @@ import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
 import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
 import org.jf.dexlib2.immutable.reference.ImmutableStringReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -107,6 +109,84 @@ class InvokeRegistersTest {
         }
         assertTrue(ReactiveDetectors.detectReactiveFlip(layout(rangeForm = false), classContext = false))
         assertTrue(ReactiveDetectors.detectReactiveFlip(layout(rangeForm = true), classContext = false))
+    }
+
+    @Test
+    fun stateFlowKtFactoryIsDetectedAsReactiveFlip() {
+        // Kotlin MutableStateFlow(false) compiles to the static factory
+        // StateFlowKt.MutableStateFlow(Object) with Boolean.FALSE in the
+        // single argument register — no <init>, no receiver.
+        val instructions: List<Instruction> = listOf(
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT, 1,
+                ImmutableFieldReference("Ljava/lang/Boolean;", "FALSE", "Ljava/lang/Boolean;")
+            ),
+            BuilderInstruction35c(
+                Opcode.INVOKE_STATIC, 1, 1, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lkotlinx/coroutines/flow/StateFlowKt;", "MutableStateFlow",
+                    listOf("Ljava/lang/Object;"), "Lkotlinx/coroutines/flow/MutableStateFlow;"
+                )
+            )
+        )
+        assertTrue(
+            ReactiveDetectors.detectReactiveFlip(instructions, classContext = true)
+        )
+    }
+
+    @Test
+    fun reactiveFlipLookbackSpansInterveningInstructions() {
+        // const 0 into the value register three instructions before the
+        // setValue call: the old 1-instruction lookback missed this.
+        fun layout(withGap: Boolean): List<Instruction> {
+            val setValue = ImmutableMethodReference(
+                "Landroidx/lifecycle/MutableLiveData;", "setValue", listOf("Z"), "V"
+            )
+            val out = ArrayList<Instruction>()
+            out.add(
+                BuilderInstruction22c(
+                    Opcode.IGET_OBJECT, 2, 0,
+                    ImmutableFieldReference(
+                        "Ltest/Holder;", "premiumLiveData", "Landroidx/lifecycle/LiveData;"
+                    )
+                )
+            )
+            out.add(BuilderInstruction11n(Opcode.CONST_4, 3, 0))
+            if (withGap) {
+                out.add(BuilderInstruction10x(Opcode.NOP))
+                out.add(BuilderInstruction10x(Opcode.NOP))
+                out.add(BuilderInstruction10x(Opcode.NOP))
+            }
+            out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 2, 3, 0, 0, 0, setValue))
+            return out
+        }
+        assertTrue(ReactiveDetectors.detectReactiveFlip(layout(withGap = true), classContext = false))
+    }
+
+    @Test
+    fun reactiveFlipLookbackStopsAtOverwrite() {
+        // const 0 is overwritten by sget TRUE before the call: the value
+        // provably does not come from the false load any more.
+        val setValue = ImmutableMethodReference(
+            "Landroidx/lifecycle/MutableLiveData;", "setValue", listOf("Z"), "V"
+        )
+        val instructions: List<Instruction> = listOf(
+            BuilderInstruction22c(
+                Opcode.IGET_OBJECT, 2, 0,
+                ImmutableFieldReference(
+                    "Ltest/Holder;", "premiumLiveData", "Landroidx/lifecycle/LiveData;"
+                )
+            ),
+            BuilderInstruction11n(Opcode.CONST_4, 3, 0),
+            BuilderInstruction21c(
+                Opcode.SGET_OBJECT, 3,
+                ImmutableFieldReference("Ljava/lang/Boolean;", "TRUE", "Ljava/lang/Boolean;")
+            ),
+            BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 2, 3, 0, 0, 0, setValue)
+        )
+        assertFalse(
+            ReactiveDetectors.detectReactiveFlip(instructions, classContext = false)
+        )
     }
 
     @Test
