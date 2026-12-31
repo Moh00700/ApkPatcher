@@ -1420,6 +1420,23 @@ object ApkAnalyzer {
                             }
                         )
                     }
+                    // Room @Query boolean queries (including generated _Impl
+                    // dispatchers inheriting the annotation): label the
+                    // storage backend so the report/UI can show Room, and
+                    // keep the generic annotation-gate patching path.
+                    val roomQueryGate = annotationGate && annotationHit != null &&
+                        (StringResolution.annotationStrings(method) +
+                            inheritedAnnotationStrings(
+                                classType, method, superTypes, annotationBySignature
+                            )).any { it.contains("androidx.room.Query") }
+                    if (roomQueryGate) {
+                        if (storageBackend == null) storageBackend = "Room"
+                        if (evidence.size < 6) {
+                            evidence.add(
+                                "Room @Query boolean query \"${annotationHit?.take(48).orEmpty()}\""
+                            )
+                        }
+                    }
 
                     // Feature-flag / remote-config SDK boolean wrapper over a premium key.
                     val featureFlagKey = if (couldFeatureFlagSdk && hasFeatureFlagCall) {
@@ -1857,6 +1874,22 @@ object ApkAnalyzer {
                         revenueCatTouch || adaptyTouch ||
                         buildConfigGate || lazyGate || fieldGetterCandidate
                     if (!directEvidence && candidates.size >= MAX_CANDIDATES) continue
+
+                    // Generated protobuf messages (Proto DataStore payloads):
+                    // boolean getters and fluent builder setters already flow
+                    // through the strong-name / setterForce paths above; label
+                    // the backend so findings read as Proto DataStore.
+                    val protoGenerated =
+                        classSuper[classType]?.contains("GeneratedMessage") == true
+                    if (protoGenerated && storageBackend == null) {
+                        storageBackend = "Proto DataStore"
+                    }
+                    if (protoGenerated && (isBoolRet || setterForce) && evidence.size < 6) {
+                        evidence.add(
+                            "protobuf generated " +
+                                if (isBoolRet) "getter" else "builder setter"
+                        )
+                    }
 
                     // Body analysis is only needed for actual candidates; running
                     // it on every method (including tiny helpers) dominated scan

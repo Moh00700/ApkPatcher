@@ -84,8 +84,9 @@ object LuaGatePatcher {
             val idAfter = "(?![A-Za-z0-9_])"
             val idBefore = "(?<![A-Za-z0-9_.])"
             val call = "(?:\\s*\\(\\s*\\))?"
-            // Optional `self.` / `obj.` / `a.b:` prefix on a field or method.
-            val prefix = "(?:[A-Za-z_][A-Za-z0-9_]*\\s*[.:]\\s*)?"
+            // Optional dotted/colon chain prefix on a field or method
+            // (`self.`, `obj.`, `state.user.`, `a.b:`).
+            val prefix = "(?:[A-Za-z_][A-Za-z0-9_]*(?:\\s*[.:]\\s*[A-Za-z_][A-Za-z0-9_]*)*\\s*[.:]\\s*)?"
             val target = "$prefix$esc$idAfter$call"
             val details = ArrayList<String>()
 
@@ -97,6 +98,17 @@ object LuaGatePatcher {
             if (rFn != null) {
                 totalEdits += rFn
                 details.add("function $token() return false → true ×$rFn")
+            }
+
+            // 1b. Anonymous-function gate: `gate = function() return false end`
+            // (also table fields: `{ gate = function() return false end }`).
+            val anonFn = Regex(
+                "((?:local\\s+)?$prefix$esc$idAfter\\s*=\\s*function\\s*\\(\\s*\\)\\s*return\\s+)false$idAfter"
+            )
+            val rAnon = replaceCode(buffer, anonFn) { m -> m.groupValues[1] + "true" }
+            if (rAnon != null) {
+                totalEdits += rAnon
+                details.add("$token = function() return false → true ×$rAnon")
             }
 
             // 2. Comparisons against boolean literals in any expression.
@@ -219,7 +231,10 @@ object LuaGatePatcher {
                 while (i < n) {
                     val ch = text[i]
                     if (ch == '\\' && i + 1 < n) {
-                        i += 2
+                        // Line continuation inside the string: \<LF> and
+                        // \<CRLF> do not terminate it — skip the whole
+                        // sequence so the mask stays aligned with the string.
+                        i += if (text[i + 1] == '\r' && i + 2 < n && text[i + 2] == '\n') 3 else 2
                         continue
                     }
                     if (ch == c) {

@@ -610,6 +610,120 @@ class ManifestRenamerTest {
         assertTrue(renamed.contentEquals(manifest))
     }
 
+    @Test
+    fun renamePackageRewritesProviderAuthoritiesAndPermissionNames() {
+        // Clone installs must not collide with the original app's
+        // provider authorities or custom permission names.
+        val manifest = syntheticCloneManifest()
+        val renamed = ManifestRenamer.renamePackage(manifest, "com.example.newclone")
+        val text = String(renamed, Charsets.ISO_8859_1)
+        assertEquals(
+            "com.example.newclone",
+            ManifestRenamer.manifestIdentity(renamed)?.packageName
+        )
+        assertTrue(text.contains("com.example.newclone.fileprovider"))
+        assertTrue(text.contains("com.example.newclone.auth2"))
+        assertTrue(text.contains("other.auth"))
+        assertTrue(text.contains("org.other.provider"))
+        assertTrue(text.contains("com.example.newclone.permission.C2D_MESSAGE"))
+        assertTrue(text.contains("com.example.newclone.DYNAMIC_PERMISSION"))
+    }
+
+    /**
+     * Binary manifest (UTF-8 pool) with uses-permission, two providers and
+     * a permission element rooted at com.example.old, for clone tests.
+     */
+    private fun syntheticCloneManifest(): ByteArray {
+        val strings = ArrayList<String>()
+        fun idx(s: String): Int {
+            val existing = strings.indexOf(s)
+            if (existing >= 0) return existing
+            strings.add(s)
+            return strings.size - 1
+        }
+        val uri = idx("http://schemas.android.com/apk/res/android")
+        val manifestEl = idx("manifest")
+        val packageAttr = idx("package")
+        val oldPkg = idx("com.example.old")
+        val usesPermEl = idx("uses-permission")
+        val nameAttr = idx("name")
+        val permName = idx("com.example.old.permission.C2D_MESSAGE")
+        val providerEl = idx("provider")
+        val authAttr = idx("authorities")
+        val auth1 = idx("com.example.old.fileprovider;com.example.old.auth2;other.auth")
+        val auth2 = idx("org.other.provider")
+        val permEl = idx("permission")
+        val dynPerm = idx("com.example.old.DYNAMIC_PERMISSION")
+        val appEl = idx("application")
+
+        val poolData = ByteArrayOutputStream()
+        val offsets = IntArray(strings.size)
+        for ((i, s) in strings.withIndex()) {
+            offsets[i] = poolData.size()
+            val data = s.toByteArray(Charsets.UTF_8)
+            check(data.size < 0x80 && s.length < 0x80)
+            poolData.write(data.size)
+            poolData.write(data.size)
+            poolData.write(data)
+            poolData.write(0)
+            while (poolData.size() % 4 != 0) poolData.write(0)
+        }
+        val stringsStart = 28 + strings.size * 4
+        val poolSize = stringsStart + poolData.size()
+        val pool = ByteArray(poolSize)
+        putU16(pool, 0, 0x0001); putU16(pool, 2, 28); putU32(pool, 4, poolSize)
+        putU32(pool, 8, strings.size); putU32(pool, 12, 0); putU32(pool, 16, 0x100)
+        putU32(pool, 20, stringsStart); putU32(pool, 24, 0)
+        for (i in strings.indices) putU32(pool, 28 + i * 4, offsets[i])
+        poolData.toByteArray().copyInto(pool, stringsStart)
+
+        fun startElement(nameIndex: Int, attrs: List<IntArray>): ByteArray {
+            val b = ByteArray(36 + 20 * attrs.size)
+            putU16(b, 0, 0x0102); putU16(b, 2, 16); putU32(b, 4, b.size)
+            putU32(b, 8, 1); putU32(b, 16, -1); putU32(b, 20, nameIndex)
+            putU16(b, 24, 20); putU16(b, 26, 20); putU16(b, 28, attrs.size)
+            attrs.forEachIndexed { i, a ->
+                val p = 36 + i * 20
+                putU32(b, p, a[0]); putU32(b, p + 4, a[1]); putU32(b, p + 8, a[2])
+                putU16(b, p + 12, 8); b[p + 15] = 3
+                putU32(b, p + 16, a[4])
+            }
+            return b
+        }
+        fun endElement(nameIndex: Int): ByteArray {
+            val b = ByteArray(24)
+            putU16(b, 0, 0x0103); putU16(b, 2, 16); putU32(b, 4, 24)
+            putU32(b, 16, -1); putU32(b, 20, nameIndex)
+            return b
+        }
+        fun attr(ns: Int, name: Int, value: Int) = intArrayOf(ns, name, value, 3, value)
+
+        val chunks = ArrayList<ByteArray>()
+        chunks.add(pool)
+        chunks.add(startElement(manifestEl, listOf(attr(-1, packageAttr, oldPkg))))
+        chunks.add(startElement(usesPermEl, listOf(attr(uri, nameAttr, permName))))
+        chunks.add(endElement(usesPermEl))
+        chunks.add(startElement(providerEl, listOf(attr(uri, authAttr, auth1))))
+        chunks.add(endElement(providerEl))
+        chunks.add(startElement(providerEl, listOf(attr(uri, authAttr, auth2))))
+        chunks.add(endElement(providerEl))
+        chunks.add(startElement(permEl, listOf(attr(uri, nameAttr, dynPerm))))
+        chunks.add(endElement(permEl))
+        chunks.add(startElement(appEl, emptyList()))
+        chunks.add(endElement(appEl))
+        chunks.add(endElement(manifestEl))
+
+        val total = 8 + chunks.sumOf { it.size }
+        val out = ByteArray(total)
+        putU16(out, 0, 0x0003); putU16(out, 2, 8); putU32(out, 4, total)
+        var pos = 8
+        for (chunk in chunks) {
+            chunk.copyInto(out, pos)
+            pos += chunk.size
+        }
+        return out
+    }
+
     // PackageManager.getPackageArchiveInfo returns null for every split
     // APK, so split outputs are verified with this direct binary reader
     // instead. A split manifest has no `package` attribute and must still

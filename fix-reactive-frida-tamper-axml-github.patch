@@ -1,0 +1,962 @@
+diff --git a/app/src/main/java/com/apkpatcher/ScannerViewModel.kt b/app/src/main/java/com/apkpatcher/ScannerViewModel.kt
+index ac2a921..41c77f2 100644
+--- a/app/src/main/java/com/apkpatcher/ScannerViewModel.kt
++++ b/app/src/main/java/com/apkpatcher/ScannerViewModel.kt
+@@ -2049,19 +2049,17 @@ class ScannerViewModel @Inject constructor(
+     }
+ 
+     private suspend fun detectTamper(apks: List<File>): List<TamperRisk> {
+-        val out = LinkedHashMap<String, TamperRisk>()
+-        for (apk in apks) {
+-            try {
+-                for (risk in TamperDetector.detect(apk)) {
+-                    out.putIfAbsent("${risk.kind}|${risk.location}", risk)
+-                }
+-            } catch (e: Throwable) {
+-                if (e is CancellationException) throw e
+-                // Tamper detection is advisory; never fail the scan.
+-                Log.w("ApkPatcher", "Tamper detection failed for ${apk.name}", e)
+-            }
++        // Bundle-aware: TamperDetector scans the base APK and every split
++        // (native packer/cert libs often live only in ABI splits).
++        val risks = try {
++            TamperDetector.detect(apks)
++        } catch (e: Throwable) {
++            if (e is CancellationException) throw e
++            // Tamper detection is advisory; never fail the scan.
++            Log.w("ApkPatcher", "Tamper detection failed", e)
++            emptyList()
+         }
+-        return out.values
++        return risks
+             .sortedWith(compareBy<TamperRisk>({ it.severity.ordinal }, { it.kind.ordinal }, { it.location }))
+             .take(12)
+     }
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/AnalyzerPatterns.kt b/app/src/main/java/com/apkpatcher/analyzer/AnalyzerPatterns.kt
+index 68878fd..d1c29e9 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/AnalyzerPatterns.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/AnalyzerPatterns.kt
+@@ -66,7 +66,12 @@ internal val NON_APP_PACKAGES = listOf(
+         "com.pangle.", "com.tencent.", "com.adjust.", "com.appsflyer.", "com.onesignal.",
+         "com.amplitude.", "com.mixpanel.", "com.segment.", "com.braze.", "com.clevertap.",
+         "com.sentry.", "io.sentry.", "com.bugsnag.", "com.crashlytics.", "com.flurry.",
+-        "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.", "com.github.",
++        "com.huawei.", "com.bumptech.", "com.airbnb.", "com.jakewharton.",
++        // Deliberately no "com.github.": countless open-source apps use
++        // com.github.<author>.<app> as their own applicationId, so a
++        // blanket prefix marks the app's own code as third-party.
++        // GitHub-hosted libraries in normal apps are still excluded by
++        // app-root matching (isAppOwn), not by this list.
+         "com.iab.", "com.bykv.", "com.pgl.", "com.apm.", "org.chromium.",
+         "dagger.", "io.reactivex.", "org.reactivestreams.", "org.greenrobot."
+     )
+@@ -201,7 +206,8 @@ internal val LIBRARY_PREFIXES = listOf(
+         "Lcom/onesignal/", "Lcom/amplitude/", "Lcom/mixpanel/", "Lcom/segment/",
+         "Lcom/braze/", "Lcom/clevertap/", "Lcom/sentry/", "Lio/sentry/",
+         "Lcom/bugsnag/", "Lcom/crashlytics/", "Lcom/flurry/", "Lcom/huawei/",
+-        "Lcom/bumptech/", "Lcom/airbnb/", "Lcom/jakewharton/", "Lcom/github/",
++        "Lcom/bumptech/", "Lcom/airbnb/", "Lcom/jakewharton/",
++        // Deliberately no "Lcom/github/" (see NON_APP_PACKAGES above).
+         "Ldagger/", "Lio/reactivex/", "Lorg/reactivestreams/", "Lorg/greenrobot/",
+         // Large ad-mediation / measurement SDKs whose class counts can rival
+         // the app's own code (e.g. Lumii ships ~425 com/iab classes vs ~472
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+index 1467e17..72d7f21 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+@@ -2783,7 +2783,8 @@ object ApkAnalyzer {
+         return null
+     }
+ 
+-    private fun parseStringPool(data: ByteArray): List<String> {
++    // Internal for direct regression tests of the untrusted-count guard.
++    internal fun parseStringPool(data: ByteArray): List<String> {
+         fun u8(o: Int) = data[o].toInt() and 0xFF
+         fun u16(o: Int) = u8(o) or (u8(o + 1) shl 8)
+         fun u32(o: Int): Long = u16(o).toLong() or (u16(o + 2).toLong() shl 16)
+@@ -2801,7 +2802,14 @@ object ApkAnalyzer {
+             if (chunkSize <= 0 || offset + chunkSize > data.size) break
+ 
+             if (type == 0x0001) { // RES_STRING_POOL_TYPE
+-                val stringCount = u32(offset + 8).toInt()
++                // stringCount is untrusted: never size an allocation from
++                // it directly (a huge count OOMs before the loop's bounds
++                // check can break). The offsets array must fit inside this
++                // chunk (4 bytes per string), which bounds the count.
++                val stringCountLong = u32(offset + 8)
++                val maxStrings = ((chunkSize - headerSize).coerceAtLeast(0)) / 4
++                if (stringCountLong > maxStrings.toLong()) return emptyList()
++                val stringCount = stringCountLong.toInt()
+                 val flags = u32(offset + 16).toInt()
+                 val stringsStart = u32(offset + 20).toInt()
+                 val offsetsBase = offset + headerSize
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/FridaHookGenerator.kt b/app/src/main/java/com/apkpatcher/analyzer/FridaHookGenerator.kt
+index 4dc70cb..fde38d9 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/FridaHookGenerator.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/FridaHookGenerator.kt
+@@ -26,7 +26,10 @@ object FridaHookGenerator {
+             appendLine("// ${result.type} · ${result.confidence}% confidence — for manual runtime hooking on a device you own.")
+             appendLine("Java.perform(function () {")
+             appendLine("  var clazz = Java.use(\"$className\");")
+-            appendLine("  clazz.$methodName$overload.implementation = function ($args) {")
++            // Bracket access, not dot notation: R8-obfuscated names may
++            // contain '-' or be JS keywords (in/do/for/...), which are
++            // invalid (or worse, silently wrong) after a dot.
++            appendLine("  clazz[\"${jsStringContent(methodName)}\"]$overload.implementation = function ($args) {")
+             appendLine(body)
+             appendLine("  };")
+             appendLine("});")
+@@ -58,8 +61,14 @@ object FridaHookGenerator {
+             else ->
+                 "        return \"\";"
+         }
++        // Sealed tiers: the premium constant is a singleton field on the
++        // declaring subclass (e.g. MemberStatus$Patron.INSTANCE), not a
++        // field of the sealed return type itself.
++        result.enumDeclaringClass != null && result.enumFieldName != null &&
++            result.returnType.startsWith("L") ->
++            "        return Java.use(\"${dottedType(result.enumDeclaringClass)}\")[\"${jsStringContent(result.enumFieldName)}\"].value;"
+         result.enumConstant != null && result.returnType.startsWith("L") ->
+-            "        return Java.use(\"${dottedType(result.returnType)}\").${result.enumConstant}.value;"
++            "        return Java.use(\"${dottedType(result.returnType)}\")[\"${jsStringContent(result.enumConstant)}\"].value;"
+         else ->
+             "        return null;"
+     }
+@@ -74,6 +83,20 @@ object FridaHookGenerator {
+     private fun dottedType(internalType: String): String =
+         internalType.removePrefix("L").removeSuffix(";").replace('/', '.')
+ 
++    /** Escapes a value for embedding inside a double-quoted JS string literal. */
++    private fun jsStringContent(value: String): String = buildString {
++        for (ch in value) {
++            when (ch) {
++                '\\' -> append("\\\\")
++                '"' -> append("\\\"")
++                '\n' -> append("\\n")
++                '\r' -> append("\\r")
++                '\t' -> append("\\t")
++                else -> append(ch)
++            }
++        }
++    }
++
+     private fun signatureMethodName(signature: String): String {
+         val afterArrow = signature.substringAfter("->", signature)
+         return afterArrow.substringBefore("(", afterArrow)
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt b/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt
+index 595200c..d62a134 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt
+@@ -6,6 +6,8 @@ import org.jf.dexlib2.iface.instruction.Instruction
+ import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+ import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
+ import org.jf.dexlib2.iface.instruction.ReferenceInstruction
++import org.jf.dexlib2.iface.instruction.ThreeRegisterInstruction
++import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction
+ import org.jf.dexlib2.iface.reference.FieldReference
+ import org.jf.dexlib2.iface.reference.MethodReference
+ 
+@@ -95,8 +97,25 @@ internal fun detectReactiveFlip(
+         if (ins !is ReferenceInstruction) continue
+         val ref = ins.reference as? MethodReference ?: continue
+         val regs = invokeArgRegisters(ins) ?: continue
+-        if (regs.size < 2) continue
+         val params = ref.parameterTypes.map { it.toString() }
++        // Kotlin's MutableStateFlow(value) is a static factory
++        // (StateFlowKt.MutableStateFlow), not a constructor: the value is
++        // the ONLY argument register (no receiver), so it must be checked
++        // before the >=2-register guard below.
++        val isStateFlowFactory = ref.name == "MutableStateFlow" &&
++            ref.definingClass == "Lkotlinx/coroutines/flow/StateFlowKt;" &&
++            (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
++        if (isStateFlowFactory && regs.isNotEmpty() && (classContext || stringHit)) {
++            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[0])) {
++                return true
++            }
++            if (params == listOf("Ljava/lang/Object;") &&
++                prevSgetFalseInto(instructions, i, regs[0])
++            ) {
++                return true
++            }
++        }
++        if (regs.size < 2) continue
+         // Erased generics: StateFlow<Boolean>/LiveData<Boolean> take the
+         // boxed Boolean as Object (sget FALSE), primitive Z forms take a
+         // const 0. Both shapes are gated false sites.
+@@ -196,23 +215,62 @@ internal fun detectReactiveFlip(
+     return false
+ }
+ 
++/**
++ * True when [register] provably holds a literal `0` at [index]: a
++ * const/4|16 0 load within the preceding 16 instructions (mirroring
++ * ApkAnalyzer.findZeroConstBefore), stopping at any other write to the
++ * register. A conditional const-1 load does not stop the scan — the
++ * default-false load may precede it.
++ */
+ internal fun prevConstZeroInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
+-    if (index <= 0) return false
+-    val prev = instructions[index - 1]
+-    val one = prev as? OneRegisterInstruction ?: return false
+-    val narrow = prev as? NarrowLiteralInstruction ?: return false
+-    return one.registerA == register &&
+-        (prev.opcode == Opcode.CONST_4 || prev.opcode == Opcode.CONST_16) &&
+-        narrow.narrowLiteral == 0
++    var j = index - 1
++    val floor = maxOf(0, index - 16)
++    while (j >= floor) {
++        val ins = instructions[j]
++        val one = ins as? OneRegisterInstruction
++        val narrow = ins as? NarrowLiteralInstruction
++        if (one != null && narrow != null && one.registerA == register &&
++            (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16)
++        ) {
++            if (narrow.narrowLiteral == 0) return true
++            // Conditional true load: keep scanning for the default false.
++        } else if (writesRegister(ins, register)) {
++            return false
++        }
++        j--
++    }
++    return false
+ }
+ 
++/**
++ * True when [register] provably holds `Boolean.FALSE` at [index]: an
++ * sget-object FALSE within the preceding 16 instructions (mirroring
++ * ApkAnalyzer.findFalseLoadBefore), stopping at any other write to the
++ * register.
++ */
+ internal fun prevSgetFalseInto(instructions: List<Instruction>, index: Int, register: Int): Boolean {
+-    if (index <= 0) return false
+-    val prev = instructions[index - 1]
+-    val one = prev as? OneRegisterInstruction ?: return false
+-    if (one.registerA != register || prev.opcode != Opcode.SGET_OBJECT) return false
+-    val ref = (prev as? ReferenceInstruction)?.reference as? FieldReference ?: return false
+-    return ref.definingClass == BOXED_BOOLEAN && ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
++    var j = index - 1
++    val floor = maxOf(0, index - 16)
++    while (j >= floor) {
++        val ins = instructions[j]
++        val one = ins as? OneRegisterInstruction
++        if (one != null && one.registerA == register) {
++            if (ins.opcode != Opcode.SGET_OBJECT) return false
++            val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference ?: return false
++            return ref.definingClass == BOXED_BOOLEAN && ref.name == "FALSE" && ref.type == BOXED_BOOLEAN
++        }
++        if (writesRegister(ins, register)) return false
++        j--
++    }
++    return false
++}
++
++/** True when [ins] writes [register] as its primary (registerA) destination. */
++private fun writesRegister(ins: Instruction, register: Int): Boolean = when (ins) {
++    is OneRegisterInstruction -> ins.registerA == register
++    is TwoRegisterInstruction -> ins.registerA == register
++    is ThreeRegisterInstruction -> ins.registerA == register
++    else -> false
+ }
+ 
+ internal fun storedIntoPremiumField(
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt b/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt
+index deac465..139db60 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt
+@@ -1,5 +1,6 @@
+ package com.apkpatcher.analyzer
+ 
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+ import org.jf.dexlib2.DexFileFactory
+@@ -52,8 +53,11 @@ object TamperDetector {
+             "\\bmessage ?digest\\b)",
+         RegexOption.IGNORE_CASE
+     )
++    // Bare "integrity"/"attest" substrings match unrelated strings
++    // ("data integrity", key attestation, ...); require a Play
++    // Integrity / SafetyNet context.
+     private val INTEGRITY_STRING = Regex(
+-        "(integrity|attest|safetynet|recaptcha)",
++        "(safetynet|recaptcha|play.?core[^\\s]*integrity|integrity[^\\s]*(manager|token|verdict|api)|device.?integrity|app.?integrity)",
+         RegexOption.IGNORE_CASE
+     )
+     private val LICENSE_STRING = Regex(
+@@ -67,8 +71,10 @@ object TamperDetector {
+             "test-keys|busybox|superuser|rootbeer|rooted|daemonsu)",
+         RegexOption.IGNORE_CASE
+     )
++    // No bare "emulator" alternative: help text and docs mention emulators
++    // innocuously. Specific emulator fingerprints only.
+     private val EMULATOR_STRING = Regex(
+-        "(goldfish|ro\\.kernel\\.qemu|sdk_gphone|generic_x86|vbox86|genymotion|emulator)",
++        "(goldfish|ro\\.kernel\\.qemu|sdk_gphone|generic_x86|generic_arm64|vbox86|genymotion|qemu)",
+         RegexOption.IGNORE_CASE
+     )
+     private val HOOK_STRING = Regex(
+@@ -82,7 +88,8 @@ object TamperDetector {
+             "(signature|signing|certificate|cert)[a-z0-9_]*(check|verify|valid|match|mismatch|fail|invalid)"
+     )
+     private val INTEGRITY_NAME = Regex(
+-        "(integrity|attest|safetynet|recaptcha)",
++        "(integrity(manager|token|verdict|api|check|verify)|" +
++            "(check|verify|request|get)([a-z0-9_]*)integrity|playintegrity|safetynet|deviceintegrity|appintegrity)",
+         RegexOption.IGNORE_CASE
+     )
+     private val LICENSE_NAME = Regex(
+@@ -143,7 +150,34 @@ object TamperDetector {
+         "libappguard"
+     )
+ 
+-    suspend fun detect(apk: File): List<TamperRisk> = withContext(Dispatchers.IO) { scan(apk) }
++    suspend fun detect(apk: File): List<TamperRisk> = detect(listOf(apk))
++
++    /**
++     * Bundle-aware scan: runs [scan] over the base APK *and every split*,
++     * so native protections that live only in ABI/feature splits
++     * (e.g. `libpairipcore.so` or a packer `.so` in
++     * `split_config.arm64_v8a.apk`) are found even when the base APK is
++     * clean. Results are de-duplicated by kind+location and capped the
++     * same way as single-APK scans. A failure on one file never drops
++     * the findings from the others.
++     */
++    suspend fun detect(apks: List<File>): List<TamperRisk> = withContext(Dispatchers.IO) {
++        val risks = LinkedHashMap<String, TamperRisk>()
++        for (apk in apks) {
++            val perApk = try {
++                scan(apk)
++            } catch (t: Throwable) {
++                if (t is CancellationException) throw t
++                emptyList()
++            }
++            for (risk in perApk) {
++                add(risks, risk)
++            }
++        }
++        risks.values
++            .sortedWith(compareBy<TamperRisk>({ severityRank(it.severity) }, { it.kind.name }, { it.location }))
++            .take(MAX_RISKS)
++    }
+ 
+     private fun scan(apk: File): List<TamperRisk> {
+         val risks = LinkedHashMap<String, TamperRisk>()
+@@ -207,12 +241,11 @@ object TamperDetector {
+         }
+         if (!ApkAnalyzer.isAppOwn(cls.type, roots)) return
+ 
+-        var packageInfoCall = false
+-        var checkSignaturesCall = false
+-        var signatureClassRef = false
+-        var signatureFieldRef = false
+-        var signatureStringInCheck = false
+-        var signatureNameInCheck = false
++        // Signature evidence is correlated PER METHOD below: a
++        // getPackageInfo() call in one method plus the word "signature"
++        // in another (or a signature-ish method name elsewhere in the
++        // class) must not combine into a SIGNATURE_CHECK finding.
++        var signatureCheck = false
+         var debuggerCall = false
+         var execCall = false
+         var fileExistsCall = false
+@@ -243,9 +276,14 @@ object TamperDetector {
+             ) {
+                 methodNames.add(name)
+             }
+-            if (checkReturn && SIGNATURE_NAME.containsMatchIn(name)) {
+-                signatureNameInCheck = true
+-            }
++            val signatureNameInCheck = checkReturn && SIGNATURE_NAME.containsMatchIn(name)
++
++            // Per-method signature signals (see signatureCheck above).
++            var mPackageInfoCall = false
++            var mCheckSignaturesCall = false
++            var mSignatureClassRef = false
++            var mSignatureFieldRef = false
++            var mSignatureString = false
+ 
+             val impl = method.implementation ?: continue
+             val instructions = try {
+@@ -261,15 +299,17 @@ object TamperDetector {
+                     is StringReference -> {
+                         val s = ref.string
+                         if (checkReturn && SIGNATURE_STRING.containsMatchIn(s)) {
+-                            signatureStringInCheck = true
++                            mSignatureString = true
+                         }
++                        // No bare-"su" trigger: the two-letter string is
++                        // far too ambiguous (abbreviations, UI text); the
++                        // ROOT_STRING paths above are the real signal.
+                         if (SIGNATURE_STRING.containsMatchIn(s) ||
+                             INTEGRITY_STRING.containsMatchIn(s) ||
+                             LICENSE_STRING.containsMatchIn(s) ||
+                             ROOT_STRING.containsMatchIn(s) ||
+                             EMULATOR_STRING.containsMatchIn(s) ||
+-                            HOOK_STRING.containsMatchIn(s) ||
+-                            s.equals("su", ignoreCase = true)
++                            HOOK_STRING.containsMatchIn(s)
+                         ) {
+                             if (stringHits.size < 8) stringHits.add(s)
+                         }
+@@ -282,13 +322,13 @@ object TamperDetector {
+                             dc == "Landroid/content/pm/PackageManager;" &&
+                                 n in PACKAGE_SIGNATURE_METHODS -> {
+                                 if (checkReturn) {
+-                                    if (n == "checkSignatures") checkSignaturesCall = true
+-                                    packageInfoCall = true
++                                    if (n == "checkSignatures") mCheckSignaturesCall = true
++                                    mPackageInfoCall = true
+                                 }
+                                 methodRefs.add("PackageManager.$n")
+                             }
+                             dc == "Landroid/content/pm/Signature;" -> {
+-                                if (checkReturn) signatureClassRef = true
++                                if (checkReturn) mSignatureClassRef = true
+                                 methodRefs.add("Signature.$n")
+                             }
+                             dc == "Landroid/os/Debug;" &&
+@@ -334,7 +374,7 @@ object TamperDetector {
+                         if (dc == "Landroid/content/pm/PackageInfo;" &&
+                             (n == "signatures" || n == "signingInfo")
+                         ) {
+-                            if (checkReturn) signatureFieldRef = true
++                            if (checkReturn) mSignatureFieldRef = true
+                             fieldRefs.add("PackageInfo.$n")
+                         }
+                         if (dc == "Landroid/os/Build;" && n in BUILD_FIELDS) {
+@@ -344,19 +384,26 @@ object TamperDetector {
+                         if (dc == "Landroid/content/pm/PackageManager;" &&
+                             (n == "GET_SIGNATURES" || n == "GET_SIGNING_CERTIFICATES")
+                         ) {
+-                            if (checkReturn) signatureFieldRef = true
++                            if (checkReturn) mSignatureFieldRef = true
+                             fieldRefs.add("PackageManager.$n")
+                         }
+                     }
+                 }
+             }
++
++            // Per-method correlation: strong signature signals count on
++            // their own; a bare getPackageInfo() only counts when THIS
++            // method also carries signature evidence (string or name).
++            if (mCheckSignaturesCall || mSignatureClassRef || mSignatureFieldRef ||
++                (mPackageInfoCall && (mSignatureString || signatureNameInCheck))
++            ) {
++                signatureCheck = true
++            }
+         }
+ 
+         val integrityString = stringHits.any { INTEGRITY_STRING.containsMatchIn(it) }
+         val licenseString = stringHits.any { LICENSE_STRING.containsMatchIn(it) }
+-        val rootString = stringHits.any {
+-            ROOT_STRING.containsMatchIn(it) || it.equals("su", ignoreCase = true)
+-        }
++        val rootString = stringHits.any { ROOT_STRING.containsMatchIn(it) }
+         val emulatorString = stringHits.any { EMULATOR_STRING.containsMatchIn(it) }
+         val hookString = stringHits.any { HOOK_STRING.containsMatchIn(it) }
+ 
+@@ -374,8 +421,6 @@ object TamperDetector {
+         methodNames.take(2).forEach { evidence.add("method $it") }
+         if (evidence.isEmpty()) evidence.add("class $dotted")
+ 
+-        val signatureCheck = checkSignaturesCall || signatureClassRef || signatureFieldRef ||
+-            (packageInfoCall && (signatureStringInCheck || signatureNameInCheck))
+         if (signatureCheck) {
+             add(risks, makeRisk(TamperRisk.Kind.SIGNATURE_CHECK, dotted, evidence))
+         }
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/AppOwnTest.kt b/app/src/test/java/com/apkpatcher/analyzer/AppOwnTest.kt
+new file mode 100644
+index 0000000..09ba1b2
+--- /dev/null
++++ b/app/src/test/java/com/apkpatcher/analyzer/AppOwnTest.kt
+@@ -0,0 +1,33 @@
++package com.apkpatcher.analyzer
++
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * Regression tests for app-own classification: open-source apps commonly
++ * use `com.github.<author>.<app>` as their applicationId, so a blanket
++ * `Lcom/github/` library prefix must not mark their own code third-party.
++ */
++class AppOwnTest {
++
++    @Test
++    fun githubHostedAppClassesAreAppOwn() {
++        // Manifest root for com.github.someauthor.someapp is com/github.
++        assertTrue(
++            ApkAnalyzer.isAppOwn("Lcom/github/someauthor/someapp/Gate;", listOf("com/github"))
++        )
++    }
++
++    @Test
++    fun githubLibraryClassesInNormalAppAreNotAppOwn() {
++        // In a normal app (root com/example) a bundled GitHub-hosted
++        // library is still third-party via root matching.
++        assertFalse(
++            ApkAnalyzer.isAppOwn(
++                "Lcom/github/chrisbanes/photoview/PhotoView;",
++                listOf("com/example")
++            )
++        )
++    }
++}
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/AxmlStringPoolTest.kt b/app/src/test/java/com/apkpatcher/analyzer/AxmlStringPoolTest.kt
+new file mode 100644
+index 0000000..d3d1132
+--- /dev/null
++++ b/app/src/test/java/com/apkpatcher/analyzer/AxmlStringPoolTest.kt
+@@ -0,0 +1,67 @@
++package com.apkpatcher.analyzer
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * Regression tests for the untrusted string-count guard in
++ * [ApkAnalyzer.parseStringPool]: the count comes straight from the APK
++ * and must never size an allocation before being bounded by the chunk
++ * that actually contains the offsets array.
++ */
++class AxmlStringPoolTest {
++
++    private fun putU16(buf: ByteArray, off: Int, value: Int) {
++        buf[off] = (value and 0xFF).toByte()
++        buf[off + 1] = ((value ushr 8) and 0xFF).toByte()
++    }
++
++    private fun putU32(buf: ByteArray, off: Int, value: Int) {
++        putU16(buf, off, value)
++        putU16(buf, off + 2, value ushr 16)
++    }
++
++    /** Binary XML doc holding one string-pool chunk claiming [stringCount] strings. */
++    private fun axmlWithStringCount(stringCount: Int, chunkSize: Int = 28): ByteArray {
++        val data = ByteArray(8 + chunkSize)
++        putU16(data, 0, 0x0003) // RES_XML_TYPE
++        putU16(data, 2, 8) // header size
++        putU32(data, 4, data.size)
++        val chunk = 8
++        putU16(data, chunk, 0x0001) // RES_STRING_POOL_TYPE
++        putU16(data, chunk + 2, 28) // header size
++        putU32(data, chunk + 4, chunkSize)
++        putU32(data, chunk + 8, stringCount)
++        putU32(data, chunk + 12, 0) // style count
++        putU32(data, chunk + 16, 0x100) // UTF-8 flag
++        putU32(data, chunk + 20, 32) // strings start (rel. chunk)
++        putU32(data, chunk + 24, 0) // styles start
++        return data
++    }
++
++    @Test
++    fun hugeStringCountIsRejectedWithoutAllocating() {
++        val data = axmlWithStringCount(0x3FFFFFFF)
++        assertTrue(ApkAnalyzer.parseStringPool(data).isEmpty())
++    }
++
++    @Test
++    fun wrappedNegativeStringCountIsRejected() {
++        val data = axmlWithStringCount(-1) // 0xFFFFFFFF as u32 bits
++        assertTrue(ApkAnalyzer.parseStringPool(data).isEmpty())
++    }
++
++    @Test
++    fun validSingleStringPoolStillParses() {
++        // One UTF-8 string "hello": offsets[0]=0, charLen=5, byteLen=5.
++        val chunkSize = 28 + 4 + 8
++        val data = axmlWithStringCount(stringCount = 1, chunkSize = chunkSize)
++        putU32(data, 8 + 28, 0) // offsets[0] = 0 (already zero, kept explicit)
++        val strAt = 8 + 32
++        data[strAt] = 5
++        data[strAt + 1] = 5
++        "hello".toByteArray(Charsets.UTF_8).copyInto(data, strAt + 2)
++        assertEquals(listOf("hello"), ApkAnalyzer.parseStringPool(data))
++    }
++}
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/FridaHookGeneratorTest.kt b/app/src/test/java/com/apkpatcher/analyzer/FridaHookGeneratorTest.kt
+index 337d1bf..260584f 100644
+--- a/app/src/test/java/com/apkpatcher/analyzer/FridaHookGeneratorTest.kt
++++ b/app/src/test/java/com/apkpatcher/analyzer/FridaHookGeneratorTest.kt
+@@ -14,7 +14,9 @@ class FridaHookGeneratorTest {
+         returnType: String = "Z",
+         signature: String = "Lcom/example/PremiumGate;->isPremium()Z",
+         type: AnalysisResult.Type = AnalysisResult.Type.PREMIUM_CHECK,
+-        enumConstant: String? = null
++        enumConstant: String? = null,
++        enumDeclaringClass: String? = null,
++        enumFieldName: String? = null
+     ): AnalysisResult =
+         AnalysisResult(
+             type = type,
+@@ -27,14 +29,16 @@ class FridaHookGeneratorTest {
+             classType = classType,
+             methodSignature = signature,
+             returnType = returnType,
+-            enumConstant = enumConstant
++            enumConstant = enumConstant,
++            enumDeclaringClass = enumDeclaringClass,
++            enumFieldName = enumFieldName
+         )
+ 
+     @Test
+     fun booleanGetterHookReturnsTrueWithOverload() {
+         val script = FridaHookGenerator.generate(finding())
+         assertTrue(script.contains("Java.use(\"com.example.PremiumGate\")"))
+-        assertTrue(script.contains(".isPremium\n        .overload()"))
++        assertTrue(script.contains("clazz[\"isPremium\"]\n        .overload()"))
+         assertTrue(script.contains("return true;"))
+     }
+ 
+@@ -85,7 +89,42 @@ class FridaHookGeneratorTest {
+             )
+         )
+         assertTrue(script.contains("Java.use(\"com.example.Gate\")"))
+-        assertTrue(script.contains("Java.use(\"com.example.Entitlement\").PREMIUM.value"))
++        assertTrue(script.contains("Java.use(\"com.example.Entitlement\")[\"PREMIUM\"].value"))
++    }
++
++    @Test
++    fun keywordAndDashedMethodNamesUseBracketAccess() {
++        // `in` is a JS keyword and `do-thing` is not a valid identifier:
++        // dot access would emit invalid JS for both.
++        val keyword = FridaHookGenerator.generate(
++            finding(method = "in", signature = "Lcom/example/PremiumGate;->in()Z")
++        )
++        assertTrue(keyword.contains("clazz[\"in\"]"))
++        assertTrue(!keyword.contains("clazz.in"))
++
++        val dashed = FridaHookGenerator.generate(
++            finding(method = "do-thing", signature = "Lcom/example/PremiumGate;->do-thing()Z")
++        )
++        assertTrue(dashed.contains("clazz[\"do-thing\"]"))
++    }
++
++    @Test
++    fun sealedTierReturnUsesDeclaringClassSingletonField() {
++        // Sealed premium tier: the constant lives on the declaring
++        // subclass (MemberStatus$Patron.INSTANCE), not on the sealed
++        // return type (MemberStatus.PATRON does not exist).
++        val script = FridaHookGenerator.generate(
++            finding(
++                method = "state",
++                returnType = "Lcom/example/MemberStatus;",
++                signature = "Lcom/example/Gate;->state()Lcom/example/MemberStatus;",
++                enumConstant = "PATRON",
++                enumDeclaringClass = "Lcom/example/MemberStatus\$Patron;",
++                enumFieldName = "INSTANCE"
++            )
++        )
++        assertTrue(script.contains("Java.use(\"com.example.MemberStatus\$Patron\")[\"INSTANCE\"].value"))
++        assertTrue(!script.contains("MemberStatus\")[\"PATRON\"]"))
+     }
+ 
+     @Test
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/InvokeRegistersTest.kt b/app/src/test/java/com/apkpatcher/analyzer/InvokeRegistersTest.kt
+index 5e2003c..72c41e6 100644
+--- a/app/src/test/java/com/apkpatcher/analyzer/InvokeRegistersTest.kt
++++ b/app/src/test/java/com/apkpatcher/analyzer/InvokeRegistersTest.kt
+@@ -1,6 +1,7 @@
+ package com.apkpatcher.analyzer
+ 
+ import org.jf.dexlib2.Opcode
++import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
+ import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
+ import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
+ import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
+@@ -11,6 +12,7 @@ import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
+ import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
+ import org.jf.dexlib2.immutable.reference.ImmutableStringReference
+ import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
+ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+@@ -109,6 +111,84 @@ class InvokeRegistersTest {
+         assertTrue(ReactiveDetectors.detectReactiveFlip(layout(rangeForm = true), classContext = false))
+     }
+ 
++    @Test
++    fun stateFlowKtFactoryIsDetectedAsReactiveFlip() {
++        // Kotlin MutableStateFlow(false) compiles to the static factory
++        // StateFlowKt.MutableStateFlow(Object) with Boolean.FALSE in the
++        // single argument register — no <init>, no receiver.
++        val instructions: List<Instruction> = listOf(
++            BuilderInstruction21c(
++                Opcode.SGET_OBJECT, 1,
++                ImmutableFieldReference("Ljava/lang/Boolean;", "FALSE", "Ljava/lang/Boolean;")
++            ),
++            BuilderInstruction35c(
++                Opcode.INVOKE_STATIC, 1, 1, 0, 0, 0, 0,
++                ImmutableMethodReference(
++                    "Lkotlinx/coroutines/flow/StateFlowKt;", "MutableStateFlow",
++                    listOf("Ljava/lang/Object;"), "Lkotlinx/coroutines/flow/MutableStateFlow;"
++                )
++            )
++        )
++        assertTrue(
++            ReactiveDetectors.detectReactiveFlip(instructions, classContext = true)
++        )
++    }
++
++    @Test
++    fun reactiveFlipLookbackSpansInterveningInstructions() {
++        // const 0 into the value register three instructions before the
++        // setValue call: the old 1-instruction lookback missed this.
++        fun layout(withGap: Boolean): List<Instruction> {
++            val setValue = ImmutableMethodReference(
++                "Landroidx/lifecycle/MutableLiveData;", "setValue", listOf("Z"), "V"
++            )
++            val out = ArrayList<Instruction>()
++            out.add(
++                BuilderInstruction22c(
++                    Opcode.IGET_OBJECT, 2, 0,
++                    ImmutableFieldReference(
++                        "Ltest/Holder;", "premiumLiveData", "Landroidx/lifecycle/LiveData;"
++                    )
++                )
++            )
++            out.add(BuilderInstruction11n(Opcode.CONST_4, 3, 0))
++            if (withGap) {
++                out.add(BuilderInstruction10x(Opcode.NOP))
++                out.add(BuilderInstruction10x(Opcode.NOP))
++                out.add(BuilderInstruction10x(Opcode.NOP))
++            }
++            out.add(BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 2, 3, 0, 0, 0, setValue))
++            return out
++        }
++        assertTrue(ReactiveDetectors.detectReactiveFlip(layout(withGap = true), classContext = false))
++    }
++
++    @Test
++    fun reactiveFlipLookbackStopsAtOverwrite() {
++        // const 0 is overwritten by sget TRUE before the call: the value
++        // provably does not come from the false load any more.
++        val setValue = ImmutableMethodReference(
++            "Landroidx/lifecycle/MutableLiveData;", "setValue", listOf("Z"), "V"
++        )
++        val instructions: List<Instruction> = listOf(
++            BuilderInstruction22c(
++                Opcode.IGET_OBJECT, 2, 0,
++                ImmutableFieldReference(
++                    "Ltest/Holder;", "premiumLiveData", "Landroidx/lifecycle/LiveData;"
++                )
++            ),
++            BuilderInstruction11n(Opcode.CONST_4, 3, 0),
++            BuilderInstruction21c(
++                Opcode.SGET_OBJECT, 3,
++                ImmutableFieldReference("Ljava/lang/Boolean;", "TRUE", "Ljava/lang/Boolean;")
++            ),
++            BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 2, 3, 0, 0, 0, setValue)
++        )
++        assertFalse(
++            ReactiveDetectors.detectReactiveFlip(instructions, classContext = false)
++        )
++    }
++
+     @Test
+     fun mmkvEncodeRangeLayoutUsesReceiverKeyValueSlots() {
+         // MMKV.encode(key, value) via invoke-range: regs[0]=receiver,
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/TamperDetectorTest.kt b/app/src/test/java/com/apkpatcher/analyzer/TamperDetectorTest.kt
+new file mode 100644
+index 0000000..76ec916
+--- /dev/null
++++ b/app/src/test/java/com/apkpatcher/analyzer/TamperDetectorTest.kt
+@@ -0,0 +1,195 @@
++package com.apkpatcher.analyzer
++
++import kotlinx.coroutines.runBlocking
++import org.jf.dexlib2.Opcode
++import org.jf.dexlib2.Opcodes
++import org.jf.dexlib2.builder.MutableMethodImplementation
++import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
++import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
++import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
++import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
++import org.jf.dexlib2.immutable.ImmutableClassDef
++import org.jf.dexlib2.immutable.ImmutableMethod
++import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
++import org.jf.dexlib2.immutable.reference.ImmutableStringReference
++import org.jf.dexlib2.writer.io.FileDataStore
++import org.jf.dexlib2.writer.pool.DexPool
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import java.io.File
++import java.nio.file.Files
++import java.util.zip.ZipEntry
++import java.util.zip.ZipOutputStream
++
++/**
++ * Pure-JVM regression tests for [TamperDetector]: bundle (split) coverage,
++ * per-method signature correlation, and bare-string false positives.
++ * The detector is advisory, so these pin its precision, not patching.
++ */
++class TamperDetectorTest {
++
++    private fun dexBytes(classes: List<ImmutableClassDef>): ByteArray {
++        val tmp = File.createTempFile("tamper-fixture", ".dex")
++        try {
++            val pool = DexPool(Opcodes.getDefault())
++            classes.forEach { pool.internClass(it) }
++            val store = FileDataStore(tmp)
++            try {
++                pool.writeTo(store)
++            } finally {
++                store.close()
++            }
++            return tmp.readBytes()
++        } finally {
++            tmp.delete()
++        }
++    }
++
++    private fun writeApk(dir: File, name: String, entries: Map<String, ByteArray>): File {
++        val apk = File(dir, name)
++        ZipOutputStream(apk.outputStream()).use { zip ->
++            entries.forEach { (path, bytes) ->
++                zip.putNextEntry(ZipEntry(path))
++                zip.write(bytes)
++                zip.closeEntry()
++            }
++        }
++        return apk
++    }
++
++    private fun method(
++        classType: String,
++        name: String,
++        returnType: String,
++        impl: MutableMethodImplementation
++    ): ImmutableMethod = ImmutableMethod(
++        classType, name, emptyList(), returnType, 0x9,
++        emptySet(), emptySet(), impl
++    )
++
++    private fun clazz(classType: String, methods: List<ImmutableMethod>) = ImmutableClassDef(
++        classType, 0x1, "Ljava/lang/Object;", emptyList(), null,
++        emptySet(), emptyList(), methods
++    )
++
++    private fun constString(reg: Int, value: String) = BuilderInstruction21c(
++        Opcode.CONST_STRING, reg, ImmutableStringReference(value)
++    )
++
++    private fun getPackageInfoInvoke() = BuilderInstruction35c(
++        Opcode.INVOKE_VIRTUAL, 3, 2, 0, 1, 0, 0,
++        ImmutableMethodReference(
++            "Landroid/content/pm/PackageManager;", "getPackageInfo",
++            listOf("Ljava/lang/String;", "I"), "Landroid/content/pm/PackageInfo;"
++        )
++    )
++
++    /** getPackageInfo in one method, signature string+name in another: must NOT correlate. */
++    private fun mixedClass() = clazz(
++        "Ltest/app/Mixed;",
++        listOf(
++            method("Ltest/app/Mixed;", "hasFeature", "Z", MutableMethodImplementation(4).apply {
++                addInstruction(constString(0, "com.example"))
++                addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
++                addInstruction(getPackageInfoInvoke())
++                addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, 3))
++                addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
++                addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
++            }),
++            method("Ltest/app/Mixed;", "verifySignatureScheme", "Z", MutableMethodImplementation(1).apply {
++                addInstruction(constString(0, "signature"))
++                addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
++                addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
++            })
++        )
++    )
++
++    /** getPackageInfo + signature string in the SAME method: a real signature check. */
++    private fun realCheckClass() = clazz(
++        "Ltest/app/RealCheck;",
++        listOf(
++            method("Ltest/app/RealCheck;", "verifySignature", "Z", MutableMethodImplementation(4).apply {
++                addInstruction(constString(0, "com.example"))
++                addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0))
++                addInstruction(getPackageInfoInvoke())
++                addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, 3))
++                addInstruction(constString(0, "signature"))
++                addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
++                addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
++            })
++        )
++    )
++
++    /** Innocuous strings that used to trip the bare "su"/"integrity"/"emulator" triggers. */
++    private fun helpClass() = clazz(
++        "Ltest/app/Help;",
++        listOf(
++            method("Ltest/app/Help;", "helpText", "Ljava/lang/String;", MutableMethodImplementation(1).apply {
++                addInstruction(constString(0, "su"))
++                addInstruction(constString(0, "data integrity check failed"))
++                addInstruction(constString(0, "run on an emulator for testing"))
++                addInstruction(
++                    BuilderInstruction11x(Opcode.RETURN_OBJECT, 0)
++                )
++            })
++        )
++    )
++
++    @Test
++    fun signatureEvidenceMustCorrelateWithinOneMethod() = runBlocking {
++        val dir = Files.createTempDirectory("tamper-correlate").toFile()
++        try {
++            val apk = writeApk(
++                dir, "mixed.apk",
++                mapOf(
++                    "AndroidManifest.xml" to byteArrayOf(0),
++                    "classes.dex" to dexBytes(listOf(mixedClass(), realCheckClass(), helpClass()))
++                )
++            )
++            val risks = TamperDetector.detect(apk)
++            assertTrue(
++                "class-wide correlation must not flag Mixed, got: $risks",
++                risks.none {
++                    it.kind == TamperRisk.Kind.SIGNATURE_CHECK && it.location.contains("Mixed")
++                }
++            )
++            assertTrue(
++                "per-method correlation must flag RealCheck, got: $risks",
++                risks.any {
++                    it.kind == TamperRisk.Kind.SIGNATURE_CHECK && it.location.contains("RealCheck")
++                }
++            )
++            assertTrue(
++                "bare su/integrity/emulator strings must not flag Help, got: $risks",
++                risks.none { it.location.contains("Help") }
++            )
++        } finally {
++            dir.deleteRecursively()
++        }
++    }
++
++    @Test
++    fun bundleScanFindsPackerLibInAbiSplit() = runBlocking {
++        val dir = Files.createTempDirectory("tamper-bundle").toFile()
++        try {
++            val base = writeApk(
++                dir, "base.apk",
++                mapOf("AndroidManifest.xml" to byteArrayOf(0))
++            )
++            val split = writeApk(
++                dir, "split_config.arm64_v8a.apk",
++                mapOf(
++                    "AndroidManifest.xml" to byteArrayOf(0),
++                    "lib/arm64-v8a/libpairipcore.so" to byteArrayOf(0x7F, 'E'.code.toByte())
++                )
++            )
++            val risks = TamperDetector.detect(listOf(base, split))
++            assertTrue(
++                "packer .so in the ABI split must be found, got: $risks",
++                risks.any { it.kind == TamperRisk.Kind.PACKER }
++            )
++        } finally {
++            dir.deleteRecursively()
++        }
++    }
++}

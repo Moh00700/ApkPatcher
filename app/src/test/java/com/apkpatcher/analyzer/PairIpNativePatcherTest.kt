@@ -104,6 +104,73 @@ class PairIpNativePatcherTest {
     }
 
     @Test
+    fun rewritesThumb2MovwTgkillToGetpid() {
+        // Thumb-2 movw r7, #268 (tgkill): hw1=0xF240, hw2=0x070C, then svc #0.
+        // 268 does not fit the 8-bit movs immediate, so only MOVW can encode it.
+        val thumb = byteArrayOf(
+            0x40, 0xF2.toByte(), // movw r7, #268 (first halfword, LE)
+            0x0C, 0x17, // second halfword: imm3=001, Rd=r7, imm8=0x0C
+            0x00, 0xDF.toByte() // svc #0
+        )
+        val elf = buildElf(ELF_MACHINE_ARM, thumb)
+        val before = PairIpNativePatcher.inspect(elf)
+        assertTrue(before.patchable)
+        assertEquals(1, before.patches.size)
+
+        val outcome = PairIpNativePatcher.patch("lib/armeabi-v7a/libpairipcore.so", elf)
+        val patched = outcome.bytes
+        assertNotNull(patched)
+        val out = patched!!
+        // imm16 rewritten to getpid (20): imm8 low byte becomes 0x14.
+        assertEquals(0x14, out[CODE_OFFSET + 2].toInt() and 0xFF)
+        // imm3 cleared: getpid (20) fits in imm8, so the high byte is
+        // just Rd = r7 (0x07).
+        assertEquals(0x07, out[CODE_OFFSET + 3].toInt() and 0xFF)
+        assertFalse(PairIpNativePatcher.inspect(out).patchable)
+    }
+
+    @Test
+    fun rewritesX86PushPopSyscallNumberToGetpid() {
+        // x86-64: push 60 (exit); pop rax; syscall
+        val code64 = byteArrayOf(
+            0x6A, 60, 0x58, // push 60; pop rax
+            0x0F, 0x05 // syscall
+        )
+        val elf64 = buildElf(ELF_MACHINE_X86_64, code64)
+        val before64 = PairIpNativePatcher.inspect(elf64)
+        assertTrue(before64.patchable)
+        assertEquals(1, before64.patches.size)
+        val out64 = PairIpNativePatcher.patch("lib/x86_64/libpairipcore.so", elf64).bytes
+        assertNotNull(out64)
+        assertEquals(39, out64!![CODE_OFFSET + 1].toInt() and 0xFF) // x86-64 getpid
+        assertFalse(PairIpNativePatcher.inspect(out64).patchable)
+
+        // x86-32: push 1 (exit); pop eax; int 0x80
+        val code32 = byteArrayOf(
+            0x6A, 1, 0x58, // push 1; pop eax
+            0xCD.toByte(), 0x80.toByte() // int 0x80
+        )
+        val elf32 = buildElf(ELF_MACHINE_X86, code32)
+        val before32 = PairIpNativePatcher.inspect(elf32)
+        assertTrue(before32.patchable)
+        val out32 = PairIpNativePatcher.patch("lib/x86/libpairipcore.so", elf32).bytes
+        assertNotNull(out32)
+        assertEquals(20, out32!![CODE_OFFSET + 1].toInt() and 0xFF) // i386 getpid
+        assertFalse(PairIpNativePatcher.inspect(out32).patchable)
+    }
+
+    @Test
+    fun pltTerminationImportsAreReportedAsHints() {
+        val elf = buildElfWithDynsym(
+            byteArrayOf(0xC0.toByte(), 0x03, 0x5F, 0xD6.toByte()), // arm64 ret
+            listOf("abort" to 0, "exit" to 0, "puts" to 1)
+        )
+        val inspection = PairIpNativePatcher.inspect(elf)
+        // Undefined (shndx=0) abort/exit are PLT imports; defined puts is not.
+        assertEquals(listOf("abort", "exit"), inspection.pltHints)
+    }
+
+    @Test
     fun rewritesX8664TerminationSyscallImmediateToGetpid() {
         val code = byteArrayOf(
             0xB8.toByte(), 60, 0, 0, 0, // mov eax, #60 (exit)
@@ -219,6 +286,52 @@ class PairIpNativePatcherTest {
     private fun instructions(vararg words: Long): ByteArray {
         val out = ByteArray(words.size * 4)
         for ((i, word) in words.withIndex()) writeU32(out, i * 4, word)
+        return out
+    }
+
+    /**
+     * Appends a minimal .dynsym/.dynstr section pair to a buildElf AArch64
+     * image. [symbols] are (name, shndx); shndx 0 = undefined (PLT import).
+     */
+    private fun buildElfWithDynsym(code: ByteArray, symbols: List<Pair<String, Int>>): ByteArray {
+        val base = buildElf(ELF_MACHINE_AARCH64, code)
+        val dynstr = java.io.ByteArrayOutputStream()
+        dynstr.write(0)
+        val nameOffs = symbols.map { (name, _) ->
+            val off = dynstr.size()
+            dynstr.write(name.toByteArray(Charsets.US_ASCII))
+            dynstr.write(0)
+            off
+        }
+        val dynstrBytes = dynstr.toByteArray()
+        val dynsymOff = base.size + dynstrBytes.size
+        val dynsym = ByteArray(24 * (symbols.size + 1)) // entry 0 = null symbol
+        symbols.forEachIndexed { idx, (_, shndx) ->
+            val p = (idx + 1) * 24
+            writeU32(dynsym, p, nameOffs[idx].toLong())
+            dynsym[p + 4] = 0x12 // GLOBAL FUNC
+            writeU16(dynsym, p + 6, shndx)
+        }
+        val shoff = dynsymOff + dynsym.size
+        val out = ByteArray(shoff + 64 * 3)
+        base.copyInto(out)
+        dynstrBytes.copyInto(out, base.size)
+        dynsym.copyInto(out, dynsymOff)
+        // ELF header: e_shoff@40, e_shentsize@58, e_shnum@60.
+        writeU64(out, 40, shoff.toLong())
+        writeU16(out, 58, 64)
+        writeU16(out, 60, 3)
+        // Section headers: [0] null, [1] .dynsym (type 11, link 2), [2] .dynstr (type 3).
+        fun section(index: Int, type: Int, offset: Int, size: Int, link: Int, entsize: Int) {
+            val p = shoff + index * 64
+            writeU32(out, p + 4, type.toLong())
+            writeU64(out, p + 24, offset.toLong())
+            writeU64(out, p + 32, size.toLong())
+            writeU32(out, p + 40, link.toLong())
+            writeU64(out, p + 56, entsize.toLong())
+        }
+        section(1, 11, dynsymOff, dynsym.size, link = 2, entsize = 24)
+        section(2, 3, base.size, dynstrBytes.size, link = 0, entsize = 0)
         return out
     }
 

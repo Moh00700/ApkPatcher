@@ -2241,4 +2241,54 @@ class DexHardeningTest {
         assertTrue(json.contains("\"verification\":[\"classes.dex ok\"]"))
     }
 
+    @Test
+    fun zip64WarningTriggersNear4Gib() {
+        // Sparse file: length only, no disk payload. The warning must fire
+        // on size alone, before any zip parsing of the contents.
+        val path = java.nio.file.Files.createTempFile("huge-apk", ".apk")
+        try {
+            java.io.RandomAccessFile(path.toFile(), "rw").use {
+                it.setLength(0xFFFFFFFFL - 64L * 1024 * 1024)
+            }
+            val warning = ApkPatcher.zip64LimitWarning(path.toFile())
+            assertNotNull(warning)
+            assertTrue(warning!!.contains("4 GiB"))
+        } finally {
+            java.nio.file.Files.deleteIfExists(path)
+        }
+    }
+
+    @Test
+    fun zip64WarningTriggersOver65535Entries() {
+        val apk = java.io.File.createTempFile("many-entries", ".apk")
+        try {
+            java.util.zip.ZipOutputStream(apk.outputStream()).use { zip ->
+                repeat(65536) { i ->
+                    zip.putNextEntry(java.util.zip.ZipEntry("e$i"))
+                    zip.closeEntry()
+                }
+            }
+            val warning = ApkPatcher.zip64LimitWarning(apk)
+            assertNotNull(warning)
+            assertTrue(warning!!.contains("65535"))
+        } finally {
+            apk.delete()
+        }
+    }
+
+    @Test
+    fun zip64WarningAbsentForOrdinaryApk() {
+        val apk = java.io.File.createTempFile("small-apk", ".apk")
+        try {
+            java.util.zip.ZipOutputStream(apk.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("classes.dex"))
+                zip.write(byteArrayOf(1, 2, 3))
+                zip.closeEntry()
+            }
+            assertNull(ApkPatcher.zip64LimitWarning(apk))
+        } finally {
+            apk.delete()
+        }
+    }
+
 }

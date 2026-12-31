@@ -305,6 +305,7 @@ object ApkPatcher {
         installerTarget: String = INSTALLER_PACKAGE,
         onProgress: (String) -> Unit
     ): PatchReport {
+        zip64LimitWarning(inputApk)?.let { throw IllegalStateException(it) }
         requireFreeSpaceForPatch(context, outputApk, inputApk.length())
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
@@ -332,6 +333,9 @@ object ApkPatcher {
         outputStem: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
+        for (candidate in listOf(baseApk) + splits) {
+            zip64LimitWarning(candidate)?.let { throw IllegalStateException(it) }
+        }
         requireFreeSpaceForPatch(context, outputDir, baseApk.length() + splits.sumOf { it.length() })
         val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
@@ -731,6 +735,22 @@ object ApkPatcher {
                 if (manifestChanged) {
                     patchedAssets["AndroidManifest.xml"] = manifest.bytes
                 }
+                if (newPackage != null) {
+                    // Clone side-by-side: FileProvider path files that spell
+                    // out the old package (plaintext XML only; compiled
+                    // binary resources reference the authority fixed in the
+                    // manifest above) follow the package rename.
+                    val oldPackage = try {
+                        ManifestRenamer.manifestIdentity(readManifestBytes(inputApk))?.packageName
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (!oldPackage.isNullOrBlank()) {
+                        patchedAssets.putAll(
+                            patchedFilePathsXml(inputApk, oldPackage, newPackage, applied)
+                        )
+                    }
+                }
                 if (newLabel != null) applied.add("App name → \"$newLabel\" (AndroidManifest.xml)")
                 if (newPackage != null) applied.add("Package ID → $newPackage (AndroidManifest.xml)")
                 if (manifest.redirectedTo != null) {
@@ -838,6 +858,54 @@ object ApkPatcher {
         } catch (t: Throwable) {
             throw IllegalStateException("Could not rewrite app manifest: ${t.message}")
         }
+    }
+
+    /**
+     * Rewrites old-package occurrences in plaintext `file_paths.xml`
+     * entries (FileProvider path configs shipped as text XML) for cloned
+     * packages. Compiled binary resources are skipped: they carry no
+     * package literals (the authority collision is fixed in the manifest
+     * by [ManifestRenamer.renamePackage]).
+     */
+    private fun patchedFilePathsXml(
+        inputApk: File,
+        oldPackage: String,
+        newPackage: String,
+        applied: MutableList<String>
+    ): Map<String, ByteArray> {
+        if (oldPackage.isBlank() || oldPackage == newPackage) return emptyMap()
+        val out = LinkedHashMap<String, ByteArray>()
+        try {
+            ZipFile(inputApk).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    if (!entry.name.substringAfterLast('/').equals("file_paths.xml", ignoreCase = true)) {
+                        continue
+                    }
+                    if (entry.size <= 0L || entry.size > 1024L * 1024L) continue
+                    val bytes = try {
+                        zip.getInputStream(entry).use { it.readBytes() }
+                    } catch (_: Throwable) {
+                        continue
+                    }
+                    val text = String(bytes, Charsets.UTF_8)
+                    // Plaintext XML only (compiled resources are binary AXML).
+                    if (!text.trimStart().startsWith("<")) continue
+                    if (!text.contains(oldPackage)) continue
+                    out[entry.name] = text.replace(oldPackage, newPackage)
+                        .toByteArray(Charsets.UTF_8)
+                    applied.add(
+                        "FileProvider paths ${entry.name}: $oldPackage → $newPackage"
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            // Advisory rewrite: failures here must not fail the patch.
+            return emptyMap()
+        }
+        return out
     }
 
     private fun readManifestBytes(apk: File): ByteArray = try {
@@ -5103,6 +5171,53 @@ object ApkPatcher {
      * base APK plus per-entry compressed temp files plus the signed output —
      * about 3x the input. Callers turn this into a user-facing message.
      */
+    /**
+     * 4 GiB minus a 64 MiB margin for headers/central directory growth:
+     * past this, offsets and sizes no longer fit the non-Zip64 fields the
+     * repacker writes, and the output would be a corrupt archive.
+     */
+    private const val ZIP64_WARN_BYTES = 0xFFFFFFFFL - 64L * 1024 * 1024
+
+    /**
+     * Warns (returns a user-facing message) when [apk] exceeds what the
+     * non-Zip64 repacker can write: >65535 entries, or any size/offset
+     * approaching the 4 GiB Zip64 boundary. The repacker itself fails
+     * loudly on entry count (see writeZip); this runs *before* any
+     * patching work so huge game APKs fail fast with a clear message
+     * instead of after minutes of dex rewriting. Null when patchable.
+     */
+    internal fun zip64LimitWarning(apk: File): String? {
+        val size = apk.length()
+        if (size >= ZIP64_WARN_BYTES) {
+            return "${apk.name} is ${size / (1024 * 1024)} MB, approaching the 4 GiB limit " +
+                "of the non-Zip64 repacker. Zip64 repacking is not supported yet, so this " +
+                "APK cannot be patched by ApkPatcher."
+        }
+        return try {
+            ZipFile(apk).use { zip ->
+                when {
+                    zip.size() > 0xFFFF ->
+                        "${apk.name} has ${zip.size()} entries, over the 65535-entry limit " +
+                            "of the non-Zip64 repacker. This APK cannot be patched by ApkPatcher."
+                    else -> {
+                        val huge = zip.entries().asSequence().firstOrNull {
+                            it.size >= 0xFFFFFFFFL || it.compressedSize >= 0xFFFFFFFFL
+                        }
+                        if (huge != null) {
+                            "${apk.name} contains ${huge.name} at/over the 4 GiB Zip64 limit. " +
+                                "This APK cannot be patched by ApkPatcher."
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Unreadable archive: let the normal import/patch errors handle it.
+            null
+        }
+    }
+
     private fun requireFreeSpaceForPatch(context: Context, outputDir: File, inputBytes: Long) {
         val required = inputBytes * 3L + 64L * 1024 * 1024
         val dir = outputDir.takeIf { it.isDirectory } ?: outputDir.parentFile ?: File(".")

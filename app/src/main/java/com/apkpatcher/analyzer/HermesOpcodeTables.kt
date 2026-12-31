@@ -169,4 +169,42 @@ internal object HermesOpcodeTables {
         98 to 149,
         99 to 149,
     )
+
+    // String-id xref and conditional-jump opcodes per version, from the
+    // same hermes-dec tables (83-92, 95-99) and r2hermes v93/v94 tables
+    // as SIZES above. Operand layouts (all little-endian):
+    //  GetByIdShort:        [Reg8, Reg8, UInt8 cache, UInt8 id]        id @+4
+    //  GetById:             [Reg8, Reg8, UInt8 cache, UInt16 id]       id @+4
+    //  GetByIdLong:         [Reg8, Reg8, UInt8 cache, UInt32 id]       id @+4
+    //  LoadConstString:     [Reg8, UInt16 id]                          id @+2
+    //  LoadConstStringLongIndex: [Reg8, UInt32 id]                     id @+2
+    //  JmpFalse/JmpTrue:    [Addr8, Reg8]                              reg @+2
+    //  JmpFalseLong/JmpTrueLong: [Addr32, Reg8]                        reg @+5
+    val GET_BY_ID_SHORT: Map<Int, Int> = mapOf(
+        83 to 50, 84 to 50, 85 to 52, 86 to 52, 87 to 52, 89 to 52, 90 to 52, 92 to 54, 93 to 52, 94 to 54, 95 to 54, 96 to 54, 97 to 57, 98 to 68, 99 to 68
+    )
+    val GET_BY_ID: Map<Int, Int> = mapOf(
+        83 to 51, 84 to 51, 85 to 53, 86 to 53, 87 to 53, 89 to 53, 90 to 53, 92 to 55, 93 to 53, 94 to 55, 95 to 55, 96 to 55, 97 to 58, 98 to 69, 99 to 69
+    )
+    val GET_BY_ID_LONG: Map<Int, Int> = mapOf(
+        83 to 52, 84 to 52, 85 to 54, 86 to 54, 87 to 54, 89 to 54, 90 to 54, 92 to 56, 93 to 54, 94 to 56, 95 to 56, 96 to 56, 97 to 59, 98 to 70, 99 to 70
+    )
+    val LOAD_CONST_STRING: Map<Int, Int> = mapOf(
+        83 to 109, 84 to 109, 85 to 111, 86 to 111, 87 to 113, 89 to 113, 90 to 113, 92 to 115, 93 to 113, 94 to 115, 95 to 115, 96 to 115, 97 to 123, 98 to 144, 99 to 144
+    )
+    val LOAD_CONST_STRING_LONG_INDEX: Map<Int, Int> = mapOf(
+        83 to 110, 84 to 110, 85 to 112, 86 to 112, 87 to 114, 89 to 114, 90 to 114, 92 to 116, 93 to 114, 94 to 116, 95 to 116, 96 to 116, 97 to 124, 98 to 145, 99 to 145
+    )
+    val JMP_FALSE: Map<Int, Int> = mapOf(
+        83 to 139, 84 to 139, 85 to 141, 86 to 141, 87 to 144, 89 to 144, 90 to 144, 92 to 146, 93 to 144, 94 to 146, 95 to 146, 96 to 146, 97 to 153, 98 to 178, 99 to 179
+    )
+    val JMP_TRUE: Map<Int, Int> = mapOf(
+        83 to 137, 84 to 137, 85 to 139, 86 to 139, 87 to 142, 89 to 142, 90 to 142, 92 to 144, 93 to 142, 94 to 144, 95 to 144, 96 to 144, 97 to 151, 98 to 176, 99 to 177
+    )
+    val JMP_FALSE_LONG: Map<Int, Int> = mapOf(
+        83 to 140, 84 to 140, 85 to 142, 86 to 142, 87 to 145, 89 to 145, 90 to 145, 92 to 147, 93 to 145, 94 to 147, 95 to 147, 96 to 147, 97 to 154, 98 to 179, 99 to 180
+    )
+    val JMP_TRUE_LONG: Map<Int, Int> = mapOf(
+        83 to 138, 84 to 138, 85 to 140, 86 to 140, 87 to 143, 89 to 143, 90 to 143, 92 to 145, 93 to 143, 94 to 145, 95 to 145, 96 to 145, 97 to 152, 98 to 177, 99 to 178
+    )
 }

@@ -312,4 +312,71 @@ class JsGatePatcherTest {
         )
         assertEquals(2, grownResult.edits)
     }
+
+    @Test
+    fun rewritesChainedMemberAccessAndCallChainGates() {
+        val input = """
+            if (!state.user.isPro) { lock(); }
+            state.user.isPro = false;
+            if (JSON.parse(raw).isPremium) { vip(); }
+            obj.settings.isVip = false;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPro", "isPremium", "isVip"))
+        assertEquals(
+            """
+            if (false) { lock(); }
+            state.user.isPro = true;
+            if (true) { vip(); }
+            obj.settings.isVip = true;
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(4, result.edits)
+    }
+
+    @Test
+    fun rewritesFeatureFlagLookupsKeyedByToken() {
+        val input = """
+            const a = flags.getBoolean("isPremium", false);
+            const b = cfg.isEnabled('isVip');
+            const c = flags.getBoolean("theme", false);
+            const d = other.getString("isPremium");
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            const a = true;
+            const b = true;
+            const c = flags.getBoolean("theme", false);
+            const d = other.getString("isPremium");
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(2, result.edits)
+    }
+
+    @Test
+    fun regexAndTemplateContentsAfterControlParenStayMasked() {
+        // The regex legitimately follows `if (`; its contents (which look
+        // like a gate assignment) must not be rewritten, and the real
+        // assignment after it still flips.
+        val input = """
+            if (/isPremium = false/.test(s)) { mark(); }
+            const t = `isPremium = false`;
+            isPremium = false;
+        """.trimIndent()
+
+        val result = JsGatePatcher.rewrite(input, listOf("isPremium"))
+        assertEquals(
+            """
+            if (/isPremium = false/.test(s)) { mark(); }
+            const t = `isPremium = false`;
+            isPremium = true;
+            """.trimIndent(),
+            result.text
+        )
+        assertEquals(1, result.edits)
+    }
 }

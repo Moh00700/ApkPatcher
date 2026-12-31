@@ -1,0 +1,850 @@
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+index 82f0184..1467e17 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+@@ -9,7 +9,6 @@ import org.jf.dexlib2.Opcode
+ import org.jf.dexlib2.Opcodes
+ import org.jf.dexlib2.iface.ClassDef
+ import org.jf.dexlib2.iface.Method
+-import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
+ import org.jf.dexlib2.iface.instruction.Instruction
+ import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+ import org.jf.dexlib2.iface.instruction.OffsetInstruction
+@@ -1193,7 +1192,7 @@ object ApkAnalyzer {
+                     // survives refreshes that call the setter with false.
+                     val setterEligible = impl != null &&
+                         (returnTypeName == "V" || returnTypeName == classType) &&
+-                        paramCount > 0 && (hasBoolOrIntPut || hasPrefPutBoolean)
++                        paramCount > 0 && (hasBoolOrIntPut || hasPrefPutBoolean || hasStorageWriteCall)
+                     val setterInfo = if (setterEligible) {
+                         detectSetterForce(method, classType, effectiveContext, instructions, impl)
+                     } else {
+@@ -1567,13 +1566,7 @@ object ApkAnalyzer {
+                             }
+                             val targetReg = preg
+                             instructions.any { ins ->
+-                                (ins as? FiveRegisterInstruction)?.let { five ->
+-                                    val regs = intArrayOf(
+-                                        five.registerC, five.registerD, five.registerE,
+-                                        five.registerF, five.registerG
+-                                    )
+-                                    regs.take(five.registerCount).contains(targetReg)
+-                                } == true
++                                invokeArgRegisters(ins)?.contains(targetReg) == true
+                             }
+                         }
+                     } else {
+@@ -3111,9 +3104,9 @@ object ApkAnalyzer {
+                 ref.definingClass == "Landroid/content/SharedPreferences;" &&
+                     ref.name == "contains"
+             if (!isMapLookup && !isPrefsContains) continue
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < 2) continue
+-            val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.size < 2) continue
++            val key = StringResolution.stringKeyBefore(instructions, i, regs[1]) ?: continue
+             if (PREMIUM_FIELD.containsMatchIn(key)) return key
+         }
+         return null
+@@ -3132,8 +3125,8 @@ object ApkAnalyzer {
+             val isContainsKey = (ref.definingClass == "Ljava/util/Map;" ||
+                 ref.definingClass == "Ljava/util/HashMap;") && ref.name == "containsKey"
+             if (!isContainsKey) continue
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < 2) continue
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.size < 2) continue
+             var j = i - 1
+             val floor = maxOf(0, i - 6)
+             while (j >= floor) {
+@@ -3142,7 +3135,7 @@ object ApkAnalyzer {
+                 // invoke's move-result (the product-id call pattern above
+                 // with an obfuscated/renamed billing API surface).
+                 val prevOne = prev as? OneRegisterInstruction
+-                if (prevOne != null && prevOne.registerA == five.registerD &&
++                if (prevOne != null && prevOne.registerA == regs[1] &&
+                     prev.opcode.name.startsWith("move-result") &&
+                     j - 1 >= floor &&
+                     instructions[j - 1].opcode.name.startsWith("invoke")
+@@ -3156,7 +3149,7 @@ object ApkAnalyzer {
+                     prev.opcode.name.startsWith("invoke")
+                 ) {
+                     val result = instructions.getOrNull(j + 1) as? OneRegisterInstruction
+-                    if (result != null && result.registerA == five.registerD) {
++                    if (result != null && result.registerA == regs[1]) {
+                         return true
+                     }
+                 }
+@@ -3208,12 +3201,12 @@ object ApkAnalyzer {
+             val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                 ?: continue
+             if (ref.name != "booleanPreferencesKey") continue
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < 1) continue
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.isEmpty()) continue
+             val next = instructions.getOrNull(j + 1) as? OneRegisterInstruction
+             if (next == null || next.registerA != keyRegister) continue
+             if (instructions[j + 1].opcode != Opcode.MOVE_RESULT_OBJECT) continue
+-            return StringResolution.stringKeyBefore(instructions, j, five.registerC)
++            return StringResolution.stringKeyBefore(instructions, j, regs[0])
+         }
+         return null
+     }
+@@ -3262,11 +3255,8 @@ object ApkAnalyzer {
+                 }
+                 else -> continue
+             }
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < valueSlot + 1) continue
+-            val regs = intArrayOf(
+-                five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
+-            )
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.size < valueSlot + 1) continue
+             val key = if (dataStoreKey) {
+                 dataStoreKeyNameBefore(instructions, i, regs[keySlot]) ?: continue
+             } else {
+@@ -3394,9 +3384,9 @@ object ApkAnalyzer {
+                     ref.parameterTypes.map { it.toString() } ==
+                     listOf("Ljava/lang/String;", "Z")
+                 if (!isPrefsPut && !isMmkvEncode) continue
+-                val five = ins as? FiveRegisterInstruction ?: continue
+-                if (five.registerCount < 3 || five.registerE != paramRegister) continue
+-                val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
++                val regs = invokeArgRegisters(ins) ?: continue
++                if (regs.size < 3 || regs[2] != paramRegister) continue
++                val key = StringResolution.stringKeyBefore(instructions, i, regs[1]) ?: continue
+                 if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+                 val backend = if (isMmkvEncode) "MMKV" else "SharedPreferences"
+                 return SetterInfo(i, paramRegister, key, "$backend.$key", true)
+@@ -3421,15 +3411,14 @@ object ApkAnalyzer {
+             ) {
+                 continue
+             }
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < 3) continue
+-            val key = StringResolution.stringKeyBefore(instructions, i, five.registerD) ?: continue
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.size < 3) continue
++            val key = StringResolution.stringKeyBefore(instructions, i, regs[1]) ?: continue
+             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+-            // The default-value register is registerE (the third invoke
+-            // argument: receiver, key, default), the same layout as
+-            // SharedPreferences.Editor.putBoolean(key, value). registerG is
+-            // the fifth argument slot and is zero for 3-register invokes.
+-            val defaultReg = five.registerE
++            // The default-value register is the third invoke argument
++            // (receiver, key, default), the same layout as
++            // SharedPreferences.Editor.putBoolean(key, value).
++            val defaultReg = regs[2]
+             if (i == 0) continue
+             val prev = instructions[i - 1]
+             val prevOne = prev as? OneRegisterInstruction ?: continue
+@@ -3480,11 +3469,8 @@ object ApkAnalyzer {
+                 }
+                 else -> continue
+             }
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < defaultSlot + 1) continue
+-            val regs = intArrayOf(
+-                five.registerC, five.registerD, five.registerE, five.registerF, five.registerG
+-            )
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.size < defaultSlot + 1) continue
+             val key = StringResolution.stringKeyBefore(instructions, i, regs[keySlot]) ?: continue
+             if (!PREMIUM_FIELD.containsMatchIn(key)) continue
+             if (i == 0) continue
+@@ -3517,14 +3503,9 @@ object ApkAnalyzer {
+             val ret = ref.returnType.toString()
+             if (ret != "Z" && ret != BOXED_BOOLEAN) continue
+             if (!PREF_WRAPPER_NAME.containsMatchIn(ref.name)) continue
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < 1) continue
+-            val regs = when (five.registerCount) {
+-                1 -> intArrayOf(five.registerC)
+-                2 -> intArrayOf(five.registerC, five.registerD)
+-                else -> intArrayOf(five.registerC, five.registerD, five.registerE)
+-            }
+-            for (reg in regs) {
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.isEmpty()) continue
++            for (reg in regs.take(3)) {
+                 val key = StringResolution.stringKeyBefore(instructions, i, reg) ?: continue
+                 if (PREMIUM_FIELD.containsMatchIn(key)) return key
+             }
+@@ -3590,11 +3571,12 @@ object ApkAnalyzer {
+             val ref = ins.reference as? MethodReference ?: continue
+             if (!FEATURE_FLAG_SDK.any { ref.definingClass.startsWith(it) }) continue
+             if (ref.name !in FEATURE_FLAG_METHODS) continue
+-            val five = ins as? FiveRegisterInstruction ?: continue
+-            if (five.registerCount < 2) continue
+-            // The key register is whichever of C/D/E carries the String argument.
++            val regs = invokeArgRegisters(ins) ?: continue
++            if (regs.size < 2) continue
++            // The key register is whichever of the first three argument
++            // registers carries the String argument.
+             var key: String? = null
+-            for (reg in intArrayOf(five.registerC, five.registerD, five.registerE)) {
++            for (reg in regs.take(3)) {
+                 key = StringResolution.stringKeyBefore(instructions, i, reg)
+                 if (key != null) break
+             }
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/DotNetAssemblyPatcher.kt b/app/src/main/java/com/apkpatcher/analyzer/DotNetAssemblyPatcher.kt
+index dc05897..e9249db 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/DotNetAssemblyPatcher.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/DotNetAssemblyPatcher.kt
+@@ -579,15 +579,41 @@ object DotNetAssemblyPatcher {
+             return MethodRow(rva, implFlags, flags, nameIndex, sigIndex)
+         }
+ 
+-        /** Maps a 1-based MethodDef row index to its declaring type's full name. */
++        /**
++         * Maps a 1-based MethodDef row index to its declaring type's full name.
++         *
++         * In `#-` (uncompressed) metadata streams, TypeDef.MethodList indexes
++         * the MethodPtr table rather than MethodDef directly: each MethodPtr
++         * row holds the 1-based MethodDef row index it stands for. In `#~`
++         * streams there is no MethodPtr table and MethodList is direct.
++         */
+         fun typeNamesByMethod(): Array<String?> {
+             val result = arrayOfNulls<String>(rows[TABLE_METHODDEF] + 1)
+-            val typeCount = minOf(rows[TABLE_TYPEDEF], 4096)
++            // No arbitrary cap: row counts were validated (<= 2,000,000) and
++            // the table region was validated to fit the stream at parse time,
++            // and the loop below also breaks at the file bounds. Capping here
++            // used to attribute every method past type #4096 to type #4096.
++            val typeCount = rows[TABLE_TYPEDEF]
+             if (typeCount <= 0) return result
+             val size = rowSizes[TABLE_TYPEDEF]
+             val methodIndexSize = if (rows[TABLE_METHODDEF] > 0xFFFF) 4 else 2
+             val fieldIndexSize = if (rows[TABLE_FIELD] > 0xFFFF) 4 else 2
+             val typeDefOrRef = if (maxOf(rows[TABLE_TYPEDEF], rows[TABLE_TYPEREF], rows[TABLE_TYPESPEC]) <= 16383) 2 else 4
++            val methodPtrRows = rows[TABLE_METHODPTR]
++            val useMethodPtr = methodPtrRows > 0 && streams.containsKey("#-")
++
++            fun resolveMethodList(rawMethodList: Int): Int? {
++                if (!useMethodPtr) return rawMethodList
++                // One-past-the-end sentinel (last type owns no methods).
++                if (rawMethodList == methodPtrRows + 1) return rows[TABLE_METHODDEF] + 1
++                val ptrIndex = rawMethodList - 1
++                if (ptrIndex < 0 || ptrIndex >= methodPtrRows) return null
++                val ptrOff = tableOffsets[TABLE_METHODPTR].toLong() +
++                    ptrIndex.toLong() * methodIndexSize.toLong()
++                if (ptrOff < 0 || ptrOff + methodIndexSize > bytes.size.toLong()) return null
++                return readIndex(ptrOff.toInt(), methodIndexSize).takeIf { it > 0 }
++            }
++
+             val starts = ArrayList<Pair<Int, String>>()
+             for (i in 0 until typeCount) {
+                 val off = tableOffsets[TABLE_TYPEDEF].toLong() + i.toLong() * size.toLong()
+@@ -596,8 +622,9 @@ object DotNetAssemblyPatcher {
+                 val nameIndex = readIndex(p + 4, stringsIndexSize)
+                 val nsIndex = readIndex(p + 4 + stringsIndexSize, stringsIndexSize)
+                 val methodListOffset = p + 4 + 2 * stringsIndexSize + typeDefOrRef + fieldIndexSize
+-                val methodList = readIndex(methodListOffset, methodIndexSize)
+-                if (nameIndex < 0 || methodList < 0) continue
++                val rawMethodList = readIndex(methodListOffset, methodIndexSize)
++                if (nameIndex < 0 || rawMethodList < 0) continue
++                val methodList = resolveMethodList(rawMethodList) ?: continue
+                 val name = stringAt(nameIndex)
+                 val ns = if (nsIndex >= 0) stringAt(nsIndex) else ""
+                 val full = if (ns.isNotBlank()) "$ns.$name" else name
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/InvokeRegisters.kt b/app/src/main/java/com/apkpatcher/analyzer/InvokeRegisters.kt
+new file mode 100644
+index 0000000..731e1fa
+--- /dev/null
++++ b/app/src/main/java/com/apkpatcher/analyzer/InvokeRegisters.kt
+@@ -0,0 +1,31 @@
++package com.apkpatcher.analyzer
++
++import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
++import org.jf.dexlib2.iface.instruction.Instruction
++import org.jf.dexlib2.iface.instruction.RegisterRangeInstruction
++
++/**
++ * Ordered argument registers of an invoke instruction, receiver first for
++ * virtual/interface/super invokes: element 0 is the 35c `registerC` slot
++ * (or a 3rc range's first register), element 1 is `registerD`, element 2
++ * is `registerE`, and so on.
++ *
++ * Handles both invoke forms: 35c ([FiveRegisterInstruction], at most 5
++ * registers) and invoke-range ([RegisterRangeInstruction], consecutive
++ * registers for calls with more than 5 arguments or high registers).
++ * Detectors that cast only to [FiveRegisterInstruction] silently miss
++ * every invoke/range, so all analyzer detectors go through this helper.
++ *
++ * Returns null for instructions that are neither form.
++ */
++internal fun invokeArgRegisters(ins: Instruction): List<Int>? = when (ins) {
++    is FiveRegisterInstruction -> {
++        val count = ins.registerCount.coerceIn(0, 5)
++        listOf(
++            ins.registerC, ins.registerD, ins.registerE, ins.registerF, ins.registerG
++        ).take(count)
++    }
++    is RegisterRangeInstruction ->
++        (0 until ins.registerCount).map { ins.startRegister + it }
++    else -> null
++}
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt b/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt
+index 2d9ee18..595200c 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/ReactiveDetectors.kt
+@@ -2,7 +2,6 @@ package com.apkpatcher.analyzer
+ 
+ import org.jf.dexlib2.Opcode
+ import org.jf.dexlib2.iface.Method
+-import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
+ import org.jf.dexlib2.iface.instruction.Instruction
+ import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+ import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
+@@ -95,8 +94,8 @@ internal fun detectReactiveFlip(
+         val ins = instructions[i]
+         if (ins !is ReferenceInstruction) continue
+         val ref = ins.reference as? MethodReference ?: continue
+-        val five = ins as? FiveRegisterInstruction ?: continue
+-        if (five.registerCount < 2) continue
++        val regs = invokeArgRegisters(ins) ?: continue
++        if (regs.size < 2) continue
+         val params = ref.parameterTypes.map { it.toString() }
+         // Erased generics: StateFlow<Boolean>/LiveData<Boolean> take the
+         // boxed Boolean as Object (sget FALSE), primitive Z forms take a
+@@ -107,11 +106,11 @@ internal fun detectReactiveFlip(
+         // A premium string literal in the same method (SKU, prefs key,
+         // log tag) is context enough for obfuscated holder classes.
+         if (isStateFlowInit && (classContext || stringHit)) {
+-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
++            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
+                 return true
+             }
+             if (params == listOf("Ljava/lang/Object;") &&
+-                prevSgetFalseInto(instructions, i, five.registerD)
++                prevSgetFalseInto(instructions, i, regs[1])
+             ) {
+                 return true
+             }
+@@ -120,12 +119,12 @@ internal fun detectReactiveFlip(
+             ref.definingClass == "Landroidx/lifecycle/MutableLiveData;") &&
+             (ref.name == "setValue" || ref.name == "postValue") &&
+             (params == listOf("Z") || params == listOf("Ljava/lang/Object;"))
+-        if (isLiveDataSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
+-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
++        if (isLiveDataSet && receiverFieldIsPremium(instructions, i, regs[0])) {
++            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
+                 return true
+             }
+             if (params == listOf("Ljava/lang/Object;") &&
+-                prevSgetFalseInto(instructions, i, five.registerD)
++                prevSgetFalseInto(instructions, i, regs[1])
+             ) {
+                 return true
+             }
+@@ -133,8 +132,8 @@ internal fun detectReactiveFlip(
+         val isRxOnNext = ref.name == "onNext" &&
+             (ref.definingClass.contains("subjects/BehaviorSubject") ||
+                 ref.definingClass.contains("subjects/ReplaySubject"))
+-        if (isRxOnNext && prevSgetFalseInto(instructions, i, five.registerD) &&
+-            receiverFieldIsPremium(instructions, i, five.registerC)
++        if (isRxOnNext && prevSgetFalseInto(instructions, i, regs[1]) &&
++            receiverFieldIsPremium(instructions, i, regs[0])
+         ) {
+             return true
+         }
+@@ -146,12 +145,12 @@ internal fun detectReactiveFlip(
+                 (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
+                     params == listOf("Ljava/lang/Object;"))
+             )
+-        if (isAtomicInit && storedIntoPremiumField(instructions, i, five.registerC)) {
+-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
++        if (isAtomicInit && storedIntoPremiumField(instructions, i, regs[0])) {
++            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
+                 return true
+             }
+             if (params == listOf("Ljava/lang/Object;") &&
+-                prevSgetFalseInto(instructions, i, five.registerD)
++                prevSgetFalseInto(instructions, i, regs[1])
+             ) {
+                 return true
+             }
+@@ -162,12 +161,12 @@ internal fun detectReactiveFlip(
+                 (ref.definingClass.startsWith("Ljava/util/concurrent/atomic/AtomicReference;") &&
+                     params == listOf("Ljava/lang/Object;"))
+             )
+-        if (isAtomicSet && receiverFieldIsPremium(instructions, i, five.registerC)) {
+-            if (params == listOf("Z") && prevConstZeroInto(instructions, i, five.registerD)) {
++        if (isAtomicSet && receiverFieldIsPremium(instructions, i, regs[0])) {
++            if (params == listOf("Z") && prevConstZeroInto(instructions, i, regs[1])) {
+                 return true
+             }
+             if (params == listOf("Ljava/lang/Object;") &&
+-                prevSgetFalseInto(instructions, i, five.registerD)
++                prevSgetFalseInto(instructions, i, regs[1])
+             ) {
+                 return true
+             }
+@@ -180,7 +179,7 @@ internal fun detectReactiveFlip(
+         val isMutableStateOf = ref.name == "mutableStateOf" &&
+             ref.definingClass.contains("compose/runtime") &&
+             params == listOf("Ljava/lang/Object;")
+-        if (isMutableStateOf && prevSgetFalseInto(instructions, i, five.registerC) &&
++        if (isMutableStateOf && prevSgetFalseInto(instructions, i, regs[0]) &&
+             mutableStateOfStoredPremium(instructions, i)
+         ) {
+             return true
+@@ -188,8 +187,8 @@ internal fun detectReactiveFlip(
+         // Jetpack Compose MutableState.value = false on a premium-named field.
+         val isComposeSet = ref.definingClass == "Landroidx/compose/runtime/MutableState;" &&
+             ref.name == "setValue" && params == listOf("Ljava/lang/Object;")
+-        if (isComposeSet && receiverFieldIsPremium(instructions, i, five.registerC) &&
+-            prevSgetFalseInto(instructions, i, five.registerD)
++        if (isComposeSet && receiverFieldIsPremium(instructions, i, regs[0]) &&
++            prevSgetFalseInto(instructions, i, regs[1])
+         ) {
+             return true
+         }
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/StringResolution.kt b/app/src/main/java/com/apkpatcher/analyzer/StringResolution.kt
+index 089e247..e99351d 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/StringResolution.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/StringResolution.kt
+@@ -2,7 +2,6 @@ package com.apkpatcher.analyzer
+ 
+ import org.jf.dexlib2.Opcode
+ import org.jf.dexlib2.iface.Method
+-import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction
+ import org.jf.dexlib2.iface.instruction.Instruction
+ import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
+ import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+@@ -118,27 +117,29 @@ internal fun reconstructStringFromProducer(
+     val ins = instructions.getOrNull(producerIndex) ?: return null
+     val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+         ?: return null
+-    val five = ins as? FiveRegisterInstruction ?: return null
++    val regs = invokeArgRegisters(ins) ?: return null
+     return when {
+         ref.definingClass == "Ljava/lang/StringBuilder;" && ref.name == "toString" -> {
+-            val builderReg = five.registerC
++            val builderReg = regs.firstOrNull() ?: return null
+             val parts = ArrayList<String>()
+             var k = producerIndex - 1
+             val floor = maxOf(0, producerIndex - 40)
+             while (k >= floor) {
+                 val surr = (instructions[k] as? ReferenceInstruction)?.reference
+                     as? MethodReference
+-                val sfive = instructions[k] as? FiveRegisterInstruction
+-                if (surr != null && sfive != null && sfive.registerC == builderReg) {
++                val sregs = invokeArgRegisters(instructions[k])
++                if (surr != null && sregs != null && sregs.firstOrNull() == builderReg) {
+                     val firstParam = surr.parameterTypes.firstOrNull()?.toString()
+                     if (surr.name == "append" &&
+                         (firstParam == "Ljava/lang/String;" ||
+                             firstParam == "Ljava/lang/CharSequence;")
+                     ) {
+-                        val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
++                        val frag = sregs.getOrNull(1)
++                            ?.let { resolvedStringBefore(instructions, k, it, depth + 1) }
+                         if (frag != null) parts.add(frag)
+                     } else if (surr.name == "<init>" && firstParam == "Ljava/lang/String;") {
+-                        val frag = resolvedStringBefore(instructions, k, sfive.registerD, depth + 1)
++                        val frag = sregs.getOrNull(1)
++                            ?.let { resolvedStringBefore(instructions, k, it, depth + 1) }
+                         if (frag != null) parts.add(frag)
+                         break
+                     }
+@@ -148,14 +149,17 @@ internal fun reconstructStringFromProducer(
+             parts.asReversed().joinToString("").takeIf { it.isNotEmpty() }
+         }
+         ref.definingClass == "Ljava/lang/String;" && ref.name == "concat" -> {
+-            val recv = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
+-            val arg = resolvedStringBefore(instructions, producerIndex, five.registerD, depth + 1)
++            val recv = regs.getOrNull(0)
++                ?.let { resolvedStringBefore(instructions, producerIndex, it, depth + 1) }
++            val arg = regs.getOrNull(1)
++                ?.let { resolvedStringBefore(instructions, producerIndex, it, depth + 1) }
+             if (recv == null || arg == null) null else recv + arg
+         }
+         ref.name == "decode" && ref.definingClass.contains("Base64") -> {
+             // android.util.Base64.decode(String, int) is static: the
+             // encoded text is the first argument register (C).
+-            val encoded = resolvedStringBefore(instructions, producerIndex, five.registerC, depth + 1)
++            val encoded = regs.firstOrNull()
++                ?.let { resolvedStringBefore(instructions, producerIndex, it, depth + 1) }
+             encoded?.let { decodeBase64TextOrNull(it) }
+         }
+         else -> null
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/DotNetAssemblyPatcherTest.kt b/app/src/test/java/com/apkpatcher/analyzer/DotNetAssemblyPatcherTest.kt
+index 38a7cb1..33618d6 100644
+--- a/app/src/test/java/com/apkpatcher/analyzer/DotNetAssemblyPatcherTest.kt
++++ b/app/src/test/java/com/apkpatcher/analyzer/DotNetAssemblyPatcherTest.kt
+@@ -197,4 +197,240 @@ class DotNetAssemblyPatcherTest {
+         assertTrue(result.failed.isEmpty())
+         assertTrue(original.contentEquals(result.bytes))
+     }
++
++    // ------------------------------------------------------------------
++    // Synthetic assemblies: large TypeDef counts and #- (uncompressed)
++    // metadata streams whose MethodList indexes the MethodPtr table.
++    // ------------------------------------------------------------------
++
++    private fun putU16(buf: ByteArray, off: Int, value: Int) {
++        buf[off] = (value and 0xFF).toByte()
++        buf[off + 1] = ((value ushr 8) and 0xFF).toByte()
++    }
++
++    private fun putU32(buf: ByteArray, off: Int, value: Int) {
++        putU16(buf, off, value)
++        putU16(buf, off + 2, value ushr 16)
++    }
++
++    private fun putU64(buf: ByteArray, off: Int, value: Long) {
++        for (i in 0 until 8) buf[off + i] = ((value ushr (8 * i)) and 0xFF).toByte()
++    }
++
++    private fun le16(value: Int): ByteArray =
++        byteArrayOf((value and 0xFF).toByte(), ((value ushr 8) and 0xFF).toByte())
++
++    private fun le32(value: Int): ByteArray = le16(value) + le16(value ushr 16)
++
++    /**
++     * Builds a minimal PE/CLI assembly the parser accepts. [types] are
++     * (namespace, name) per TypeDef row, [methodListByType] is the raw
++     * 1-based MethodList value per type, every method gets the same
++     * boolean signature and a tiny `ldc.i4.1; ret` body. When
++     * [methodPtrValues] is non-null the tables stream is emitted as `#-`
++     * (uncompressed) with MethodPtr rows holding those 1-based MethodDef
++     * indices in row order; otherwise it is a `#~` stream.
++     * MethodDef row size (14) and all index sizes are 2 bytes throughout
++     * (counts stay below the 4-byte thresholds in these fixtures).
++     */
++    private fun buildAssembly(
++        types: List<Pair<String, String>>,
++        methodListByType: List<Int>,
++        methodNames: List<String>,
++        methodPtrValues: List<Int>?
++    ): ByteArray {
++        require(types.size == methodListByType.size)
++        val stringsHeap = java.io.ByteArrayOutputStream()
++        stringsHeap.write(0)
++        val stringOffsets = HashMap<String, Int>()
++        fun stringIndex(s: String): Int {
++            if (s.isEmpty()) return 0
++            stringOffsets[s]?.let { return it }
++            val off = stringsHeap.size()
++            stringsHeap.write(s.toByteArray(Charsets.UTF_8))
++            stringsHeap.write(0)
++            stringOffsets[s] = off
++            return off
++        }
++        val moduleNameOff = stringIndex("test.dll")
++        val typeNameOffs = types.map { stringIndex(it.second) }
++        val typeNsOffs = types.map { stringIndex(it.first) }
++        val methodNameOffs = methodNames.map { stringIndex(it) }
++        val stringsBytes = stringsHeap.toByteArray()
++        val blobBytes = byteArrayOf(0, 3, 0x20, 0, 0x02) // sig: HASTHIS|DEFAULT, 0 params, bool
++        val usBytes = byteArrayOf(0)
++
++        val uncompressed = methodPtrValues != null
++        val tablesName = if (uncompressed) "#-" else "#~"
++        val validTableCount = 3 + (if (uncompressed) 1 else 0)
++
++        // Tables prefix: header + row counts + Module + TypeDef + MethodPtr
++        // rows. MethodDef rows are appended once body RVAs are known; their
++        // size is fixed, so the metadata size is computable up front.
++        val prefix = java.io.ByteArrayOutputStream()
++        val header = ByteArray(24 + 4 * validTableCount)
++        header[4] = 2 // major version
++        header[7] = 1 // reserved
++        putU64(
++            header, 8,
++            (1L shl 0) or (1L shl 2) or (1L shl 6) or
++                (if (uncompressed) (1L shl 5) else 0L)
++        )
++        putU32(header, 24, 1) // Module rows
++        putU32(header, 28, types.size) // TypeDef rows
++        var countPos = 32
++        if (uncompressed) {
++            putU32(header, countPos, methodPtrValues!!.size)
++            countPos += 4
++        }
++        putU32(header, countPos, methodNames.size) // MethodDef rows
++        prefix.write(header)
++        prefix.write(le16(0)); prefix.write(le16(moduleNameOff))
++        prefix.write(le16(0)); prefix.write(le16(0)); prefix.write(le16(0))
++        for (t in types.indices) {
++            prefix.write(le32(0))
++            prefix.write(le16(typeNameOffs[t]))
++            prefix.write(le16(typeNsOffs[t]))
++            prefix.write(le16(0))
++            prefix.write(le16(1))
++            prefix.write(le16(methodListByType[t]))
++        }
++        if (uncompressed) {
++            for (v in methodPtrValues!!) prefix.write(le16(v))
++        }
++        val tablesPrefixBytes = prefix.toByteArray()
++        val tablesSize = tablesPrefixBytes.size + methodNames.size * 14
++
++        // Metadata root layout: streams in #Strings, #US, #Blob, tables order.
++        val version = "v2.0.50727\u0000\u0000".toByteArray(Charsets.UTF_8) // 12 bytes
++        fun streamHeaderSize(name: String) = 8 + ((name.length + 1 + 3) and 3.inv())
++        val streamNames = listOf("#Strings", "#US", "#Blob", tablesName)
++        val headerSize = 16 + version.size + 4 + streamNames.sumOf { streamHeaderSize(it) }
++        val stringsOff = headerSize
++        val usOff = stringsOff + stringsBytes.size
++        val blobOff = usOff + usBytes.size
++        val tablesOff = blobOff + blobBytes.size
++        val metaSize = tablesOff + tablesSize
++        val streamOffsets = intArrayOf(stringsOff, usOff, blobOff, tablesOff)
++        val streamSizes = intArrayOf(stringsBytes.size, usBytes.size, blobBytes.size, tablesSize)
++
++        // MethodDef rows + bodies (bodies sit right after the metadata).
++        val sectionVa = 0x2000
++        val metaSectionOff = 0x100
++        val bodiesSectionOff = metaSectionOff + metaSize
++        val methodRows = java.io.ByteArrayOutputStream()
++        val bodies = java.io.ByteArrayOutputStream()
++        for (m in methodNames.indices) {
++            val bodyRva = sectionVa + bodiesSectionOff + bodies.size()
++            methodRows.write(le32(bodyRva))
++            methodRows.write(le16(0)) // ImplFlags
++            methodRows.write(le16(1)) // Flags
++            methodRows.write(le16(methodNameOffs[m]))
++            methodRows.write(le16(1)) // signature blob index
++            methodRows.write(le16(1)) // ParamList
++            bodies.write(byteArrayOf(0x0A, 0x17, 0x2A)) // tiny header (codeSize 2): ldc.i4.1; ret
++        }
++        val tablesBytes = tablesPrefixBytes + methodRows.toByteArray()
++        assertEquals(tablesSize, tablesBytes.size)
++        val streamDatas = listOf(stringsBytes, usBytes, blobBytes, tablesBytes)
++
++        val meta = ByteArray(metaSize)
++        System.arraycopy(byteArrayOf(0x42, 0x53, 0x4A, 0x42), 0, meta, 0, 4) // BSJB
++        putU16(meta, 4, 1); putU16(meta, 6, 1)
++        putU32(meta, 12, version.size)
++        version.copyInto(meta, 16)
++        var sp = 16 + version.size
++        putU16(meta, sp, 0)
++        putU16(meta, sp + 2, streamNames.size)
++        sp += 4
++        for (i in streamNames.indices) {
++            putU32(meta, sp, streamOffsets[i])
++            putU32(meta, sp + 4, streamSizes[i])
++            val nameBytes = streamNames[i].toByteArray(Charsets.UTF_8)
++            nameBytes.copyInto(meta, sp + 8)
++            sp += streamHeaderSize(streamNames[i])
++            streamDatas[i].copyInto(meta, streamOffsets[i])
++        }
++
++        // PE shell: one section at RVA 0x2000 backed at file offset 0x200,
++        // CLI header at the section start, metadata at section+0x100.
++        val rawPtr = 0x200
++        val sectionSize = bodiesSectionOff + bodies.size()
++        val fileBytes = ByteArray(rawPtr + sectionSize)
++        fileBytes[0] = 'M'.code.toByte(); fileBytes[1] = 'Z'.code.toByte()
++        val peOff = 0x80
++        putU32(fileBytes, 0x3C, peOff)
++        fileBytes[peOff] = 'P'.code.toByte(); fileBytes[peOff + 1] = 'E'.code.toByte()
++        val coff = peOff + 4
++        putU16(fileBytes, coff + 2, 1)
++        putU16(fileBytes, coff + 16, 224)
++        val opt = coff + 20
++        putU16(fileBytes, opt, 0x10B)
++        putU32(fileBytes, opt + 92, 16)
++        val cliDir = opt + 96 + 14 * 8
++        putU32(fileBytes, cliDir, sectionVa)
++        putU32(fileBytes, cliDir + 4, 72)
++        val sec = opt + 224
++        ".text\u0000\u0000\u0000".toByteArray(Charsets.UTF_8).copyInto(fileBytes, sec, 0, 8)
++        putU32(fileBytes, sec + 8, sectionSize)
++        putU32(fileBytes, sec + 12, sectionVa)
++        putU32(fileBytes, sec + 16, sectionSize)
++        putU32(fileBytes, sec + 20, rawPtr)
++        putU32(fileBytes, rawPtr, 72)
++        putU32(fileBytes, rawPtr + 8, sectionVa + metaSectionOff)
++        putU32(fileBytes, rawPtr + 12, metaSize)
++        meta.copyInto(fileBytes, rawPtr + metaSectionOff)
++        bodies.toByteArray().copyInto(fileBytes, rawPtr + bodiesSectionOff)
++        return fileBytes
++    }
++
++    @Test
++    fun largeTypeDefCountAttributesMethodsToCorrectTypes() {
++        // 5000 types; premium methods on type #4097 (index 4096) and the
++        // last type (#5000). Capping TypeDef iteration at 4096 used to
++        // attribute both to type #4096.
++        val typeCount = 5000
++        val types = (0 until typeCount).map { "Big" to "T$it" }
++        val starts = (0 until typeCount).map { t -> if (t <= 4096) 1 else 2 }
++        val asm = buildAssembly(types, starts, listOf("IsPremium", "IsPremium"), methodPtrValues = null)
++        val inspection = DotNetAssemblyPatcher.inspect(asm)
++        assertTrue(inspection.valid)
++        val labels = inspection.candidates.map { it.label }.toSet()
++        assertEquals(setOf("Big.T4096.IsPremium", "Big.T4999.IsPremium"), labels)
++    }
++
++    @Test
++    fun uncompressedStreamAttributionFollowsMethodPtrTable() {
++        // #- stream: MethodPtr rows are [2, 1]; Alpha.MethodList=2 (ptr row
++        // 2 -> MethodDef 1), Beta.MethodList=1 (ptr row 1 -> MethodDef 2).
++        // Reading MethodList as a direct MethodDef index would swap them.
++        val asm = buildAssembly(
++            types = listOf("Ns" to "Alpha", "Ns" to "Beta"),
++            methodListByType = listOf(2, 1),
++            methodNames = listOf("IsPremium", "IsPremium"),
++            methodPtrValues = listOf(2, 1)
++        )
++        val inspection = DotNetAssemblyPatcher.inspect(asm)
++        assertTrue(inspection.valid)
++        assertEquals(
++            setOf("Ns.Alpha.IsPremium", "Ns.Beta.IsPremium"),
++            inspection.candidates.map { it.label }.toSet()
++        )
++    }
++
++    @Test
++    fun compressedStreamAttributionUnchanged() {
++        val asm = buildAssembly(
++            types = listOf("Ns" to "Alpha", "Ns" to "Beta"),
++            methodListByType = listOf(1, 2),
++            methodNames = listOf("IsPremium", "IsPremium"),
++            methodPtrValues = null
++        )
++        val inspection = DotNetAssemblyPatcher.inspect(asm)
++        assertTrue(inspection.valid)
++        assertEquals(
++            setOf("Ns.Alpha.IsPremium", "Ns.Beta.IsPremium"),
++            inspection.candidates.map { it.label }.toSet()
++        )
++    }
+ }
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/InvokeRegistersTest.kt b/app/src/test/java/com/apkpatcher/analyzer/InvokeRegistersTest.kt
+new file mode 100644
+index 0000000..5e2003c
+--- /dev/null
++++ b/app/src/test/java/com/apkpatcher/analyzer/InvokeRegistersTest.kt
+@@ -0,0 +1,124 @@
++package com.apkpatcher.analyzer
++
++import org.jf.dexlib2.Opcode
++import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
++import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
++import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
++import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
++import org.jf.dexlib2.builder.instruction.BuilderInstruction3rc
++import org.jf.dexlib2.iface.instruction.Instruction
++import org.jf.dexlib2.immutable.reference.ImmutableFieldReference
++import org.jf.dexlib2.immutable.reference.ImmutableMethodReference
++import org.jf.dexlib2.immutable.reference.ImmutableStringReference
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * invoke-range (3rc) forms carry argument registers as a consecutive
++ * range and must be handled everywhere the 35c (five-register) form is.
++ * Detectors that cast only to FiveRegisterInstruction silently miss them.
++ */
++class InvokeRegistersTest {
++
++    private val dummyRef = ImmutableMethodReference("Ltest/Foo;", "bar", emptyList(), "V")
++
++    @Test
++    fun fiveRegisterFormYieldsSlotRegisters() {
++        val five = BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 3, 4, 5, 6, 0, 0, dummyRef)
++        assertEquals(listOf(4, 5, 6), invokeArgRegisters(five))
++    }
++
++    @Test
++    fun rangeFormYieldsConsecutiveRegisters() {
++        // BuilderInstruction3rc(opcode, startRegister, registerCount, ref)
++        val range = BuilderInstruction3rc(Opcode.INVOKE_VIRTUAL_RANGE, 10, 3, dummyRef)
++        assertEquals(listOf(10, 11, 12), invokeArgRegisters(range))
++        val big = BuilderInstruction3rc(Opcode.INVOKE_STATIC_RANGE, 30, 20, dummyRef)
++        val regs = invokeArgRegisters(big)
++        assertEquals(20, regs!!.size)
++        assertEquals(30, regs.first())
++        assertEquals(49, regs.last())
++    }
++
++    @Test
++    fun stringReconstructionFollowsRangeInvokes() {
++        val appendInstructions: List<Instruction> = listOf(
++            BuilderInstruction21c(
++                Opcode.CONST_STRING, 6, ImmutableStringReference("APP_PURCHASED")
++            ),
++            BuilderInstruction3rc(
++                Opcode.INVOKE_VIRTUAL_RANGE, 5, 2,
++                ImmutableMethodReference(
++                    "Ljava/lang/StringBuilder;", "append",
++                    listOf("Ljava/lang/String;"), "Ljava/lang/StringBuilder;"
++                )
++            ),
++            BuilderInstruction3rc(
++                Opcode.INVOKE_VIRTUAL_RANGE, 5, 1,
++                ImmutableMethodReference(
++                    "Ljava/lang/StringBuilder;", "toString", emptyList(), "Ljava/lang/String;"
++                )
++            )
++        )
++        assertEquals(
++            "APP_PURCHASED",
++            StringResolution.reconstructStringFromProducer(appendInstructions, 2, 0)
++        )
++
++        val concatInstructions: List<Instruction> = listOf(
++            BuilderInstruction21c(Opcode.CONST_STRING, 3, ImmutableStringReference("pre")),
++            BuilderInstruction21c(Opcode.CONST_STRING, 4, ImmutableStringReference("mium")),
++            BuilderInstruction3rc(
++                Opcode.INVOKE_VIRTUAL_RANGE, 3, 2,
++                ImmutableMethodReference(
++                    "Ljava/lang/String;", "concat",
++                    listOf("Ljava/lang/String;"), "Ljava/lang/String;"
++                )
++            )
++        )
++        assertEquals(
++            "premium",
++            StringResolution.reconstructStringFromProducer(concatInstructions, 2, 0)
++        )
++    }
++
++    @Test
++    fun reactiveFlipDetectionHandlesRangeInvoke() {
++        fun layout(rangeForm: Boolean): List<Instruction> {
++            val setValue = ImmutableMethodReference(
++                "Landroidx/lifecycle/MutableLiveData;", "setValue", listOf("Z"), "V"
++            )
++            val invoke: Instruction = if (rangeForm) {
++                BuilderInstruction3rc(Opcode.INVOKE_VIRTUAL_RANGE, 2, 2, setValue)
++            } else {
++                BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 2, 3, 0, 0, 0, setValue)
++            }
++            return listOf(
++                BuilderInstruction22c(
++                    Opcode.IGET_OBJECT, 2, 0,
++                    ImmutableFieldReference(
++                        "Ltest/Holder;", "premiumLiveData", "Landroidx/lifecycle/LiveData;"
++                    )
++                ),
++                BuilderInstruction11n(Opcode.CONST_4, 3, 0),
++                invoke
++            )
++        }
++        assertTrue(ReactiveDetectors.detectReactiveFlip(layout(rangeForm = false), classContext = false))
++        assertTrue(ReactiveDetectors.detectReactiveFlip(layout(rangeForm = true), classContext = false))
++    }
++
++    @Test
++    fun mmkvEncodeRangeLayoutUsesReceiverKeyValueSlots() {
++        // MMKV.encode(key, value) via invoke-range: regs[0]=receiver,
++        // regs[1]=key, regs[2]=value — the setter's boolean parameter
++        // register must match regs[2] even for high register numbers.
++        val encodeRef = ImmutableMethodReference(
++            "Lcom/tencent/mmkv/MMKV;", "encode", listOf("Ljava/lang/String;", "Z"), "Z"
++        )
++        val encode = BuilderInstruction3rc(Opcode.INVOKE_VIRTUAL_RANGE, 20, 3, encodeRef)
++        val regs = invokeArgRegisters(encode)
++        assertEquals(listOf(20, 21, 22), regs)
++    }
++}

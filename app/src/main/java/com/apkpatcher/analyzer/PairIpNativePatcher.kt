@@ -102,7 +102,9 @@ object PairIpNativePatcher {
         val detail: String = "",
         val patches: List<PlannedEdit> = emptyList(),
         val syscallOffsets: List<Int> = emptyList(),
-        val markers: List<String> = emptyList()
+        val markers: List<String> = emptyList(),
+        /** Undefined libc termination imports (abort/exit/kill/…) resolved via PLT/GOT. */
+        val pltHints: List<String> = emptyList()
     ) {
         val patchable: Boolean get() = patches.isNotEmpty()
     }
@@ -309,6 +311,14 @@ object PairIpNativePatcher {
                     "the termination/anti-debug callers (or use a runtime hook such as pairipfix)."
             )
         }
+        if (ins.pltHints.isNotEmpty()) {
+            steps.add(
+                "PLT/GOT termination imports present: ${ins.pltHints.joinToString(", ")}@plt. " +
+                    "These libc paths bypass the inline-syscall rewrites above; if the app still " +
+                    "aborts, hook them at runtime (Frida on abort/exit/kill) or stub their GOT " +
+                    "entries in a native workflow."
+            )
+        }
         steps.add(
             "Keep lib/*/libpairipcore.so entry names unchanged and 16 KB aligned; ApkPatcher handles both when " +
                 "repacking and signing. Native VM bytecode and server-side license decisions are not modified."
@@ -325,6 +335,9 @@ object PairIpNativePatcher {
         ins.patches.take(4).forEach { evidence.add("rewrite: ${it.description}") }
         if (ins.markers.isNotEmpty()) {
             evidence.add("markers: ${ins.markers.take(6).joinToString(", ")}")
+        }
+        if (ins.pltHints.isNotEmpty()) {
+            evidence.add("PLT/GOT termination imports: ${ins.pltHints.joinToString(", ")}")
         }
         if (manifestRedirect != null) {
             evidence.add("manifest redirect target: $manifestRedirect")
@@ -451,7 +464,8 @@ object PairIpNativePatcher {
             detail = detail,
             patches = patches,
             syscallOffsets = sites,
-            markers = findMarkers(bytes)
+            markers = findMarkers(bytes),
+            pltHints = pltTerminationHints(bytes, elf)
         )
     }
 
@@ -462,6 +476,87 @@ object PairIpNativePatcher {
         0x03 -> "x86"
         0xF3 -> "RISC-V"
         else -> "ELF machine 0x${elf.machine.toString(16)}"
+    }
+
+    private val PLT_TERMINATION_SYMS = setOf("abort", "exit", "_exit", "kill", "raise")
+
+    /**
+     * Names of undefined dynsym imports that terminate the process via
+     * libc PLT/GOT (abort/exit/_exit/kill/raise). These bypass the inline
+     * syscall rewrites, so they are surfaced as hook hints: a native
+     * workflow can stub the GOT entries (or Frida-hook the libc calls)
+     * when the app still aborts after syscall patching.
+     */
+    private fun pltTerminationHints(bytes: ByteArray, elf: Elf): List<String> {
+        val le = elf.le
+        val is64 = elf.is64
+        val shoff = if (is64) u64(bytes, 40, le) else u32(bytes, 32, le)
+        val shentsize = if (is64) u16(bytes, 58, le) else u16(bytes, 46, le)
+        val shnum = if (is64) u16(bytes, 60, le) else u16(bytes, 48, le)
+        val minEnt = if (is64) 64 else 40
+        if (shoff <= 0 || shentsize < minEnt || shnum <= 0 || shnum > 1024) return emptyList()
+
+        fun sectionAt(index: Int): LongArray? {
+            // Returns [type, offset, size, link, entsize] for section index.
+            val off = shoff + index.toLong() * shentsize
+            if (off < 0 || off + minEnt > bytes.size.toLong()) return null
+            val p = off.toInt()
+            return if (is64) {
+                longArrayOf(
+                    u32(bytes, p + 4, le),
+                    u64(bytes, p + 24, le),
+                    u64(bytes, p + 32, le),
+                    u32(bytes, p + 40, le),
+                    u64(bytes, p + 56, le)
+                )
+            } else {
+                longArrayOf(
+                    u32(bytes, p + 4, le),
+                    u32(bytes, p + 16, le),
+                    u32(bytes, p + 20, le),
+                    u32(bytes, p + 24, le),
+                    u32(bytes, p + 36, le)
+                )
+            }
+        }
+
+        val hints = LinkedHashSet<String>()
+        for (i in 0 until shnum) {
+            val sec = sectionAt(i) ?: break
+            if (sec[0] != 11L) continue // SHT_DYNSYM
+            val strSec = sectionAt(sec[3].toInt()) ?: continue
+            val symCount = if (sec[4] > 0) {
+                (sec[2] / sec[4]).coerceIn(0L, 1_000_000L)
+            } else {
+                0L
+            }
+            val symSize = if (is64) 24L else 16L
+            val entsize = if (sec[4] >= symSize) sec[4] else symSize
+            for (s in 0 until symCount) {
+                val symOff = sec[1] + s * entsize
+                if (symOff < 0 || symOff + symSize > bytes.size.toLong()) break
+                val p = symOff.toInt()
+                val nameOff = u32(bytes, p, le)
+                val shndx = if (is64) {
+                    u16(bytes, p + 6, le)
+                } else {
+                    u16(bytes, p + 14, le)
+                }
+                if (shndx != 0 || nameOff <= 0L) continue // defined symbols are not PLT imports
+                val strStart = strSec[1] + nameOff
+                if (strStart < strSec[1] || strStart >= strSec[1] + strSec[2]) continue
+                val name = cString(bytes, strStart.toInt(), (strSec[1] + strSec[2]).toInt())
+                if (name in PLT_TERMINATION_SYMS) hints.add(name)
+            }
+        }
+        return hints.sorted()
+    }
+
+    private fun cString(bytes: ByteArray, start: Int, limitEnd: Int): String {
+        var end = start
+        val maxEnd = minOf(bytes.size, limitEnd)
+        while (end < maxEnd && bytes[end].toInt() != 0 && end - start < 256) end++
+        return String(bytes, start, end - start, Charsets.US_ASCII)
     }
 
     private fun parseElf(bytes: ByteArray): Elf? {
@@ -767,6 +862,36 @@ object PairIpNativePatcher {
                 if (thumb[j] + 2 != thumb[j + 1]) break
                 val p = thumb[j]
                 val h = u16(bytes, p, elf.le)
+                // Thumb-2 MOVW r7, #imm16 (32-bit): hw1 = 1111 0i10 0100 imm4,
+                // hw2 = 0 imm3 Rd imm8. Required for syscall numbers that do
+                // not fit imm8, e.g. ARM tgkill = 268 (movw r7, #268).
+                if ((h and 0xFBF0) == 0xF240 && p + 4 <= bytes.size) {
+                    val hw2 = u16(bytes, p + 2, elf.le)
+                    if (((hw2 ushr 8) and 0xF) == 7) {
+                        val imm = (
+                            ((h and 0xF) shl 12) or
+                                (((h ushr 10) and 1) shl 11) or
+                                (((hw2 ushr 12) and 0x7) shl 8) or
+                                (hw2 and 0xFF)
+                            ).toLong()
+                        val name = ARM_KILL_NR[imm]
+                        if (name != null) {
+                            val getpid = ARM_GETPID.toInt()
+                            val newHw1 = (h and 0xFBF0) or
+                                ((getpid ushr 12) and 0xF) or
+                                (((getpid ushr 11) and 1) shl 10)
+                            val newHw2 = (hw2 and 0x0F00) or (getpid and 0xFF)
+                            val combined = h.toLong() or (hw2.toLong() shl 16)
+                            val patchedCombined = newHw1.toLong() or (newHw2.toLong() shl 16)
+                            val desc = "Thumb-2 $name → getpid (movw) @ 0x${p.toString(16)}"
+                            edits.putIfAbsent(
+                                p,
+                                makeEdit(p, 4, combined, patchedCombined, elf.le, desc)
+                            )
+                        }
+                        break
+                    }
+                }
                 if ((h and 0xFF00) == 0x2700) { // movs r7, #imm8
                     val imm = (h and 0xFF).toLong()
                     val name = ARM_KILL_NR[imm]
@@ -821,6 +946,22 @@ object PairIpNativePatcher {
                             break
                         }
                     }
+                    // push imm8; pop rax (6A xx 58): compact number load
+                    // used ahead of syscall wrappers.
+                    if (q + 3 <= p && (bytes[q].toInt() and 0xFF) == 0x6A &&
+                        (bytes[q + 2].toInt() and 0xFF) == 0x58
+                    ) {
+                        val imm = (bytes[q + 1].toInt() and 0xFF).toLong()
+                        val name = X86_64_KILL_NR[imm]
+                        if (name != null) {
+                            val desc = "$name → getpid (push/pop) @ 0x${(q + 1).toString(16)}"
+                            edits.putIfAbsent(
+                                q + 1,
+                                makeEdit(q + 1, 1, imm, X86_64_GETPID, elf.le, desc)
+                            )
+                            break
+                        }
+                    }
                     // mov rax, sign-extended imm32
                     if (q + 7 <= p && (bytes[q].toInt() and 0xFF) == 0x48 &&
                         (bytes[q + 1].toInt() and 0xFF) == 0xC7 &&
@@ -869,6 +1010,21 @@ object PairIpNativePatcher {
                 val lower = maxOf(seg.offset, p - 16)
                 var q = p - 1
                 while (q >= lower) {
+                    // push imm8; pop eax (6A xx 58)
+                    if (q + 3 <= p && (bytes[q].toInt() and 0xFF) == 0x6A &&
+                        (bytes[q + 2].toInt() and 0xFF) == 0x58
+                    ) {
+                        val imm = (bytes[q + 1].toInt() and 0xFF).toLong()
+                        val name = X86_KILL_NR[imm]
+                        if (name != null) {
+                            val desc = "$name → getpid (push/pop) @ 0x${(q + 1).toString(16)}"
+                            edits.putIfAbsent(
+                                q + 1,
+                                makeEdit(q + 1, 1, imm, X86_GETPID, elf.le, desc)
+                            )
+                            break
+                        }
+                    }
                     // mov eax, imm32
                     if (q + 5 <= p && (bytes[q].toInt() and 0xFF) == 0xB8) {
                         val imm = u32(bytes, q + 1, elf.le)

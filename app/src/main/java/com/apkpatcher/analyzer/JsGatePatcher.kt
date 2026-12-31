@@ -37,6 +37,9 @@ object JsGatePatcher {
         "in", "of", "new", "yield", "await", "else", "do"
     )
 
+    /** Keywords whose parenthesised head may be followed by a regex literal. */
+    private val CONTROL_PAREN_KEYWORDS = setOf("if", "for", "while", "with", "catch", "switch")
+
     private data class StringLiteral(val start: Int, val end: Int)
 
     private data class Edit(val start: Int, val end: Int, val replacement: String)
@@ -139,7 +142,12 @@ object JsGatePatcher {
         for (token in unique) {
             val esc = Regex.escape(token)
             val after = "(?![A-Za-z0-9_$])"
-            val thisId = "(?:this\\s*\\.\\s*)?$esc$after"
+            // Member chain prefix: `this.`, `obj.`, `state.user.`, and
+            // call-bearing chains like `JSON.parse(x).` / `store.get().`
+            // (call segments are simple non-nested argument lists on the
+            // masked text, where string contents cannot contain ')').
+            val memberChain = "[A-Za-z_$][A-Za-z0-9_$]*(?:\\s*\\.\\s*[A-Za-z_$][A-Za-z0-9_$]*|\\s*\\([^)]*\\))*"
+            val thisId = "(?:$memberChain\\s*\\.\\s*)?$esc$after"
             val details = ArrayList<String>()
 
             // 1. if (!gate) / if (!this.gate())
@@ -188,7 +196,7 @@ object JsGatePatcher {
             // The (?<![!]) before '=' keeps != comparisons from matching as
             // assignments (gate != !1 must not become gate = true).
             val assign = Regex(
-                "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*)(?<![!])=(?!=)(\\s*)(?:false|!1)$after"
+                "(?<![A-Za-z0-9_$])((?:$memberChain\\s*\\.\\s*)?$esc$after\\s*)(?<![!])=(?!=)(\\s*)(?:false|!1)$after"
             )
             val r5 = replaceCode(buffer, assign) { m ->
                 m.groupValues[1] + "=" + m.groupValues[2] + "true"
@@ -245,7 +253,7 @@ object JsGatePatcher {
             // 7c. Ternary assignments: gate = cond ? !0 : !1 (and true/false forms).
             // Only the false branch literal is flipped, making the gate true either way.
             val ternaryTrueFirst = Regex(
-                "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(true|!0)(\\s*:\\s*)(?:false|!1)$after"
+                "(?<![A-Za-z0-9_$])((?:$memberChain\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(true|!0)(\\s*:\\s*)(?:false|!1)$after"
             )
             val r7e = replaceCode(buffer, ternaryTrueFirst) { m ->
                 m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + m.groupValues[4] + "true"
@@ -255,7 +263,7 @@ object JsGatePatcher {
                 details.add("$token = cond ? true : false/!1 → both true ×${r7e.second}")
             }
             val ternaryFalseFirst = Regex(
-                "(?<![A-Za-z0-9_$])((?:this\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(?:false|!1)(\\s*:\\s*)(true|!0)$after"
+                "(?<![A-Za-z0-9_$])((?:$memberChain\\s*\\.\\s*)?$esc$after\\s*(?<![!])=(?!=)\\s*)([^;{}]*?\\?\\s*)(?:false|!1)(\\s*:\\s*)(true|!0)$after"
             )
             val r7f = replaceCode(buffer, ternaryFalseFirst) { m ->
                 m.groupValues[1] + m.groupValues[2] + "true" + m.groupValues[3] + m.groupValues[4]
@@ -270,6 +278,16 @@ object JsGatePatcher {
             if (r7 != null) {
                 totalEdits += r7.second
                 details.add("'$token': false → true ×${r7.second}")
+            }
+
+            // 8. Feature-flag / remote-config lookups by string key:
+            // flags.getBoolean("gate", false) -> true (whole call).
+            // Runs last: its edits span the quoted key literal, which
+            // would stale the lexed string ranges for earlier passes.
+            val r8 = replaceFlagLookups(buffer, token)
+            if (r8 != null) {
+                totalEdits += r8.second
+                details.add("flag lookup for $token → true ×${r8.second}")
             }
 
             if (details.isNotEmpty()) {
@@ -372,6 +390,101 @@ object JsGatePatcher {
         return buffer.text to count
     }
 
+    private val FLAG_LOOKUP_METHODS = setOf(
+        "getBoolean", "getFlag", "getFeatureFlag", "isEnabled", "isFeatureEnabled",
+        "checkGate", "hasFeatureFlag", "boolVariation"
+    )
+
+    /**
+     * Rewrites feature-flag / remote-config boolean lookups keyed by the
+     * gate token — `flags.getBoolean("is_premium", false)` → `true` —
+     * by replacing the whole call (simple dotted receiver only) with the
+     * literal `true`. The token lives inside a string literal, so this
+     * works from the lexed string ranges like [replaceQuotedProperties].
+     */
+    private fun replaceFlagLookups(buffer: CodeBuffer, token: String): Pair<String, Int>? {
+        if (buffer.strings.isEmpty()) return null
+        val text = buffer.text
+        val mask = buffer.mask
+        val edits = ArrayList<Edit>()
+
+        for (literal in buffer.strings) {
+            if (literal.end - literal.start < 2) continue
+            val quote = text[literal.start]
+            if ((quote != '\'' && quote != '"') || text[literal.end - 1] != quote) continue
+            val inner = text.substring(literal.start + 1, literal.end - 1)
+            if (inner.indexOf('\\') >= 0 || inner != token) continue
+
+            // '(' immediately before the literal (modulo code whitespace).
+            var p = literal.start - 1
+            while (p >= 0 && mask[p] && text[p].isWhitespace()) p--
+            if (p < 0 || !mask[p] || text[p] != '(') continue
+            val openParen = p
+
+            // Method name ending just before '('.
+            var nameEnd = p - 1
+            while (nameEnd >= 0 && mask[nameEnd] && text[nameEnd].isWhitespace()) nameEnd--
+            var nameStart = nameEnd
+            while (nameStart >= 0 && mask[nameStart] && isIdentifierPart(text[nameStart])) nameStart--
+            nameStart++
+            if (nameStart > nameEnd) continue
+            if (text.substring(nameStart, nameEnd + 1) !in FLAG_LOOKUP_METHODS) continue
+
+            // Receiver: scan a dotted identifier chain backwards from the
+            // method name (bare calls have none). Anything more complex
+            // (call results, subscripts) is left alone below.
+            var receiverStart = nameStart
+            while (true) {
+                var q = receiverStart - 1
+                while (q >= 0 && mask[q] && text[q].isWhitespace()) q--
+                if (q < 0 || !mask[q] || text[q] != '.') break
+                var segEnd = q - 1
+                while (segEnd >= 0 && mask[segEnd] && text[segEnd].isWhitespace()) segEnd--
+                if (segEnd >= 0 && text[segEnd] == '?') {
+                    segEnd--
+                    while (segEnd >= 0 && mask[segEnd] && text[segEnd].isWhitespace()) segEnd--
+                }
+                var segStart = segEnd
+                while (segStart >= 0 && mask[segStart] && isIdentifierPart(text[segStart])) segStart--
+                segStart++
+                if (segStart > segEnd) break
+                receiverStart = segStart
+            }
+            // If a '.' still precedes the receiver, it was a call/other
+            // expression we did not fully scan — replacing would corrupt it.
+            var pre = receiverStart - 1
+            while (pre >= 0 && mask[pre] && text[pre].isWhitespace()) pre--
+            if (pre >= 0 && mask[pre] && (text[pre] == '.' || text[pre] == '?')) continue
+
+            // Matching ')' for the lookup call (code chars only).
+            var depth = 0
+            var close = -1
+            var k = openParen
+            while (k < text.length) {
+                if (mask[k]) {
+                    when (text[k]) {
+                        '(' -> depth++
+                        ')' -> {
+                            depth--
+                            if (depth == 0) {
+                                close = k
+                                break
+                            }
+                        }
+                    }
+                }
+                k++
+            }
+            if (close < 0) continue
+            edits.add(Edit(receiverStart, close + 1, "true"))
+        }
+
+        if (edits.isEmpty()) return null
+        val count = buffer.apply(edits)
+        if (count == 0) return null
+        return buffer.text to count
+    }
+
     private fun skipCodeWhitespace(text: String, mask: BooleanArray, from: Int): Int {
         var p = from
         while (p < text.length && mask[p] && text[p].isWhitespace()) p++
@@ -390,6 +503,12 @@ object JsGatePatcher {
         val strings = ArrayList<StringLiteral>()
         var i = 0
         var canStartRegex = true
+        // Stack of '(' kinds: true when the paren belongs to a control-flow
+        // head (if/for/while/with/catch/switch), after whose ')' a regex
+        // literal may start a statement; false for grouping/call parens,
+        // after whose ')' a '/' is division.
+        val parenStack = ArrayList<Boolean>()
+        var lastWord = ""
 
         while (i < n) {
             val c = text[i]
@@ -439,6 +558,7 @@ object JsGatePatcher {
                 for (k in start until end) mask[k] = false
                 strings.add(StringLiteral(start, end))
                 canStartRegex = false
+                lastWord = ""
                 continue
             }
 
@@ -448,6 +568,7 @@ object JsGatePatcher {
                 i = templateEnd(text, i)
                 for (k in start until i) mask[k] = false
                 canStartRegex = false
+                lastWord = ""
                 continue
             }
 
@@ -481,6 +602,7 @@ object JsGatePatcher {
                 for (k in start until j) mask[k] = false
                 i = j
                 canStartRegex = false
+                lastWord = ""
                 continue
             }
 
@@ -490,6 +612,7 @@ object JsGatePatcher {
                 i++
                 while (i < n && isIdentifierPart(text[i])) i++
                 val word = text.substring(start, i)
+                lastWord = word
                 canStartRegex = REGEX_PREFIX_KEYWORDS.contains(word)
                 continue
             }
@@ -499,6 +622,7 @@ object JsGatePatcher {
                 i++
                 while (i < n && (isIdentifierPart(text[i]) || text[i] == '.')) i++
                 canStartRegex = false
+                lastWord = ""
                 continue
             }
 
@@ -517,9 +641,19 @@ object JsGatePatcher {
             }
 
             canStartRegex = when (c) {
-                ')', ']', '.' -> false
+                ')' -> if (parenStack.isNotEmpty()) {
+                    parenStack.removeAt(parenStack.lastIndex)
+                } else {
+                    false
+                }
+                '(' -> {
+                    parenStack.add(lastWord in CONTROL_PAREN_KEYWORDS)
+                    true
+                }
+                ']', '.' -> false
                 else -> true
             }
+            lastWord = ""
             i++
         }
 

@@ -356,7 +356,7 @@ object AssetGateScanner {
             val site = nearby.plan.sites.first()
             return "${label(nearby.functionIndex)} (distance ${nearby.indexDistance} from " +
                 "${label(nearby.anchorFunctionIndex)}, ${nearby.plan.mode.name}, " +
-                "first LoadConstFalse @0x${site.toString(16)})"
+                "first patch site @0x${site.toString(16)})"
         }
         val enriched = ArrayList<Hit>(selected.size)
         for (hit in selected) {
@@ -386,14 +386,19 @@ object AssetGateScanner {
         val directPass = ArrayList<Hit>(enriched.size)
         for (hit in enriched) {
             val info = hit.hermesInfo
-            if (info == null || info.candidateFunctions.isEmpty()) {
+            // 32-bit xref candidates first, then 16-bit-only candidates
+            // (GetByIdShort/LoadConstString getters with no LoadConstFalse,
+            // patchable via the xref BODY_REPLACE plan).
+            val directCandidates = (info?.candidateFunctions.orEmpty() +
+                info?.candidate16Functions.orEmpty()).distinct()
+            if (info == null || directCandidates.isEmpty()) {
                 directPass.add(hit)
                 continue
             }
             var patchFunction: Int? = null
             var patchSite: Int? = null
             var patchMode: String? = null
-            for (cand in info.candidateFunctions) {
+            for (cand in directCandidates) {
                 val plan = HermesBytecode.gatePatchPlan(bytes, bundle, cand) ?: continue
                 patchFunction = cand
                 patchSite = plan.sites.first()
@@ -423,16 +428,16 @@ object AssetGateScanner {
         val proximityPass = ArrayList<Hit>(directPass.size)
         for (hit in directPass) {
             val info = hit.hermesInfo
-            if (info == null || info.patchableFunctionIndex != null ||
-                info.candidateFunctions.isEmpty()
-            ) {
+            val anchors = (info?.candidateFunctions.orEmpty() +
+                info?.candidate16Functions.orEmpty()).distinct()
+            if (info == null || info.patchableFunctionIndex != null || anchors.isEmpty()) {
                 proximityPass.add(hit)
                 continue
             }
             val nearby = HermesBytecode.findNearbyGateCandidates(
                 bytes = bytes,
                 bundle = bundle,
-                anchorFunctionIndices = info.candidateFunctions,
+                anchorFunctionIndices = anchors,
                 maxDistance = 4,
                 maxResults = 8,
                 isActive = isActive
@@ -1083,6 +1088,7 @@ object AssetGateScanner {
         "BODY_REPLACE" -> "getter body replacement (LoadConstTrue;Ret)"
         "MULTI" -> "multi-site LoadConstFalse flips"
         "SINGLE" -> "single LoadConstFalse flip"
+        "JUMP_FLIP" -> "conditional jump flip (JmpFalse/JmpTrue)"
         else -> "LoadConstFalse patch"
     }
 
@@ -1090,6 +1096,7 @@ object AssetGateScanner {
         "BODY_REPLACE" -> "replaces the pure getter body with LoadConstTrue;Ret"
         "MULTI" -> "flips every LoadConstFalse in the getter to LoadConstTrue in place"
         "SINGLE" -> "flips the single LoadConstFalse to LoadConstTrue in place (same-size edit)"
+        "JUMP_FLIP" -> "flips the conditional jump opcode in place (same-size edit)"
         else -> "patches the walker-verified LoadConstFalse in place"
     }
 

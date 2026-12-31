@@ -108,4 +108,46 @@ class LuaGatePatcherTest {
         assertEquals("local isPremium = false", result.text)
         assertEquals(0, result.edits)
     }
+
+    @Test
+    fun crlfLineContinuationInsideStringDoesNotEndMasking() {
+        // The \<CRLF> inside the string continues it onto the next line;
+        // the gate-looking text on that continuation line stays masked,
+        // while the real assignment after the string is rewritten.
+        val input = listOf(
+            "local s = \"note \\",
+            "isPremium = false inside string\"",
+            "isPremium = false"
+        ).joinToString("\r\n")
+        val result = LuaGatePatcher.rewrite(input, listOf("isPremium"))
+        val lines = result.text.split("\r\n")
+        assertEquals("local s = \"note \\", lines[0])
+        assertEquals("isPremium = false inside string\"", lines[1])
+        assertEquals("isPremium = true", lines[2])
+        assertEquals(1, result.edits)
+    }
+
+    @Test
+    fun rewritesChainedFieldsAndAnonymousFunctionGates() {
+        val input = """
+            self.state.isPremium = false
+            if not state.user.isPremium then lock() end
+            local t = { isPremium = function() return false end }
+            local u = { isVip = function() return false end }
+            obj.settings.isVip = function() return false end
+        """.trimIndent()
+
+        val result = LuaGatePatcher.rewrite(input, listOf("isPremium", "isVip"))
+        assertEquals(
+            """
+            self.state.isPremium = true
+            if false then lock() end
+            local t = { isPremium = function() return true end }
+            local u = { isVip = function() return true end }
+            obj.settings.isVip = function() return true end
+        """.trimIndent(),
+            result.text
+        )
+        assertEquals(5, result.edits)
+    }
 }

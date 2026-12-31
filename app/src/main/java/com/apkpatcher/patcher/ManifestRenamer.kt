@@ -285,6 +285,16 @@ object ManifestRenamer {
      * Rewrites the `package` attribute of the <manifest> element. This changes
      * the application ID Android uses for installation and `getPackageName()`;
      * it does not rewrite references to the old ID inside code or resources.
+     *
+     * For side-by-side (cloned) installs it also rewrites the other
+     * install-time identities that would otherwise collide with the
+     * original app: `<provider android:authorities>` values rooted at the
+     * old package (INSTALL_FAILED_CONFLICTING_PROVIDER) and
+     * `<permission>` / `<uses-permission>` / `<permission-tree>` names
+     * rooted at the old package (duplicate/conflicting permission
+     * definitions). Values that are resource references rather than
+     * literals, and authorities not rooted at the old package, are left
+     * untouched.
      */
     fun renamePackage(manifest: ByteArray, newPackage: String): ByteArray {
         val pkg = newPackage.trim()
@@ -333,12 +343,58 @@ object ManifestRenamer {
         // untouched (only the base manifest carries the application ID).
         val attrOffset = findPackageAttribute(manifestChunk, strings)
             ?: return manifest
+        val oldPackage = attributeStringValue(manifestChunk, attrOffset, strings)
 
-        val existing = strings.indexOf(pkg)
-        val added = if (existing >= 0) emptyList() else listOf(pkg)
-        val valueIndex = if (existing >= 0) existing else strings.size
+        // Attribute rewrites: (chunk index, attribute offset in chunk, new value).
+        val rewrites = ArrayList<Triple<Int, Int, String>>()
+        rewrites.add(Triple(manifestIndex, attrOffset, pkg))
+        if (!oldPackage.isNullOrBlank()) {
+            for ((index, chunk) in chunks.withIndex()) {
+                if (chunk.type != CHUNK_START_ELEMENT) continue
+                val element = elementNameAt(index) ?: continue
+                val chunkBytes = manifest.copyOfRange(chunk.start, chunk.start + chunk.size)
+                when (element) {
+                    "provider" -> {
+                        val off = findPlainAttribute(
+                            chunkBytes, strings, "authorities", androidNsAllowed = true
+                        ) ?: continue
+                        val value = attributeStringValue(chunkBytes, off, strings) ?: continue
+                        val rewritten = rewriteAuthorities(value, oldPackage, pkg)
+                        if (rewritten != value) rewrites.add(Triple(index, off, rewritten))
+                    }
+                    "permission", "uses-permission", "permission-tree" -> {
+                        val off = findPlainAttribute(
+                            chunkBytes, strings, "name", androidNsAllowed = true
+                        ) ?: continue
+                        val value = attributeStringValue(chunkBytes, off, strings) ?: continue
+                        if (value == oldPackage || value.startsWith("$oldPackage.")) {
+                            rewrites.add(
+                                Triple(index, off, pkg + value.removePrefix(oldPackage))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val added = ArrayList<String>()
+        fun ensureIndex(value: String): Int {
+            val existing = strings.indexOf(value)
+            if (existing >= 0) return existing
+            val queued = added.indexOf(value)
+            if (queued >= 0) return strings.size + queued
+            added.add(value)
+            return strings.size + added.size - 1
+        }
+        val replacedChunks = HashMap<Int, ByteArray>()
+        for ((chunkIndex, off, newValue) in rewrites) {
+            val base = replacedChunks[chunkIndex] ?: manifest.copyOfRange(
+                chunks[chunkIndex].start,
+                chunks[chunkIndex].start + chunks[chunkIndex].size
+            )
+            replacedChunks[chunkIndex] = setStringAttribute(base, off, ensureIndex(newValue))
+        }
         val newPool = if (added.isEmpty()) poolChunk else appendStrings(poolChunk, added)
-        val newManifestChunk = setStringAttribute(manifestChunk, attrOffset, valueIndex)
 
         val header = manifest.copyOfRange(0, xmlHeaderSize)
         val pieces = ArrayList<ByteArray>(chunks.size + 1)
@@ -346,7 +402,7 @@ object ManifestRenamer {
         for ((index, chunk) in chunks.withIndex()) {
             val bytes = when {
                 index == poolIndex -> newPool
-                index == manifestIndex -> newManifestChunk
+                index in replacedChunks -> replacedChunks.getValue(index)
                 else -> manifest.copyOfRange(chunk.start, chunk.start + chunk.size)
             }
             pieces.add(bytes)
@@ -859,6 +915,23 @@ object ManifestRenamer {
         }
         return null
     }
+
+    /**
+     * Rewrites each `;`-separated authority rooted at [oldPackage] to the
+     * new package (e.g. `com.example.old.fileprovider` →
+     * `com.example.new.fileprovider` for a clone), leaving other
+     * authorities untouched.
+     */
+    private fun rewriteAuthorities(value: String, oldPackage: String, newPackage: String): String =
+        value.split(';').joinToString(";") { token ->
+            val trimmed = token.trim()
+            when {
+                trimmed == oldPackage -> newPackage
+                trimmed.startsWith("$oldPackage.") ->
+                    newPackage + trimmed.removePrefix(oldPackage)
+                else -> token
+            }
+        }
 
     private fun setStringAttribute(chunk: ByteArray, attrOffset: Int, valueIndex: Int): ByteArray {
         val out = chunk.copyOf()

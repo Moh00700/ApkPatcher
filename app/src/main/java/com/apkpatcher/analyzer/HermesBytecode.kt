@@ -641,7 +641,7 @@ object HermesBytecode {
     }
 
     /** How a Hermes gate function can be auto-patched. */
-    enum class GatePatchMode { SINGLE, MULTI, BODY_REPLACE }
+    enum class GatePatchMode { SINGLE, MULTI, BODY_REPLACE, JUMP_FLIP }
 
     /** Walker-verified patch plan for one candidate gate function. */
     data class GatePatchPlan(
@@ -656,6 +656,16 @@ object HermesBytecode {
      * - BODY_REPLACE: pure getter shape (only Mov/LoadConstTrue/
      *   LoadConstFalse/Ret instructions) — the whole body is replaced
      *   with LoadConstTrue;Ret, so any number of false sites is safe.
+     * - BODY_REPLACE (xref getter): no LoadConstFalse at all, but the
+     *   pure getter shape loads a premium-named property/string via a
+     *   16/32-bit string-id operand (GetByIdShort/GetById/GetByIdLong/
+     *   LoadConstString/LoadConstStringLongIndex) — most RN apps have
+     *   < 65,536 strings, so the short forms carry the gate. Same
+     *   whole-body replacement.
+     * - JUMP_FLIP: a conditional jump (JmpFalse/JmpTrue/Long forms) whose
+     *   register was just loaded with LoadConstFalse, guarding a locked
+     *   block that returns false — flipping the jump opcode constant-folds
+     *   the branch to the feature side.
      * - SINGLE: exactly one LoadConstFalse in any walker-valid function.
      * - MULTI: pure getter shape without a Ret opcode for this version —
      *   every LoadConstFalse site is flipped in place.
@@ -675,22 +685,163 @@ object HermesBytecode {
         val fn = bundle.functions.firstOrNull { it.index == functionIndex } ?: return null
         val sites = ranges.map { it.first }
             .filter { (bytes[it].toInt() and 0xFF) == falseOpcode }
-        if (sites.isEmpty()) return null
         val movOpcode = HermesOpcodeTables.MOV[version]
         val retOpcode = HermesOpcodeTables.RET[version]
+        if (sites.isEmpty()) {
+            return xrefGetterPlan(bytes, bundle, version, ranges, fn)
+        }
         val getterOpcodes = HashSet<Int>()
         getterOpcodes.add(falseOpcode)
         getterOpcodes.add(trueOpcode)
         if (movOpcode != null) getterOpcodes.add(movOpcode)
         if (retOpcode != null) getterOpcodes.add(retOpcode)
         val isGetter = ranges.all { (bytes[it.first].toInt() and 0xFF) in getterOpcodes }
+        if (isGetter && retOpcode != null && fn.bytecodeSize >= 4) {
+            return GatePatchPlan(GatePatchMode.BODY_REPLACE, sites, fn.bytecodeOffset, fn.bytecodeSize)
+        }
+        jumpFlipPlan(bytes, bundle, version, ranges, fn)?.let { return it }
         val mode = when {
-            isGetter && retOpcode != null && fn.bytecodeSize >= 4 -> GatePatchMode.BODY_REPLACE
             sites.size == 1 -> GatePatchMode.SINGLE
             isGetter -> GatePatchMode.MULTI
             else -> return null
         }
         return GatePatchPlan(mode, sites, fn.bytecodeOffset, fn.bytecodeSize)
+    }
+
+    /** Premium property/string names a 16/32-bit string-id xref may carry. */
+    private val PREMIUM_XREF_NAME = Regex(
+        "(?i)\\b(is_?premium|is_?pro|is_?vip|is_?subscribed|is_?purchased|is_?paid|" +
+            "is_?entitled|has_?premium|has_?subscription|premium_?user|pro_?user|vip_?user)\\b"
+    )
+
+    /**
+     * BODY_REPLACE plan for a pure getter whose value comes from a
+     * string-id xref (GetByIdShort/GetById/GetByIdLong/LoadConstString/
+     * LoadConstStringLongIndex) to a premium-named string, with no
+     * LoadConstFalse anywhere. The whole body is replaced, so the xref
+     * operand width (8/16/32-bit) does not matter for the rewrite itself;
+     * it only has to be walker-verified here.
+     */
+    private fun xrefGetterPlan(
+        bytes: ByteArray,
+        bundle: Bundle,
+        version: Int,
+        ranges: List<IntRange>,
+        fn: FunctionInfo
+    ): GatePatchPlan? {
+        val retOpcode = HermesOpcodeTables.RET[version] ?: return null
+        if (fn.bytecodeSize < 4) return null
+        // opcode -> (string-id operand offset, width in bytes)
+        val specs = listOfNotNull(
+            HermesOpcodeTables.GET_BY_ID_SHORT[version]?.let { it to (4 to 1) },
+            HermesOpcodeTables.GET_BY_ID[version]?.let { it to (4 to 2) },
+            HermesOpcodeTables.GET_BY_ID_LONG[version]?.let { it to (4 to 4) },
+            HermesOpcodeTables.LOAD_CONST_STRING[version]?.let { it to (2 to 2) },
+            HermesOpcodeTables.LOAD_CONST_STRING_LONG_INDEX[version]?.let { it to (2 to 4) }
+        ).toMap()
+        if (specs.isEmpty()) return null
+        val movOpcode = HermesOpcodeTables.MOV[version]
+        val trueOpcode = HermesOpcodeTables.LOAD_CONST_TRUE[version]
+        val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE[version]
+        val getterOpcodes = HashSet<Int>(specs.keys)
+        if (movOpcode != null) getterOpcodes.add(movOpcode)
+        if (trueOpcode != null) getterOpcodes.add(trueOpcode)
+        if (falseOpcode != null) getterOpcodes.add(falseOpcode)
+        getterOpcodes.add(retOpcode)
+        if (!ranges.all { (bytes[it.first].toInt() and 0xFF) in getterOpcodes }) return null
+
+        val xrefSites = ArrayList<Int>()
+        for (range in ranges) {
+            val opcode = bytes[range.first].toInt() and 0xFF
+            val (idOffset, idSize) = specs[opcode] ?: continue
+            val idPos = range.first + idOffset
+            if (idPos + idSize > range.last + 1 || idPos + idSize > bytes.size) continue
+            val stringId = when (idSize) {
+                1 -> bytes[idPos].toInt() and 0xFF
+                2 -> u16(bytes, idPos).toInt()
+                else -> u32(bytes, idPos).toInt()
+            }
+            val value = bundle.strings.firstOrNull { it.id == stringId }?.value ?: continue
+            if (PREMIUM_XREF_NAME.containsMatchIn(value)) xrefSites.add(range.first)
+        }
+        if (xrefSites.isEmpty()) return null
+        return GatePatchPlan(GatePatchMode.BODY_REPLACE, xrefSites, fn.bytecodeOffset, fn.bytecodeSize)
+    }
+
+    /**
+     * JUMP_FLIP plan: a conditional jump whose register was *just* loaded
+     * with LoadConstFalse (adjacent instruction, so the value at the jump
+     * is provably that constant), where exactly one side — jump target or
+     * fallthrough — is a locked block (LoadConstFalse;Ret). Flipping
+     * JmpFalse↔JmpTrue (or the Long forms) constant-folds the branch to
+     * the feature side.
+     */
+    private fun jumpFlipPlan(
+        bytes: ByteArray,
+        bundle: Bundle,
+        version: Int,
+        ranges: List<IntRange>,
+        fn: FunctionInfo
+    ): GatePatchPlan? {
+        val falseOpcode = HermesOpcodeTables.LOAD_CONST_FALSE[version] ?: return null
+        val retOpcode = HermesOpcodeTables.RET[version] ?: return null
+        val jmpFalse = HermesOpcodeTables.JMP_FALSE[version] ?: return null
+        val jmpTrue = HermesOpcodeTables.JMP_TRUE[version] ?: return null
+        val jmpFalseLong = HermesOpcodeTables.JMP_FALSE_LONG[version] ?: return null
+        val jmpTrueLong = HermesOpcodeTables.JMP_TRUE_LONG[version] ?: return null
+
+        fun blockIsLockedReturn(fromIndex: Int): Boolean {
+            var j = fromIndex
+            val limit = minOf(ranges.size, fromIndex + 4)
+            while (j < limit) {
+                val op = bytes[ranges[j].first].toInt() and 0xFF
+                // A Ret ends this block: never scan into the next block
+                // (the fallthrough side must not "borrow" the locked
+                // block's LoadConstFalse;Ret that follows the feature Ret).
+                if (op == retOpcode) return false
+                if (op == falseOpcode) {
+                    val next = ranges.getOrNull(j + 1)
+                    if (next != null && (bytes[next.first].toInt() and 0xFF) == retOpcode) {
+                        return true
+                    }
+                }
+                j++
+            }
+            return false
+        }
+
+        for ((jumpIndex, range) in ranges.withIndex()) {
+            val site = range.first
+            val opcode = bytes[site].toInt() and 0xFF
+            val isLong = opcode == jmpFalseLong || opcode == jmpTrueLong
+            val isShort = opcode == jmpFalse || opcode == jmpTrue
+            if (!isLong && !isShort) continue
+            val regPos = site + if (isLong) 5 else 2
+            if (regPos > range.last) continue
+            val jumpReg = bytes[regPos].toInt() and 0xFF
+            if (jumpIndex == 0) continue
+            val prev = ranges[jumpIndex - 1]
+            if ((bytes[prev.first].toInt() and 0xFF) != falseOpcode) continue
+            if ((bytes[prev.first + 1].toInt() and 0xFF) != jumpReg) continue
+            val addr = if (isLong) {
+                u32(bytes, site + 1).toInt()
+            } else {
+                bytes[site + 1].toByte().toInt()
+            }
+            val targetIndex = ranges.indexOfFirst { it.first == site + addr }
+            if (targetIndex < 0) continue
+            val targetLocked = blockIsLockedReturn(targetIndex)
+            val fallLocked = blockIsLockedReturn(jumpIndex + 1)
+            val flipMakesSense = when (opcode) {
+                jmpFalse, jmpFalseLong -> targetLocked && !fallLocked
+                else -> fallLocked && !targetLocked // JmpTrue forms
+            }
+            if (!flipMakesSense) continue
+            return GatePatchPlan(
+                GatePatchMode.JUMP_FLIP, listOf(site), fn.bytecodeOffset, fn.bytecodeSize
+            )
+        }
+        return null
     }
 
     /**
@@ -715,6 +866,43 @@ object HermesBytecode {
                 for (site in plan.sites) patched[site] = trueOpcode.toByte()
                 if (verifyHermesGatePatch(patched, version, functionIndex)) {
                     HermesPatchResult(patched, "flipped ${plan.sites.size} LoadConstFalse site(s) to LoadConstTrue in function #$functionIndex (HBC v$version)")
+                } else {
+                    HermesPatchResult(null, "patched bundle failed verification; refusing the write")
+                }
+            }
+            GatePatchMode.JUMP_FLIP -> {
+                val patched = bytes.copyOf()
+                val expected = HashMap<Int, Int>()
+                var ok = true
+                for (site in plan.sites) {
+                    val op = patched[site].toInt() and 0xFF
+                    val flipped = when (op) {
+                        HermesOpcodeTables.JMP_FALSE[version] ->
+                            HermesOpcodeTables.JMP_TRUE[version]
+                        HermesOpcodeTables.JMP_TRUE[version] ->
+                            HermesOpcodeTables.JMP_FALSE[version]
+                        HermesOpcodeTables.JMP_FALSE_LONG[version] ->
+                            HermesOpcodeTables.JMP_TRUE_LONG[version]
+                        HermesOpcodeTables.JMP_TRUE_LONG[version] ->
+                            HermesOpcodeTables.JMP_FALSE_LONG[version]
+                        else -> null
+                    }
+                    if (flipped == null) {
+                        ok = false
+                        continue
+                    }
+                    expected[site] = flipped
+                    patched[site] = flipped.toByte()
+                }
+                val reparsed = if (ok) parse(patched) else null
+                val verified = ok && reparsed != null &&
+                    reparsed.header.version == version &&
+                    instructionRanges(patched, reparsed, functionIndex) != null &&
+                    expected.all { (site, flipped) ->
+                        (patched[site].toInt() and 0xFF) == flipped
+                    }
+                if (verified) {
+                    HermesPatchResult(patched, "flipped conditional jump opcode(s) at ${plan.sites.joinToString(", ") { "0x${it.toString(16)}" }} in function #$functionIndex (HBC v$version)")
                 } else {
                     HermesPatchResult(null, "patched bundle failed verification; refusing the write")
                 }

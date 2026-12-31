@@ -452,6 +452,101 @@ class HermesBytecodeTest {
     }
 
     @Test
+    fun xrefGetterWith16BitStringIdGetsBodyReplacePlan() {
+        // v99 GetByIdShort (68): [68, dstReg, objReg, cacheIdx, stringId:UInt8]
+        // then Ret r0. No LoadConstFalse anywhere — the old plan logic
+        // returned null for this shape (manual-only despite the gate
+        // being a trivial property getter for a premium string).
+        val code = byteArrayOf(68, 0, 1, 0, 1, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello"), false to utf8("isPremium")),
+            listOf(false to 2),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)!!
+        val plan = HermesBytecode.gatePatchPlan(bytes, bundle, 0)
+        assertNotNull(plan)
+        assertEquals(HermesBytecode.GatePatchMode.BODY_REPLACE, plan!!.mode)
+        assertEquals(listOf(bundle.functions[0].bytecodeOffset), plan.sites)
+
+        val outcome = HermesBytecode.patchHermesGateFunction(bytes, bundle, 0)
+        assertNotNull(outcome.bytes)
+        val patched = outcome.bytes!!
+        val fnOff = bundle.functions[0].bytecodeOffset
+        assertEquals(149, patched[fnOff].toInt() and 0xFF) // LoadConstTrue (v99)
+        assertEquals(118, patched[fnOff + 2].toInt() and 0xFF) // Ret
+    }
+
+    @Test
+    fun loadConstStringGetterGetsBodyReplacePlan() {
+        // v99 LoadConstString (144): [144, reg, idLo, idHi] then Ret.
+        val code = byteArrayOf(144.toByte(), 0, 1, 0, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello"), false to utf8("isPremium")),
+            listOf(false to 2),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)!!
+        val plan = HermesBytecode.gatePatchPlan(bytes, bundle, 0)
+        assertNotNull(plan)
+        assertEquals(HermesBytecode.GatePatchMode.BODY_REPLACE, plan!!.mode)
+    }
+
+    @Test
+    fun nonPremiumXrefGetterHasNoPlan() {
+        // Same GetByIdShort shape but the string is not premium-named.
+        val code = byteArrayOf(68, 0, 1, 0, 0, 118, 0)
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello"), false to utf8("isPremium")),
+            listOf(false to 2),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)!!
+        assertNull(HermesBytecode.gatePatchPlan(bytes, bundle, 0))
+    }
+
+    @Test
+    fun constFalseGuardedJumpGetsJumpFlipPlan() {
+        // v99: LoadConstFalse r0; JmpFalse r0 -> locked; LoadConstTrue r0; Ret;
+        // locked: LoadConstFalse r0; Ret. Flipping JmpFalse->JmpTrue makes
+        // the (constant-false) jump never taken, landing on the feature path.
+        val code = byteArrayOf(
+            150.toByte(), 0, // LoadConstFalse r0
+            179.toByte(), 7, 0, // JmpFalse r0, +7 -> locked block
+            149.toByte(), 0, // LoadConstTrue r0 (feature)
+            118, 0, // Ret r0
+            150.toByte(), 0, // locked: LoadConstFalse r0
+            118, 0 // Ret r0
+        )
+        val bytes = buildHbc(
+            99, 12,
+            listOf(false to utf8("hello")),
+            listOf(false to 1),
+            1,
+            listOf(code)
+        )
+        val bundle = HermesBytecode.parse(bytes)!!
+        val fnOff = bundle.functions[0].bytecodeOffset
+        val plan = HermesBytecode.gatePatchPlan(bytes, bundle, 0)
+        assertNotNull(plan)
+        assertEquals(HermesBytecode.GatePatchMode.JUMP_FLIP, plan!!.mode)
+        assertEquals(listOf(fnOff + 2), plan.sites)
+
+        val outcome = HermesBytecode.patchHermesGateFunction(bytes, bundle, 0)
+        assertNotNull(outcome.bytes)
+        val patched = outcome.bytes!!
+        assertEquals(177, patched[fnOff + 2].toInt() and 0xFF) // JmpTrue (v99)
+        assertEquals(150.toByte(), patched[fnOff]) // const load untouched
+        assertNotNull(HermesBytecode.parse(patched))
+    }
+
+    @Test
     fun multiSiteNonGetterIsRefused() {
         // v99 LoadConstString=144 (size 4) makes this a non-getter shape
         // with two LoadConstFalse sites: no safe automatic plan.
@@ -597,8 +692,11 @@ class HermesBytecodeTest {
             // GetByIdLong + LoadConstFalse r0 + Ret r0: one direct false site.
             byteArrayOf(70, 1, 0, 0, 0, 0, 0, 0, 150.toByte(), 0, 118, 0)
         } else {
-            // GetByIdLong + Ret r0: a real string xref with no false to flip.
-            byteArrayOf(70, 1, 0, 0, 0, 0, 0, 0, 118, 0)
+            // GetByIdLong + Call + Ret r0: a real string xref in a function
+            // with no false to flip and a non-pure-getter shape (Call breaks
+            // the BODY_REPLACE getter shape), so only the proximity
+            // fallback can patch this hit.
+            byteArrayOf(70, 1, 0, 0, 0, 0, 0, 0, 106, 0, 0, 0, 118, 0)
         }
         val getter = byteArrayOf(150.toByte(), 0, 118, 0)
         return buildHbc(
@@ -655,6 +753,7 @@ class HermesBytecodeTest {
         val idsInOne = byteArrayOf(
             70, 1, 0, 0, 0, 0, 0, 0, // GetByIdLong string #0
             70, 1, 0, 0, 1, 0, 0, 0, // GetByIdLong string #1
+            106, 0, 0, 0, // Call: breaks the pure-getter shape
             118, 0
         )
         val getter = byteArrayOf(150.toByte(), 0, 118, 0)
