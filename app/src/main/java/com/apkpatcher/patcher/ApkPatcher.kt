@@ -108,6 +108,14 @@ object ApkPatcher {
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
     private const val INSTALLER_PACKAGE = "com.android.vending"
 
+    /**
+     * Alignment for STORED native libraries: 16 KB keeps `.so` files
+     * loadable (extractNativeLibs=false) on both 4 KB and 16 KB page-size
+     * devices. Shared by the repacker and [alignmentCheck] so the writer
+     * and the verifier cannot drift apart.
+     */
+    private const val SO_ALIGNMENT_BYTES = 16384
+
     /** Far-future ISO date returned by co-patched expiry getters (see inspectDex). */
     private const val SAFE_EXPIRY = "2099-12-31"
 
@@ -4935,8 +4943,9 @@ object ApkPatcher {
 
     /**
      * Post-patch zip alignment check: uncompressed (STORED) entries must start
-     * on a 4-byte boundary; uncompressed native libraries on a 4 KB boundary
-     * so the loader can map them directly. Returns one summary line.
+     * on a 4-byte boundary; uncompressed native libraries on a 16 KB boundary
+     * ([SO_ALIGNMENT_BYTES], matching the repacker) so the loader can map them
+     * directly on both 4 KB and 16 KB page-size devices. Returns one summary line.
      */
     internal fun alignmentCheck(apk: File): String {
         val data = try {
@@ -4985,7 +4994,7 @@ object ApkPatcher {
                 stored++
                 val dataOff = localOff + 30 + u16(localOff + 26) + u16(localOff + 28)
                 if (name.endsWith(".so")) checkedNative++
-                val align = if (name.endsWith(".so")) 4096 else 4
+                val align = if (name.endsWith(".so")) SO_ALIGNMENT_BYTES else 4
                 if (dataOff % align != 0 && bad.size < 4) {
                     bad.add("$name (offset $dataOff is not $align-byte aligned)")
                 }
@@ -5160,7 +5169,7 @@ object ApkPatcher {
                     // Keep patched native libraries page-aligned (16 KB) so
                     // extractNativeLibs=false apps can mmap them on 4 KB and
                     // 16 KB page-size devices, matching the forceStored branch.
-                    val alignment = if (name.endsWith(".so")) 16384 else 4
+                    val alignment = if (name.endsWith(".so")) SO_ALIGNMENT_BYTES else 4
                     entries.add(
                         OutEntry(
                             name, ZipEntry.STORED, alignment,
@@ -5189,7 +5198,7 @@ object ApkPatcher {
                 if (forceStored) {
                     // 16 KB alignment keeps native libraries loadable on both
                     // 4 KB and 16 KB page-size Android devices.
-                    val alignment = if (name.endsWith(".so")) 16384 else 4
+                    val alignment = if (name.endsWith(".so")) SO_ALIGNMENT_BYTES else 4
                     val (storedTime, storedDate) = dosTimeDateFromMillis(entry.time)
                     entries.add(
                         OutEntry(
