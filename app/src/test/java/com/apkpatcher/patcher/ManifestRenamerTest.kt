@@ -610,6 +610,61 @@ class ManifestRenamerTest {
         assertTrue(renamed.contentEquals(manifest))
     }
 
+    // PackageManager.getPackageArchiveInfo returns null for every split
+    // APK, so split outputs are verified with this direct binary reader
+    // instead. A split manifest has no `package` attribute and must still
+    // parse as a well-formed identity.
+
+    @Test
+    fun manifestIdentityReadsPackageAttribute() {
+        val manifest = syntheticRichManifest(
+            utf16 = false, pkg = "com.example.app",
+            appLabel = "Old Label", activityLabel = null
+        )
+        val identity = ManifestRenamer.manifestIdentity(manifest)
+        assertNotNull(identity)
+        assertEquals("com.example.app", identity!!.packageName)
+        assertNull(identity.splitName)
+    }
+
+    @Test
+    fun manifestIdentityReadsUtf16PackageAttribute() {
+        val manifest = syntheticRichManifest(
+            utf16 = true, pkg = "com.example.app",
+            appLabel = "Old Label", activityLabel = null
+        )
+        val identity = ManifestRenamer.manifestIdentity(manifest)
+        assertNotNull(identity)
+        assertEquals("com.example.app", identity!!.packageName)
+    }
+
+    @Test
+    fun manifestIdentityAcceptsSplitManifestWithoutPackageAttribute() {
+        val manifest = syntheticRichManifest(
+            utf16 = true, pkg = null,
+            appLabel = "Split Label", activityLabel = null
+        )
+        val identity = ManifestRenamer.manifestIdentity(manifest)
+        assertNotNull(identity)
+        assertNull(identity!!.packageName)
+        assertNull(identity.splitName)
+    }
+
+    @Test
+    fun manifestIdentityRejectsNonBinaryAndTruncatedManifests() {
+        assertNull(
+            ManifestRenamer.manifestIdentity(
+                "<manifest package=\"com.example.app\"/>".toByteArray(Charsets.UTF_8)
+            )
+        )
+        assertNull(ManifestRenamer.manifestIdentity(byteArrayOf(1, 2, 3)))
+        val manifest = syntheticRichManifest(
+            utf16 = false, pkg = "com.example.app",
+            appLabel = "Old Label", activityLabel = null
+        )
+        assertNull(ManifestRenamer.manifestIdentity(manifest.copyOf(manifest.size - 10)))
+    }
+
     @Test
     fun renamePreservesStyledUtf8StringPool() {
         assertRenamePreservesStyledPool(utf16 = false)

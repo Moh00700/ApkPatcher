@@ -4751,6 +4751,13 @@ object ApkPatcher {
      * output's manifest. Catches ManifestRenamer corruption that no dex or
      * signature check can see. Fails the patch when the output does not
      * parse — such an APK would not install anyway.
+     *
+     * PackageManager cannot parse split APKs at all: `getPackageArchiveInfo`
+     * returns null for every split (only the base APK parses, and splits
+     * usually carry no `package` attribute). So a null result falls back to
+     * a direct binary-manifest structure check (ManifestRenamer.manifestIdentity)
+     * instead of failing — otherwise every bundle patch would fail on its
+     * first split, however valid the output is.
      */
     private fun verifyManifestParses(context: Context, apk: File, verification: MutableList<String>) {
         // Check if the APK file exists and is readable
@@ -4779,14 +4786,40 @@ object ApkPatcher {
                 "• Invalid package name in manifest\n" +
                 "• Missing or damaged AndroidManifest.xml"
             )
-        } ?: throw IllegalStateException(
+        }
+        if (info != null) {
+            verification.add("manifest parses: ${info.packageName}")
+            return
+        }
+
+        // PackageManager returns null for every split APK, however valid:
+        // it only parses base APKs, and split manifests usually have no
+        // `package` attribute. Verify the binary manifest structure
+        // directly before declaring the output unparseable.
+        val identity = try {
+            ManifestRenamer.manifestIdentity(readManifestBytes(apk))
+        } catch (_: Throwable) {
+            null
+        }
+        if (identity != null) {
+            verification.add(
+                buildString {
+                    append("manifest parses (direct binary check")
+                    identity.splitName?.let { append(": split=").append(it) }
+                    identity.packageName?.let { append(": package=").append(it) }
+                    append(")")
+                }
+            )
+            return
+        }
+
+        throw IllegalStateException(
             "Signed APK manifest does not parse (PackageManager returned no info for ${apk.name}).\n\n" +
             "Possible causes:\n" +
             "• APK file is corrupted or incomplete\n" +
             "• Package name is invalid or empty\n" +
             "• Manifest file is missing or malformed"
         )
-        verification.add("manifest parses: ${info.packageName}")
     }
 
     /** SHA-256 hex of a file's bytes, streamed. */

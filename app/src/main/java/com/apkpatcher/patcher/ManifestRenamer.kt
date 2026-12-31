@@ -45,6 +45,17 @@ object ManifestRenamer {
         val removedAppComponentFactory: String?
     )
 
+    /**
+     * Identity attributes read from the root `<manifest>` element.
+     * [packageName] is null for split APKs (only the base manifest carries
+     * the application ID); [splitName] is the `android:split` config name
+     * when present.
+     */
+    data class ManifestIdentity(
+        val packageName: String?,
+        val splitName: String?
+    )
+
     fun rename(manifest: ByteArray, newLabel: String): ByteArray {
         val label = newLabel.trim()
         if (label.isEmpty()) throw IllegalStateException("New app name is empty")
@@ -205,6 +216,69 @@ object ManifestRenamer {
             return "Use a Java-style package name like com.example.app (at least two segments, each starting with a letter)."
         }
         return null
+    }
+
+    /**
+     * Reads the `package` / `android:split` attributes of the root
+     * `<manifest>` element from a compiled binary manifest. Returns null
+     * when the bytes are not well-formed binary XML (bad header, chunks
+     * that do not tile the file exactly, no string pool, or no `<manifest>`
+     * element). A split APK manifest with no `package` attribute is
+     * well-formed and returns an identity with a null package name.
+     *
+     * This exists because `PackageManager.getPackageArchiveInfo()` returns
+     * null for every split APK (it can only parse the base APK), so split
+     * outputs cannot be verified through PackageManager alone.
+     */
+    fun manifestIdentity(manifest: ByteArray): ManifestIdentity? {
+        if (manifest.size < 8 || u16(manifest, 0) != 0x0003) return null
+        val xmlHeaderSize = u16(manifest, 2)
+        if (xmlHeaderSize < 8 || xmlHeaderSize > manifest.size) return null
+        return try {
+            val chunks = ArrayList<Chunk>()
+            var offset = xmlHeaderSize
+            while (offset + 8 <= manifest.size) {
+                val type = u16(manifest, offset)
+                val headerSize = u16(manifest, offset + 2)
+                val size = u32(manifest, offset + 4)
+                if (headerSize < 8 || size < 8 || offset + size > manifest.size) return null
+                chunks.add(Chunk(type, offset, size))
+                offset += size
+            }
+            if (offset != manifest.size) return null
+
+            val poolIndex = chunks.indexOfFirst { it.type == CHUNK_STRING_POOL }
+            if (poolIndex < 0) return null
+            val poolChunk = manifest.copyOfRange(
+                chunks[poolIndex].start,
+                chunks[poolIndex].start + chunks[poolIndex].size
+            )
+            val strings = decodeStrings(poolChunk)
+
+            fun elementNameAt(index: Int): String? {
+                val chunk = chunks[index]
+                if (chunk.type != CHUNK_START_ELEMENT) return null
+                return strings.getOrNull(elementName(manifest, chunk))
+            }
+
+            val manifestIndex = chunks.indices.firstOrNull { elementNameAt(it) == "manifest" }
+                ?: return null
+            val manifestChunk = manifest.copyOfRange(
+                chunks[manifestIndex].start,
+                chunks[manifestIndex].start + chunks[manifestIndex].size
+            )
+            val packageName = findPackageAttribute(manifestChunk, strings)
+                ?.let { attributeStringValue(manifestChunk, it, strings) }
+            val splitName = findPlainAttribute(
+                manifestChunk, strings, "split", androidNsAllowed = true
+            )?.let { attributeStringValue(manifestChunk, it, strings) }
+            ManifestIdentity(
+                packageName = packageName?.takeIf { it.isNotBlank() },
+                splitName = splitName?.takeIf { it.isNotBlank() }
+            )
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     /**
@@ -753,7 +827,20 @@ object ManifestRenamer {
         return out
     }
 
-    private fun findPackageAttribute(chunk: ByteArray, strings: List<String>): Int? {
+    private fun findPackageAttribute(chunk: ByteArray, strings: List<String>): Int? =
+        findPlainAttribute(chunk, strings, "package", androidNsAllowed = false)
+
+    /**
+     * Finds a no-namespace attribute by name in a start-element chunk.
+     * [androidNsAllowed] also accepts the `http://schemas.android.com/apk/res/android`
+     * namespace (used by `android:split` on split manifests).
+     */
+    private fun findPlainAttribute(
+        chunk: ByteArray,
+        strings: List<String>,
+        name: String,
+        androidNsAllowed: Boolean
+    ): Int? {
         val ext = chunkAttrExtOffset(chunk)
         val attrStartRel = u16(chunk, ext + 8)
         val attrSize = attributeSize(chunk, ext)
@@ -765,9 +852,10 @@ object ManifestRenamer {
             if (p + 20 > chunk.size) break
             val nsIndex = u32(chunk, p)
             val nameIndex = u32(chunk, p + 4)
-            val name = strings.getOrNull(nameIndex).orEmpty()
+            val attrName = strings.getOrNull(nameIndex).orEmpty()
             val ns = strings.getOrNull(nsIndex).orEmpty()
-            if (name == "package" && ns.isEmpty()) return p
+            val nsMatch = ns.isEmpty() || (androidNsAllowed && ns == ANDROID_NS)
+            if (attrName == name && nsMatch) return p
         }
         return null
     }
