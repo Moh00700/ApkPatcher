@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
                         keystoreActive = viewModel.keystoreActive.value,
                         keystoreFingerprint = viewModel.keystoreFingerprint.value,
                     ),
-                    history = HistoryUiState(
+                    historyState = HistoryUiState(
                         history = viewModel.historyState,
                         scanDiff = viewModel.scanDiff.value,
                         scanDiffTitle = viewModel.scanDiffTitle.value,

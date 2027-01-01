@@ -62,6 +62,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
@@ -101,7 +102,7 @@ fun ScannerScreen(
     scan: ScanUiState,
     patch: PatchUiState,
     settings: SettingsUiState,
-    history: HistoryUiState,
+    historyState: HistoryUiState,
     actions: ScannerActions,
     selectedFindings: MutableMap<String, Boolean>
 ) {
@@ -172,11 +173,11 @@ fun ScannerScreen(
     val keystoreFileName = settings.keystoreFileName
     val keystoreActive = settings.keystoreActive
     val keystoreFingerprint = settings.keystoreFingerprint
-    val history = history.history
-    val scanDiff = history.scanDiff
-    val scanDiffTitle = history.scanDiffTitle
-    val historyTotalCount = history.historyTotalCount
-    val historyPagingSourceFactory = history.historyPagingSourceFactory
+    val history = historyState.history
+    val scanDiff = historyState.scanDiff
+    val scanDiffTitle = historyState.scanDiffTitle
+    val historyTotalCount = historyState.historyTotalCount
+    val historyPagingSourceFactory = historyState.historyPagingSourceFactory
     val onTextSizePercentChange = actions.onTextSizePercentChange
     val onThemeModeChange = actions.onThemeModeChange
     val onThemeStyleChange = actions.onThemeStyleChange
@@ -553,7 +554,7 @@ fun ScannerScreen(
                 }
                 val tabMotionEnabled = rememberMotionEnabled()
                 val tabFadeSpec = rememberAppSpringSnappy<Float>()
-                val tabSlideSpec = rememberAppSpringSnappy<Int>()
+                val tabSlideSpec = rememberAppSpringSnappy<IntOffset>()
                 // Per-tab saveable-state scopes: without this, switching
                 // tabs disposes the outgoing tab's composition and loses
                 // its scroll position, search query, filters and expanded
