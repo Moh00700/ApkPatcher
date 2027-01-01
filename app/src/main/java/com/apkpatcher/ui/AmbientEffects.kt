@@ -1,46 +1,49 @@
 package com.apkpatcher.ui
 
+import androidx.annotation.StringRes
+import com.apkpatcher.R
+
 /**
  * Ambient background particle effects drawn behind the app screens.
  *
  * One effect is active at a time; [SEASONAL] resolves to a concrete effect
  * by date via [seasonalEffectFor].
  */
-enum class BackgroundEffect(val label: String) {
-    CONFETTI("Confetti"),
-    SNOW("Snowfall"),
-    RAIN("Rain"),
-    SAKURA("Sakura petals"),
-    LEAVES("Autumn leaves"),
-    FIREFLIES("Fireflies"),
-    BUBBLES("Bubbles"),
-    EMBERS("Embers"),
-    TWINKLE("Twinkling stars"),
-    HEARTS("Hearts"),
-    BOKEH("Bokeh orbs"),
-    SHOOTING_STARS("Shooting stars"),
-    FIREWORKS("Fireworks"),
-    FEATHERS("Feathers"),
-    CONSTELLATION("Constellation network"),
-    CIRCUIT("Circuit pulse"),
-    AURORA("Aurora mesh"),
-    SEASONAL("Seasonal auto")
+enum class BackgroundEffect(val label: String, @StringRes val labelRes: Int) {
+    CONFETTI("Confetti", R.string.effect_confetti),
+    SNOW("Snowfall", R.string.effect_snow),
+    RAIN("Rain", R.string.effect_rain),
+    SAKURA("Sakura petals", R.string.effect_sakura),
+    LEAVES("Autumn leaves", R.string.effect_leaves),
+    FIREFLIES("Fireflies", R.string.effect_fireflies),
+    BUBBLES("Bubbles", R.string.effect_bubbles),
+    EMBERS("Embers", R.string.effect_embers),
+    TWINKLE("Twinkling stars", R.string.effect_twinkle),
+    HEARTS("Hearts", R.string.effect_hearts),
+    BOKEH("Bokeh orbs", R.string.effect_bokeh),
+    SHOOTING_STARS("Shooting stars", R.string.effect_shooting_stars),
+    FIREWORKS("Fireworks", R.string.effect_fireworks),
+    FEATHERS("Feathers", R.string.effect_feathers),
+    CONSTELLATION("Constellation network", R.string.effect_constellation),
+    CIRCUIT("Circuit pulse", R.string.effect_circuit),
+    AURORA("Aurora mesh", R.string.effect_aurora),
+    SEASONAL("Seasonal auto", R.string.effect_seasonal)
 }
 
 /** How the ambient canvas reacts to touches on the root surface. */
-enum class AmbientTouchMode(val label: String) {
+enum class AmbientTouchMode(val label: String, @StringRes val labelRes: Int) {
     /** Draw glowing tethers from nearby nodes to the finger. */
-    GRAB("Grab"),
+    GRAB("Grab", R.string.touch_mode_grab),
     /** Smoothly push particles radially away while touched. */
-    REPULSE("Repulse"),
+    REPULSE("Repulse", R.string.touch_mode_repulse),
     /** Stronger outward shove on touch plus a tap burst. */
-    PUSH("Push"),
+    PUSH("Push", R.string.touch_mode_push),
     /** Nodes near the finger grow and brighten (tsParticles bubble). */
-    BUBBLE("Bubble"),
+    BUBBLE("Bubble", R.string.touch_mode_bubble),
     /** Nodes within reach drift toward the finger (tsParticles attract). */
-    ATTRACT("Attract"),
+    ATTRACT("Attract", R.string.touch_mode_attract),
     /** Nodes near the finger slow down (tsParticles slow). */
-    SLOW("Slow")
+    SLOW("Slow", R.string.touch_mode_slow)
 }
 
 /**

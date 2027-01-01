@@ -4230,7 +4230,7 @@ object ApkAnalyzer {
             AnalysisResult.Type.WEB_GATE ->
                 "Web/JS gate (handled by the asset scanner). $callerTrace. Edit the JavaScript asset manually."
             AnalysisResult.Type.HERMES_GATE ->
-                "Hermes JavaScript bytecode gate (reported by the asset scanner). $callerTrace. Patch the HBC bundle manually with a Hermes HASM tool."
+                "Hermes JavaScript bytecode gate (reported by the asset scanner). $callerTrace. Walker-verified Hermes gates are flipped automatically; other HBC gates need manual HASM edits."
             AnalysisResult.Type.NATIVE_GATE ->
                 "Native code gate (reported by the native/resource scanner). $callerTrace. Patch the native library manually in Ghidra/IDA."
             AnalysisResult.Type.RESOURCE_GATE ->
@@ -4350,7 +4350,7 @@ object ApkAnalyzer {
             AnalysisResult.Type.UNREAL_PAK ->
                 "Open the pak in FModel/UnrealPak, patch the premium logic in the cooked asset or libUE4.so, repack (watch pak signing) and re-sign the APK."
             AnalysisResult.Type.HERMES_GATE ->
-                "Manual Hermes patch: disassemble the HBC bundle, force the gate branch/return in HASM, reassemble and re-sign."
+                "Hermes gates with a verified shape are patched automatically (gate-function flip or jump flip). Manual fallback: disassemble the HBC bundle, force the gate branch/return in HASM, reassemble and re-sign."
             else ->
                 "Force the method result to the expected success value."
         }
@@ -4740,7 +4740,7 @@ object ApkAnalyzer {
             AnalysisResult.Type.LUA_GATE ->
                 steps += "Plain .lua gates are rewritten in place by AUTO-PATCH. For compiled .luac bytecode, decompile with unluac/luadec, force the boolean guard to true, recompile (or drop the .luac to let the engine load the .lua), replace the script at the same APK path and re-sign."
             AnalysisResult.Type.HERMES_GATE ->
-                steps += "Disassemble the Hermes bundle with hermes-dec/hbctool/hermes-decomp, force the gate branch or return true in HASM, reassemble, replace the bundle and re-sign. Asset-scanner findings include the exact HBC version and string id."
+                steps += "AUTO-PATCH flips walker-verified Hermes gates in place (single/multi-getter replacement or conditional-jump flip). Manual fallback: disassemble the HBC bundle with hermes-dec/hbctool/hermes-decomp, force the gate branch or return true in HASM, reassemble, replace the bundle and re-sign. Asset-scanner findings include the exact HBC version and string id."
             AnalysisResult.Type.TLS_PINNING ->
                 steps += "AUTO-PATCH neutralizes the TLS check (return-void for CertificatePinner/custom TrustManager, handler.proceed() for WebView SSL errors, or a rewritten network_security_config.xml)."
         }

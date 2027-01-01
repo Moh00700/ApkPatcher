@@ -2051,6 +2051,28 @@ class ScannerViewModel @Inject constructor(
                         jobs += async { analyzeEngine(bundle.allApks, engine, thisJob) }
                         jobs.awaitAll()
                     }
+                    // Central dedup: native/engine/PairIP-dex phases append
+                    // without their own seen-filter and run in parallel, so
+                    // the same finding can land twice (e.g. a native string
+                    // hit also reported by the engine scanner). Key includes
+                    // source APK + asset/dex entry so legitimately identical
+                    // tokens in different splits survive.
+                    withContext(Dispatchers.Main) {
+                        if (currentJob === thisJob) {
+                            val deduped = results.distinctBy {
+                                listOf(
+                                    it.methodSignature,
+                                    it.sourceApkName.orEmpty(),
+                                    it.assetPath.orEmpty(),
+                                    it.dexEntry
+                                )
+                            }
+                            if (deduped.size != results.size) {
+                                results.clear()
+                                results.addAll(deduped)
+                            }
+                        }
+                    }
                     persistSession()
                     if (currentJob !== thisJob || thisJob?.isActive != true) return@launch
                     val fresh = withContext(Dispatchers.Main) {
@@ -2201,7 +2223,11 @@ class ScannerViewModel @Inject constructor(
                 withContext(Dispatchers.Main) {
                     if (currentJob === job) {
                         val seen = results.map { it.methodSignature }.toSet()
-                        results.addAll(findings.filter { it.methodSignature !in seen })
+                        results.addAll(
+                            findings.filter { it.methodSignature !in seen }.map { f ->
+                                if (f.sourceApkName == null) f.copy(sourceApkName = apk.name) else f
+                            }
+                        )
                     }
                 }
             }
@@ -2976,6 +3002,54 @@ class ScannerViewModel @Inject constructor(
     fun rescanHistoryRecord(record: ScanRecord) = rescanUri(record.sourceUri)
 
     fun reloadCurrentHistory() = rescanUri(currentHistoryUri.value)
+
+    /**
+     * Rollback: copies the currently loaded original APK into the patched
+     * outputs folder and points the UI share/install actions at it, so a
+     * bad patch can be undone without re-importing the file. Single APKs
+     * only (a merged/split restore needs a relink this app cannot do).
+     */
+    fun restoreOriginal() {
+        val bundle = activeBundle
+        if (bundle == null) {
+            errorMessage.value = "No app is currently loaded to restore."
+            return
+        }
+        if (bundle.isContainer) {
+            errorMessage.value = "Restore is only available for single APKs, not bundles."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val dir = File(
+                    appContext.getExternalFilesDir(null) ?: appContext.filesDir, "patched"
+                ).apply { mkdirs() }
+                val stem = bundle.base.name.removeSuffix(".apk")
+                val restored = File(
+                    dir,
+                    ApkPatcher.patchedOutputName(
+                        "$stem-original", System.currentTimeMillis(), "apk"
+                    )
+                )
+                bundle.base.copyTo(restored, overwrite = true)
+                withContext(Dispatchers.Main) {
+                    if (activeBundle === bundle) {
+                        patchedApk.value = restored
+                        patchReport.value = null
+                        patchStatus.value = "Original (unpatched) APK restored to outputs."
+                    }
+                }
+                AppLog.info("patch", "restored original", mapOf("file" to restored.name))
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                withContext(Dispatchers.Main) {
+                    if (activeBundle === bundle) {
+                        errorMessage.value = "Restore failed: ${t.message ?: t.toString()}"
+                    }
+                }
+            }
+        }
+    }
 
     fun installPatched() {
         val apks = pendingInstall

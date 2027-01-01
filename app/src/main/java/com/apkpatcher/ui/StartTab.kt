@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -132,7 +133,13 @@ private fun BatchQueueCard(
                             )
                         }
                         if (item.status != BatchItemStatus.RUNNING) {
-                            TextButton(onClick = { onRemove(item.id) }) {
+                            val removeCd = stringResource(R.string.widget_remove_batch_cd)
+                            TextButton(
+                                onClick = { onRemove(item.id) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = removeCd }
+                            ) {
                                 CloseIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -511,7 +518,8 @@ private fun ImportCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text(
-                stringResource(R.string.start_import_from_apk),
+                modifier = Modifier.semantics { heading() },
+                text = stringResource(R.string.start_import_from_apk),
                 color = scheme.onSurface,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 20.sp, fontWeight = FontWeight.Bold

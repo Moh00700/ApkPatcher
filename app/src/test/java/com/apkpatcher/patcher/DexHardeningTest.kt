@@ -2277,24 +2277,22 @@ class DexHardeningTest {
     }
 
     @Test
-    fun zip64WarningTriggersNear4Gib() {
-        // Sparse file: length only, no disk payload. The warning must fire
-        // on size alone, before any zip parsing of the contents.
+    fun zip64SupportedNear4Gib() {
+        // Sparse file: length only, no disk payload. The repacker is
+        // Zip64-capable now, so no hard size gate fires.
         val path = java.nio.file.Files.createTempFile("huge-apk", ".apk")
         try {
             java.io.RandomAccessFile(path.toFile(), "rw").use {
                 it.setLength(0xFFFFFFFFL - 64L * 1024 * 1024)
             }
-            val warning = ApkPatcher.zip64LimitWarning(path.toFile())
-            assertNotNull(warning)
-            assertTrue(warning!!.contains("4 GiB"))
+            assertNull(ApkPatcher.zip64LimitWarning(path.toFile()))
         } finally {
             java.nio.file.Files.deleteIfExists(path)
         }
     }
 
     @Test
-    fun zip64WarningTriggersOver65535Entries() {
+    fun zip64SupportedOver65535Entries() {
         val apk = java.io.File.createTempFile("many-entries", ".apk")
         try {
             java.util.zip.ZipOutputStream(apk.outputStream()).use { zip ->
@@ -2303,9 +2301,7 @@ class DexHardeningTest {
                     zip.closeEntry()
                 }
             }
-            val warning = ApkPatcher.zip64LimitWarning(apk)
-            assertNotNull(warning)
-            assertTrue(warning!!.contains("65535"))
+            assertNull(ApkPatcher.zip64LimitWarning(apk))
         } finally {
             apk.delete()
         }

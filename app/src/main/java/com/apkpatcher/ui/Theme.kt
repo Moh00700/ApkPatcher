@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import com.apkpatcher.R
+import androidx.annotation.StringRes
 import kotlin.math.roundToInt
 
 // Semantic badge colors for finding types (theme-aware, see below).
@@ -121,7 +122,20 @@ internal val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold)
 )
 
-enum class ThemeMode { CLASSIC, GLASS, FROST, MIDNIGHT, OCEAN, FOREST, SUNSET, CYBER, SAND, MINT, NORD, AURORA }
+enum class ThemeMode(@StringRes val labelRes: Int) {
+    CLASSIC(R.string.theme_classic),
+    GLASS(R.string.theme_glass),
+    FROST(R.string.theme_frost),
+    MIDNIGHT(R.string.theme_midnight),
+    OCEAN(R.string.theme_ocean),
+    FOREST(R.string.theme_forest),
+    SUNSET(R.string.theme_sunset),
+    CYBER(R.string.theme_cyber),
+    SAND(R.string.theme_sand),
+    MINT(R.string.theme_mint),
+    NORD(R.string.theme_nord),
+    AURORA(R.string.theme_aurora)
+}
 
 fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.CLASSIC -> "Classic"
@@ -138,7 +152,11 @@ fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.AURORA -> "Aurora"
 }
 
-enum class ThemeStyle { DARK, LIGHT, SYSTEM }
+enum class ThemeStyle(@StringRes val labelRes: Int) {
+    DARK(R.string.theme_style_dark),
+    LIGHT(R.string.theme_style_light),
+    SYSTEM(R.string.theme_style_system)
+}
 
 fun ThemeStyle.displayName(): String = when (this) {
     ThemeStyle.DARK -> "Dark"

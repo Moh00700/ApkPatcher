@@ -357,6 +357,7 @@ internal fun PatchContent(
     onRequestDryRun: (List<AnalysisResult>) -> Unit = {},
     onInstall: () -> Unit,
     onShareReport: () -> Unit,
+    onRestoreOriginal: () -> Unit = {},
     onExportReport: () -> Unit,
     onExportReportJson: () -> Unit = {},
     onShareApk: () -> Unit,
@@ -458,7 +459,8 @@ internal fun PatchContent(
                     report = patchReport,
                     onShare = onShareReport,
                     onExport = onExportReport,
-                    onExportJson = onExportReportJson
+                    onExportJson = onExportReportJson,
+                    onRestore = onRestoreOriginal
                 )
             }
         } else if (patchReport != null) {
@@ -466,7 +468,8 @@ internal fun PatchContent(
                 report = patchReport,
                 onShare = onShareReport,
                 onExport = onExportReport,
-                onExportJson = onExportReportJson
+                onExportJson = onExportReportJson,
+                onRestore = onRestoreOriginal
             )
         } else {
             OutlinedCard(

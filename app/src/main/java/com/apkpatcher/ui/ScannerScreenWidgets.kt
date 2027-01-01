@@ -9,6 +9,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +61,7 @@ import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
@@ -74,7 +77,7 @@ internal fun searchClearIcon(query: String, onClear: () -> Unit): (@Composable (
         val clearSearchCd = stringResource(R.string.widget_clear_search_cd)
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clip(RoundedCornerShape(50.dp))
                 .semantics { contentDescription = clearSearchCd }
                 .clickable(onClick = onClear),
@@ -100,10 +103,15 @@ internal fun FilterChipBox(
 ) {
     Box(
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50.dp))
             .background(if (active) color.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick)
+            .selectable(
+                selected = active,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab
+            ) { onClick() }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -149,8 +157,14 @@ internal fun PatchGroupChip(
                 color = if (active) color.copy(alpha = 0.6f) else Color.Transparent,
                 shape = RoundedCornerShape(50.dp)
             )
-            .heightIn(min = 40.dp)
-            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .selectable(
+                selected = allSelected,
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab
+            ) { onClick() }
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

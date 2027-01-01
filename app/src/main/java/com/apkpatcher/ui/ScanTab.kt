@@ -993,11 +993,15 @@ private fun ResultCard(
             )
 
             Spacer(Modifier.height(12.dp))
+            val expandStateDesc = stringResource(
+                if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed
+            )
             Row(
                 modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .semantics {
                         role = Role.Button
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        stateDescription = expandStateDesc
                     }
                     .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically

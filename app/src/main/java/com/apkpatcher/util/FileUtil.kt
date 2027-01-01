@@ -150,6 +150,7 @@ object FileUtil {
                 val name = f.name
                 val work = name.startsWith("bundle_") || name.startsWith("plan_") ||
                     name.startsWith("patch_") || name.startsWith("resign_") ||
+                    name.startsWith("route_") || name.startsWith("dryrun_") ||
                     name.startsWith("installed-") ||
                     (name.startsWith("temp_") && name.endsWith(".apk"))
                 if (work && f.lastModified() < cutoff) {

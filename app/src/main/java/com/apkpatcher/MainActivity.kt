@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
                     onConfirmPairIpStrip = viewModel::confirmPairIpStripPatch,
                     onDismissPairIpStrip = viewModel::dismissPairIpStripPatch,
                     onInstall = viewModel::installPatched,
+                    onRestoreOriginal = viewModel::restoreOriginal,
                     onShareReport = viewModel::sharePatchReport,
                     onExportReport = viewModel::exportPatchReport,
                     onExportReportJson = viewModel::exportPatchReportJson,

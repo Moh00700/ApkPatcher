@@ -33,8 +33,6 @@ object PairIpNativePatcher {
     // AArch64
     private const val ARM64_SVC = 0xD4000001L
     private const val ARM64_MOVZ_BASE = 0x52800000L
-    private const val ARM64_MOVK_BASE = 0x72800000L
-    private const val ARM64_MOVN_BASE = 0x12800000L
     private const val ARM64_GETPID = 172L
     private val ARM64_KILL_NR = mapOf(
         93L to "exit",
@@ -273,7 +271,7 @@ object PairIpNativePatcher {
             )
             steps.add(
                 "The APK is repacked with valid ZIP CRC-32 fields and 16 KB-aligned native libraries, " +
-                    "then signed with APK Signature Scheme v1+v2."
+                    "then signed with APK Signature Scheme v2+v3 (plus v1 only when minSdk < 24)."
             )
             steps.add(
                 "If the manifest uses `com.pairip.application.Application` and that shell extends an app-owned " +
@@ -294,7 +292,7 @@ object PairIpNativePatcher {
             )
             steps.add(
                 "The APK is repacked with valid ZIP CRC-32 fields and 16 KB-aligned native libraries, " +
-                    "then signed with APK Signature Scheme v1+v2."
+                    "then signed with APK Signature Scheme v2+v3 (plus v1 only when minSdk < 24)."
             )
             steps.add(
                 "If the app still invokes PairIP's native checks from its own code, inspect libpairipcore.so " +

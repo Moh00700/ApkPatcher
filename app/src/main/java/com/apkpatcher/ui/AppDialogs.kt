@@ -69,6 +69,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -154,6 +158,7 @@ fun HistoryContent(
                     Column(Modifier.weight(1f)) {
                         Text(
                             stringResource(R.string.history_title),
+                            modifier = Modifier.semantics { heading() },
                             color = scheme.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
@@ -700,26 +705,29 @@ fun SettingsContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val targets = listOf(
-                    "Appearance" to 0,
-                    "Particles" to 1,
-                    "Preferences" to 2,
-                    "Reference" to 3,
-                    "Signing keystore" to 4,
-                    "Storage" to 5,
-                    "About" to 6
+                    R.string.settings_section_appearance to 0,
+                    R.string.settings_section_particles to 1,
+                    R.string.settings_section_preferences to 2,
+                    R.string.settings_section_reference to 3,
+                    R.string.settings_section_signing to 4,
+                    R.string.settings_section_storage to 5,
+                    R.string.settings_section_about to 6
                 )
-                targets.forEach { (label, index) ->
+                targets.forEach { (labelRes, index) ->
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(scheme.surfaceVariant)
+                            .semantics { role = Role.Button }
                             .clickable {
                                 scope.launch { listState.animateScrollToItem(index) }
                             }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            label,
+                            stringResource(labelRes),
                             color = scheme.onSurface,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.5.sp,
@@ -750,7 +758,7 @@ fun SettingsContent(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    stringResource(R.string.settings_colour_theme, themeMode.displayName()),
+                    stringResource(R.string.settings_colour_theme, stringResource(themeMode.labelRes)),
                     color = scheme.onSurfaceVariant,
                     fontSize = 12.5.sp
                 )
@@ -970,7 +978,7 @@ fun SettingsContent(
                         ) {
                             for (mode in AmbientTouchMode.entries) {
                                 FilterChipBox(
-                                    label = mode.label,
+                                    label = stringResource(mode.labelRes),
                                     color = scheme.primary,
                                     active = mode == ambientTouchMode,
                                     onClick = {
@@ -1832,10 +1840,7 @@ private fun PreferenceRow(
         Spacer(Modifier.width(10.dp))
         Switch(
             checked = checked,
-            onCheckedChange = { value ->
-                haptics(AppHaptic.SELECT)
-                onChange(value)
-            },
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = scheme.onPrimary,
                 checkedTrackColor = scheme.primary,
@@ -1954,7 +1959,7 @@ private fun EffectChoice(
     val shape = RoundedCornerShape(24.dp)
     Box(
         modifier = modifier
-            .height(96.dp)
+            .heightIn(min = 96.dp)
             .clip(shape)
             .background(previewBrush)
             .border(
@@ -1962,6 +1967,10 @@ private fun EffectChoice(
                 if (selected) scheme.primary else scheme.outline,
                 shape
             )
+            .semantics {
+                role = Role.RadioButton
+                this.selected = selected
+            }
             .clickable { onSelect(option) }
     ) {
         // Live preview of this effect inside its own pill. Particle sizes
@@ -1988,7 +1997,7 @@ private fun EffectChoice(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                option.label,
+                stringResource(option.labelRes),
                 color = if (selected) scheme.primary else scheme.onSurface,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 fontSize = 11.5.sp,
@@ -2018,7 +2027,7 @@ private fun ThemeStyleChoice(
     val selected = option == current
     Box(
         modifier = modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(if (selected) scheme.primary else Color.Transparent)
             .border(
@@ -2026,11 +2035,15 @@ private fun ThemeStyleChoice(
                 if (selected) scheme.primary else scheme.outline,
                 RoundedCornerShape(24.dp)
             )
+            .semantics {
+                role = Role.RadioButton
+                this.selected = selected
+            }
             .clickable { onSelect(option) },
         contentAlignment = Alignment.Center
     ) {
         Text(
-            option.displayName(),
+            stringResource(option.labelRes),
             color = if (selected) scheme.onPrimary else scheme.onSurface,
             fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp
@@ -2051,12 +2064,16 @@ private fun ThemeDotChoice(
     // il2patch dot: gradient page on top, card bottom-left, accent
     // bottom-right; selected gets a ring with a filled centre check.
     val pal = paletteFor(option, dark = true)
-    val name = option.displayName()
+    val name = stringResource(option.labelRes)
     val cd = if (selected) stringResource(R.string.settings_theme_selected, name) else name
     Column(
         modifier = modifier
             .then(if (enabled) Modifier.clickable { onSelect(option) } else Modifier)
-            .semantics { contentDescription = cd },
+            .semantics {
+                contentDescription = cd
+                role = Role.RadioButton
+                this.selected = selected
+            },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Canvas(Modifier.size(52.dp)) {

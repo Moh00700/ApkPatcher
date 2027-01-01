@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +66,8 @@ fun PatchReportCard(
     report: ApkPatcher.PatchReport,
     onShare: () -> Unit = {},
     onExport: () -> Unit = {},
-    onExportJson: () -> Unit = {}
+    onExportJson: () -> Unit = {},
+    onRestore: (() -> Unit)? = null
 ) {
     var expanded by remember(report.output) { mutableStateOf(true) }
     val clipboard = LocalClipboard.current
@@ -82,19 +84,23 @@ fun PatchReportCard(
             Modifier.fillMaxWidth().padding(14.dp)
                 .animateContentSize(rememberAppSpring())
         ) {
+            val expandStateDesc = stringResource(
+                if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .semantics {
                         role = Role.Button
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        stateDescription = expandStateDesc
                     }
                     .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    stringResource(R.string.report_title),
+                    modifier = Modifier.semantics { heading() },
+                    text = stringResource(R.string.report_title),
                     color = goldColor(),
                     fontWeight = FontWeight.Normal,
                     fontSize = 11.sp,
@@ -159,6 +165,16 @@ fun PatchReportCard(
                             fontWeight = FontWeight.Normal,
                             fontSize = 11.5.sp
                         )
+                    }
+                    if (onRestore != null) {
+                        TextButton(onClick = onRestore) {
+                            Text(
+                                stringResource(R.string.action_restore_original),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 11.5.sp
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))

@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,19 +66,23 @@ fun TamperCard(risks: List<TamperRisk>) {
             Modifier.fillMaxWidth().padding(14.dp)
                 .animateContentSize(rememberAppSpring())
         ) {
+            val expandStateDesc = stringResource(
+                if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .semantics {
                         role = Role.Button
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        stateDescription = expandStateDesc
                     }
                     .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (highest.severity == TamperRisk.Severity.HIGH) {
+                    modifier = Modifier.semantics { heading() },
+                    text = if (highest.severity == TamperRisk.Severity.HIGH) {
                         "Tamper risk detected"
                     } else {
                         "Anti-tamper checks found"
