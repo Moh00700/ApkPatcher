@@ -32,21 +32,16 @@ class DynamicColorTest {
         return (max(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
     }
 
-    private val seeds = listOf(
-        0xFF6750A4, // M3 baseline purple
-        0xFF00695C, // teal
-        0xFFB3261E, // red
-        0xFF3F51B5, // indigo
-        0xFF795548  // brown
-    ).map { Color(it) }
-
+    // Note: this BOM's material3 only exposes the system-seed
+    // dynamicDark/LightColorScheme(context) overloads (no sourceColor
+    // variant), so the test exercises Robolectric's default wallpaper
+    // seed in both modes — still the previously-untested dynamic path.
     @Test
     fun dynamicSchemesKeepContentPairsReadable() {
         val context = RuntimeEnvironment.getApplication()
-        for (seed in seeds) {
-            val dark = dynamicDarkColorScheme(context, seed)
-            val light = dynamicLightColorScheme(context, seed)
-            for ((label, scheme) in listOf("dark" to dark, "light" to light)) {
+        val dark = dynamicDarkColorScheme(context)
+        val light = dynamicLightColorScheme(context)
+        for ((label, scheme) in listOf("dark" to dark, "light" to light)) {
                 assertTrue("$label onSurface/surface", contrast(scheme.onSurface, scheme.surface) >= 4.5f)
                 assertTrue(
                     "$label onSurfaceVariant/surfaceVariant",
@@ -71,15 +66,15 @@ class DynamicColorTest {
                 // cannot leak into dynamic mode.
                 assertEquals("$label dialog surface alpha", 1f, scheme.surfaceContainerHigh.alpha, 0f)
                 assertEquals("$label surface alpha", 1f, scheme.surface.alpha, 0f)
-            }
         }
     }
 
     @Test
-    fun dynamicSchemesVaryWithSeed() {
+    fun dynamicDarkAndLightSchemesDiffer() {
         val context = RuntimeEnvironment.getApplication()
-        val a = dynamicDarkColorScheme(context, seeds[0])
-        val b = dynamicDarkColorScheme(context, seeds[1])
-        assertTrue(a.primary != b.primary)
+        val dark = dynamicDarkColorScheme(context)
+        val light = dynamicLightColorScheme(context)
+        assertTrue(dark.background != light.background)
+        assertTrue(dark.onSurface != light.onSurface)
     }
 }
