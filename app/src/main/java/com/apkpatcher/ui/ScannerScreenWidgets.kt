@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 
 import com.apkpatcher.analyzer.AppProfile
@@ -819,16 +820,64 @@ private fun highlightedCodeLine(
 @Composable
 internal fun AppCard(
     modifier: Modifier = Modifier,
+    borderColor: Color? = null,
+    containerColor: Color? = null,
     content: @Composable () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     OutlinedCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(AppRadii.Card),
-        border = BorderStroke(1.dp, scheme.outlineVariant),
-        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+        border = BorderStroke(1.dp, borderColor ?: scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = containerColor ?: scheme.surface
+        )
     ) {
         content()
+    }
+}
+
+/**
+ * Shared expandable-card section: a 48dp header row (title slot, optional
+ * trailing slot such as counts, rotating chevron) with button semantics
+ * and expanded/collapsed state description, plus the expanded content.
+ * Replaces copy-pasted header rows in Result/Tamper/Report cards.
+ */
+@Composable
+internal fun ExpandableCard(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    chevronColor: Color,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit = {},
+    title: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val stateDesc = stringResource(
+        if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed
+    )
+    Column(modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics {
+                    role = Role.Button
+                    stateDescription = stateDesc
+                }
+                .clickable { onToggle() },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f)) { title() }
+            trailing()
+            Spacer(Modifier.width(8.dp))
+            ExpandCollapseIcon(
+                expanded = expanded,
+                color = chevronColor,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        if (expanded) content()
     }
 }
 

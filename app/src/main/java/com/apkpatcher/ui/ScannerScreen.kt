@@ -66,15 +66,10 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import java.util.Locale
-import com.apkpatcher.InstalledAppItem
 import com.apkpatcher.R
 import com.apkpatcher.analyzer.AnalysisResult
-import com.apkpatcher.analyzer.AppInfo
 import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.PairIpNativePatcher
-import com.apkpatcher.analyzer.TamperRisk
-import com.apkpatcher.data.local.ScanRecord
-import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.ui.QuickFilter
 import com.apkpatcher.ui.SortMode
 
@@ -103,148 +98,165 @@ private fun <E : Enum<E>> enumStateSaver(values: Iterable<E>): Saver<E, String> 
 
 @Composable
 fun ScannerScreen(
-    targetName: String?,
-    isImporting: Boolean = false,
-    isScanning: Boolean,
-    hasScanned: Boolean = false,
-    renameLabel: String = "",
-    packageId: String = "",
-    includeThirdParty: Boolean = false,
-    isPatching: Boolean,
-    patchStatus: String?,
-    patchedApkPath: String?,
-    patchReport: ApkPatcher.PatchReport? = null,
-    isDryRunning: Boolean = false,
-    dryRunResult: ApkPatcher.DryRunResult? = null,
-    errorMessage: String?,
-    results: List<AnalysisResult>,
-    profile: AppProfile? = null,
-    plan: Map<String, ApkPatcher.PlannedPatch> = emptyMap(),
-    appInfo: AppInfo? = null,
-    tamperRisks: List<TamperRisk> = emptyList(),
-    history: List<ScanRecord> = emptyList(),
-    autoSelectAll: Boolean = true,
-    spoofInstallSource: Boolean = false,
-    spoofSignature: Boolean = false,
-    debuggableBackup: Boolean = false,
-    installerTarget: String = "com.android.vending",
-    cacheSizeBytes: Long = 0,
-    installedApps: List<InstalledAppItem> = emptyList(),
-    isLoadingInstalledApps: Boolean = false,
-    saveHistory: Boolean = true,
-    learnPerPackage: Boolean = true,
-    learnedPackageCount: Int = 0,
-    confettiEnabled: Boolean = true,
-    backgroundEffect: BackgroundEffect = BackgroundEffect.CONFETTI,
-    particleSizeScale: Float = 1f,
-    particleGlowScale: Float = 1f,
-    appVersion: String = "",
-    scanKey: Long = 0,
-    scanElapsedMs: Long = 0,
-    scanPhase: String = "",
-    scanProgress: Float = 0f,
-    batteryAwareParticles: Boolean = true,
-    smoothMotion: Boolean = false,
-    ambientTouchMode: AmbientTouchMode = AmbientTouchMode.GRAB,
-    batteryLevelPercent: Int = 100,
-    batteryCharging: Boolean = false,
-    powerSaveMode: Boolean = false,
-    patchCelebrationSignal: Int = 0,
-    onboardingSeen: Boolean = false,
-    hapticsEnabled: Boolean = true,
-    selectedFindings: MutableMap<String, Boolean>,
-    isHistoryView: Boolean = false,
-    canReloadHistory: Boolean = false,
-    themeMode: ThemeMode = ThemeMode.CLASSIC,
-    themeStyle: ThemeStyle = ThemeStyle.DARK,
-    dynamicColor: Boolean = false,
-    textSizePercent: Int = 100,
-    onTextSizePercentChange: (Int) -> Unit = {},
-    onThemeModeChange: (ThemeMode) -> Unit = {},
-    onThemeStyleChange: (ThemeStyle) -> Unit = {},
-    onDynamicColorChange: (Boolean) -> Unit = {},
-    onPickApk: () -> Unit,
-    onScan: () -> Unit = {},
-    onCancelScan: () -> Unit,
-    onRenameLabelChange: (String) -> Unit = {},
-    onPackageIdChange: (String) -> Unit = {},
-    onAutoPatch: (List<AnalysisResult>, String?, String?, String) -> Unit,
-    onDryRun: (List<AnalysisResult>, String?, String?, String) -> Unit = { _, _, _, _ -> },
-    pairIpStripWarning: String? = null,
-    onConfirmPairIpStrip: () -> Unit = {},
-    onDismissPairIpStrip: () -> Unit = {},
-    onInstall: () -> Unit,
-    onShareReport: () -> Unit = {},
-    onExportReport: () -> Unit = {},
-    onExportReportJson: () -> Unit = {},
-    onShareApk: () -> Unit = {},
-    onExportApk: () -> Unit = {},
-    onReset: () -> Unit,
-    onDismissError: () -> Unit,
-    onOpenHistoryRecord: (ScanRecord) -> Unit = {},
-    onRescanHistoryRecord: (ScanRecord) -> Unit = {},
-    onReloadHistory: () -> Unit = {},
-    onDeleteHistory: (Long) -> Unit = {},
-    onClearHistory: () -> Unit = {},
-    onAutoSelectAllChange: (Boolean) -> Unit = {},
-    onSpoofInstallSourceChange: (Boolean) -> Unit = {},
-    onSpoofSignatureChange: (Boolean) -> Unit = {},
-    onDebuggableBackupChange: (Boolean) -> Unit = {},
-    onPickMergeBundle: () -> Unit = {},
-    onInstallerTargetChange: (String) -> Unit = {},
-    onSaveHistoryChange: (Boolean) -> Unit = {},
-    onLearnPerPackageChange: (Boolean) -> Unit = {},
-    onClearPackageMemory: () -> Unit = {},
-    onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
-    onSmoothMotionChange: (Boolean) -> Unit = {},
-    onAmbientTouchModeChange: (AmbientTouchMode) -> Unit = {},
-    onOnboardingSeenChange: (Boolean) -> Unit = {},
-    onRestoreOriginal: () -> Unit = {},
-    onHapticsChange: (Boolean) -> Unit = {},
-    onExportDiagnostics: (Boolean) -> Unit = {},
-    onExportKeystore: (String) -> Unit = {},
-    onGeneratePortableKey: (String) -> Unit = {},
-    onResetSettings: () -> Unit = {},
-    splits: List<com.apkpatcher.util.SplitChoice> = emptyList(),
-    onToggleSplit: (String, Boolean) -> Unit = { _, _ -> },
-    scanDiff: HistoryDiff? = null,
-    scanDiffTitle: String? = null,
-    onCompareHistory: (ScanRecord) -> Unit = {},
-    onDismissScanDiff: () -> Unit = {},
-    batchItems: List<BatchItem> = emptyList(),
-    batchRunning: Boolean = false,
-    onPickBatchFiles: () -> Unit = {},
-    onRunBatch: () -> Unit = {},
-    onCancelBatch: () -> Unit = {},
-    onRemoveBatchItem: (String) -> Unit = {},
-    onClearBatch: () -> Unit = {},
-    updateWatchAlerts: List<UpdateAlert> = emptyList(),
-    availableUpdate: AvailableUpdate? = null,
-    checkUpdatesOnLaunch: Boolean = false,
-    updateCheckStatus: String? = null,
-    onCheckUpdatesOnLaunchChange: (Boolean) -> Unit = {},
-    onCheckUpdates: () -> Unit = {},
-    userPresets: List<UserPreset> = emptyList(),
-    onSaveUserPreset: (String, Set<AnalysisResult.Type>, Boolean) -> Unit = { _, _, _ -> },
-    onDeleteUserPreset: (String) -> Unit = {},
-    onConfettiChange: (Boolean) -> Unit = {},
-    onBackgroundEffectChange: (BackgroundEffect) -> Unit = {},
-    onParticleSizeChange: (Float) -> Unit = {},
-    onParticleGlowChange: (Float) -> Unit = {},
-    onIncludeThirdPartyChange: (Boolean) -> Unit = {},
-    onOpenInstallSettings: () -> Unit = {},
-    onClearCache: () -> Unit = {},
-    onRefreshCacheSize: () -> Unit = {},
-    onLoadInstalledApps: () -> Unit = {},
-    onPickInstalledApp: (String) -> Unit = {},
-    keystoreFileName: String? = null,
-    keystoreActive: Boolean = false,
-    keystoreFingerprint: String? = null,
-    onPickKeystoreFile: () -> Unit = {},
-    onUnlockKeystore: (String) -> Unit = {},
-    onClearKeystore: () -> Unit = {}
+    scan: ScanUiState,
+    patch: PatchUiState,
+    settings: SettingsUiState,
+    history: HistoryUiState,
+    actions: ScannerActions,
+    selectedFindings: MutableMap<String, Boolean>
 ) {
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    // Grouped-state aliases: the body below uses the original flat names.
+    val targetName = scan.targetName
+    val isImporting = scan.isImporting
+    val isScanning = scan.isScanning
+    val hasScanned = scan.hasScanned
+    val errorMessage = scan.errorMessage
+    val results = scan.results
+    val profile = scan.profile
+    val plan = scan.plan
+    val appInfo = scan.appInfo
+    val tamperRisks = scan.tamperRisks
+    val scanKey = scan.scanKey
+    val scanElapsedMs = scan.scanElapsedMs
+    val scanPhase = scan.scanPhase
+    val scanProgress = scan.scanProgress
+    val installedApps = scan.installedApps
+    val isLoadingInstalledApps = scan.isLoadingInstalledApps
+    val splits = scan.splits
+    val includeThirdParty = scan.includeThirdParty
+    val isHistoryView = scan.isHistoryView
+    val canReloadHistory = scan.canReloadHistory
+    val updateWatchAlerts = scan.updateWatchAlerts
+    val availableUpdate = scan.availableUpdate
+    val renameLabel = patch.renameLabel
+    val packageId = patch.packageId
+    val isPatching = patch.isPatching
+    val patchStatus = patch.patchStatus
+    val patchedApkPath = patch.patchedApkPath
+    val patchReport = patch.patchReport
+    val isDryRunning = patch.isDryRunning
+    val dryRunResult = patch.dryRunResult
+    val installerTarget = patch.installerTarget
+    val spoofInstallSource = patch.spoofInstallSource
+    val spoofSignature = patch.spoofSignature
+    val debuggableBackup = patch.debuggableBackup
+    val pairIpStripWarning = patch.pairIpStripWarning
+    val batchItems = patch.batchItems
+    val batchRunning = patch.batchRunning
+    val userPresets = patch.userPresets
+    val autoSelectAll = settings.autoSelectAll
+    val saveHistory = settings.saveHistory
+    val learnPerPackage = settings.learnPerPackage
+    val learnedPackageCount = settings.learnedPackageCount
+    val confettiEnabled = settings.confettiEnabled
+    val backgroundEffect = settings.backgroundEffect
+    val particleSizeScale = settings.particleSizeScale
+    val particleGlowScale = settings.particleGlowScale
+    val appVersion = settings.appVersion
+    val batteryAwareParticles = settings.batteryAwareParticles
+    val smoothMotion = settings.smoothMotion
+    val ambientTouchMode = settings.ambientTouchMode
+    val batteryLevelPercent = settings.batteryLevelPercent
+    val batteryCharging = settings.batteryCharging
+    val powerSaveMode = settings.powerSaveMode
+    val patchCelebrationSignal = settings.patchCelebrationSignal
+    val onboardingSeen = settings.onboardingSeen
+    val hapticsEnabled = settings.hapticsEnabled
+    val themeMode = settings.themeMode
+    val themeStyle = settings.themeStyle
+    val dynamicColor = settings.dynamicColor
+    val textSizePercent = settings.textSizePercent
+    val cacheSizeBytes = settings.cacheSizeBytes
+    val checkUpdatesOnLaunch = settings.checkUpdatesOnLaunch
+    val updateCheckStatus = settings.updateCheckStatus
+    val keystoreFileName = settings.keystoreFileName
+    val keystoreActive = settings.keystoreActive
+    val keystoreFingerprint = settings.keystoreFingerprint
+    val history = history.history
+    val scanDiff = history.scanDiff
+    val scanDiffTitle = history.scanDiffTitle
+    val onTextSizePercentChange = actions.onTextSizePercentChange
+    val onThemeModeChange = actions.onThemeModeChange
+    val onThemeStyleChange = actions.onThemeStyleChange
+    val onDynamicColorChange = actions.onDynamicColorChange
+    val onPickApk = actions.onPickApk
+    val onScan = actions.onScan
+    val onCancelScan = actions.onCancelScan
+    val onRenameLabelChange = actions.onRenameLabelChange
+    val onPackageIdChange = actions.onPackageIdChange
+    val onAutoPatch = actions.onAutoPatch
+    val onDryRun = actions.onDryRun
+    val onConfirmPairIpStrip = actions.onConfirmPairIpStrip
+    val onDismissPairIpStrip = actions.onDismissPairIpStrip
+    val onInstall = actions.onInstall
+    val onShareReport = actions.onShareReport
+    val onExportReport = actions.onExportReport
+    val onExportReportJson = actions.onExportReportJson
+    val onShareApk = actions.onShareApk
+    val onExportApk = actions.onExportApk
+    val onReset = actions.onReset
+    val onDismissError = actions.onDismissError
+    val onOpenHistoryRecord = actions.onOpenHistoryRecord
+    val onRescanHistoryRecord = actions.onRescanHistoryRecord
+    val onReloadHistory = actions.onReloadHistory
+    val onDeleteHistory = actions.onDeleteHistory
+    val onClearHistory = actions.onClearHistory
+    val onAutoSelectAllChange = actions.onAutoSelectAllChange
+    val onSpoofInstallSourceChange = actions.onSpoofInstallSourceChange
+    val onSpoofSignatureChange = actions.onSpoofSignatureChange
+    val onDebuggableBackupChange = actions.onDebuggableBackupChange
+    val onPickMergeBundle = actions.onPickMergeBundle
+    val onInstallerTargetChange = actions.onInstallerTargetChange
+    val onSaveHistoryChange = actions.onSaveHistoryChange
+    val onLearnPerPackageChange = actions.onLearnPerPackageChange
+    val onClearPackageMemory = actions.onClearPackageMemory
+    val onBatteryAwareParticlesChange = actions.onBatteryAwareParticlesChange
+    val onSmoothMotionChange = actions.onSmoothMotionChange
+    val onAmbientTouchModeChange = actions.onAmbientTouchModeChange
+    val onOnboardingSeenChange = actions.onOnboardingSeenChange
+    val onRestoreOriginal = actions.onRestoreOriginal
+    val onHapticsChange = actions.onHapticsChange
+    val onExportDiagnostics = actions.onExportDiagnostics
+    val onExportKeystore = actions.onExportKeystore
+    val onGeneratePortableKey = actions.onGeneratePortableKey
+    val onResetSettings = actions.onResetSettings
+    val onToggleSplit = actions.onToggleSplit
+    val onCompareHistory = actions.onCompareHistory
+    val onDismissScanDiff = actions.onDismissScanDiff
+    val onPickBatchFiles = actions.onPickBatchFiles
+    val onRunBatch = actions.onRunBatch
+    val onCancelBatch = actions.onCancelBatch
+    val onRemoveBatchItem = actions.onRemoveBatchItem
+    val onClearBatch = actions.onClearBatch
+    val onCheckUpdatesOnLaunchChange = actions.onCheckUpdatesOnLaunchChange
+    val onCheckUpdates = actions.onCheckUpdates
+    val onSaveUserPreset = actions.onSaveUserPreset
+    val onDeleteUserPreset = actions.onDeleteUserPreset
+    val onConfettiChange = actions.onConfettiChange
+    val onBackgroundEffectChange = actions.onBackgroundEffectChange
+    val onParticleSizeChange = actions.onParticleSizeChange
+    val onParticleGlowChange = actions.onParticleGlowChange
+    val onIncludeThirdPartyChange = actions.onIncludeThirdPartyChange
+    val onOpenInstallSettings = actions.onOpenInstallSettings
+    val onClearCache = actions.onClearCache
+    val onRefreshCacheSize = actions.onRefreshCacheSize
+    val onLoadInstalledApps = actions.onLoadInstalledApps
+    val onPickInstalledApp = actions.onPickInstalledApp
+    val onPickKeystoreFile = actions.onPickKeystoreFile
+    val onUnlockKeystore = actions.onUnlockKeystore
+    val onClearKeystore = actions.onClearKeystore
+    // Single source of truth for "where am I": settings is a sixth
+    // destination of the same enum, not a parallel boolean overlay.
+    var destination by rememberSaveable(stateSaver = enumStateSaver(BottomTab.entries)) {
+        mutableStateOf(BottomTab.START)
+    }
+    var previousTab by rememberSaveable(stateSaver = enumStateSaver(BottomTab.entries)) {
+        mutableStateOf(BottomTab.START)
+    }
+    fun goTo(tab: BottomTab) {
+        if (destination != BottomTab.SETTINGS) previousTab = destination
+        destination = tab
+    }
     var sortMode by rememberSaveable(stateSaver = enumStateSaver(SortMode.entries)) {
         mutableStateOf(SortMode.CONFIDENCE)
     }
@@ -252,9 +264,6 @@ fun ScannerScreen(
         mutableStateOf(QuickFilter.ALL)
     }
 
-    var currentTab by rememberSaveable(stateSaver = enumStateSaver(BottomTab.entries)) {
-        mutableStateOf(BottomTab.START)
-    }
     var findSignal by rememberSaveable { mutableIntStateOf(0) }
     var pendingPatch by remember(scanKey) { mutableStateOf<List<AnalysisResult>?>(null) }
     var pendingRename by remember(scanKey) { mutableStateOf<String?>(null) }
@@ -395,60 +404,49 @@ fun ScannerScreen(
         patchReport != null || patchedApkPath != null
     val noScan = !hasLoaded
 
-    LaunchedEffect(showSettings) {
-        if (showSettings) onRefreshCacheSize()
+    LaunchedEffect(destination) {
+        if (destination == BottomTab.SETTINGS) onRefreshCacheSize()
     }
     LaunchedEffect(isScanning) {
         if (isScanning) {
-            currentTab = BottomTab.SCAN
-            showSettings = false
+            goTo(BottomTab.SCAN)
         }
     }
     LaunchedEffect(isHistoryView) {
         if (isHistoryView) {
-            currentTab = BottomTab.SCAN
-            showSettings = false
+            goTo(BottomTab.SCAN)
         }
     }
 
     val resetToStart: () -> Unit = {
-        showSettings = false
-        currentTab = BottomTab.START
+        goTo(BottomTab.START)
         onReset()
     }
 
     BackHandler(
-        enabled = showSettings || currentTab != BottomTab.START
+        enabled = destination != BottomTab.START
     ) {
-        if (showSettings) {
-            showSettings = false
-        } else if (currentTab != BottomTab.START) {
-            currentTab = BottomTab.START
-        }
+        destination = if (destination == BottomTab.SETTINGS) previousTab else BottomTab.START
     }
 
-    val selectedTab = if (showSettings) BottomTab.SETTINGS else currentTab
+    val selectedTab = destination
 
     // Shared tab actions for the bottom bar (phones) and side rail (expanded).
     val onStartTab: () -> Unit = {
-        showSettings = false
-        currentTab = BottomTab.START
+        goTo(BottomTab.START)
     }
     val onScanTabAction: () -> Unit = {
-        showSettings = false
-        currentTab = BottomTab.SCAN
+        goTo(BottomTab.SCAN)
         findSignal++
     }
     val onPatchTab: () -> Unit = {
-        showSettings = false
-        currentTab = BottomTab.PATCH
+        goTo(BottomTab.PATCH)
     }
     val onHistoryTab: () -> Unit = {
-        showSettings = false
-        currentTab = BottomTab.HISTORY
+        goTo(BottomTab.HISTORY)
     }
     val onSettingsTab: () -> Unit = {
-        showSettings = true
+        goTo(BottomTab.SETTINGS)
     }
     val windowWidth = with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.width.toDp()
@@ -538,15 +536,15 @@ fun ScannerScreen(
                     // the frosted pill instead of hiding behind it.
                     .padding(bottom = bottomReserveDp.dp)
             ) {
-                if (currentTab == BottomTab.START && !showSettings) {
+                if (destination == BottomTab.START) {
                     BrandingHeader()
                 } else {
                     CompactHeader(
                         when {
-                            showSettings -> stringResource(R.string.header_settings)
-                            currentTab == BottomTab.SCAN -> stringResource(R.string.header_scan)
-                            currentTab == BottomTab.PATCH -> stringResource(R.string.header_patch)
-                            currentTab == BottomTab.HISTORY -> stringResource(R.string.header_history)
+                            destination == BottomTab.SETTINGS -> stringResource(R.string.header_settings)
+                            destination == BottomTab.SCAN -> stringResource(R.string.header_scan)
+                            destination == BottomTab.PATCH -> stringResource(R.string.header_patch)
+                            destination == BottomTab.HISTORY -> stringResource(R.string.header_history)
                             else -> stringResource(R.string.header_start)
                         }
                     )
@@ -561,7 +559,7 @@ fun ScannerScreen(
                 // entry for the tab, restored on return).
                 val tabStateHolder = rememberSaveableStateHolder()
                 AnimatedContent(
-                    targetState = if (showSettings) BottomTab.SETTINGS else currentTab,
+                    targetState = destination,
                     transitionSpec = {
                         val forward = targetState.ordinal >= initialState.ordinal
                         if (tabMotionEnabled) {
@@ -651,7 +649,7 @@ fun ScannerScreen(
                         onPickApk = onPickApk,
                         onPickMergeBundle = onPickMergeBundle,
                         onDismissError = onDismissError,
-                        onOpenCurrent = { currentTab = BottomTab.SCAN },
+                        onOpenCurrent = { goTo(BottomTab.SCAN) },
                         showOnboarding = !onboardingSeen,
                         onDismissOnboarding = { onOnboardingSeenChange(true) },
                         installedApps = installedApps,
@@ -676,7 +674,7 @@ fun ScannerScreen(
                             title = stringResource(R.string.empty_nothing_patch_title),
                             message = stringResource(R.string.empty_nothing_patch_body),
                             onPickApk = onPickApk,
-                            onOpenStart = { currentTab = BottomTab.START },
+                            onOpenStart = { goTo(BottomTab.START) },
                             errorMessage = errorMessage,
                             onDismissError = onDismissError
                         )
@@ -746,7 +744,7 @@ fun ScannerScreen(
                             onReset = resetToStart,
                             onDismissError = onDismissError,
                             onOpenScan = {
-                                currentTab = BottomTab.SCAN
+                                goTo(BottomTab.SCAN)
                                 findSignal++
                             }
                         )
@@ -755,11 +753,11 @@ fun ScannerScreen(
                         records = history,
                         onOpen = { rec ->
                             onOpenHistoryRecord(rec)
-                            currentTab = BottomTab.SCAN
+                            goTo(BottomTab.SCAN)
                         },
                         onRescan = { rec ->
                             onRescanHistoryRecord(rec)
-                            currentTab = BottomTab.SCAN
+                            goTo(BottomTab.SCAN)
                         },
                         onDelete = onDeleteHistory,
                         onClear = onClearHistory,
@@ -770,7 +768,7 @@ fun ScannerScreen(
                         title = stringResource(R.string.empty_no_app_title),
                         message = stringResource(R.string.empty_no_app_body),
                         onPickApk = onPickApk,
-                        onOpenStart = { currentTab = BottomTab.START },
+                        onOpenStart = { goTo(BottomTab.START) },
                         errorMessage = errorMessage,
                         onDismissError = onDismissError
                     )
@@ -809,7 +807,7 @@ fun ScannerScreen(
                             appHaptics(AppHaptic.SELECT)
                             selected[r.methodSignature] = !isChosen(r)
                         },
-                        onOpenPatch = { currentTab = BottomTab.PATCH },
+                        onOpenPatch = { goTo(BottomTab.PATCH) },
                         onQuickPatch = quickPatch,
                         onCustomRvaPatch = applyCustomRva,
                         onReset = resetToStart,

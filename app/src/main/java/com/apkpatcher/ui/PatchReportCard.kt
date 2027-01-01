@@ -11,9 +11,11 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.BorderStroke
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,10 +51,7 @@ import android.content.ClipData
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,30 +74,16 @@ fun PatchReportCard(
     val clipboardScope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
+    AppCard {
         Column(
             Modifier.fillMaxWidth().padding(14.dp)
                 .animateContentSize(rememberAppSpring())
         ) {
-            val expandStateDesc = stringResource(
-                if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics {
-                        role = Role.Button
-                        stateDescription = expandStateDesc
-                    }
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            ExpandableCard(
+                expanded = expanded,
+                onToggle = { expanded = !expanded },
+                chevronColor = goldColor(),
+                title = {
                 Text(
                     modifier = Modifier.semantics { heading() },
                     text = stringResource(R.string.report_title),
@@ -107,17 +92,16 @@ fun PatchReportCard(
                     fontSize = 11.sp,
                     letterSpacing = 1.sp
                 )
-                Spacer(Modifier.weight(1f))
+                },
+                trailing = {
                 Text(
                     stringResource(R.string.report_counts, report.applied.size, report.skipped.size),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
-                Spacer(Modifier.width(6.dp))
-                ExpandCollapseIcon(expanded = expanded, color = goldColor(), modifier = Modifier.size(16.dp))
-            }
-
-            if (expanded) {
+                }
+            ) {
+                Column {
                 Spacer(Modifier.height(6.dp))
                 // Horizontally scrollable on narrow phones: four text
                 // actions never clip at 320-360dp, they scroll instead.
@@ -199,7 +183,10 @@ fun PatchReportCard(
                     lines = report.verification,
                     emptyText = stringResource(R.string.report_empty_verification)
                 )
+            
+                }
             }
+
         }
     }
 }
@@ -246,6 +233,7 @@ private fun ReportSection(
 }
 
 /** Confirmation shown before patching: what will be rewritten, in short. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PatchSummaryDialog(
     findings: List<AnalysisResult>,
@@ -263,18 +251,12 @@ fun PatchSummaryDialog(
         .eachCount()
         .entries
         .sortedByDescending { it.value }
-    Dialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        OutlinedCard(
-            modifier = Modifier.fillMaxWidth(0.92f),
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, scheme.outlineVariant),
-            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surfaceContainerHigh)
-        ) {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 520.dp)
+                Modifier.fillMaxWidth().heightIn(max = 640.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp)
             ) {
@@ -361,7 +343,6 @@ fun PatchSummaryDialog(
                     }
                 }
             }
-        }
     }
 }
 

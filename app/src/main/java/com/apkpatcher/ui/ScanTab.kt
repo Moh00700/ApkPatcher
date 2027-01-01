@@ -66,7 +66,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -480,8 +479,22 @@ internal fun ResultsContent(
                     )
                 )
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton(onClick = onCycleSort, contentDescription = stringResource(R.string.sort_findings_cd)) {
-                    SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                val sortCd = stringResource(R.string.sort_findings_cd)
+                OutlinedButton(
+                    onClick = onCycleSort,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = sortCd },
+                    shape = RoundedCornerShape(28.dp)
+                ) {
+                    SortIcon(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        sortMode.label(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -854,11 +867,9 @@ private fun ResultCard(
     val clipboardScope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    OutlinedCard(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.55f)),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+    AppCard(
+        modifier = modifier,
+        borderColor = color.copy(alpha = 0.55f)
     ) {
         Column(
             Modifier.fillMaxWidth().padding(16.dp)
@@ -994,19 +1005,11 @@ private fun ResultCard(
             )
 
             Spacer(Modifier.height(12.dp))
-            val expandStateDesc = stringResource(
-                if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics {
-                        role = Role.Button
-                        stateDescription = expandStateDesc
-                    }
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            ExpandableCard(
+                expanded = expanded,
+                onToggle = { expanded = !expanded },
+                chevronColor = color,
+                title = {
                 Text(
                     when {
                         expanded -> "Hide patch steps"
@@ -1017,11 +1020,9 @@ private fun ResultCard(
                     fontWeight = FontWeight.Normal,
                     fontSize = 12.5.sp
                 )
-                Spacer(Modifier.weight(1f))
-                ExpandCollapseIcon(expanded = expanded, color = color, modifier = Modifier.size(16.dp))
-            }
-
-            if (expanded) {
+                }
+            ) {
+                Column {
                 Spacer(Modifier.height(10.dp))
 
                 if (plan != null) {
@@ -1288,7 +1289,10 @@ private fun ResultCard(
                         Text(stringResource(R.string.scan_apply_rva), fontWeight = FontWeight.Normal, fontSize = 12.5.sp)
                     }
                 }
+            
+                }
             }
+
         }
     }
 }

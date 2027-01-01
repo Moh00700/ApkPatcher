@@ -24,12 +24,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
@@ -65,6 +74,7 @@ import com.apkpatcher.analyzer.AppProfile
 import androidx.core.net.toUri
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BatchQueueCard(
     items: List<BatchItem>,
@@ -73,9 +83,11 @@ private fun BatchQueueCard(
     onRun: () -> Unit,
     onCancel: () -> Unit,
     onRemove: (String) -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    snackbarHostState: SnackbarHostState
 ) {
     val scheme = MaterialTheme.colorScheme
+    val batchScope = rememberCoroutineScope()
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -108,6 +120,38 @@ private fun BatchQueueCard(
                 )
             } else {
                 items.forEach { item ->
+                    val removedMsg = stringResource(R.string.history_deleted_snackbar, item.fileName)
+                    val batchDismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value == SwipeToDismissBoxValue.EndToStart &&
+                                item.status != BatchItemStatus.RUNNING
+                            ) {
+                                onRemove(item.id)
+                                batchScope.launch { snackbarHostState.showSnackbar(removedMsg) }
+                                false
+                            } else {
+                                false
+                            }
+                        }
+                    )
+                    SwipeToDismissBox(
+                        state = batchDismissState,
+                        enableDismissFromStartToEnd = false,
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.errorContainer),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                TrashIcon(
+                                    color = scheme.onErrorContainer,
+                                    modifier = Modifier.padding(end = 14.dp).size(18.dp)
+                                )
+                            }
+                        }
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -145,6 +189,7 @@ private fun BatchQueueCard(
                                 CloseIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                             }
                         }
+                    }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -224,10 +269,12 @@ internal fun StartContent(
     onDismissOnboarding: () -> Unit = {}
 ) {
     var showInstalledPicker by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
     var showSplitPicker by rememberSaveable { mutableStateOf(false) }
     var showCapabilityMatrix by rememberSaveable { mutableStateOf(false) }
     val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
         isImporting || isScanning || isHistoryView
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -400,7 +447,8 @@ internal fun StartContent(
             onRun = onRunBatch,
             onCancel = onCancelBatch,
             onRemove = onRemoveBatchItem,
-            onClear = onClearBatch
+            onClear = onClearBatch,
+            snackbarHostState = snackbarHostState
         )
         }
         item {
@@ -410,6 +458,13 @@ internal fun StartContent(
         CapabilitiesCard(onOpenMatrix = { showCapabilityMatrix = true })
         Spacer(Modifier.height(24.dp))
         }
+    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    )
     }
     if (showCapabilityMatrix) {
         CapabilityMatrixDialog(onDismiss = { showCapabilityMatrix = false })
@@ -572,6 +627,7 @@ private fun ImportCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InstalledAppPickerDialog(
     apps: List<InstalledAppItem>,
@@ -585,11 +641,23 @@ private fun InstalledAppPickerDialog(
         q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q)
     }
     val scheme = MaterialTheme.colorScheme
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text(stringResource(R.string.start_pick_installed)) },
-        text = {
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Text(
+                stringResource(R.string.start_pick_installed),
+                color = scheme.onSurface,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold
+                )
+            )
+            Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
                 OutlinedTextField(
                     value = query,
@@ -684,11 +752,18 @@ private fun InstalledAppPickerDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+            Spacer(Modifier.height(12.dp))
         }
-    )
+    }
 }
 
 @Composable

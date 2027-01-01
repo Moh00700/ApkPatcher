@@ -11,14 +11,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
@@ -38,10 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,30 +52,17 @@ fun TamperCard(risks: List<TamperRisk>) {
     val highest = risks.minByOrNull { severityRank(it.severity) } ?: risks.first()
     val color = severityColor(highest.severity)
 
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.10f))
-    ) {
+    AppCard(containerColor = color.copy(alpha = 0.10f)) {
         Column(
             Modifier.fillMaxWidth().padding(14.dp)
                 .animateContentSize(rememberAppSpring())
         ) {
-            val expandStateDesc = stringResource(
-                if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics {
-                        role = Role.Button
-                        stateDescription = expandStateDesc
-                    }
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            ExpandableCard(
+                expanded = expanded,
+                onToggle = { expanded = !expanded },
+                chevronColor = color,
+                title = {
+                    Column {
                 Text(
                     modifier = Modifier.semantics { heading() },
                     text = if (highest.severity == TamperRisk.Severity.HIGH) {
@@ -93,7 +75,15 @@ fun TamperCard(risks: List<TamperRisk>) {
                     fontSize = 11.sp,
                     letterSpacing = 0.5.sp
                 )
-                Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.tamper_intro),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 12.sp
+            )
+                    }
+                },
+                trailing = {
                 Text(
                     if (risks.size == 1) "1 check" else "${risks.size} checks",
                     color = color,
@@ -101,16 +91,9 @@ fun TamperCard(risks: List<TamperRisk>) {
                     fontSize = 10.sp,
                     letterSpacing = 0.5.sp
                 )
-                Spacer(Modifier.width(6.dp))
-                ExpandCollapseIcon(expanded = expanded, color = color, modifier = Modifier.size(16.dp))
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(R.string.tamper_intro),
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp
-            )
-            if (expanded) {
+                }
+            ) {
+                Column {
                 risks.forEach { risk ->
                     Spacer(Modifier.height(10.dp))
                     RiskRow(risk)
@@ -139,7 +122,10 @@ fun TamperCard(risks: List<TamperRisk>) {
                         fontSize = 11.5.sp
                     )
                 }
+            
+                }
             }
+
         }
     }
 }
