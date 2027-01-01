@@ -134,14 +134,18 @@ android {
     }
 }
 
-// repo1.maven.org rate-limits CI runners; point Robolectric's artifact
-// fetcher at the canonical host instead.
+// Maven Central rate-limits the large android-all-instrumented runtime
+// jars with HTTP 429 on shared CI runners. Robolectric's own build uses
+// Google's Maven Central mirror for these artifacts to avoid that limit.
 tasks.withType<Test>().configureEach {
     // Robolectric classes are independent (unique temp dirs); two forks
     // roughly halve unit-test wall time on the 4-core CI runners.
     maxParallelForks = 2
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
-    systemProperty("robolectric.dependency.repo.id", "central")
+    systemProperty(
+        "robolectric.dependency.repo.url",
+        "https://maven-central.storage-download.googleapis.com/maven2"
+    )
+    systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
