@@ -50,8 +50,17 @@ class BackgroundEffectTest {
     @Test
     fun effectLabelsArePresentAndUnique() {
         val labels = BackgroundEffect.entries.map { it.label }
-        assertEquals(15, labels.size)
+        assertEquals(18, labels.size)
         assertTrue(labels.all { it.isNotBlank() })
         assertEquals(labels.size, labels.toSet().size)
+    }
+
+    @Test
+    fun newDevToolPresetsAreSelectable() {
+        assertTrue(BackgroundEffect.CONSTELLATION in BackgroundEffect.entries)
+        assertTrue(BackgroundEffect.CIRCUIT in BackgroundEffect.entries)
+        assertTrue(BackgroundEffect.AURORA in BackgroundEffect.entries)
+        assertTrue(BackgroundEffect.CONSTELLATION.usesGlow())
+        assertTrue(BackgroundEffect.AURORA.usesGlow())
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -34,7 +35,11 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import com.apkpatcher.ui.particles.CircuitField
+import com.apkpatcher.ui.particles.ConstellationField
+import com.apkpatcher.ui.particles.SparkBurst
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -641,7 +646,7 @@ fun ResetIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-private fun colorMix(a: Color, b: Color, t: Float): Color {
+internal fun colorMix(a: Color, b: Color, t: Float): Color {
     val c = t.coerceIn(0f, 1f)
     return Color(
         a.red + (b.red - a.red) * c,
@@ -986,6 +991,10 @@ private fun buildAmbientParticles(
                 sway = 0.030f + rnd.nextFloat() * 0.040f
             )
         }
+        // Drawn by their own engine routines in AmbientBackground.
+        BackgroundEffect.CONSTELLATION,
+        BackgroundEffect.CIRCUIT,
+        BackgroundEffect.AURORA -> emptyList()
     }
 }
 
@@ -1158,7 +1167,13 @@ fun AmbientBackground(
     effect: BackgroundEffect = BackgroundEffect.CONFETTI,
     sizeScale: Float = 1f,
     glowScale: Float = 1f,
-    batteryPolicy: ParticleBatteryPolicy = ParticleBatteryPolicy.FULL
+    batteryPolicy: ParticleBatteryPolicy = ParticleBatteryPolicy.FULL,
+    interaction: AmbientInteractionState? = null,
+    touchMode: AmbientTouchMode = AmbientTouchMode.GRAB,
+    smoothMotion: Boolean = false,
+    batteryLevelPercent: Int = 100,
+    batteryCharging: Boolean = false,
+    celebrationSignal: Int = 0
 ) {
     if (!enabled || !batteryPolicy.enabled) return
     val safeSizeScale = sizeScale.coerceIn(0.25f, 3f)
@@ -1201,6 +1216,46 @@ fun AmbientBackground(
         val count = (all.size * batteryPolicy.densityScale)
             .toInt().coerceIn(0, all.size)
         all.take(count)
+    }
+    val localDensity = LocalDensity.current
+    val constellationMaxDistPx = with(localDensity) { 92.dp.toPx() }
+    val constellationField = remember(resolved, constellationMaxDistPx, batteryPolicy.densityScale) {
+        if (resolved == BackgroundEffect.CONSTELLATION) {
+            val count = (58f * batteryPolicy.densityScale).toInt().coerceIn(10, 72)
+            ConstellationField(count = count, maxDist = constellationMaxDistPx)
+        } else {
+            null
+        }
+    }
+    val circuitField = remember(resolved, batteryPolicy.densityScale) {
+        if (resolved == BackgroundEffect.CIRCUIT) {
+            val tokens = (28f * batteryPolicy.densityScale).toInt().coerceIn(4, 48)
+            CircuitField(tokenCount = tokens)
+        } else {
+            null
+        }
+    }
+    val circuitPaint = remember(resolved) {
+        if (resolved == BackgroundEffect.CIRCUIT) {
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+        } else {
+            null
+        }
+    }
+    val sparks = remember { SparkBurst() }
+    val runtime = remember { AmbientRuntime() }
+    val auroraRenderer = remember(resolved) {
+        if (resolved == BackgroundEffect.AURORA) AuroraMeshRenderer() else null
+    }
+    var lastCelebrationSignal by remember { mutableIntStateOf(celebrationSignal) }
+    LaunchedEffect(celebrationSignal) {
+        if (celebrationSignal != lastCelebrationSignal) {
+            lastCelebrationSignal = celebrationSignal
+            if (celebrationSignal > 0) sparks.spawnCelebration()
+        }
     }
     val unitStar = remember {
         Path().apply {
@@ -1276,13 +1331,19 @@ fun AmbientBackground(
     val loopActive = animationsEnabled && windowFocused && lifecycleResumed
 
     // Monotonic elapsed animation time from withFrameNanos, quantized to
-    // ~33 ms steps (~30 fps) to match the previous redraw cap. Only the
-    // Canvas reads this state, so advancing it invalidates draw without
-    // recomposing the whole composable on every frame.
+    // the adaptive cadence (30 fps on low battery, 60 fps normally, 120 Hz
+    // when charging or "Smooth motion" is on). Only the Canvas reads this
+    // state, so advancing it invalidates draw without recomposing the
+    // whole composable on every frame.
     val elapsedNanos = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(loopActive) {
+    val frameIntervalNanos = ambientFrameIntervalNanos(
+        levelPercent = batteryLevelPercent,
+        charging = batteryCharging,
+        smoothMotion = smoothMotion
+    )
+    LaunchedEffect(loopActive, frameIntervalNanos) {
         if (!loopActive) return@LaunchedEffect
-        val stepNanos = 33_000_000L
+        val stepNanos = frameIntervalNanos
         var pending = 0L
         var prevFrame = 0L
         // withFrameNanos fires once per call, so loop for the whole active
@@ -1320,6 +1381,28 @@ fun AmbientBackground(
         // jump) and identical speed units to the previous 16 s phase.
         val phase = elapsedNanos.longValue / 16_000_000_000f
         val cycle = phase.toDouble() * 2.0 * PI
+        val nowNs = elapsedNanos.longValue
+        val timeSeconds = nowNs / 1_000_000_000f
+        val firstFrame = !runtime.started
+        val frameDt = if (firstFrame) {
+            0f
+        } else {
+            ((nowNs - runtime.lastElapsedNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+        }
+        runtime.started = true
+        runtime.lastElapsedNanos = nowNs
+        // Treat any past taps as already handled on the first frame so a
+        // recreated canvas never replays an old burst.
+        if (firstFrame) runtime.handledBurstSeq = interaction?.burstSeq ?: 0
+        // Tap bursts: pointer-up increments burstSeq; spawn it once here.
+        if (interaction != null && interaction.burstSeq != runtime.handledBurstSeq) {
+            runtime.handledBurstSeq = interaction.burstSeq
+            sparks.spawnBurst(
+                (interaction.burstX / w).coerceIn(0f, 1f),
+                (interaction.burstY / h).coerceIn(0f, 1f)
+            )
+        }
+        sparks.step(frameDt)
 
         /** Draws a baked [-radius, radius] sprite at its intended local size. */
         fun drawSprite(sprite: ImageBitmap, radius: Float, alpha: Float) {
@@ -1340,24 +1423,47 @@ fun AmbientBackground(
         // tint colour's alpha — so the result matches the old per-call
         // radial-gradient brush with zero brush/array allocations.
         fun softCircle(center: Offset, radius: Float, color: Color) {
-            if (color.alpha <= 0f || radius <= 0f) return
-            // Scale around the top-left pivot so the sprite lands at
-            // [center - radius] and stretches to a 2*radius box.
-            // spriteLocalScale = 2*radius / SPRITE_PX (the baked sprite
-            // is always SPRITE_PX square).
-            withTransform({
-                scale(
-                    scaleX = spriteLocalScale(radius),
-                    scaleY = spriteLocalScale(radius),
-                    pivot = Offset(center.x - radius, center.y - radius)
-                )
-            }) {
-                drawImage(
-                    image = glowSprite,
-                    topLeft = Offset(center.x - radius, center.y - radius),
-                    colorFilter = ColorFilter.tint(color)
-                )
+            drawGlowSprite(glowSprite, center, radius, color)
+        }
+
+        when (resolved) {
+            BackgroundEffect.CONSTELLATION -> {
+                val field = constellationField
+                if (field != null) {
+                    drawConstellation(
+                        field = field,
+                        runtime = runtime,
+                        dt = frameDt,
+                        timeSeconds = timeSeconds,
+                        touchMode = touchMode,
+                        interaction = interaction,
+                        palette = palette,
+                        glowSprite = glowSprite,
+                        sizeScale = safeSizeScale,
+                        glowScale = safeGlowScale
+                    )
+                }
             }
+            BackgroundEffect.CIRCUIT -> {
+                val field = circuitField
+                val paint = circuitPaint
+                if (field != null && paint != null) {
+                    drawCircuitPulse(
+                        field = field,
+                        cycle = phase,
+                        palette = palette,
+                        textPaint = paint,
+                        sizeScale = safeSizeScale
+                    )
+                }
+            }
+            BackgroundEffect.AURORA -> {
+                val drew = auroraRenderer?.draw(this, timeSeconds, safeGlowScale, palette) == true
+                if (!drew) {
+                    drawAuroraFallback(timeSeconds, safeGlowScale, palette, glowSprite)
+                }
+            }
+            else -> Unit
         }
 
         for (p in particles) {
@@ -1737,7 +1843,8 @@ fun AmbientBackground(
                             colorFilter = ColorFilter.tint(
                                 colorMix(p.color, Color.White, 0.15f)
                                     .copy(alpha = p.color.alpha * pulse)
-                            )
+                            ),
+                            blendMode = BlendMode.Plus
                         )
                     }
                     softCircle(
@@ -1847,7 +1954,13 @@ fun AmbientBackground(
                         )
                     )
                 }
+                BackgroundEffect.CONSTELLATION,
+                BackgroundEffect.CIRCUIT,
+                BackgroundEffect.AURORA -> Unit
             }
+        }
+        if (sparks.active > 0) {
+            drawSparkBurst(sparks, palette, glowSprite, safeSizeScale, safeGlowScale)
         }
     }
 }

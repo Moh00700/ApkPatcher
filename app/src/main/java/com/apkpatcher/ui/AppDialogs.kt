@@ -555,6 +555,8 @@ fun SettingsContent(
     learnPerPackage: Boolean = true,
     learnedPackageCount: Int = 0,
     batteryAwareParticles: Boolean = true,
+    smoothMotion: Boolean = false,
+    ambientTouchMode: AmbientTouchMode = AmbientTouchMode.GRAB,
     batteryLevelPercent: Int = 100,
     batteryCharging: Boolean = false,
     powerSaveMode: Boolean = false,
@@ -581,6 +583,8 @@ fun SettingsContent(
     onLearnPerPackageChange: (Boolean) -> Unit = {},
     onClearPackageMemory: () -> Unit = {},
     onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
+    onSmoothMotionChange: (Boolean) -> Unit = {},
+    onAmbientTouchModeChange: (AmbientTouchMode) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
     onExportDiagnostics: (Boolean) -> Unit = {},
     onResetSettings: () -> Unit = {},
@@ -833,7 +837,7 @@ fun SettingsContent(
         }
         item {
         Spacer(Modifier.height(18.dp))
-        if (sectionVisible("particles confetti snow rain sakura leaves effect size glow background seasonal")) {
+        if (sectionVisible("particles confetti snow rain sakura leaves effect size glow background seasonal constellation network circuit hex aurora mesh smooth motion touch grab repulse push")) {
         SectionLabel("Particles")
         Spacer(Modifier.height(10.dp))
         OutlinedCard(
@@ -852,6 +856,15 @@ fun SettingsContent(
                     accent = scheme.primary
                 ) { SparklesIcon(color = it, modifier = Modifier.size(22.dp)) }
                 if (confettiEnabled) {
+                    PreferenceDivider()
+                    PreferenceRow(
+                        hapticsEnabled = hapticsEnabled,
+                        title = stringResource(R.string.setting_smooth_motion),
+                        subtitle = stringResource(R.string.setting_smooth_motion_sub),
+                        checked = smoothMotion,
+                        onChange = onSmoothMotionChange,
+                        accent = scheme.primary
+                    ) { RefreshIcon(color = it, modifier = Modifier.size(22.dp)) }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -921,6 +934,34 @@ fun SettingsContent(
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp
                             )
+                        }
+                        Text(
+                            stringResource(R.string.setting_touch_mode_title),
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            stringResource(R.string.setting_touch_mode_sub),
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            for (mode in AmbientTouchMode.entries) {
+                                FilterChipBox(
+                                    label = mode.label,
+                                    color = scheme.primary,
+                                    active = mode == ambientTouchMode,
+                                    onClick = {
+                                        haptics(AppHaptic.SELECT)
+                                        onAmbientTouchModeChange(mode)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1915,7 +1956,9 @@ private fun EffectChoice(
             effect = option,
             sizeScale = (particleSizeScale * 2.4f).coerceIn(0.25f, 3f),
             glowScale = particleGlowScale,
-            batteryPolicy = ParticleBatteryPolicy.FULL
+            batteryPolicy = ParticleBatteryPolicy.FULL,
+            // Keep the 18 live preview tiles on the 30 fps cadence.
+            batteryLevelPercent = 20
         )
         Box(
             modifier = Modifier

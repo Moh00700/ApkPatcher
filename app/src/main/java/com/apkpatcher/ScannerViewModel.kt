@@ -54,6 +54,7 @@ import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
+import com.apkpatcher.ui.AmbientTouchMode
 import com.apkpatcher.ui.AvailableUpdate
 import com.apkpatcher.ui.BackgroundEffect
 import com.apkpatcher.ui.BatchItem
@@ -238,6 +239,12 @@ class ScannerViewModel @Inject constructor(
     val scanProgress = mutableFloatStateOf(0f)
     /** Battery-aware particles toggle (Settings). */
     val batteryAwareParticles = mutableStateOf(true)
+    /** "Smooth motion": unlock 120 Hz ambient animation even on battery. */
+    val smoothMotion = mutableStateOf(false)
+    /** How ambient particles react to touches (Settings). */
+    val ambientTouchModeState = mutableStateOf(AmbientTouchMode.GRAB)
+    /** Bumped on each successful patch for the celebration spark burst. */
+    val patchCelebrationSignal = mutableIntStateOf(0)
     /** Consistent haptics master toggle (Settings). */
     val hapticsEnabled = mutableStateOf(true)
     /** Latest battery snapshot for the particle policy and diagnostics. */
@@ -378,6 +385,12 @@ class ScannerViewModel @Inject constructor(
         particleSizeScale.floatValue = s.particleSizeScale
         particleGlowScale.floatValue = s.particleGlowScale
         batteryAwareParticles.value = s.batteryAwareParticles
+        smoothMotion.value = s.smoothMotion
+        ambientTouchModeState.value = try {
+            AmbientTouchMode.valueOf(s.ambientTouchMode ?: AmbientTouchMode.GRAB.name)
+        } catch (_: Throwable) {
+            AmbientTouchMode.GRAB
+        }
         hapticsEnabled.value = s.hapticsEnabled
         includeThirdParty.value = s.includeThirdParty
         themeModeState.value = try {
@@ -1336,6 +1349,16 @@ class ScannerViewModel @Inject constructor(
     fun onBatteryAwareParticlesChange(enabled: Boolean) {
         batteryAwareParticles.value = enabled
         persistSetting { settingsRepository.set(SettingsKeys.BATTERY_AWARE_PARTICLES, enabled) }
+    }
+
+    fun onSmoothMotionChange(enabled: Boolean) {
+        smoothMotion.value = enabled
+        persistSetting { settingsRepository.set(SettingsKeys.SMOOTH_MOTION, enabled) }
+    }
+
+    fun onAmbientTouchModeChange(mode: AmbientTouchMode) {
+        ambientTouchModeState.value = mode
+        persistSetting { settingsRepository.set(SettingsKeys.AMBIENT_TOUCH_MODE, mode.name) }
     }
 
     fun onHapticsChange(enabled: Boolean) {
@@ -2489,6 +2512,7 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = report.archive
                             patchReport.value = enrichReport(report.report)
                             patchStatus.value = null
+                            patchCelebrationSignal.intValue++
                             AppLog.info(
                                 "patch", "completed",
                                 mapOf(
@@ -2533,6 +2557,7 @@ class ScannerViewModel @Inject constructor(
                             patchedApk.value = out
                             patchReport.value = enrichReport(report)
                             patchStatus.value = null
+                            patchCelebrationSignal.intValue++
                             AppLog.info(
                                 "patch", "completed",
                                 mapOf(

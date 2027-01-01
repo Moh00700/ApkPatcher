@@ -1,0 +1,128 @@
+package com.apkpatcher.ui
+
+import com.apkpatcher.ui.particles.CircuitField
+import com.apkpatcher.ui.particles.ConstellationField
+import com.apkpatcher.ui.particles.SparkBurst
+import com.apkpatcher.ui.particles.SpatialGridHash
+import kotlin.math.sqrt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ParticleEngineTest {
+
+    @Test
+    fun spatialGridReturnsOnlyNeighbourhoodIds() {
+        val grid = SpatialGridHash(cellSize = 100f)
+        grid.clear()
+        grid.insert(1, 10f, 10f)
+        grid.insert(2, 95f, 95f)
+        grid.insert(3, 250f, 250f)
+        val out = ArrayList<Int>()
+        val n = grid.neighbors(20f, 20f, out)
+        assertEquals(2, n)
+        assertEquals(listOf(1, 2), out)
+        // A fresh query gets its own dedupe stamp.
+        val again = ArrayList<Int>()
+        assertEquals(2, grid.neighbors(20f, 20f, again))
+    }
+
+    @Test
+    fun constellationLinksFadeLinearlyWithDistance() {
+        val field = ConstellationField(count = 40, seed = 7L, maxDist = 120f)
+        field.resize(480f, 800f)
+        field.step(0f)
+        val out = FloatArray(3 * 2048)
+        val links = field.links(out)
+        assertTrue(links > 0)
+        for (k in 0 until links) {
+            val i = out[k * 3].toInt()
+            val j = out[k * 3 + 1].toInt()
+            assertTrue(i < j)
+            val dx = field.x[i] - field.x[j]
+            val dy = field.y[i] - field.y[j]
+            val dist = sqrt(dx * dx + dy * dy)
+            assertTrue(dist < 120f)
+            assertEquals(1f - dist / 120f, out[k * 3 + 2], 0.002f)
+        }
+    }
+
+    @Test
+    fun repulsePushesNearestNodeAwayFromTouch() {
+        val field = ConstellationField(count = 12, seed = 11L, maxDist = 140f)
+        field.resize(1000f, 1000f)
+        field.step(0f)
+        val out = IntArray(1)
+        assertEquals(1, field.nearest(500f, 500f, out, 1))
+        val id = out[0]
+        val beforeX = field.x[id]
+        val touchX = beforeX - 10f
+        val touchY = field.y[id]
+        field.step(0.05f, touchX, touchY, 1f)
+        assertTrue(field.x[id] > beforeX)
+    }
+
+    @Test
+    fun sparkBurstSpawnsSixToTenAndDecays() {
+        val burst = SparkBurst(capacity = 32, seed = 3L)
+        val spawned = burst.spawnBurst(0.5f, 0.5f)
+        assertTrue(spawned in 6..10)
+        assertEquals(spawned, burst.active)
+        assertFalse(burst.isEmpty)
+        repeat(200) { burst.step(0.05f) }
+        assertEquals(0, burst.active)
+        assertTrue(burst.isEmpty)
+    }
+
+    @Test
+    fun celebrationSpawnsMultipleBursts() {
+        val burst = SparkBurst(capacity = 32, seed = 5L)
+        val spawned = burst.spawnCelebration()
+        assertTrue(spawned in 12..20)
+        assertEquals(spawned, burst.active)
+    }
+
+    @Test
+    fun adaptiveFramePolicyTargetsThirtySixtyAndOneTwentyFps() {
+        assertEquals(
+            AMBIENT_FRAME_30_NANOS,
+            ambientFrameIntervalNanos(levelPercent = 20, charging = false, smoothMotion = false)
+        )
+        assertEquals(
+            AMBIENT_FRAME_30_NANOS,
+            ambientFrameIntervalNanos(levelPercent = 34, charging = false, smoothMotion = false)
+        )
+        assertEquals(
+            AMBIENT_FRAME_60_NANOS,
+            ambientFrameIntervalNanos(levelPercent = 35, charging = false, smoothMotion = false)
+        )
+        assertEquals(
+            AMBIENT_FRAME_60_NANOS,
+            ambientFrameIntervalNanos(levelPercent = 80, charging = false, smoothMotion = false)
+        )
+        assertEquals(
+            AMBIENT_FRAME_120_NANOS,
+            ambientFrameIntervalNanos(levelPercent = 20, charging = true, smoothMotion = false)
+        )
+        assertEquals(
+            AMBIENT_FRAME_120_NANOS,
+            ambientFrameIntervalNanos(levelPercent = 20, charging = false, smoothMotion = true)
+        )
+    }
+
+    @Test
+    fun circuitFieldIsDeterministicAndOrthogonal() {
+        val a = CircuitField(seed = 42L, tokenCount = 10, traceCount = 6)
+        val b = CircuitField(seed = 42L, tokenCount = 10, traceCount = 6)
+        assertEquals(a.traces, b.traces)
+        assertEquals(a.tokens, b.tokens)
+        assertTrue(a.traces.isNotEmpty())
+        assertTrue(a.traces.all { it.x1 == it.x2 || it.y1 == it.y2 })
+        assertTrue(a.tokens.all { it.x in 0f..1f && it.speed in 0.1f..0.6f })
+        for (token in a.tokens) {
+            val y = a.tokenY(token, 2.5f)
+            assertTrue(y in 0f..1f)
+        }
+    }
+}

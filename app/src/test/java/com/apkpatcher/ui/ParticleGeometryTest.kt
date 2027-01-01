@@ -36,7 +36,9 @@ class ParticleGeometryTest {
             BackgroundEffect.EMBERS,
             BackgroundEffect.TWINKLE,
             BackgroundEffect.SHOOTING_STARS,
-            BackgroundEffect.FIREWORKS
+            BackgroundEffect.FIREWORKS,
+            BackgroundEffect.CONSTELLATION,
+            BackgroundEffect.AURORA
         )
         BackgroundEffect.entries.forEach { effect ->
             assertEquals(effect.name, effect in glowEffects, effect.usesGlow())

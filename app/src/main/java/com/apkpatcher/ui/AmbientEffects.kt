@@ -21,7 +21,20 @@ enum class BackgroundEffect(val label: String) {
     SHOOTING_STARS("Shooting stars"),
     FIREWORKS("Fireworks"),
     FEATHERS("Feathers"),
+    CONSTELLATION("Constellation network"),
+    CIRCUIT("Circuit pulse"),
+    AURORA("Aurora mesh"),
     SEASONAL("Seasonal auto")
+}
+
+/** How the ambient canvas reacts to touches on the root surface. */
+enum class AmbientTouchMode(val label: String) {
+    /** Draw glowing tethers from nearby nodes to the finger. */
+    GRAB("Grab"),
+    /** Smoothly push particles radially away while touched. */
+    REPULSE("Repulse"),
+    /** Stronger outward shove on touch plus a tap burst. */
+    PUSH("Push")
 }
 
 /**
@@ -52,7 +65,8 @@ fun resolvedBackgroundEffect(
 /** True when an effect's rendering actually applies the glow slider. */
 fun BackgroundEffect.usesGlow(): Boolean = when (this) {
     BackgroundEffect.FIREFLIES, BackgroundEffect.EMBERS, BackgroundEffect.TWINKLE,
-    BackgroundEffect.SHOOTING_STARS, BackgroundEffect.FIREWORKS -> true
+    BackgroundEffect.SHOOTING_STARS, BackgroundEffect.FIREWORKS,
+    BackgroundEffect.CONSTELLATION, BackgroundEffect.AURORA -> true
     else -> false
 }
 

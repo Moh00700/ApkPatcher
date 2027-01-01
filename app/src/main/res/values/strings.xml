@@ -113,6 +113,10 @@
     <string name="percent_format">%1$d%%</string>
     <string name="setting_ambient_background">Ambient background</string>
     <string name="setting_ambient_background_sub">Animated ambient particles behind the app screens.</string>
+    <string name="setting_smooth_motion">Smooth motion</string>
+    <string name="setting_smooth_motion_sub">Unlock 60/120 fps ambient animation even on battery.</string>
+    <string name="setting_touch_mode_title">Touch interaction</string>
+    <string name="setting_touch_mode_sub">Drag or tap the background: grab links nearby nodes, repulse and push nudge them away.</string>
     <string name="setting_dynamic_color">Dynamic color</string>
     <string name="setting_dynamic_color_sub">Use wallpaper colors (Android 12+); overrides the palette themes above.</string>
     <string name="setting_redact_diagnostics">Redact private details in diagnostics</string>
@@ -334,7 +338,7 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="settings_theme_selected">%1$s, selected</string>
     <string name="settings_text_size">Text size</string>
     <string name="settings_text_size_sub">Scales all text in the app.</string>
-    <string name="settings_glow_hint">Glow applies to Fireflies, Embers, Twinkling stars, Shooting stars and Fireworks.</string>
+    <string name="settings_glow_hint">Glow applies to Fireflies, Embers, Twinkling stars, Shooting stars, Fireworks, Constellation network and Aurora mesh.</string>
     <string name="settings_about_whats_new_title">What\'s new</string>
     <string name="settings_about_whats_new_sub">Latest changes and fixes</string>
     <string name="settings_about_update_body">ApkPatcher %1$s is available. Use Check for updates in Preferences above to fetch it.</string>

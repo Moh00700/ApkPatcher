@@ -36,6 +36,8 @@ object SettingsKeys {
     val PARTICLE_SIZE = floatPreferencesKey("particle_size_scale")
     val PARTICLE_GLOW = floatPreferencesKey("particle_glow_scale")
     val BATTERY_AWARE_PARTICLES = booleanPreferencesKey("battery_aware_particles")
+    val SMOOTH_MOTION = booleanPreferencesKey("smooth_motion")
+    val AMBIENT_TOUCH_MODE = stringPreferencesKey("ambient_touch_mode")
     val HAPTICS = booleanPreferencesKey("haptics_enabled")
     val INCLUDE_THIRD_PARTY = booleanPreferencesKey("include_third_party")
     val INSTALLER_TARGET = stringPreferencesKey("installer_target_package")
@@ -59,6 +61,8 @@ data class TypedSettings(
     val particleSizeScale: Float = 1f,
     val particleGlowScale: Float = 1f,
     val batteryAwareParticles: Boolean = true,
+    val smoothMotion: Boolean = false,
+    val ambientTouchMode: String? = null,
     val hapticsEnabled: Boolean = true,
     val includeThirdParty: Boolean = false,
     val themeMode: String? = null,
@@ -94,6 +98,8 @@ class SettingsRepository(context: Context) {
             particleSizeScale = (prefs[SettingsKeys.PARTICLE_SIZE] ?: 1f).coerceIn(0.5f, 2f),
             particleGlowScale = (prefs[SettingsKeys.PARTICLE_GLOW] ?: 1f).coerceIn(0f, 2f),
             batteryAwareParticles = prefs[SettingsKeys.BATTERY_AWARE_PARTICLES] ?: true,
+            smoothMotion = prefs[SettingsKeys.SMOOTH_MOTION] ?: false,
+            ambientTouchMode = prefs[SettingsKeys.AMBIENT_TOUCH_MODE],
             hapticsEnabled = prefs[SettingsKeys.HAPTICS] ?: true,
             includeThirdParty = prefs[SettingsKeys.INCLUDE_THIRD_PARTY] ?: false,
             themeMode = prefs[SettingsKeys.THEME_MODE],

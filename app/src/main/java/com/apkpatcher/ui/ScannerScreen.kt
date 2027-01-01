@@ -138,9 +138,12 @@ fun ScannerScreen(
     scanPhase: String = "",
     scanProgress: Float = 0f,
     batteryAwareParticles: Boolean = true,
+    smoothMotion: Boolean = false,
+    ambientTouchMode: AmbientTouchMode = AmbientTouchMode.GRAB,
     batteryLevelPercent: Int = 100,
     batteryCharging: Boolean = false,
     powerSaveMode: Boolean = false,
+    patchCelebrationSignal: Int = 0,
     hapticsEnabled: Boolean = true,
     selectedFindings: MutableMap<String, Boolean>,
     isHistoryView: Boolean = false,
@@ -186,6 +189,8 @@ fun ScannerScreen(
     onLearnPerPackageChange: (Boolean) -> Unit = {},
     onClearPackageMemory: () -> Unit = {},
     onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
+    onSmoothMotionChange: (Boolean) -> Unit = {},
+    onAmbientTouchModeChange: (AmbientTouchMode) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
     onExportDiagnostics: (Boolean) -> Unit = {},
     onExportKeystore: (String) -> Unit = {},
@@ -250,6 +255,7 @@ fun ScannerScreen(
     // clears it whenever scanKey advances for a new scan/session.
     val selected: MutableMap<String, Boolean> = selectedFindings
     val appHaptics = rememberAppHaptics(hapticsEnabled)
+    val ambientInteraction = rememberAmbientInteractionState()
     val batteryPolicy = remember(
         batteryAwareParticles, batteryLevelPercent, batteryCharging, powerSaveMode
     ) {
@@ -463,6 +469,7 @@ fun ScannerScreen(
                             paletteBackgroundBrush(themeMode, styleDark)
                         }
                     )
+                    .ambientTouchInput(ambientInteraction)
             ) {
             AmbientBackground(
                 Modifier.fillMaxSize(),
@@ -470,7 +477,13 @@ fun ScannerScreen(
                 effect = backgroundEffect,
                 sizeScale = particleSizeScale,
                 glowScale = particleGlowScale,
-                batteryPolicy = batteryPolicy
+                batteryPolicy = batteryPolicy,
+                interaction = ambientInteraction,
+                touchMode = ambientTouchMode,
+                smoothMotion = smoothMotion,
+                batteryLevelPercent = batteryLevelPercent,
+                batteryCharging = batteryCharging,
+                celebrationSignal = patchCelebrationSignal
             )
             Column(
                 modifier = Modifier
@@ -526,6 +539,8 @@ fun ScannerScreen(
                         learnPerPackage = learnPerPackage,
                         learnedPackageCount = learnedPackageCount,
                         batteryAwareParticles = batteryAwareParticles,
+                        smoothMotion = smoothMotion,
+                        ambientTouchMode = ambientTouchMode,
                         batteryLevelPercent = batteryLevelPercent,
                         batteryCharging = batteryCharging,
                         powerSaveMode = powerSaveMode,
@@ -549,6 +564,8 @@ fun ScannerScreen(
                         onLearnPerPackageChange = onLearnPerPackageChange,
                         onClearPackageMemory = onClearPackageMemory,
                         onBatteryAwareParticlesChange = onBatteryAwareParticlesChange,
+                        onSmoothMotionChange = onSmoothMotionChange,
+                        onAmbientTouchModeChange = onAmbientTouchModeChange,
                         onHapticsChange = onHapticsChange,
                         onExportDiagnostics = onExportDiagnostics,
                         onResetSettings = onResetSettings,
