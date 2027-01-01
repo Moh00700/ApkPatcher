@@ -64,6 +64,14 @@ tasks.configureEach {
     }
 }
 
+configurations.configureEach {
+    // apksig pulls full Guava, whose listenablefuture
+    // "9999.0-empty-to-avoid-conflict-with-guava" placeholder would win
+    // newest-version resolution and shadow the real ListenableFuture
+    // classes WorkManager needs at compile and runtime. Force the real jar.
+    resolutionStrategy.force("com.google.guava:listenablefuture:1.0")
+}
+
 android {
     namespace = "com.apkpatcher"
     compileSdk = 36
