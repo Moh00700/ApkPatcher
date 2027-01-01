@@ -227,6 +227,8 @@ class MainActivity : ComponentActivity() {
                         history = viewModel.historyState,
                         scanDiff = viewModel.scanDiff.value,
                         scanDiffTitle = viewModel.scanDiffTitle.value,
+                        historyTotalCount = viewModel.historyTotalCount.intValue,
+                        historyPagingSourceFactory = { q, f -> viewModel.historyPagingSource(q, f) },
                     ),
                     actions = ScannerActions(
                         onTextSizePercentChange = viewModel::onTextSizePercentChange,

@@ -52,6 +52,17 @@ import com.apkpatcher.data.TypedSettings
 import com.apkpatcher.data.local.ScanHistoryDao
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.getWorkInfoByIdFlow
+import androidx.work.workDataOf
+import com.apkpatcher.patcher.PatchWorker
+import com.apkpatcher.ui.HistoryOutcomeFilter
+import androidx.paging.PagingSource
+import com.apkpatcher.patcher.WorkerPatchResult
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
 import com.apkpatcher.ui.AmbientTouchMode
@@ -201,6 +212,18 @@ class ScannerViewModel @Inject constructor(
     private var pendingStripPackage: String? = null
     private var pendingStripInstaller: String? = null
     val historyState = mutableStateListOf<ScanRecord>()
+    /** Total saved-history count (subtitle), independent of the recent-50 window. */
+    val historyTotalCount = mutableIntStateOf(0)
+
+    /** Paging source for the history list (search/outcome filtered in SQL). */
+    fun historyPagingSource(
+        query: String,
+        filter: HistoryOutcomeFilter
+    ): PagingSource<Int, ScanRecord> = historyDao.pagingSource(
+        pattern = query.trim().lowercase(),
+        filterPatchable = filter == HistoryOutcomeFilter.PATCHABLE,
+        filterRoot = filter == HistoryOutcomeFilter.ROOT_GATES
+    )
     val autoSelectAll = mutableStateOf(true)
     val learnPerPackage = mutableStateOf(true)
     /** Packages with at least one applied signature in the learned memory. */
@@ -243,6 +266,7 @@ class ScannerViewModel @Inject constructor(
     val smoothMotion = mutableStateOf(false)
     /** How ambient particles react to touches (Settings). */
     val ambientTouchModeState = mutableStateOf(AmbientTouchMode.GRAB)
+    private var updateCheckLaunched = false
     /** First-run onboarding card seen/dismissed (persisted). */
     val onboardingSeen = mutableStateOf(false)
     /** Bumped on each successful patch for the celebration spark burst. */
@@ -330,6 +354,14 @@ class ScannerViewModel @Inject constructor(
     private var scanTickerJob: Job? = null
     private var scanStartedAtMs = 0L
     private var patchJob: Job? = null
+    private var patchWorkId: java.util.UUID? = null
+
+    /** Cancels the in-flight WorkManager patch (if any) alongside [patchJob]. */
+    private fun cancelPatchWork() {
+        patchWorkId?.let { WorkManager.getInstance(appContext).cancelWorkById(it) }
+        patchWorkId = null
+    }
+
     private var dryRunJob: Job? = null
     private var installedImportJob: Job? = null
     init {
@@ -338,7 +370,9 @@ class ScannerViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 settingsRepository.migrateLegacyIfNeeded(legacyPrefs)
-                applySettingsSnapshot(settingsRepository.snapshot())
+                // Continuous stream: every DataStore write re-applies, so
+                // no manual mirror step is needed after toggles.
+                settingsRepository.observe().collect { applySettingsSnapshot(it) }
             } catch (t: CancellationException) {
                 throw t
             } catch (_: Throwable) {
@@ -364,6 +398,9 @@ class ScannerViewModel @Inject constructor(
                 historyState.addAll(records)
                 refreshUpdateWatch()
             }
+        }
+        viewModelScope.launch {
+            historyDao.observeCount().collect { historyTotalCount.intValue = it }
         }
 
         restoreSession()
@@ -416,7 +453,9 @@ class ScannerViewModel @Inject constructor(
             keystoreFileName.value = s.keystoreLabel
                 ?: com.apkpatcher.patcher.KeystoreVault.LEGACY_FILE_NAME
         }
-        if (s.checkUpdatesOnLaunch) {
+        if (s.checkUpdatesOnLaunch && !updateCheckLaunched) {
+            // The settings Flow re-emits on every write; auto-check once.
+            updateCheckLaunched = true
             checkForUpdates(manual = false)
         }
     }
@@ -1829,6 +1868,7 @@ class ScannerViewModel @Inject constructor(
         currentJob?.cancel()
         currentJob = null
         patchJob?.cancel()
+        cancelPatchWork()
         patchJob = null
         batchJob?.cancel()
         batchJob = null
@@ -1966,6 +2006,7 @@ class ScannerViewModel @Inject constructor(
             currentJob = null
         }
         patchJob?.cancel()
+        cancelPatchWork()
         patchJob = null
         isPatching.value = false
         results.clear()
@@ -2167,7 +2208,6 @@ class ScannerViewModel @Inject constructor(
                     )
                     try {
                         historyDao.insert(record)
-                        historyDao.trim()
                     } catch (_: Throwable) {
                         // History is best-effort; a storage failure must not fail the scan.
                     }
@@ -2536,114 +2576,129 @@ class ScannerViewModel @Inject constructor(
         pendingInstall = emptyList()
         errorMessage.value = null
         patchJob?.cancel()
+        cancelPatchWork()
 
-        patchJob = viewModelScope.launch(Dispatchers.IO) {
+        // Patching runs as WorkManager work: inputs are plain paths/flags
+        // plus a findings JSON file, so the job survives process death and
+        // finishes (or retries) without any UI-scoped state. This coroutine
+        // only mirrors progress/results into UI state.
+        val findingsFile = File(
+            appContext.filesDir, "work-inputs/${java.util.UUID.randomUUID()}.json"
+        ).apply { parentFile?.mkdirs() }
+        findingsFile.writeText(AppJson.encode(findings))
+        val workRequest = OneTimeWorkRequestBuilder<PatchWorker>()
+            .setInputData(
+                workDataOf(
+                    PatchWorker.KEY_BASE to bundle.base.absolutePath,
+                    PatchWorker.KEY_FINDINGS_JSON to findingsFile.absolutePath,
+                    PatchWorker.KEY_SPLITS to bundle.activeSplits.joinToString(File.pathSeparator) { it.absolutePath },
+                    PatchWorker.KEY_RENAME to (newLabel ?: ""),
+                    PatchWorker.KEY_PACKAGE to (pkg ?: ""),
+                    PatchWorker.KEY_INSTALLER to installerTargetValue,
+                    PatchWorker.KEY_SPOOF to spoofSignature.value,
+                    PatchWorker.KEY_DEBUGGABLE to debuggableBackup.value,
+                    PatchWorker.KEY_STEM to outputStem()
+                )
+            )
+            .build()
+        val workId = workRequest.id
+        patchWorkId = workId
+        WorkManager.getInstance(appContext).enqueue(workRequest)
+
+        patchJob = viewModelScope.launch {
             val thisJob = coroutineContext[Job]
             try {
-                val outDir = File(
-                appContext.getExternalFilesDir(null) ?: appContext.filesDir, "patched"
-            ).apply { mkdirs() }
-                if (bundle.activeSplits.isNotEmpty()) {
-                    val report = ApkPatcher.patchBundle(
-                        appContext,
-                        bundle.base,
-                        bundle.activeSplits,
-                        outDir,
-                        findings,
-                        newLabel,
-                        pkg,
-                        installerTarget = installerTargetValue,
-                        spoofSignature = spoofSignature.value,
-                        debuggableBackup = debuggableBackup.value,
-                        outputStem = outputStem()
-                    ) { msg ->
-                        viewModelScope.launch(Dispatchers.Main) {
-                            if (patchJob === thisJob) {
+                val workManager = WorkManager.getInstance(appContext)
+                workManager.getWorkInfoByIdFlow(workId)
+                    .takeWhile { !it.state.isFinished }
+                    .collect { info ->
+                        if (patchJob === thisJob && patchWorkId == workId &&
+                            info.state == WorkInfo.State.RUNNING
+                        ) {
+                            info.progress.getString(PatchWorker.KEY_PROGRESS)?.let { msg ->
                                 patchStatus.value = msg
                                 ScanForegroundService.setStatus(msg)
                             }
                         }
                     }
-                    FileUtil.pruneOldOutputs(outDir, 3)
-                    withContext(Dispatchers.Main) {
-                        if (patchJob === thisJob) {
-                            pendingInstall = report.apks
-                            patchedApk.value = report.archive
-                            patchReport.value = enrichReport(report.report)
-                            patchStatus.value = null
-                            patchCelebrationSignal.intValue++
-                            AppLog.info(
-                                "patch", "completed",
-                                mapOf(
-                                    "applied" to report.report.applied.size.toString(),
-                                    "skipped" to report.report.skipped.size.toString()
+                val finished = workManager.getWorkInfoByIdFlow(workId)
+                    .first { it.state.isFinished }
+                if (patchJob === thisJob && patchWorkId == workId) {
+                    when (finished.state) {
+                        WorkInfo.State.SUCCEEDED -> {
+                            val resultPath = finished.outputData.getString(
+                                PatchWorker.KEY_RESULT_PATH
+                            )
+                            val resultFile = resultPath?.let { File(it) }
+                            val result = resultFile?.let {
+                                AppJson.decodeOrNull<WorkerPatchResult>(it.readText())
+                            }
+                            resultFile?.delete()
+                            if (result != null) {
+                                pendingInstall = result.installPaths.map { File(it) }
+                                patchedApk.value = File(result.archivePath)
+                                patchReport.value = enrichReport(result.report)
+                                patchStatus.value = null
+                                patchCelebrationSignal.intValue++
+                                AppLog.info(
+                                    "patch", "completed",
+                                    mapOf(
+                                        "applied" to result.report.applied.size.toString(),
+                                        "skipped" to result.report.skipped.size.toString()
+                                    )
                                 )
-                            )
-                            recordPackageMemory(
-                                report.report.applied, report.report.skipped,
-                                knownSigs, explicitlySkipped, findings.associateBy { it.methodSignature }
-                            )
-                            persistSession()
-                        }
-                    }
-                } else {
-                    val out = File(
-                        outDir,
-                        ApkPatcher.patchedOutputName(outputStem(), System.currentTimeMillis(), "apk")
-                    )
-                    val report = ApkPatcher.patch(
-                        appContext,
-                        bundle.base,
-                        out,
-                        findings,
-                        newLabel,
-                        pkg,
-                        installerTarget = installerTargetValue,
-                        spoofSignature = spoofSignature.value,
-                        debuggableBackup = debuggableBackup.value
-                    ) { msg ->
-                        viewModelScope.launch(Dispatchers.Main) {
-                            if (patchJob === thisJob) {
-                                patchStatus.value = msg
-                                ScanForegroundService.setStatus(msg)
+                                recordPackageMemory(
+                                    result.report.applied, result.report.skipped,
+                                    knownSigs, explicitlySkipped,
+                                    findings.associateBy { it.methodSignature }
+                                )
+                                persistSession()
+                            } else {
+                                setError(
+                                    AppErrors.fromThrowable(
+                                        IllegalStateException(
+                                            "Patch worker finished without a result"
+                                        ),
+                                        AppErrors.Kind.PATCH
+                                    )
+                                )
+                                patchStatus.value = null
                             }
                         }
-                    }
-                    FileUtil.pruneOldOutputs(outDir, 3)
-                    withContext(Dispatchers.Main) {
-                        if (patchJob === thisJob) {
-                            pendingInstall = listOf(out)
-                            patchedApk.value = out
-                            patchReport.value = enrichReport(report)
-                            patchStatus.value = null
-                            patchCelebrationSignal.intValue++
-                            AppLog.info(
-                                "patch", "completed",
-                                mapOf(
-                                    "applied" to report.applied.size.toString(),
-                                    "skipped" to report.skipped.size.toString()
+                        WorkInfo.State.FAILED -> {
+                            setError(
+                                AppErrors.fromThrowable(
+                                    IllegalStateException(
+                                        finished.outputData.getString(PatchWorker.KEY_ERROR)
+                                            ?: "Patch failed"
+                                    ),
+                                    AppErrors.Kind.PATCH
                                 )
                             )
-                            recordPackageMemory(
-                                report.applied, report.skipped,
-                                knownSigs, explicitlySkipped, findings.associateBy { it.methodSignature }
-                            )
-                            persistSession()
+                            patchStatus.value = null
+                        }
+                        else -> {
+                            // Cancelled (reset/new scan): nothing to surface.
+                            patchStatus.value = null
                         }
                     }
                 }
             } catch (t: CancellationException) {
                 throw t
             } catch (t: Throwable) {
-                withContext(Dispatchers.Main) {
+                withContext(NonCancellable + Dispatchers.Main) {
                     if (patchJob === thisJob) {
                         setError(AppErrors.fromThrowable(t, AppErrors.Kind.PATCH))
                         patchStatus.value = null
                     }
                 }
             } finally {
+                findingsFile.delete()
                 withContext(NonCancellable + Dispatchers.Main) {
-                    if (patchJob === thisJob) isPatching.value = false
+                    if (patchJob === thisJob && patchWorkId == workId) {
+                        isPatching.value = false
+                        patchWorkId = null
+                    }
                 }
                 updateForegroundState()
             }
@@ -2944,6 +2999,7 @@ class ScannerViewModel @Inject constructor(
         currentJob?.cancel()
         currentJob = null
         patchJob?.cancel()
+        cancelPatchWork()
         patchJob = null
         val findings: List<AnalysisResult> = try {
             AppJson.decodeOrNull<List<AnalysisResult>>(record.findingsJson) ?: emptyList()
@@ -3261,6 +3317,7 @@ class ScannerViewModel @Inject constructor(
         currentJob?.cancel()
         currentJob = null
         patchJob?.cancel()
+        cancelPatchWork()
         patchJob = null
         dryRunJob?.cancel()
         dryRunJob = null

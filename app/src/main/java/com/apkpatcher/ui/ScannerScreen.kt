@@ -175,6 +175,8 @@ fun ScannerScreen(
     val history = history.history
     val scanDiff = history.scanDiff
     val scanDiffTitle = history.scanDiffTitle
+    val historyTotalCount = history.historyTotalCount
+    val historyPagingSourceFactory = history.historyPagingSourceFactory
     val onTextSizePercentChange = actions.onTextSizePercentChange
     val onThemeModeChange = actions.onThemeModeChange
     val onThemeStyleChange = actions.onThemeStyleChange
@@ -762,7 +764,9 @@ fun ScannerScreen(
                         onDelete = onDeleteHistory,
                         onClear = onClearHistory,
                         onCompareRecord = onCompareHistory,
-                        onImportApk = onPickApk
+                        onImportApk = onPickApk,
+                        historyTotalCount = historyTotalCount,
+                        historyPagingSourceFactory = historyPagingSourceFactory
                     )
                     tab == BottomTab.SCAN && noScan -> NoScanContent(
                         title = stringResource(R.string.empty_no_app_title),

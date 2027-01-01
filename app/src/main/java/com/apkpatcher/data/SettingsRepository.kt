@@ -10,7 +10,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "apkpatcher_settings"
@@ -86,8 +88,15 @@ data class TypedSettings(
 class SettingsRepository(context: Context) {
     private val dataStore = context.settingsDataStore
 
-    suspend fun snapshot(): TypedSettings {
-        val prefs = dataStore.data.first()
+    /**
+     * Continuous settings stream: every DataStore write re-emits a fresh
+     * snapshot, so the UI never needs a manual mirror step after writes.
+     */
+    fun observe(): Flow<TypedSettings> = dataStore.data.map { snapshotFrom(it) }
+
+    suspend fun snapshot(): TypedSettings = observe().first()
+
+    private fun snapshotFrom(prefs: Preferences): TypedSettings {
         return TypedSettings(
             autoSelectAll = prefs[SettingsKeys.AUTO_SELECT] ?: true,
             spoofInstallSource = prefs[SettingsKeys.SPOOF_INSTALL_SOURCE] ?: false,

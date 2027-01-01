@@ -43,9 +43,15 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.paging.LoadState
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingSource
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
@@ -90,7 +96,9 @@ fun HistoryContent(
     onDelete: (Long) -> Unit,
     onClear: () -> Unit,
     onCompareRecord: (ScanRecord) -> Unit = {},
-    onImportApk: () -> Unit = {}
+    onImportApk: () -> Unit = {},
+    historyTotalCount: Int = 0,
+    historyPagingSourceFactory: (String, HistoryOutcomeFilter) -> PagingSource<Int, ScanRecord>
 ) {
     val scheme = MaterialTheme.colorScheme
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -124,15 +132,15 @@ fun HistoryContent(
             if (pendingDelete?.id == rec.id) pendingDelete = null
         }
     }
-    // Memoized: recomputed on every recomposition (e.g. scan timer ticks
-    // reaching this tab) without these keys.
-    val visibleRecords = remember(records, query, outcomeFilter, pendingDelete) {
-        records.filter {
-            historyRecordMatches(it, query) &&
-                historyRecordMatchesOutcome(it, outcomeFilter) &&
-                it.id != pendingDelete?.id
+    // Paging-backed history list: search/outcome filtering happens in SQL
+    // (see ScanHistoryDao.pagingSource); the pager is recreated when the
+    // query or outcome filter changes.
+    val pager = remember(query, outcomeFilter) {
+        Pager(PagingConfig(pageSize = 30, initialLoadSize = 30)) {
+            historyPagingSourceFactory(query, outcomeFilter)
         }
     }
+    val pagingItems = pager.flow.collectAsLazyPagingItems()
 
     fun parsedFindings(rec: ScanRecord): List<AnalysisResult> =
         AppJson.decodeOrNull<List<AnalysisResult>>(rec.findingsJson) ?: emptyList()
@@ -169,7 +177,7 @@ fun HistoryContent(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            stringResource(R.string.history_subtitle_saved, records.size),
+                            stringResource(R.string.history_subtitle_saved, historyTotalCount),
                             color = scheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -218,7 +226,7 @@ fun HistoryContent(
                     Spacer(Modifier.height(10.dp))
                 }
 
-                if (records.isEmpty()) {
+                if (historyTotalCount == 0) {
                     Column(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.Center,
@@ -248,25 +256,19 @@ fun HistoryContent(
                         )
                     }
                 } else {
-                    val pullRefreshState = rememberPullToRefreshState()
-                    var refreshing by remember { mutableStateOf(false) }
                     PullToRefreshBox(
-                        isRefreshing = refreshing,
-                        onRefresh = {
-                            historyScope.launch {
-                                refreshing = true
-                                delay(350)
-                                refreshing = false
-                            }
-                        },
-                        state = pullRefreshState,
+                        isRefreshing = pagingItems.loadState.refresh is LoadState.Loading,
+                        onRefresh = { pagingItems.refresh() },
+                        state = rememberPullToRefreshState(),
                         modifier = Modifier.fillMaxWidth().weight(1f)
                     ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (visibleRecords.isEmpty()) {
+                        if (pagingItems.itemCount == 0 &&
+                            pagingItems.loadState.refresh is LoadState.NotLoading
+                        ) {
                             item {
                                 Text(
                                     stringResource(R.string.history_no_match, query),
@@ -277,7 +279,9 @@ fun HistoryContent(
                                 )
                             }
                         }
-                        items(visibleRecords, key = { it.id }) { rec ->
+                        items(pagingItems, key = { it.id }) { index ->
+                            val rec = pagingItems.peek(index)
+                            if (rec != null && rec.id != pendingDelete?.id) {
                             HistoryRow(
                                 modifier = Modifier.animateItem(),
                                 onSwipeDismiss = { swipeDelete(rec) },
@@ -293,13 +297,29 @@ fun HistoryContent(
                                         baselineId == null -> compareBaselineId = rec.id
                                         baselineId == rec.id -> compareBaselineId = null
                                         else -> {
-                                            val baseline = records.firstOrNull { it.id == baselineId }
+                                            val baseline =
+                                                pagingItems.itemSnapshotList.firstOrNull { it?.id == baselineId }
+                                                    ?: records.firstOrNull { it.id == baselineId }
                                             compareBaselineId = null
                                             if (baseline != null) diffPair = baseline to rec
                                         }
                                     }
                                 }
                             )
+                            }
+                        }
+                        if (pagingItems.loadState.append is LoadState.Loading) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                            }
                         }
                     }
                     }
