@@ -15,6 +15,12 @@
     <string name="scan_analyze">Scan &amp; analyze</string>
     <string name="scan_analyze_again">Scan &amp; analyze again</string>
     <string name="scan_quick_patch_chip">Quick Patch (Recommended)</string>
+    <string name="onboarding_title">Welcome to ApkPatcher</string>
+    <string name="onboarding_body">Find premium gates in any APK and patch them on-device — no root, no PC.</string>
+    <string name="onboarding_step1">1 · Import an APK or bundle above</string>
+    <string name="onboarding_step2">2 · Scan &amp; analyze the findings</string>
+    <string name="onboarding_step3">3 · Quick Patch, or review each gate yourself</string>
+    <string name="onboarding_start">Get started</string>
     <string name="scan_quick_patch_count" tools:ignore="PluralsCandidate">%1$d patchable</string>
     <string name="choose_apk_or_bundle">Choose APK or bundle</string>
     <string name="stop_scan">Stop scan</string>

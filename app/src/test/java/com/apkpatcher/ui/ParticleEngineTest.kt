@@ -84,6 +84,25 @@ class ParticleEngineTest {
     }
 
     @Test
+    fun sparkPoolSlotsStayDistinctObjectsAfterDecayAndRespawn() {
+        // Regression: swap-remove used to copy the Spark reference, so a
+        // respawn corrupted the moved live spark (aliased slot).
+        val burst = SparkBurst(capacity = 24, seed = 9L)
+        burst.spawnBurst(0.5f, 0.5f, 10)
+        repeat(3) { burst.step(0.25f) }
+        burst.spawnBurst(0.3f, 0.7f, 8)
+        repeat(2) { burst.step(0.2f) }
+        burst.spawnBurst(0.8f, 0.2f, 6)
+        val refs = (0 until burst.active).map { burst[it] }
+        assertEquals(refs.size, refs.toSet().size)
+        for (i in refs.indices) {
+            for (j in i + 1 until refs.size) {
+                assertFalse(refs[i] === refs[j])
+            }
+        }
+    }
+
+    @Test
     fun adaptiveFramePolicyTargetsThirtySixtyAndOneTwentyFps() {
         assertEquals(
             AMBIENT_FRAME_30_NANOS,
@@ -109,6 +128,55 @@ class ParticleEngineTest {
             AMBIENT_FRAME_120_NANOS,
             ambientFrameIntervalNanos(levelPercent = 20, charging = false, smoothMotion = true)
         )
+        // Battery-aware off: never capped to 30 fps on low battery.
+        assertEquals(
+            AMBIENT_FRAME_60_NANOS,
+            ambientFrameIntervalNanos(
+                levelPercent = 20, charging = false, smoothMotion = false, batteryAware = false
+            )
+        )
+        // Battery-aware on: Smooth motion does not unlock 120 Hz below 20%.
+        assertEquals(
+            AMBIENT_FRAME_30_NANOS,
+            ambientFrameIntervalNanos(
+                levelPercent = 10, charging = false, smoothMotion = true, batteryAware = true
+            )
+        )
+        assertEquals(
+            AMBIENT_FRAME_120_NANOS,
+            ambientFrameIntervalNanos(
+                levelPercent = 25, charging = false, smoothMotion = true, batteryAware = true
+            )
+        )
+        // Battery-aware off: Smooth motion unlocks 120 Hz at any level.
+        assertEquals(
+            AMBIENT_FRAME_120_NANOS,
+            ambientFrameIntervalNanos(
+                levelPercent = 10, charging = false, smoothMotion = true, batteryAware = false
+            )
+        )
+    }
+
+    @Test
+    fun attractPullsNearestNodeTowardTouch() {
+        val field = ConstellationField(count = 12, seed = 11L, maxDist = 140f)
+        field.resize(1000f, 1000f)
+        field.step(0f)
+        val out = IntArray(1)
+        assertEquals(1, field.nearest(500f, 500f, out, 1))
+        val id = out[0]
+        val beforeX = field.x[id]
+        field.step(0.05f, beforeX - 10f, field.y[id], 0f, attractStrength = 1.3f)
+        assertTrue(field.x[id] < beforeX)
+    }
+
+    @Test
+    fun activeCountScalesWithCanvasArea() {
+        val field = ConstellationField(count = 120, seed = 5L, maxDist = 120f)
+        field.resize(480f, 800f)
+        assertEquals(19, field.activeCount)
+        field.resize(2000f, 2000f)
+        assertEquals(120, field.activeCount)
     }
 
     @Test

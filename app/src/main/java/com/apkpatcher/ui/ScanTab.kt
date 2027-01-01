@@ -555,6 +555,7 @@ internal fun ResultsContent(
             } // header item
             items(filtered, key = { "${it.type.name}:${it.methodSignature.ifBlank { it.location }}:${it.assetPath.orEmpty()}" }) { r ->
                     ResultCard(
+                        modifier = Modifier.animateItem(),
                         r = r,
                         plan = plan[r.methodSignature],
                         selected = isSelected(r),
@@ -569,17 +570,19 @@ internal fun ResultsContent(
                 }
                 if (filtered.isEmpty()) {
                     item {
-                    Text(
-                        when {
-                            isScanning -> "${scanPhase.ifBlank { "Scanning" }} ${formatScanDuration(scanElapsedMs)}…"
-                            results.isEmpty() -> "No premium gate findings were detected in this scan."
-                            else -> "No findings match the current search or filter."
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
-                        textAlign = TextAlign.Center
-                    )
+                    AppCard {
+                        Text(
+                            when {
+                                isScanning -> "${scanPhase.ifBlank { "Scanning" }} ${formatScanDuration(scanElapsedMs)}…"
+                                results.isEmpty() -> "No premium gate findings were detected in this scan."
+                                else -> "No findings match the current search or filter."
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp, horizontal = 16.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                     }
                 }
             item { Spacer(Modifier.height(16.dp)) }
@@ -802,6 +805,7 @@ private fun QuickPatchChip(count: Int, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50.dp))
             .background(scheme.primary.copy(alpha = 0.14f))
             .border(1.dp, scheme.primary.copy(alpha = 0.45f), RoundedCornerShape(50.dp))
@@ -835,6 +839,7 @@ private fun QuickPatchChip(count: Int, onClick: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResultCard(
+    modifier: Modifier = Modifier,
     r: AnalysisResult,
     plan: ApkPatcher.PlannedPatch? = null,
     selected: Boolean = true,
@@ -849,12 +854,15 @@ private fun ResultCard(
     val context = LocalContext.current
 
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, color.copy(alpha = 0.55f)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp)
+                .animateContentSize(rememberAppSpring())
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 // FlowRow: on narrow phones (320-360dp) the extra badges
                 // wrap under the type badge instead of squeezing/clipping

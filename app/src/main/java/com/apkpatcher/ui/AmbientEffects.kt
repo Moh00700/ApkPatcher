@@ -34,7 +34,13 @@ enum class AmbientTouchMode(val label: String) {
     /** Smoothly push particles radially away while touched. */
     REPULSE("Repulse"),
     /** Stronger outward shove on touch plus a tap burst. */
-    PUSH("Push")
+    PUSH("Push"),
+    /** Nodes near the finger grow and brighten (tsParticles bubble). */
+    BUBBLE("Bubble"),
+    /** Nodes within reach drift toward the finger (tsParticles attract). */
+    ATTRACT("Attract"),
+    /** Nodes near the finger slow down (tsParticles slow). */
+    SLOW("Slow")
 }
 
 /**

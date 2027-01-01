@@ -243,6 +243,8 @@ class ScannerViewModel @Inject constructor(
     val smoothMotion = mutableStateOf(false)
     /** How ambient particles react to touches (Settings). */
     val ambientTouchModeState = mutableStateOf(AmbientTouchMode.GRAB)
+    /** First-run onboarding card seen/dismissed (persisted). */
+    val onboardingSeen = mutableStateOf(false)
     /** Bumped on each successful patch for the celebration spark burst. */
     val patchCelebrationSignal = mutableIntStateOf(0)
     /** Consistent haptics master toggle (Settings). */
@@ -386,6 +388,7 @@ class ScannerViewModel @Inject constructor(
         particleGlowScale.floatValue = s.particleGlowScale
         batteryAwareParticles.value = s.batteryAwareParticles
         smoothMotion.value = s.smoothMotion
+        onboardingSeen.value = s.onboardingSeen
         ambientTouchModeState.value = try {
             AmbientTouchMode.valueOf(s.ambientTouchMode ?: AmbientTouchMode.GRAB.name)
         } catch (_: Throwable) {
@@ -1356,6 +1359,11 @@ class ScannerViewModel @Inject constructor(
         persistSetting { settingsRepository.set(SettingsKeys.SMOOTH_MOTION, enabled) }
     }
 
+    fun onOnboardingSeenChange(seen: Boolean) {
+        onboardingSeen.value = seen
+        persistSetting { settingsRepository.set(SettingsKeys.ONBOARDING_SEEN, seen) }
+    }
+
     fun onAmbientTouchModeChange(mode: AmbientTouchMode) {
         ambientTouchModeState.value = mode
         persistSetting { settingsRepository.set(SettingsKeys.AMBIENT_TOUCH_MODE, mode.name) }
@@ -1434,7 +1442,10 @@ class ScannerViewModel @Inject constructor(
      * saved history and settings are stored outside the cache and survive.
      */
     fun clearCache() {
-        if (isImporting.value || isScanning.value || isPatching.value) {
+        if (isImporting.value || isScanning.value || isPatching.value ||
+            batchRunning.value || isDryRunning.value ||
+            mergeJob?.isActive == true || installedImportJob?.isActive == true
+        ) {
             errorMessage.value = "Wait for the current operation to finish, then clear the cache."
             return
         }

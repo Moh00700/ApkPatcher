@@ -73,7 +73,21 @@ class SparkBurst(capacity: Int = 96, seed: Long = 0x5B450CL) {
             s.life -= dt
             if (s.life <= 0f) {
                 active--
-                pool[i] = pool[active]
+                if (i != active) {
+                    // Copy fields, never the reference: pool[i] = pool[active]
+                    // would alias the moved spark with the free slot, and
+                    // the next spawn would corrupt the live spark.
+                    val moved = pool[active]
+                    val dst = pool[i]
+                    dst.x = moved.x
+                    dst.y = moved.y
+                    dst.vx = moved.vx
+                    dst.vy = moved.vy
+                    dst.life = moved.life
+                    dst.ttl = moved.ttl
+                    dst.size = moved.size
+                    dst.colorIndex = moved.colorIndex
+                }
                 continue
             }
             s.x += s.vx * dt

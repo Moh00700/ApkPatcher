@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -146,6 +148,7 @@ fun ScannerScreen(
     batteryCharging: Boolean = false,
     powerSaveMode: Boolean = false,
     patchCelebrationSignal: Int = 0,
+    onboardingSeen: Boolean = false,
     hapticsEnabled: Boolean = true,
     selectedFindings: MutableMap<String, Boolean>,
     isHistoryView: Boolean = false,
@@ -193,6 +196,7 @@ fun ScannerScreen(
     onBatteryAwareParticlesChange: (Boolean) -> Unit = {},
     onSmoothMotionChange: (Boolean) -> Unit = {},
     onAmbientTouchModeChange: (AmbientTouchMode) -> Unit = {},
+    onOnboardingSeenChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
     onExportDiagnostics: (Boolean) -> Unit = {},
     onExportKeystore: (String) -> Unit = {},
@@ -468,6 +472,7 @@ fun ScannerScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .statusBarsPadding()
+                .displayCutoutPadding()
         ) {
             if (isExpanded) {
                 SideNavRail(
@@ -506,11 +511,14 @@ fun ScannerScreen(
                 smoothMotion = smoothMotion,
                 batteryLevelPercent = batteryLevelPercent,
                 batteryCharging = batteryCharging,
-                celebrationSignal = patchCelebrationSignal
+                celebrationSignal = patchCelebrationSignal,
+                batteryAware = batteryAwareParticles
             )
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 640.dp)
+                    .fillMaxHeight()
                     .background(Color.Transparent)
                     // Reserve exactly the measured BottomNav height
                     // (scrim + pill + navigation-bar inset, reported via
@@ -628,6 +636,8 @@ fun ScannerScreen(
                         onPickMergeBundle = onPickMergeBundle,
                         onDismissError = onDismissError,
                         onOpenCurrent = { currentTab = BottomTab.SCAN },
+                        showOnboarding = !onboardingSeen,
+                        onDismissOnboarding = { onOnboardingSeenChange(true) },
                         installedApps = installedApps,
                         isLoadingInstalledApps = isLoadingInstalledApps,
                         onLoadInstalledApps = onLoadInstalledApps,
@@ -736,7 +746,8 @@ fun ScannerScreen(
                         },
                         onDelete = onDeleteHistory,
                         onClear = onClearHistory,
-                        onCompareRecord = onCompareHistory
+                        onCompareRecord = onCompareHistory,
+                        onImportApk = onPickApk
                     )
                     tab == BottomTab.SCAN && noScan -> NoScanContent(
                         title = stringResource(R.string.empty_no_app_title),

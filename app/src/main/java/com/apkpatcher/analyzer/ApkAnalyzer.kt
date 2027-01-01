@@ -123,6 +123,13 @@ data class AnalysisResult(
      */
     val sourceApkName: String? = null,
     /**
+     * Dex entry that defines this finding's class (for example
+     * "classes2.dex" or "assets/payload.dex"). The patcher rewrites
+     * exactly this entry in place (plus root dex entries); empty for
+     * non-dex findings and legacy saved records.
+     */
+    val dexEntry: String = "",
+    /**
      * Human-readable scoring trail ("base 30", "+28 · billing SDK touch",
      * "−20 · no callers recorded", "+9 · reachable from 2 UI entry points",
      * "confidence = 87"). Shown in the finding card so the confidence
@@ -391,7 +398,8 @@ object ApkAnalyzer {
         val lazyGate: Boolean = false,
         val singleWriterGetter: Boolean = false,
         val fieldGetterShape: Boolean = false,
-        val getterFieldRef: String? = null
+        val getterFieldRef: String? = null,
+        val dynamicDexLoad: Boolean = false
     )
 
     // Internal (not private) so detector regressions can be unit-tested
@@ -479,7 +487,7 @@ object ApkAnalyzer {
         if (dexSources.isEmpty()) return@withContext
         val dexesTotal = dexSources.values.fold(0) { acc, names -> acc + names.size }
 
-        suspend fun forEachDex(block: suspend (File, org.jf.dexlib2.iface.DexFile) -> Unit) {
+        suspend fun forEachDex(block: suspend (File, org.jf.dexlib2.iface.DexFile, String) -> Unit) {
             for ((apkFile, entryNames) in dexSources) {
                 currentCoroutineContext().ensureActive()
                 val zip = try {
@@ -512,13 +520,17 @@ object ApkAnalyzer {
                             Log.w("ApkAnalyzer", "Could not load dex $entryName in ${apkFile.name}; skipped", e)
                             null
                         } ?: continue
-                        block(apkFile, dexFile)
+                        block(apkFile, dexFile, entryName)
                     }
                 }
             }
         }
 
         val sourceBySignature = HashMap<String, String>()
+        // Class type -> dex entry that defines it (root dexes sort first,
+        // so duplicates keep the root entry). Stamped onto findings as
+        // dexEntry so the patcher can rewrite embedded dex in place.
+        val entryByClassType = HashMap<String, String>()
 
         // ---- Pre-pass: index classes, enum constants and sealed tiers ----
         val allClassTypes = ArrayList<String>()
@@ -542,10 +554,11 @@ object ApkAnalyzer {
         val superTypes = HashMap<String, List<String>>()
 
         onProgress?.invoke("Indexing classes…")
-        forEachDex { _, dexFile ->
+        forEachDex { _, dexFile, entryName ->
             for (cls: ClassDef in dexFile.classes) {
                 currentCoroutineContext().ensureActive()
                 val classType = cls.type
+                if (classType !in entryByClassType) entryByClassType[classType] = entryName
                 allClassTypes.add(classType)
                 classSuper[classType] = cls.superclass
                 if ((cls.accessFlags and 0x600) != 0) dispatchTypes.add(classType)
@@ -635,7 +648,7 @@ object ApkAnalyzer {
         val allFieldWriteCounts = HashMap<String, Int>()
         val candidates = LinkedHashMap<String, CandidateInfo>()
         var pass1Dex = 0
-        forEachDex { sourceApk, dexFile ->
+        forEachDex { sourceApk, dexFile, _ ->
             pass1Dex++
             onProgress?.invoke("Scanning code… (dex $pass1Dex/$dexesTotal)")
             for (cls: ClassDef in dexFile.classes) {
@@ -739,6 +752,7 @@ object ApkAnalyzer {
                         }
                     }
 
+                    var dynamicDexLoad = false
                     var billingTouch = false
                     var revenueCatTouch = false
                     var adaptyTouch = false
@@ -862,6 +876,20 @@ object ApkAnalyzer {
                                         !dc.startsWith("Lkotlin/")
                                     ) {
                                         foreignCall = true
+                                    }
+                                    if (dc == "Ldalvik/system/DexClassLoader;" ||
+                                        dc == "Ldalvik/system/PathClassLoader;" ||
+                                        dc == "Ldalvik/system/InMemoryDexClassLoader;" ||
+                                        dc == "Ldalvik/system/DexFile;"
+                                    ) {
+                                        dynamicDexLoad = true
+                                        if (evidence.size < 6) {
+                                            evidence.add(
+                                                "loads dex dynamically (" +
+                                                    dc.substringAfterLast('/').removeSuffix(";") +
+                                                    "." + refName + ")"
+                                            )
+                                        }
                                     }
                                 }
                                 if (dc == "Landroid/content/pm/PackageManager;" &&
@@ -1988,6 +2016,7 @@ object ApkAnalyzer {
                         buildConfigGate = buildConfigGate,
                         lazyGate = lazyGate,
                         fieldGetterShape = fieldGetterShape,
+                        dynamicDexLoad = dynamicDexLoad,
                         getterFieldRef = getterFieldRef,
                         setterFieldName = setterInfo?.name
                             ?: prefWriteInfo?.fieldName
@@ -2225,7 +2254,7 @@ object ApkAnalyzer {
             appOwnCache.getOrPut(type) { isAppOwn(type, appRoots) }
 
         var pass2Dex = 0
-        forEachDex { _, dexFile ->
+        forEachDex { _, dexFile, _ ->
             pass2Dex++
             onProgress?.invoke("Tracing callers… (dex $pass2Dex/$dexesTotal)")
             for (cls: ClassDef in dexFile.classes) {
@@ -2635,8 +2664,38 @@ object ApkAnalyzer {
                     fieldWriter = s.fieldWriter,
                     originalCertSha256 = originalCertSha256,
                     sourceApkName = sourceBySignature[s.candidate.signature] ?: apkFiles.first().name,
+                    dexEntry = entryByClassType[s.candidate.classType] ?: "",
                     callerSignatures = callerPatchSites[s.candidate.signature].orEmpty(),
                     scoreBreakdown = s.scoreBreakdown
+                )
+            )
+        }
+
+        // Runtime-loaded code is invisible to static patching: surface one
+        // advisory finding so the user knows gates may live in dex loaded
+        // via DexClassLoader/PathClassLoader/InMemoryDexClassLoader.
+        val dynamicSite = candidates.values.firstOrNull { it.dynamicDexLoad }
+        if (dynamicSite != null && dynamicSite.signature !in topSigs) {
+            onResult(
+                AnalysisResult(
+                    type = AnalysisResult.Type.OBSCURED_LOGIC,
+                    location = "${dynamicSite.dottedClass}.${dynamicSite.methodName}()",
+                    method = dynamicSite.methodName,
+                    confidence = 65,
+                    description = "This app loads additional dex code at runtime " +
+                        "(DexClassLoader/PathClassLoader/InMemoryDexClassLoader). " +
+                        "Premium gates inside dynamically loaded code are not " +
+                        "visible to this scan and cannot be patched statically.",
+                    patchHint = "Use the generated Frida hooks or patch the " +
+                        "runtime-dex payload directly; the loader call site " +
+                        "itself is left untouched.",
+                    steps = listOf(
+                        "Find where the payload dex is loaded and dump it at runtime (Frida hook on DexClassLoader.loadClass / DexFile.loadDex).",
+                        "Scan and patch the dumped dex, then rebuild the payload (or hook the loader to swap in the patched dex)."
+                    ),
+                    evidence = dynamicSite.evidence,
+                    methodSignature = dynamicSite.signature + ":dynamic-dex",
+                    dexEntry = entryByClassType[dynamicSite.classType] ?: ""
                 )
             )
         }
@@ -4005,6 +4064,7 @@ object ApkAnalyzer {
         fieldWriter: String? = null,
         originalCertSha256: String? = null,
         sourceApkName: String? = null,
+        dexEntry: String = "",
         callerSignatures: List<String> = emptyList(),
         scoreBreakdown: List<String> = emptyList()
     ): AnalysisResult {
@@ -4474,6 +4534,7 @@ object ApkAnalyzer {
             revenueCatTouch = candidate.revenueCatTouch,
             adaptyTouch = candidate.adaptyTouch,
             sourceApkName = sourceApkName,
+            dexEntry = dexEntry,
             scoreBreakdown = scoreBreakdown,
             storageBackend = candidate.storageBackend,
             sdkName = candidate.sdkName,

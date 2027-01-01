@@ -595,3 +595,21 @@ internal fun <T> rememberAppSpring(): FiniteAnimationSpec<T> {
         }
     }
 }
+
+/** Effects-tier spring (no bounce): colour/alpha/rotation transitions
+ *  that should settle directly without spatial overshoot. Collapses to
+ *  an instant spring when system animations are removed. */
+@Composable
+internal fun <T> rememberAppEffectsSpring(): FiniteAnimationSpec<T> {
+    val motionEnabled = rememberMotionEnabled()
+    return remember(motionEnabled) {
+        if (motionEnabled) {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        } else {
+            spring(dampingRatio = 1f, stiffness = Spring.StiffnessHigh * 4f)
+        }
+    }
+}

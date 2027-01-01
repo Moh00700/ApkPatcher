@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import com.apkpatcher.ui.particles.CircuitField
 import com.apkpatcher.ui.particles.ConstellationField
 import com.apkpatcher.ui.particles.SparkBurst
@@ -53,17 +54,21 @@ const val AMBIENT_FRAME_60_NANOS = 16_666_667L
 const val AMBIENT_FRAME_120_NANOS = 8_333_333L
 
 /**
- * Adaptive ambient refresh policy: keep ~30 fps on battery below 35%,
- * 60 fps otherwise, and unlock the display's 120 Hz cadence while
- * charging or when the user enables "Smooth motion".
+ * Adaptive ambient refresh policy: keep ~30 fps on battery below 35%
+ * (only when battery-aware particles are on), 60 fps otherwise, and
+ * unlock the display's 120 Hz cadence while charging or when the user
+ * enables "Smooth motion" — except below 20% on battery with the
+ * battery-aware policy on, where 120 Hz is not unlocked.
  */
 fun ambientFrameIntervalNanos(
     levelPercent: Int,
     charging: Boolean,
-    smoothMotion: Boolean
+    smoothMotion: Boolean,
+    batteryAware: Boolean = true
 ): Long = when {
-    charging || smoothMotion -> AMBIENT_FRAME_120_NANOS
-    levelPercent < 35 -> AMBIENT_FRAME_30_NANOS
+    charging -> AMBIENT_FRAME_120_NANOS
+    smoothMotion && !(batteryAware && levelPercent < 20) -> AMBIENT_FRAME_120_NANOS
+    batteryAware && levelPercent < 35 -> AMBIENT_FRAME_30_NANOS
     else -> AMBIENT_FRAME_60_NANOS
 }
 
@@ -103,7 +108,8 @@ class AmbientInteractionState {
         px: Float,
         py: Float,
         pressed: Boolean,
-        timeMs: Long
+        timeMs: Long,
+        tapSlopPx: Float = TAP_SLOP_PX
     ) {
         if (pressed) {
             if (!active) {
@@ -123,7 +129,7 @@ class AmbientInteractionState {
             val dx = px - downX
             val dy = py - downY
             val isTap = timeMs - downTimeMs <= TAP_MAX_MS &&
-                dx * dx + dy * dy <= TAP_SLOP_PX * TAP_SLOP_PX
+                dx * dx + dy * dy <= tapSlopPx * tapSlopPx
             active = false
             pointerId = null
             if (isTap) {
@@ -136,7 +142,7 @@ class AmbientInteractionState {
 
     private companion object {
         const val TAP_MAX_MS = 350L
-        const val TAP_SLOP_PX = 48f
+        const val TAP_SLOP_PX = 48f // fallback; caller passes density-scaled dp value
     }
 }
 
@@ -151,6 +157,7 @@ fun rememberAmbientInteractionState(): AmbientInteractionState =
  */
 fun Modifier.ambientTouchInput(state: AmbientInteractionState): Modifier =
     pointerInput(state) {
+        val tapSlopPx = 48.dp.toPx()
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -163,8 +170,27 @@ fun Modifier.ambientTouchInput(state: AmbientInteractionState): Modifier =
                             px = change.position.x,
                             py = change.position.y,
                             pressed = change.pressed,
-                            timeMs = change.uptimeMillis
+                            timeMs = change.uptimeMillis,
+                            tapSlopPx = tapSlopPx
                         )
+                        // Multi-touch: if the tracked finger lifted while
+                        // another finger is still down, adopt it so grab/
+                        // repulse tracking does not drop until next touch.
+                        if (state.trackedPointer == null) {
+                            val other = event.changes.firstOrNull {
+                                it.pressed && it.id != tracked
+                            }
+                            if (other != null) {
+                                state.onPointer(
+                                    id = other.id,
+                                    px = other.position.x,
+                                    py = other.position.y,
+                                    pressed = true,
+                                    timeMs = other.uptimeMillis,
+                                    tapSlopPx = tapSlopPx
+                                )
+                            }
+                        }
                     }
                 } else {
                     val down = event.changes.firstOrNull { it.pressed }
@@ -174,7 +200,8 @@ fun Modifier.ambientTouchInput(state: AmbientInteractionState): Modifier =
                             px = down.position.x,
                             py = down.position.y,
                             pressed = true,
-                            timeMs = down.uptimeMillis
+                            timeMs = down.uptimeMillis,
+                            tapSlopPx = tapSlopPx
                         )
                     }
                 }
@@ -296,11 +323,18 @@ internal fun DrawScope.drawConstellation(
     val ty = touchState?.y ?: -1f
     val strength = when {
         touchState == null -> 0f
-        touchMode == AmbientTouchMode.GRAB -> 0f
         touchMode == AmbientTouchMode.REPULSE -> 1f
-        else -> 1.8f
+        touchMode == AmbientTouchMode.PUSH -> 1.8f
+        else -> 0f
     }
-    field.step(dt.coerceIn(0f, 0.05f), tx, ty, strength)
+    val attractStrength =
+        if (touchState != null && touchMode == AmbientTouchMode.ATTRACT) 1.3f else 0f
+    val slowNearTouch = touchState != null && touchMode == AmbientTouchMode.SLOW
+    field.step(
+        dt.coerceIn(0f, 0.05f), tx, ty, strength,
+        attractStrength = attractStrength,
+        slowNearTouch = slowNearTouch
+    )
 
     val d = density
     val paletteSize = palette.size
@@ -310,7 +344,7 @@ internal fun DrawScope.drawConstellation(
         val i = runtime.links[k * 3].toInt()
         val j = runtime.links[k * 3 + 1].toInt()
         val fade = runtime.links[k * 3 + 2]
-        if (i !in 0 until field.count || j !in 0 until field.count) continue
+        if (i !in 0 until field.activeCount || j !in 0 until field.activeCount) continue
         val alpha = (fade * linkBaseOpacity).coerceIn(0f, 1f)
         drawLine(
             color = palette[i % paletteSize].copy(alpha = alpha),
@@ -322,17 +356,29 @@ internal fun DrawScope.drawConstellation(
     }
 
     val glowAlpha = (0.55f * glowScale).coerceIn(0f, 1f)
-    for (i in 0 until field.count) {
+    val bubbleRadius = field.maxDist * 1.4f
+    for (i in 0 until field.activeCount) {
         val color = palette[i % paletteSize]
         val center = Offset(field.x[i], field.y[i])
         val nodeScale = 0.8f + 0.4f * (((i * 37) % 5) / 4f)
-        val core = 1.9f * nodeScale * sizeScale * d
-        if (glowAlpha > 0f) {
+        var core = 1.9f * nodeScale * sizeScale * d
+        var nodeGlow = glowAlpha
+        if (touchState != null && touchMode == AmbientTouchMode.BUBBLE) {
+            val bdx = center.x - tx
+            val bdy = center.y - ty
+            val bdist = sqrt(bdx * bdx + bdy * bdy)
+            if (bdist < bubbleRadius) {
+                val grow = 1f - bdist / bubbleRadius
+                core *= 1f + 1.6f * grow
+                nodeGlow = (glowAlpha * (1f + 0.8f * grow)).coerceIn(0f, 1f)
+            }
+        }
+        if (nodeGlow > 0f) {
             drawGlowSprite(
                 glowSprite,
                 center,
                 core * 4.2f,
-                color.copy(alpha = glowAlpha * 0.50f)
+                color.copy(alpha = nodeGlow * 0.50f)
             )
         }
         drawCircle(
@@ -350,7 +396,7 @@ internal fun DrawScope.drawConstellation(
             val tetherBase = (0.70f * (0.5f + 0.5f * glowScale)).coerceIn(0f, 1f)
             for (k in 0 until nearestCount) {
                 val idx = runtime.nearest[k]
-                if (idx !in 0 until field.count) continue
+                if (idx !in 0 until field.activeCount) continue
                 val node = Offset(field.x[idx], field.y[idx])
                 val ddx = node.x - touch.x
                 val ddy = node.y - touch.y

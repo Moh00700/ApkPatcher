@@ -134,3 +134,12 @@ jobs:
             app/build/outputs/apk/release/app-release.apk.sha256
           retention-days: 30
           compression-level: 0
+
+      - name: Upload Room Schemas
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: room-schemas
+          path: app/schemas/*.json
+          if-no-files-found: ignore
+          retention-days: 30

@@ -269,7 +269,7 @@ object ApkPatcher {
             if (dexWanted.isNotEmpty()) {
                 // DEX findings can live in a dynamic-feature split, not just
                 // the base, so plan against every APK in the bundle.
-                for (planApk in listOf(inputApk) + splits) eachDex(planApk, tempDir) { dex, _ ->
+                for (planApk in listOf(inputApk) + splits) eachDex(planApk, tempDir, dexWanted.values.mapNotNull { it.dexEntry.takeIf { e -> e.isNotEmpty() } }.toSet()) { dex, _ ->
                     for (t in inspectDex(dex, dexWanted, originalCert, installerTarget)) {
                         val (before, after) = patchPreview(t)
                         out.add(
@@ -356,7 +356,7 @@ object ApkPatcher {
 
                 if (apkDexWanted.isNotEmpty()) {
                     onProgress("Dry run: rewriting dex in ${apk.name}…")
-                    eachDex(apk, tempDir) { dex, entryName ->
+                    eachDex(apk, tempDir, apkDexWanted.values.mapNotNull { it.dexEntry.takeIf { e -> e.isNotEmpty() } }.toSet()) { dex, entryName ->
                         val targets = inspectDex(
                             dex, apkDexWanted, originalCert, installerTarget, found
                         )
@@ -646,7 +646,7 @@ object ApkPatcher {
                     allBundleApks.associateWith { apk ->
                         val types = HashSet<String>()
                         runCatching {
-                            eachDex(apk, routeTempDir) { dex, _ ->
+                            eachDex(apk, routeTempDir, dexFindings.mapNotNull { it.dexEntry.takeIf { e -> e.isNotEmpty() } }.toSet()) { dex, _ ->
                                 dex.classes.forEach { types.add(it.type) }
                             }
                         }
@@ -1064,7 +1064,7 @@ object ApkPatcher {
             onProgress("Planning surgical patches…")
 
             if (dexWanted.isNotEmpty()) {
-                eachDex(inputApk, tempDir) { dex, entryName ->
+                eachDex(inputApk, tempDir, dexWanted.values.mapNotNull { it.dexEntry.takeIf { e -> e.isNotEmpty() } }.toSet()) { dex, entryName ->
                     val targets = inspectDex(
                         dex, dexWanted, originalCert, installerTarget, found
                     )
@@ -2035,12 +2035,22 @@ object ApkPatcher {
      * subdirectory (for example `assets/payload.dex` or an embedded plugin dex)
      * is data for the app to load itself, not code the class loader runs at
      * this level, so it must never be rewritten as a top-level dex here.
+     * Findings stamped with that exact entry name ([AnalysisResult.dexEntry])
+     * are the one exception: [eachDex] then rewrites that entry in place,
+     * which is exactly the bytes the app loads at runtime.
      */
     internal fun isRootDexEntry(name: String): Boolean = ROOT_DEX_ENTRY.matches(name)
 
-    private inline fun eachDex(apk: File, tempDir: File, block: (DexBackedDexFile, String) -> Unit) {
+    private inline fun eachDex(
+        apk: File,
+        tempDir: File,
+        extraEntries: Set<String> = emptySet(),
+        block: (DexBackedDexFile, String) -> Unit
+    ) {
         ZipFile(apk).use { zip ->
-            val entries = zip.entries().asSequence().filter { isRootDexEntry(it.name) }.toList()
+            val entries = zip.entries().asSequence()
+                .filter { isRootDexEntry(it.name) || it.name in extraEntries }
+                .toList()
             for (entry in entries) {
                 val tmp = File(
                     tempDir,
@@ -3727,6 +3737,11 @@ object ApkPatcher {
                 ImmutableFieldReference(BOXED_BOOLEAN, "TRUE", BOXED_BOOLEAN)
             )
         )
+        // The array length above used const 1 in indexReg; the element
+        // index must be 0. (Previously the same register value 1 was
+        // used as the APUT index into the length-1 array, which throws
+        // ArrayIndexOutOfBoundsException at runtime.)
+        mutable.addInstruction(BuilderInstruction11n(Opcode.CONST_4, indexReg, 0))
         mutable.addInstruction(BuilderInstruction23x(Opcode.APUT_OBJECT, arrayReg, indexReg, valueReg))
         mutable.addInstruction(
             BuilderInstruction35c(
@@ -5167,11 +5182,7 @@ object ApkPatcher {
                 "Lkotlinx/coroutines/flow/MutableSharedFlowImpl;",
                 "tryEmit"
             )
-            Strategy.FLOW_TRUE -> hasMethodInvoke(
-                impl,
-                "Lkotlinx/coroutines/flow/FlowKt;",
-                "flowOf"
-            )
+            Strategy.FLOW_TRUE -> verifiedFlowTrue(impl)
             Strategy.STATEFLOW_TRUE -> hasMethodInvoke(
                 impl,
                 "Lkotlinx/coroutines/flow/StateFlowImpl;",
@@ -5186,6 +5197,46 @@ object ApkPatcher {
             Strategy.TRUST_LIST_RETURN -> TlsBypassScanner.isTrustListBody(impl)
             Strategy.ASSET_REWRITE, Strategy.DOTNET_TRUE, Strategy.SKIP -> false
         }
+    }
+
+    /**
+     * Operand-level FLOW_TRUE check: a NEW_ARRAY whose length register
+     * last held const 1, an APUT_OBJECT whose index register last held
+     * const 0 (index 1 into a length-1 array crashes at runtime), and
+     * the FlowKt.flowOf invoke. Presence-only checks missed that bug.
+     */
+    private fun verifiedFlowTrue(impl: MethodImplementation): Boolean {
+        val constValues = HashMap<Int, Int>()
+        var sawSizedArray = false
+        var sawZeroIndexAput = false
+        var sawFlowOf = false
+        for (instruction in impl.instructions) {
+            when (instruction.opcode) {
+                Opcode.CONST_4, Opcode.CONST_16 -> {
+                    val narrow = instruction as? NarrowLiteralInstruction
+                    if (narrow != null) constValues[narrow.registerA] = narrow.narrowLiteral
+                }
+                Opcode.NEW_ARRAY -> {
+                    val three = instruction as? ThreeRegisterInstruction
+                    if (three != null && constValues[three.registerB] == 1) sawSizedArray = true
+                }
+                Opcode.APUT_OBJECT -> {
+                    val three = instruction as? ThreeRegisterInstruction
+                    if (three != null && constValues[three.registerB] == 0) sawZeroIndexAput = true
+                }
+                Opcode.INVOKE_STATIC -> {
+                    val ref = (instruction as? ReferenceInstruction)?.reference as? MethodReference
+                    if (ref != null &&
+                        ref.definingClass == "Lkotlinx/coroutines/flow/FlowKt;" &&
+                        ref.name == "flowOf"
+                    ) {
+                        sawFlowOf = true
+                    }
+                }
+                else -> {}
+            }
+        }
+        return sawSizedArray && sawZeroIndexAput && sawFlowOf
     }
 
     /** Every return must be a direct `const/16|4 vX, 0x1; return vX` pair. */

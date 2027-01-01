@@ -15,6 +15,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction31c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+import org.jf.dexlib2.iface.instruction.ThreeRegisterInstruction
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.immutable.ImmutableAnnotation
 import org.jf.dexlib2.immutable.ImmutableClassDef
@@ -1865,6 +1866,29 @@ class DexHardeningTest {
         assertTrue(instructions.any { it.opcode == Opcode.NEW_ARRAY })
         assertTrue(instructions.any { it.opcode == Opcode.INVOKE_STATIC })
         assertEquals(Opcode.RETURN_OBJECT, instructions.last().opcode)
+        // Operand regression: the NEW_ARRAY length register must last hold
+        // const 1 while the APUT_OBJECT index register holds const 0
+        // (index 1 into a length-1 array crashed patched apps at runtime).
+        val constValues = HashMap<Int, Int>()
+        var sawSizedArray = false
+        var sawZeroIndexAput = false
+        for (ins in instructions) {
+            when (ins.opcode) {
+                Opcode.CONST_4, Opcode.CONST_16 ->
+                    (ins as? NarrowLiteralInstruction)?.let { constValues[it.registerA] = it.narrowLiteral }
+                Opcode.NEW_ARRAY ->
+                    (ins as? ThreeRegisterInstruction)?.let {
+                        if (constValues[it.registerB] == 1) sawSizedArray = true
+                    }
+                Opcode.APUT_OBJECT ->
+                    (ins as? ThreeRegisterInstruction)?.let {
+                        if (constValues[it.registerB] == 0) sawZeroIndexAput = true
+                    }
+                else -> {}
+            }
+        }
+        assertTrue(sawSizedArray)
+        assertTrue(sawZeroIndexAput)
     }
 
     @Test

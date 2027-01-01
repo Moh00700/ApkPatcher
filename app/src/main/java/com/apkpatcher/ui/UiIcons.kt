@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -316,13 +318,19 @@ fun ChevronIcon(color: Color, modifier: Modifier = Modifier, expanded: Boolean =
  */
 @Composable
 fun ExpandCollapseIcon(expanded: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val spring = rememberAppSpring<Float>()
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring,
+        label = "expandCollapse"
+    )
     Icon(
-        painter = painterResource(
-            if (expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down
-        ),
+        painter = painterResource(R.drawable.ic_chevron_down),
         contentDescription = null,
         tint = color,
-        modifier = modifier.size(18.dp)
+        modifier = modifier
+            .size(18.dp)
+            .graphicsLayer { rotationZ = rotation }
     )
 }
 
@@ -1187,7 +1195,9 @@ fun AmbientBackground(
     smoothMotion: Boolean = false,
     batteryLevelPercent: Int = 100,
     batteryCharging: Boolean = false,
-    celebrationSignal: Int = 0
+    celebrationSignal: Int = 0,
+    batteryAware: Boolean = true,
+    staticFrame: Boolean = false
 ) {
     if (!enabled || !batteryPolicy.enabled) return
     val safeSizeScale = sizeScale.coerceIn(0.25f, 3f)
@@ -1235,7 +1245,7 @@ fun AmbientBackground(
     val constellationMaxDistPx = with(localDensity) { 92.dp.toPx() }
     val constellationField = remember(resolved, constellationMaxDistPx, batteryPolicy.densityScale) {
         if (resolved == BackgroundEffect.CONSTELLATION) {
-            val count = (58f * batteryPolicy.densityScale).toInt().coerceIn(10, 72)
+            val count = (86f * batteryPolicy.densityScale).toInt().coerceIn(12, 120)
             ConstellationField(count = count, maxDist = constellationMaxDistPx)
         } else {
             null
@@ -1342,18 +1352,23 @@ fun AmbientBackground(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    val loopActive = animationsEnabled && windowFocused && lifecycleResumed
+    val loopActive = animationsEnabled && windowFocused && lifecycleResumed && !staticFrame
 
     // Monotonic elapsed animation time from withFrameNanos, quantized to
     // the adaptive cadence (30 fps on low battery, 60 fps normally, 120 Hz
     // when charging or "Smooth motion" is on). Only the Canvas reads this
     // state, so advancing it invalidates draw without recomposing the
     // whole composable on every frame.
-    val elapsedNanos = remember { mutableLongStateOf(0L) }
+    // Static previews (Settings effect tiles) freeze at a fixed pose
+    // instead of running a live loop per tile.
+    val elapsedNanos = remember(staticFrame) {
+        mutableLongStateOf(if (staticFrame) 2_500_000_000L else 0L)
+    }
     val frameIntervalNanos = ambientFrameIntervalNanos(
         levelPercent = batteryLevelPercent,
         charging = batteryCharging,
-        smoothMotion = smoothMotion
+        smoothMotion = smoothMotion,
+        batteryAware = batteryAware
     )
     LaunchedEffect(loopActive, frameIntervalNanos) {
         if (!loopActive) return@LaunchedEffect

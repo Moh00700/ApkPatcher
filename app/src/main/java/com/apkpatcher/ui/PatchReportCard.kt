@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,7 +78,10 @@ fun PatchReportCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp)
+                .animateContentSize(rememberAppSpring())
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -249,9 +254,13 @@ fun PatchSummaryDialog(
             modifier = Modifier.fillMaxWidth(0.92f),
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outlineVariant),
-            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surfaceContainerHigh)
         ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp)
+            ) {
                 Text(
                     stringResource(R.string.patch_summary_title),
                     color = scheme.primary,
@@ -354,7 +363,7 @@ fun PairIpStripDialog(
             modifier = Modifier.fillMaxWidth(0.92f),
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outlineVariant),
-            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surfaceContainerHigh)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(

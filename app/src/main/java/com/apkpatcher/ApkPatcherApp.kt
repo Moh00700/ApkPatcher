@@ -31,7 +31,12 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@dagger.hilt.android.qualifiers.ApplicationContext app: android.content.Context): AnalysisDatabase {
         return Room.databaseBuilder(app, AnalysisDatabase::class.java, "analysis.db")
-            .addMigrations(AnalysisDatabase.MIGRATION_4_5)
+            .addMigrations(
+                AnalysisDatabase.MIGRATION_1_2,
+                AnalysisDatabase.MIGRATION_2_3,
+                AnalysisDatabase.MIGRATION_3_4,
+                AnalysisDatabase.MIGRATION_4_5
+            )
             // Upgrade paths must be explicit migrations (see schemas/
             // exported by Room); only downgrades may fall back to a
             // destructive rebuild instead of crashing.

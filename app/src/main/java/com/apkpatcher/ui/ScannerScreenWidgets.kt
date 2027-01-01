@@ -792,3 +792,47 @@ private fun highlightedCodeLine(
         // structural cues without lifting the dim.
     }
 }
+
+/**
+ * Shared card shell: the 24dp rounded shape, hairline outline and
+ * surface container repeated across every tab. Prefer this over
+ * hand-rolling the same OutlinedCard incantation at call sites.
+ */
+@Composable
+internal fun AppCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        content()
+    }
+}
+
+/** Shared primary pill button (28dp corners, 50dp min height). */
+@Composable
+internal fun AppPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().heightIn(min = 50.dp),
+        shape = RoundedCornerShape(28.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = scheme.primary,
+            contentColor = scheme.onPrimary
+        )
+    ) {
+        Text(text, fontSize = 14.sp)
+    }
+}

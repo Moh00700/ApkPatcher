@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Update check only: one HTTPS GET to the GitHub releases API for
+         this repo, no other network traffic. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Foreground service keeps long scans/patches alive in the background. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />

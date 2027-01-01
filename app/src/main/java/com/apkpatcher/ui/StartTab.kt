@@ -210,7 +210,9 @@ internal fun StartContent(
     onClearBatch: () -> Unit = {},
     updateWatchAlerts: List<UpdateAlert> = emptyList(),
     availableUpdate: AvailableUpdate? = null,
-    appVersion: String = ""
+    appVersion: String = "",
+    showOnboarding: Boolean = false,
+    onDismissOnboarding: () -> Unit = {}
 ) {
     var showInstalledPicker by rememberSaveable { mutableStateOf(false) }
     var showSplitPicker by rememberSaveable { mutableStateOf(false) }
@@ -222,6 +224,40 @@ internal fun StartContent(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
+        if (showOnboarding) {
+            item {
+            AppCard {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text(
+                        stringResource(R.string.onboarding_title),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp, fontWeight = FontWeight.Bold
+                        )
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.onboarding_body),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.onboarding_step1), color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(stringResource(R.string.onboarding_step2), color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(stringResource(R.string.onboarding_step3), color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                    Spacer(Modifier.height(16.dp))
+                    AppPrimaryButton(
+                        text = stringResource(R.string.onboarding_start),
+                        onClick = onDismissOnboarding
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            }
+        }
         item {
         ImportCard(
             onPickApk = onPickApk,

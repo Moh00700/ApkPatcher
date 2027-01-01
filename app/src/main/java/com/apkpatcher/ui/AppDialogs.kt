@@ -111,7 +111,8 @@ fun HistoryContent(
     onRescan: (ScanRecord) -> Unit = {},
     onDelete: (Long) -> Unit,
     onClear: () -> Unit,
-    onCompareRecord: (ScanRecord) -> Unit = {}
+    onCompareRecord: (ScanRecord) -> Unit = {},
+    onImportApk: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -226,6 +227,12 @@ fun HistoryContent(
                             lineHeight = 17.sp,
                             textAlign = TextAlign.Center
                         )
+                        Spacer(Modifier.height(14.dp))
+                        AppPrimaryButton(
+                            text = stringResource(R.string.choose_apk_or_bundle),
+                            onClick = onImportApk,
+                            modifier = Modifier.fillMaxWidth(0.8f)
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -245,6 +252,7 @@ fun HistoryContent(
                         }
                         items(visibleRecords, key = { it.id }) { rec ->
                             HistoryRow(
+                                modifier = Modifier.animateItem(),
                                 rec = rec,
                                 onOpen = { onOpen(rec) },
                                 onRescan = { onRescan(rec) },
@@ -426,6 +434,7 @@ private fun DiffSection(title: String, color: Color, lines: List<String>) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryRow(
+    modifier: Modifier = Modifier,
     rec: ScanRecord,
     onOpen: () -> Unit,
     onRescan: () -> Unit,
@@ -435,7 +444,7 @@ private fun HistoryRow(
     onToggleCompare: () -> Unit = {}
 ) {
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onOpen),
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onOpen),
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -554,6 +563,7 @@ private fun HistoryRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsContent(
     autoSelectAll: Boolean,
@@ -953,9 +963,10 @@ fun SettingsContent(
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             for (mode in AmbientTouchMode.entries) {
                                 FilterChipBox(
@@ -1963,8 +1974,9 @@ private fun EffectChoice(
             sizeScale = (particleSizeScale * 2.4f).coerceIn(0.25f, 3f),
             glowScale = particleGlowScale,
             batteryPolicy = ParticleBatteryPolicy.FULL,
-            // Keep the 18 live preview tiles on the 30 fps cadence.
-            batteryLevelPercent = 20
+            // Static frozen pose per tile: 18 live loops in Settings
+            // burned battery/CPU even while the main background ran.
+            staticFrame = true
         )
         Box(
             modifier = Modifier

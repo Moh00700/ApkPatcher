@@ -4,11 +4,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +43,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -363,6 +367,10 @@ internal fun PatchContent(
     onOpenScan: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    // Measured sticky-footer height: the list reserves exactly this
+    // (replacing the old fixed 144dp guess that could under-reserve).
+    var footerHeightDp by remember { mutableIntStateOf(0) }
+    val footerDensity = LocalDensity.current
     var patchQuery by rememberSaveable { mutableStateOf("") }
     var showSavePreset by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
@@ -1027,10 +1035,17 @@ internal fun PatchContent(
                     val planned = plan[r.methodSignature]
                     val checked = isSelected(r)
                     val color = typeColor(r.type)
+                    val pressSource = remember { MutableInteractionSource() }
                     OutlinedCard(
                         modifier = Modifier
+                            .animateItem()
                             .fillMaxWidth()
-                            .clickable(enabled = canEdit) { onToggleSelect(r) },
+                            .expressivePress(pressSource)
+                            .clickable(
+                                enabled = canEdit,
+                                interactionSource = pressSource,
+                                indication = null
+                            ) { onToggleSelect(r) },
                         shape = RoundedCornerShape(24.dp),
                         border = BorderStroke(
                             1.dp,
@@ -1162,13 +1177,17 @@ internal fun PatchContent(
         if (errorMessage != null) {
             item { ErrorCard(errorMessage, onDismissError) }
         }
-        // Reserve room for the sticky footer below (button + links row).
-        item { Spacer(Modifier.height(144.dp)) }
+        // Reserve room for the sticky footer below (button + links row),
+        // measured from the footer itself via onGloballyPositioned.
+        item { Spacer(Modifier.height(footerHeightDp.dp)) }
     }
     Box(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                footerHeightDp = with(footerDensity) { coords.size.height.toDp().value.toInt() } + 8
+            }
             .background(scheme.background)
             .imePadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)

@@ -47,6 +47,15 @@ class ConstellationField(
     var initialized: Boolean = false
         private set
 
+    /**
+     * Nodes actually simulated/drawn for the current canvas size:
+     * density-by-area (tsParticles `number.density`) so large canvases
+     * (tablets, rail layouts) stay populated and small phones stay
+     * light. Set by [resize]; never exceeds [count].
+     */
+    var activeCount: Int = count
+        private set
+
     /** Rescales (or initially places) nodes into the w × h canvas. */
     fun resize(w: Float, h: Float) {
         if (w <= 0f || h <= 0f) return
@@ -76,6 +85,10 @@ class ConstellationField(
         }
         width = w
         height = h
+        // ~1 node per 20k px^2: 62 on a 1080x2400 phone at density 3
+        // (2.6M px^2 -> capped by count), ~19 on the 480x800 test canvas.
+        val byArea = ((w * h) / 20000f).toInt()
+        activeCount = byArea.coerceIn(minOf(count, 10), count)
     }
 
     /**
@@ -87,28 +100,39 @@ class ConstellationField(
         dt: Float,
         repulseX: Float = -1f,
         repulseY: Float = -1f,
-        repulseStrength: Float = 0f
+        repulseStrength: Float = 0f,
+        attractStrength: Float = 0f,
+        slowNearTouch: Boolean = false
     ) {
         if (!initialized) return
         if (dt > 0f) {
             time += dt
             val radius = maxDist * 1.6f
             val radiusSq = radius * radius
-            for (i in 0 until count) {
+            val touchActive = repulseStrength > 0f || attractStrength > 0f || slowNearTouch
+            for (i in 0 until activeCount) {
                 // Slow per-node wander keeps the network alive at rest.
                 val wob = cos(time * wanderRate[i] + phase[i]).toFloat()
                 vx[i] += wob * 3.5f * dt
                 vy[i] += -wob * 3.5f * dt
-                if (repulseStrength > 0f) {
+                if (touchActive) {
                     val dx = x[i] - repulseX
                     val dy = y[i] - repulseY
                     val d2 = dx * dx + dy * dy
                     if (d2 < radiusSq && d2 > 1e-6f) {
                         val d = sqrt(d2)
-                        val f = repulseStrength * (1f - d / radius)
-                        val impulse = f * 1400f * dt
-                        vx[i] += dx / d * impulse
-                        vy[i] += dy / d * impulse
+                        if (repulseStrength > 0f) {
+                            val f = repulseStrength * (1f - d / radius)
+                            val impulse = f * 1400f * dt
+                            vx[i] += dx / d * impulse
+                            vy[i] += dy / d * impulse
+                        }
+                        if (attractStrength > 0f) {
+                            val f = attractStrength * (1f - d / radius)
+                            val impulse = f * 900f * dt
+                            vx[i] -= dx / d * impulse
+                            vy[i] -= dy / d * impulse
+                        }
                     }
                 }
                 // Spring home + damping keep the field bounded.
@@ -117,6 +141,16 @@ class ConstellationField(
                 val damp = (1f - 0.45f * dt).coerceAtLeast(0f)
                 vx[i] *= damp
                 vy[i] *= damp
+                if (slowNearTouch) {
+                    // tsParticles "slow": extra damping inside the radius.
+                    val sdx = x[i] - repulseX
+                    val sdy = y[i] - repulseY
+                    if (sdx * sdx + sdy * sdy < radiusSq) {
+                        val slow = (1f - 2.2f * dt).coerceIn(0f, 1f)
+                        vx[i] *= slow
+                        vy[i] *= slow
+                    }
+                }
                 x[i] += vx[i] * dt
                 y[i] += vy[i] * dt
                 // Torus wrap so nothing piles at the edges.
@@ -127,7 +161,7 @@ class ConstellationField(
             }
         }
         grid.clear()
-        for (i in 0 until count) grid.insert(i, x[i], y[i])
+        for (i in 0 until activeCount) grid.insert(i, x[i], y[i])
     }
 
     /**
@@ -140,11 +174,16 @@ class ConstellationField(
         if (!initialized) return 0
         var n = 0
         val maxLinks = out.size / 3
-        for (i in 0 until count) {
+        // Per-node cap keeps the global cap from starving high-index
+        // nodes on dense canvases (fair truncation).
+        val perNodeCap = 10
+        for (i in 0 until activeCount) {
             if (n >= maxLinks) break
             neighborOut.clear()
             val found = grid.neighbors(x[i], y[i], neighborOut)
+            var mine = 0
             for (k in 0 until found) {
+                if (mine >= perNodeCap || n >= maxLinks) break
                 val j = neighborOut[k]
                 if (j <= i) continue
                 val dx = x[i] - x[j]
@@ -155,7 +194,7 @@ class ConstellationField(
                     out[n * 3 + 1] = j.toFloat()
                     out[n * 3 + 2] = 1f - d / maxDist
                     n++
-                    if (n >= maxLinks) break
+                    mine++
                 }
             }
         }
@@ -169,9 +208,9 @@ class ConstellationField(
      */
     fun nearest(px: Float, py: Float, out: IntArray, limit: Int): Int {
         if (!initialized) return 0
-        val want = minOf(limit, count, out.size)
+        val want = minOf(limit, activeCount, out.size)
         val dists = nearestDists
-        for (i in 0 until count) {
+        for (i in 0 until activeCount) {
             // Manhattan distance: good enough for tether selection and
             // avoids a sqrt per node per frame.
             dists[i] = abs(x[i] - px) + abs(y[i] - py)
@@ -180,7 +219,7 @@ class ConstellationField(
         while (written < want) {
             var best = -1
             var bestD = Float.MAX_VALUE
-            for (i in 0 until count) {
+            for (i in 0 until activeCount) {
                 if (dists[i] < bestD) {
                     bestD = dists[i]
                     best = i

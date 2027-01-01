@@ -183,10 +183,12 @@ private fun BottomNavItem(
     val interactionSource = remember { MutableInteractionSource() }
     val pillColor by animateColorAsState(
         if (selected) lerp(scheme.surfaceVariant, scheme.primary, 0.3f) else Color.Transparent,
+        animationSpec = rememberAppEffectsSpring(),
         label = "navPill"
     )
     val iconColor by animateColorAsState(
         if (selected) scheme.primary else scheme.onSurfaceVariant,
+        animationSpec = rememberAppEffectsSpring(),
         label = "navIcon"
     )
     // Resolve resources outside the non-composable semantics lambda.
@@ -316,6 +318,7 @@ private fun SideNavRailItem(
     val haptics = LocalHapticFeedback.current
     val iconColor by animateColorAsState(
         if (selected) scheme.primary else scheme.onSurfaceVariant,
+        animationSpec = rememberAppEffectsSpring(),
         label = "railIcon"
     )
     val badgeText = if (badgeCount > 99) {

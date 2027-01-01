@@ -101,7 +101,7 @@ fun CapabilityMatrixDialog(onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.86f),
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, scheme.outlineVariant),
-            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+            colors = CardDefaults.outlinedCardColors(containerColor = scheme.surfaceContainerHigh)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(

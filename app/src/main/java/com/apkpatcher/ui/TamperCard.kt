@@ -8,6 +8,7 @@ import com.apkpatcher.R
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -60,7 +61,10 @@ fun TamperCard(risks: List<TamperRisk>) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = color.copy(alpha = 0.10f))
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp)
+                .animateContentSize(rememberAppSpring())
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
