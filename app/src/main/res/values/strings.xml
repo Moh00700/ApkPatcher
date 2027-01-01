@@ -263,6 +263,11 @@ PairIP-protected APKs also enforce their own local installer, signature and lice
     <string name="widget_counts">%1$d/%2$d</string>
     <string name="widget_command_line">$ %1$s</string>
     <string name="widget_diff_line">%1$s %2$s</string>
+    <string name="widget_diff_title">Before/after</string>
+    <string name="widget_diff_copy">Copy</string>
+    <string name="widget_diff_copied">Diff copied to clipboard</string>
+    <string name="widget_diff_before">Before</string>
+    <string name="widget_diff_after">After</string>
     <string name="batch_title">Batch queue</string>
     <string name="batch_add_files">Add files</string>
     <string name="batch_empty_hint">Queue APKs or bundles to scan and auto-patch their recommended gates one after another.</string>

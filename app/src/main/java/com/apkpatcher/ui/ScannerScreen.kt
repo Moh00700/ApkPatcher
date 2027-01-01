@@ -108,6 +108,8 @@ fun ScannerScreen(
     patchStatus: String?,
     patchedApkPath: String?,
     patchReport: ApkPatcher.PatchReport? = null,
+    isDryRunning: Boolean = false,
+    dryRunResult: ApkPatcher.DryRunResult? = null,
     errorMessage: String?,
     results: List<AnalysisResult>,
     profile: AppProfile? = null,
@@ -157,6 +159,7 @@ fun ScannerScreen(
     onRenameLabelChange: (String) -> Unit = {},
     onPackageIdChange: (String) -> Unit = {},
     onAutoPatch: (List<AnalysisResult>, String?, String?, String) -> Unit,
+    onDryRun: (List<AnalysisResult>, String?, String?, String) -> Unit = {},
     pairIpStripWarning: String? = null,
     onConfirmPairIpStrip: () -> Unit = {},
     onDismissPairIpStrip: () -> Unit = {},
@@ -269,6 +272,18 @@ fun ScannerScreen(
             pendingRename = newName
             pendingPackage = newPkg
             pendingInstallerTarget = installerTarget
+        }
+    }
+
+    // Dry run never writes output or re-signs, so it skips the summary
+    // dialog and runs straight away; the result card stays visible until
+    // the next scan/reset.
+    val requestDryRun: (List<AnalysisResult>) -> Unit = { chosen ->
+        val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
+        val newName = renameLabel.trim().takeIf { it.isNotEmpty() && it != currentLabel }
+        val newPkg = packageId.trim().takeIf { it.isNotEmpty() && it != appInfo?.packageName }
+        if (chosen.isNotEmpty() || newName != null || newPkg != null) {
+            onDryRun(chosen, newName, newPkg, installerTarget)
         }
     }
 
@@ -620,6 +635,8 @@ fun ScannerScreen(
                             patchStatus = patchStatus,
                             patchedApkPath = patchedApkPath,
                             patchReport = patchReport,
+                            isDryRunning = isDryRunning,
+                            dryRunResult = dryRunResult,
                             errorMessage = errorMessage,
                             isHistoryView = isHistoryView,
                             onRenameLabelChange = onRenameLabelChange,
@@ -651,6 +668,7 @@ fun ScannerScreen(
                             onDeleteUserPreset = onDeleteUserPreset,
                             onApplyUserPreset = applyUserPreset,
                             onRequestPatch = requestPatch,
+                            onRequestDryRun = requestDryRun,
                             onInstall = onInstall,
                             onShareReport = onShareReport,
                             onExportReport = onExportReport,

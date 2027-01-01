@@ -145,6 +145,8 @@ class MainActivity : ComponentActivity() {
                     patchStatus = viewModel.patchStatus.value,
                     patchedApkPath = viewModel.patchedApk.value?.absolutePath,
                     patchReport = viewModel.patchReport.value,
+                    isDryRunning = viewModel.isDryRunning.value,
+                    dryRunResult = viewModel.dryRunResult.value,
                     errorMessage = viewModel.errorMessage.value,
                     results = viewModel.results,
                     profile = viewModel.profileState.value,
@@ -192,6 +194,9 @@ class MainActivity : ComponentActivity() {
                     onPackageIdChange = { viewModel.packageId.value = it },
                     onAutoPatch = { sel, rename, pkg, installer ->
                         viewModel.autoPatch(sel, rename, pkg, installer)
+                    },
+                    onDryRun = { sel, rename, pkg, installer ->
+                        viewModel.dryRun(sel, rename, pkg, installer)
                     },
                     pairIpStripWarning = viewModel.pairIpStripWarning.value,
                     onConfirmPairIpStrip = viewModel::confirmPairIpStripPatch,

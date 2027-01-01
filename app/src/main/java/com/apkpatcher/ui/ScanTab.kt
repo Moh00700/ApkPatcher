@@ -980,7 +980,11 @@ private fun ResultCard(
                                     letterSpacing = 0.5.sp
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                BeforeAfterDiff(before = plan.before, after = plan.after)
+                                BeforeAfterDiff(
+                                    before = plan.before,
+                                    after = plan.after,
+                                    language = diffLanguageForClassName(plan.className)
+                                )
                             }
                         }
                     }

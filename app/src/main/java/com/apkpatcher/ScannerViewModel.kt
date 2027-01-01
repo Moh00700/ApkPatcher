@@ -162,6 +162,8 @@ class ScannerViewModel @Inject constructor(
     val patchStatus = mutableStateOf<String?>(null)
     val patchedApk = mutableStateOf<File?>(null)
     val patchReport = mutableStateOf<ApkPatcher.PatchReport?>(null)
+    val isDryRunning = mutableStateOf(false)
+    val dryRunResult = mutableStateOf<ApkPatcher.DryRunResult?>(null)
     val targetName = mutableStateOf<String?>(null)
     val errorMessage = mutableStateOf<String?>(null)
     /** Latest failure as a sealed [AppError] (message shown via [errorMessage]). */
@@ -269,6 +271,8 @@ class ScannerViewModel @Inject constructor(
         scanProgress.floatValue = 0f
         patchedApk.value = null
         patchReport.value = null
+        dryRunResult.value = null
+        isDryRunning.value = false
         persistSession()
         AppLog.info("splits", "selection changed", mapOf("excluded" to updated.size.toString()))
     }
@@ -317,6 +321,7 @@ class ScannerViewModel @Inject constructor(
     private var scanTickerJob: Job? = null
     private var scanStartedAtMs = 0L
     private var patchJob: Job? = null
+    private var dryRunJob: Job? = null
     private var installedImportJob: Job? = null
     init {
         // Typed settings load asynchronously from DataStore (with a
@@ -1775,6 +1780,8 @@ class ScannerViewModel @Inject constructor(
         results.clear()
         patchedApk.value = null
         patchReport.value = null
+        dryRunResult.value = null
+        isDryRunning.value = false
         pendingInstall = emptyList()
         errorMessage.value = null
         profileState.value = null
@@ -1909,6 +1916,8 @@ class ScannerViewModel @Inject constructor(
         plans.value = emptyMap()
         patchedApk.value = null
         patchReport.value = null
+        dryRunResult.value = null
+        isDryRunning.value = false
         pendingInstall = emptyList()
         patchStatus.value = null
         errorMessage.value = null
@@ -2440,6 +2449,8 @@ class ScannerViewModel @Inject constructor(
         updateForegroundState()
         patchedApk.value = null
         patchReport.value = null
+        dryRunResult.value = null
+        isDryRunning.value = false
         pendingInstall = emptyList()
         errorMessage.value = null
         patchJob?.cancel()
@@ -2549,6 +2560,104 @@ class ScannerViewModel @Inject constructor(
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (patchJob === thisJob) isPatching.value = false
+                }
+                updateForegroundState()
+            }
+        }
+    }
+
+    /**
+     * "Test Patch (Dry Run)": runs the full patch pipeline in a throwaway
+     * temp directory and reports what would be applied/skipped plus dex
+     * verifier lines — without writing an output APK, re-signing, or
+     * touching the user's output folder. Results land in [dryRunResult];
+     * [isDryRunning] gates the UI while the job runs.
+     */
+    fun dryRun(
+        selected: List<AnalysisResult>,
+        renameTo: String?,
+        newPackage: String?,
+        installerTargetValue: String
+    ) {
+        val bundle = activeBundle ?: run {
+            errorMessage.value = "Source file is no longer available. Re-pick the app to test."
+            return
+        }
+        if (isDryRunning.value || isPatching.value) return
+        val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
+        val currentPackage = appInfoState.value?.packageName
+        val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() && it != currentPackage }
+        if (pkg != null) {
+            val reason = ManifestRenamer.packageNameError(pkg)
+            if (reason != null) {
+                errorMessage.value = reason
+                return
+            }
+        }
+        if (selected.isEmpty() && newLabel == null && pkg == null) {
+            errorMessage.value = "Nothing to test — tick at least one gate or set a rename/new ID."
+            return
+        }
+
+        dryRunJob?.cancel()
+        dryRunResult.value = null
+        errorMessage.value = null
+        isDryRunning.value = true
+        patchStatus.value = "Testing patch (dry run)…"
+        ScanForegroundService.setStatus("Testing patch (dry run)…")
+        updateForegroundState()
+
+        dryRunJob = viewModelScope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
+            try {
+                val result = ApkPatcher.dryRunPatch(
+                    appContext,
+                    bundle.base,
+                    bundle.activeSplits,
+                    selected,
+                    newLabel,
+                    pkg,
+                    installerTarget = installerTargetValue,
+                    spoofSignature = spoofSignature.value,
+                    debuggableBackup = debuggableBackup.value,
+                    onProgress = { msg ->
+                        viewModelScope.launch(Dispatchers.Main) {
+                            if (dryRunJob === thisJob) {
+                                patchStatus.value = msg
+                                ScanForegroundService.setStatus(msg)
+                            }
+                        }
+                    }
+                )
+                withContext(Dispatchers.Main) {
+                    if (dryRunJob === thisJob) {
+                        dryRunResult.value = result
+                        AppLog.info(
+                            "dryRun",
+                            if (result.success) "passed" else "failed",
+                            mapOf(
+                                "applied" to result.applied.size.toString(),
+                                "skipped" to result.skipped.size.toString(),
+                                "failures" to result.failures.size.toString()
+                            )
+                        )
+                    }
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (dryRunJob === thisJob) {
+                        setError(AppErrors.fromThrowable(t, AppErrors.Kind.PATCH))
+                        dryRunResult.value = null
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (dryRunJob === thisJob) {
+                        isDryRunning.value = false
+                        patchStatus.value = null
+                    }
                 }
                 updateForegroundState()
             }
@@ -2796,6 +2905,8 @@ class ScannerViewModel @Inject constructor(
         activeBundle = null
         patchedApk.value = null
         patchReport.value = null
+        dryRunResult.value = null
+        isDryRunning.value = false
         pendingInstall = emptyList()
         patchStatus.value = null
         errorMessage.value = null
@@ -3019,6 +3130,8 @@ class ScannerViewModel @Inject constructor(
         currentJob = null
         patchJob?.cancel()
         patchJob = null
+        dryRunJob?.cancel()
+        dryRunJob = null
         batchJob?.cancel()
         batchJob = null
         batchRunning.value = false
@@ -3036,6 +3149,8 @@ class ScannerViewModel @Inject constructor(
         results.clear()
         patchedApk.value = null
         patchReport.value = null
+        dryRunResult.value = null
+        isDryRunning.value = false
         pendingInstall = emptyList()
         patchStatus.value = null
         errorMessage.value = null

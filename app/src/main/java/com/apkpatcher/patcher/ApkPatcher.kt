@@ -298,6 +298,260 @@ object ApkPatcher {
         out
     }
 
+    /** Outcome of a dry run: what would be applied/skipped, plus verifier lines. */
+    data class DryRunResult(
+        val applied: List<String>,
+        val skipped: List<String>,
+        val verification: List<String>
+    ) {
+        val failures: List<String> get() = verification.filter { it.contains("FAILED") }
+        val success: Boolean get() = failures.isEmpty()
+    }
+
+    /**
+     * "Test Patch (Dry Run)": runs the full patch pipeline (strategy
+     * selection, dex rewrite, dex verifier, asset rewrites, manifest
+     * rewrite, signature-spoof rewrite) entirely in a temp directory and
+     * reports what would happen — without writing, signing, or touching
+     * the output folder. The temp directory is always deleted afterwards.
+     */
+    suspend fun dryRunPatch(
+        context: Context,
+        baseApk: File,
+        splits: List<File>,
+        findings: List<AnalysisResult>,
+        renameTo: String? = null,
+        newPackage: String? = null,
+        installerTarget: String = INSTALLER_PACKAGE,
+        spoofSignature: Boolean = false,
+        debuggableBackup: Boolean = false,
+        onProgress: (String) -> Unit
+    ): DryRunResult = withContext(Dispatchers.IO) {
+        val applied = ArrayList<String>()
+        val skipped = ArrayList<String>()
+        val verification = ArrayList<String>()
+        val tempDir = File(
+            context.cacheDir,
+            "dryrun_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+        ).apply { mkdirs() }
+        try {
+            val wanted = findings.filter { it.patchable }.associateBy { it.methodSignature }
+            val hasNestedAsset = { f: AnalysisResult ->
+                !f.assetPath.isNullOrEmpty() || f.patchEngine != null
+            }
+            val dexWantedAll = wanted.values.filter { !hasNestedAsset(it) }
+            val assetWanted = wanted.values.filter { hasNestedAsset(it) }
+            val inputs = listOf(baseApk) + splits
+            val originalCert = certificateForSignatureHash(wanted, baseApk)
+            val found = HashSet<String>()
+            val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
+            val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
+
+            for (apk in inputs) {
+                val isBase = apk == baseApk
+                val apkDexWanted = dexWantedAll
+                    .filter { (it.sourceApkName ?: baseApk.name) == apk.name }
+                    .associateBy { it.methodSignature }
+                val patchedDex = HashMap<String, ByteArray>()
+
+                if (apkDexWanted.isNotEmpty()) {
+                    onProgress("Dry run: rewriting dex in ${apk.name}…")
+                    eachDex(apk, tempDir) { dex, entryName ->
+                        val targets = inspectDex(
+                            dex, apkDexWanted, originalCert, installerTarget, found
+                        )
+                        for (t in targets) {
+                            if (t.strategy == Strategy.SKIP) {
+                                skipped.add("${t.signature} — ${t.detail}")
+                            }
+                        }
+                        val applicable = targets.filter { it.strategy != Strategy.SKIP }
+                        if (applicable.isEmpty()) return@eachDex
+                        val patchedTargets = ArrayList<Target>()
+                        val bytes = patchDex(
+                            dex, applicable, applied, skipped, patchedTargets
+                        )
+                        if (bytes == null) {
+                            verification.add(
+                                "$entryName FAILED: dex rewrite produced no output for ${apk.name}"
+                            )
+                        } else {
+                            patchedDex[entryName] = bytes
+                            verification.addAll(
+                                verifyDex(entryName, bytes, patchedTargets, tempDir)
+                            )
+                        }
+                    }
+                }
+
+                if (spoofSignature) {
+                    onProgress("Dry run: checking signature spoof in ${apk.name}…")
+                    dryRunSignatureSpoof(
+                        apk, tempDir, pkg, patchedDex, applied, skipped, verification
+                    )
+                }
+
+                if (isBase && (newLabel != null || pkg != null || debuggableBackup)) {
+                    onProgress("Dry run: rewriting manifest…")
+                    try {
+                        val manifest = rewriteManifest(apk, newLabel, pkg, null, stripPairIp = false)
+                        var bytes = manifest.bytes
+                        if (debuggableBackup) {
+                            bytes = ManifestRenamer.setApplicationBooleanFlags(
+                                bytes, debuggable = true, allowBackup = true
+                            )
+                            applied.add("Debuggable + allowBackup would be enabled (AndroidManifest.xml)")
+                        }
+                        if (newLabel != null) {
+                            applied.add("App name would change to \"$newLabel\" (AndroidManifest.xml)")
+                        }
+                        if (pkg != null) {
+                            applied.add("Package ID would change to $pkg (AndroidManifest.xml)")
+                        }
+                        val identity = try {
+                            ManifestRenamer.manifestIdentity(bytes)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        verification.add(
+                            if (identity != null) {
+                                "AndroidManifest.xml ok: rewritten manifest parses " +
+                                    "(package=${identity.packageName})"
+                            } else {
+                                "AndroidManifest.xml FAILED: rewritten manifest does not parse"
+                            }
+                        )
+                    } catch (t: Throwable) {
+                        verification.add(
+                            "AndroidManifest.xml FAILED: manifest rewrite threw ${t.message}"
+                        )
+                    }
+                }
+            }
+
+            for (f in dexWantedAll) {
+                if (f.methodSignature !in found) {
+                    skipped.add("${f.methodSignature} — not found in any dex file")
+                }
+            }
+
+            if (assetWanted.isNotEmpty()) {
+                onProgress("Dry run: rewriting assets…")
+                val assetApplied = ArrayList<String>()
+                val assetSkipped = ArrayList<String>()
+                val assetVerification = ArrayList<String>()
+                for (apk in inputs) {
+                    val here = assetWanted.filter { apkHasEntry(apk, it.assetPath.orEmpty()) }
+                    if (here.isNotEmpty()) {
+                        // Bytes are rewritten in memory and discarded.
+                        patchAssets(apk, here, assetApplied, assetSkipped, assetVerification)
+                    }
+                }
+                for (f in assetWanted) {
+                    if (inputs.none { apkHasEntry(it, f.assetPath.orEmpty()) }) {
+                        assetSkipped.add(
+                            "${f.methodSignature} — asset ${f.assetPath} not found in APK bundle"
+                        )
+                    }
+                }
+                applied.addAll(assetApplied)
+                skipped.addAll(assetSkipped)
+                verification.addAll(assetVerification)
+            }
+
+            DryRunResult(applied, skipped, verification)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Dry-run variant of the signature-spoof block: same rewrite + counting,
+     * but failures become FAILED verification lines instead of throwing.
+     * [patchedDex] carries this APK's already-rewritten dex bytes in/out.
+     */
+    private fun dryRunSignatureSpoof(
+        apk: File,
+        tempDir: File,
+        pkg: String?,
+        patchedDex: MutableMap<String, ByteArray>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>,
+        verification: MutableList<String>
+    ) {
+        val cert = try {
+            CertificateReader.read(apk)
+        } catch (_: Throwable) {
+            null
+        }
+        val targetPkg = pkg ?: try {
+            ManifestRenamer.manifestIdentity(readManifestBytes(apk))?.packageName
+        } catch (_: Throwable) {
+            null
+        }
+        if (cert == null || cert.derBase64.isBlank() || targetPkg.isNullOrBlank()) {
+            skipped.add(
+                "signature spoof (${apk.name}) — could not read the original certificate or package name; toggle skipped"
+            )
+            return
+        }
+        var helperInjected = false
+        var totalSites = 0
+        ZipFile(apk).use { zip ->
+            val entries = zip.entries().asSequence()
+                .filter { !it.isDirectory && isRootDexEntry(it.name) }.toList()
+            for (entry in entries) {
+                val sourceBytes = patchedDex[entry.name]
+                    ?: zip.getInputStream(entry).use { it.readBytes() }
+                val tmp = File(
+                    tempDir,
+                    "dry_spoof_${entry.name.replace('/', '_').replace('\\', '_')}"
+                )
+                tmp.writeBytes(sourceBytes)
+                try {
+                    val head = sourceBytes.copyOfRange(0, minOf(8, sourceBytes.size))
+                    val dex = DexFileFactory.loadDexFile(tmp, dexOpcodes(head))
+                    val result = SignatureSpoofing.rewriteDex(
+                        dex, targetPkg, cert.derBase64, injectHelper = !helperInjected
+                    )
+                    if (result != null) {
+                        patchedDex[entry.name] = result.bytes
+                        totalSites += result.sites
+                        if (result.helperInjected) helperInjected = true
+                        verification.add(
+                            "${entry.name} ok: signature spoof would rewrite ${result.sites} " +
+                                "PackageManager call site(s)" +
+                                if (result.helperInjected) " (+ SignatureSpoofer helper class)" else ""
+                        )
+                        if (result.remainingSites > 0) {
+                            verification.add(
+                                "${entry.name} FAILED: ${result.remainingSites} PackageManager " +
+                                    "signature call site(s) left unrewritten"
+                            )
+                        }
+                    }
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    verification.add(
+                        "${entry.name} FAILED: signature spoof dry run threw ${t.message}"
+                    )
+                } finally {
+                    tmp.delete()
+                }
+            }
+        }
+        if (totalSites > 0) {
+            applied.add(
+                "Signature spoof (dry run): would rewrite $totalSites PackageManager " +
+                    "signature call site(s) in ${apk.name} for $targetPkg"
+            )
+        } else {
+            skipped.add(
+                "signature spoof (${apk.name}) — no PackageManager call sites found"
+            )
+        }
+    }
+
     suspend fun patch(
         context: Context,
         inputApk: File,

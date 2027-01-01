@@ -33,11 +33,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -508,45 +520,275 @@ internal fun ErrorCard(message: String, onDismiss: () -> Unit) {
 
 
 /**
- * Unified before/after diff view for a planned patch: removed lines
+ * Side-by-side before/after diff view for a planned patch: removed lines
  * (before only) are tinted red, added lines (after only) green, and
- * unchanged context lines stay dim. Backed by the pure
- * [patchDiffLines] LCS diff.
+ * unchanged context lines stay dim. Both panes share one horizontal and
+ * one vertical scroll state (synchronized scrolling), line numbers are
+ * shown in a fixed gutter, and [language] drives syntax highlighting.
+ * Backed by the pure [patchDiffLines] LCS diff.
  */
 @Composable
-fun BeforeAfterDiff(before: String, after: String, modifier: Modifier = Modifier) {
+fun BeforeAfterDiff(
+    before: String,
+    after: String,
+    modifier: Modifier = Modifier,
+    language: DiffLanguage = DiffLanguage.SMALI
+) {
     val scheme = MaterialTheme.colorScheme
-    val lines = patchDiffLines(before, after)
+    val lines = remember(before, after) { patchDiffLines(before, after) }
     if (lines.isEmpty()) return
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
+    val hState = rememberScrollState()
+    val vState = rememberScrollState()
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(scheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(vertical = 6.dp)
     ) {
-        lines.forEach { line ->
-            val (prefix, bg, fg) = when (line.kind) {
-                PatchDiffLineKind.ADDED ->
-                    Triple("+", greenColor().copy(alpha = 0.16f), scheme.onSurface)
-                PatchDiffLineKind.REMOVED ->
-                    Triple("−", redColor().copy(alpha = 0.16f), scheme.onSurface)
-                PatchDiffLineKind.UNCHANGED ->
-                    Triple(" ", Color.Transparent, scheme.onSurfaceVariant)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(bg)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                stringResource(R.string.widget_diff_title),
+                color = scheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.5.sp
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = {
+                val unified = lines.joinToString("\n") { line ->
+                    when (line.kind) {
+                        PatchDiffLineKind.ADDED -> "+ ${line.text}"
+                        PatchDiffLineKind.REMOVED -> "- ${line.text}"
+                        PatchDiffLineKind.UNCHANGED -> "  ${line.text}"
+                    }
+                }
+                val copyText = "BEFORE:\n$before\n\nAFTER:\n$after\n\nDIFF:\n$unified"
+                clipboardScope.launch {
+                    clipboard.setClipEntry(
+                        ClipData.newPlainText("ApkPatcher diff", copyText).toClipEntry()
+                    )
+                }
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.widget_diff_copied),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }) {
                 Text(
-                    stringResource(R.string.widget_diff_line, prefix, line.text),
-                    color = fg,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 10.sp
+                    stringResource(R.string.widget_diff_copy),
+                    color = scheme.primary,
+                    fontSize = 10.5.sp
                 )
             }
         }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 280.dp)
+                .verticalScroll(vState)
+        ) {
+            Row(Modifier.padding(bottom = 6.dp)) {
+                DiffPane(
+                    title = stringResource(R.string.widget_diff_before),
+                    lines = lines,
+                    side = DiffSide.BEFORE,
+                    language = language,
+                    hState = hState,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(scheme.outlineVariant.copy(alpha = 0.6f))
+                )
+                DiffPane(
+                    title = stringResource(R.string.widget_diff_after),
+                    lines = lines,
+                    side = DiffSide.AFTER,
+                    language = language,
+                    hState = hState,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+private enum class DiffSide { BEFORE, AFTER }
+
+@Composable
+private fun DiffPane(
+    title: String,
+    lines: List<PatchDiffLine>,
+    side: DiffSide,
+    language: DiffLanguage,
+    hState: ScrollState,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val numberWidth = lines.size.toString().length
+    Column(modifier) {
+        Text(
+            title,
+            color = scheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
+        )
+        Row {
+            // Fixed line-number gutter (does not scroll horizontally).
+            Column(Modifier.padding(top = 2.dp)) {
+                lines.forEachIndexed { index, _ ->
+                    Text(
+                        (index + 1).toString().padStart(numberWidth, ' '),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.sp,
+                        lineHeight = 14.sp,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier
+                            .widthIn(min = 24.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Box(Modifier.horizontalScroll(hState)) {
+                Column {
+                    lines.forEach { line ->
+                        val visible = (side == DiffSide.BEFORE &&
+                            line.kind != PatchDiffLineKind.ADDED) ||
+                            (side == DiffSide.AFTER &&
+                                line.kind != PatchDiffLineKind.REMOVED)
+                        val bg = if (!visible) {
+                            Color.Transparent
+                        } else {
+                            when (line.kind) {
+                                PatchDiffLineKind.ADDED -> greenColor().copy(alpha = 0.16f)
+                                PatchDiffLineKind.REMOVED -> redColor().copy(alpha = 0.16f)
+                                PatchDiffLineKind.UNCHANGED -> Color.Transparent
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .background(bg)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            if (visible) {
+                                Text(
+                                    text = highlightedCodeLine(line.text, language),
+                                    color = when (line.kind) {
+                                        PatchDiffLineKind.UNCHANGED ->
+                                            scheme.onSurfaceVariant
+                                        else -> scheme.onSurface
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Text(
+                                    " ",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val SMALI_TOKEN_REGEX = Regex(
+    """(//.*$)|("(?:\\.|[^"\\])*")|\b([vp]\d+)\b|\b(0x[0-9a-fA-F]+)\b|(L[A-Za-z0-9_/$]*;?)|(:[A-Za-z0-9_]+)"""
+)
+private val JS_TOKEN_REGEX = Regex(
+    """(//.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(function|return|if|else|for|while|do|const|let|var|new|typeof|instanceof|in|of|true|false|null|undefined|this|switch|case|break|continue|try|catch|throw|async|await|yield|class|extends|super|import|export|from)\b|\b(\d[\d_]*)\b"""
+)
+private val LUA_TOKEN_REGEX = Regex(
+    """(--.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(local|function|return|if|then|else|elseif|end|for|while|do|nil|true|false|and|or|not|in|break|repeat|until|goto)\b|\b(\d[\d_]*)\b"""
+)
+private val IL_TOKEN_REGEX = Regex(
+    """(//.*$)|("(?:\\.|[^"\\])*")|\b(0x[0-9a-fA-F]+)\b|\b(-?\d[\d_]*)\b"""
+)
+
+/**
+ * Lightweight token highlighting for diff listings. Group positions in
+ * each regex map to roles: 1 = comment, 2 = string, 3 = keyword/register,
+ * 4 = number, 5 = type, 6 = label. The leading opcode word (smali
+ * mnemonics, IL opcodes) is colored separately from the first token.
+ */
+@Composable
+private fun highlightedCodeLine(
+    text: String,
+    language: DiffLanguage
+): AnnotatedString {
+    val scheme = MaterialTheme.colorScheme
+    val keywordStyle = SpanStyle(color = scheme.primary, fontWeight = FontWeight.SemiBold)
+    val stringStyle = SpanStyle(color = greenColor())
+    val numberStyle = SpanStyle(color = scheme.tertiary)
+    val commentStyle = SpanStyle(color = scheme.onSurfaceVariant, fontStyle = FontStyle.Italic)
+    val registerStyle = SpanStyle(color = scheme.onSurfaceVariant)
+    val typeStyle = SpanStyle(color = scheme.tertiary)
+
+    val regex = when (language) {
+        DiffLanguage.SMALI -> SMALI_TOKEN_REGEX
+        DiffLanguage.JAVASCRIPT -> JS_TOKEN_REGEX
+        DiffLanguage.LUA -> LUA_TOKEN_REGEX
+        DiffLanguage.IL -> IL_TOKEN_REGEX
+    }
+    return buildAnnotatedString {
+        append(text)
+        // Leading opcode/mnemonic word for smali + IL listings.
+        if (language == DiffLanguage.SMALI || language == DiffLanguage.IL) {
+            val trimmed = text.trimStart()
+            val start = text.length - trimmed.length
+            val firstToken = trimmed.takeWhile { !it.isWhitespace() }
+            if (firstToken.isNotEmpty() && !firstToken.startsWith(":") &&
+                !firstToken.startsWith("//") && !firstToken.startsWith("\"") &&
+                !firstToken.startsWith("L") && !firstToken.matches(Regex("[vp]\\d+"))
+            ) {
+                addStyle(keywordStyle, start, start + firstToken.length)
+            }
+        }
+        for (match in regex.findAll(text)) {
+            val groups = match.groupValues
+            fun styleFor(groupIndex: Int): SpanStyle? = when {
+                groupIndex == 1 -> commentStyle
+                groupIndex == 2 -> stringStyle
+                groupIndex == 3 && language == DiffLanguage.SMALI -> registerStyle
+                groupIndex == 3 -> keywordStyle
+                groupIndex == 4 -> numberStyle
+                groupIndex == 5 -> typeStyle
+                groupIndex == 6 -> numberStyle
+                else -> null
+            }
+            for (groupIndex in 1..groups.lastIndex) {
+                val value = groups[groupIndex]
+                if (value.isEmpty()) continue
+                val style = styleFor(groupIndex) ?: continue
+                val range = match.groups[groupIndex]?.range ?: continue
+                // Don't recolor the leading opcode already handled above in
+                // smali/il when a regex group covers it (number at pos 0).
+                addStyle(style, range.first, range.last + 1)
+            }
+            // A comment consumes the rest of the line.
+            if (groups[1].isNotEmpty()) break
+        }
+        // UNCHANGED context stays dim: the plain text is already drawn in
+        // onSurfaceVariant by DiffPane, and token spans on top keep the
+        // structural cues without lifting the dim.
     }
 }

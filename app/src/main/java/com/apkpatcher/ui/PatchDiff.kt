@@ -3,6 +3,18 @@ package com.apkpatcher.ui
 /** Kind of one line in a unified before/after listing. */
 enum class PatchDiffLineKind { ADDED, REMOVED, UNCHANGED }
 
+/** Syntax-highlighting language for diff listings. */
+enum class DiffLanguage { SMALI, JAVASCRIPT, LUA, IL }
+
+/** Maps a PlannedPatch className ("JavaScript", ".NET IL", "Lua", ...) to a diff language. */
+fun diffLanguageForClassName(className: String): DiffLanguage = when {
+    className.contains(".NET", ignoreCase = true) -> DiffLanguage.IL
+    className.contains("Lua", ignoreCase = true) -> DiffLanguage.LUA
+    className.contains("JavaScript", ignoreCase = true) ||
+        className.equals("JS", ignoreCase = true) -> DiffLanguage.JAVASCRIPT
+    else -> DiffLanguage.SMALI
+}
+
 /** One unified-diff line of a patch preview (instruction listing). */
 data class PatchDiffLine(
     val kind: PatchDiffLineKind,

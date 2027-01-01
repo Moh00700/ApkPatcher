@@ -32,6 +32,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -227,6 +229,87 @@ private fun ManifestFlagsCard(
 }
 
 @Composable
+internal fun DryRunResultCard(
+    result: ApkPatcher.DryRunResult?,
+    isDryRunning: Boolean
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            if (isDryRunning || result == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = scheme.primary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Testing patch (dry run) — compiling + verifying in a temp sandbox…",
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
+                    )
+                }
+                return@Column
+            }
+            Text(
+                if (result.success) "Dry run passed" else "Dry run found problems",
+                color = if (result.success) greenColor() else redColor(),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            if (result.applied.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Would apply (${result.applied.size})",
+                    color = scheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                )
+                result.applied.forEach { line ->
+                    Text("• $line", color = scheme.onSurface, fontSize = 11.sp, lineHeight = 15.sp)
+                }
+            }
+            if (result.skipped.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Skipped (${result.skipped.size})",
+                    color = scheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                )
+                result.skipped.forEach { line ->
+                    Text("• $line", color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.sp)
+                }
+            }
+            if (result.verification.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Verifier",
+                    color = scheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                )
+                result.verification.forEach { line ->
+                    Text(
+                        "• $line",
+                        color = if (line.contains("FAILED")) redColor() else scheme.onSurface,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun PatchContent(
     results: List<AnalysisResult>,
     plan: Map<String, ApkPatcher.PlannedPatch>,
@@ -247,6 +330,8 @@ internal fun PatchContent(
     patchStatus: String?,
     patchedApkPath: String?,
     patchReport: ApkPatcher.PatchReport?,
+    isDryRunning: Boolean = false,
+    dryRunResult: ApkPatcher.DryRunResult? = null,
     errorMessage: String?,
     isHistoryView: Boolean,
     onRenameLabelChange: (String) -> Unit,
@@ -265,6 +350,7 @@ internal fun PatchContent(
     onDeleteUserPreset: (String) -> Unit = {},
     onApplyUserPreset: (UserPreset) -> Unit = {},
     onRequestPatch: (List<AnalysisResult>) -> Unit,
+    onRequestDryRun: (List<AnalysisResult>) -> Unit = {},
     onInstall: () -> Unit,
     onShareReport: () -> Unit,
     onExportReport: () -> Unit,
@@ -402,6 +488,9 @@ internal fun PatchContent(
         val serverCount = results.count { it.serverEnforced }
         if (serverCount > 0) {
             item { ServerGateCard(serverCount) }
+        }
+        if (isDryRunning || dryRunResult != null) {
+            item { DryRunResultCard(dryRunResult, isDryRunning) }
         }
         item {
         Spacer(Modifier.height(18.dp))
@@ -1011,7 +1100,8 @@ internal fun PatchContent(
                                     if (expandedDiffSig == r.methodSignature) {
                                         BeforeAfterDiff(
                                             before = planned.before,
-                                            after = planned.after
+                                            after = planned.after,
+                                            language = diffLanguageForClassName(planned.className)
                                         )
                                     }
                                 }
@@ -1102,6 +1192,26 @@ internal fun PatchContent(
                 },
                 fontWeight = FontWeight.Medium,
                 fontSize = 13.5.sp
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { onRequestDryRun(chosen) },
+            enabled = canPatchNow,
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.primary)
+        ) {
+            Text(
+                if (isDryRunning) {
+                    "Testing patch…"
+                } else {
+                    "Test Patch (Dry Run)"
+                },
+                color = if (isDryRunning) scheme.onSurfaceVariant else scheme.primary,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp
             )
         }
         Spacer(Modifier.height(4.dp))
