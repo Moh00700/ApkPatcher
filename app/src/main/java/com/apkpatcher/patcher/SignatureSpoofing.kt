@@ -13,7 +13,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction23x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21t
-import org.jf.dexlib2.builder.instruction.BuilderInstruction22s
+import org.jf.dexlib2.builder.instruction.BuilderInstruction22b
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
@@ -544,7 +544,7 @@ object SignatureSpoofing {
             )
             impl.replaceInstruction(9, BuilderInstruction11x(Opcode.MOVE_RESULT, 4))
             impl.replaceInstruction(10, BuilderInstruction21t(Opcode.IF_NEZ, 4, match))
-            impl.replaceInstruction(11, BuilderInstruction22s(Opcode.ADD_INT_LIT8, 2, 2, 1))
+            impl.replaceInstruction(11, BuilderInstruction22b(Opcode.ADD_INT_LIT8, 2, 2, 1))
             impl.replaceInstruction(12, BuilderInstruction10t(Opcode.GOTO, impl.newLabelForIndex(5)))
             impl.replaceInstruction(13, BuilderInstruction11n(Opcode.CONST_4, 4, 0))
             impl.replaceInstruction(14, BuilderInstruction11x(Opcode.RETURN, 4))

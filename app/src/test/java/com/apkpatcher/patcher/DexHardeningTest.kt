@@ -16,6 +16,7 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction51l
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.ThreeRegisterInstruction
+import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction
 import org.jf.dexlib2.Opcodes
 import org.jf.dexlib2.immutable.ImmutableAnnotation
 import org.jf.dexlib2.immutable.ImmutableClassDef
@@ -1953,12 +1954,12 @@ class DexHardeningTest {
                         if (reg != null) constValues[reg] = lit.narrowLiteral
                     }
                 Opcode.NEW_ARRAY ->
-                    (ins as? ThreeRegisterInstruction)?.let {
+                    (ins as? TwoRegisterInstruction)?.let {
                         if (constValues[it.registerB] == 1) sawSizedArray = true
                     }
                 Opcode.APUT_OBJECT ->
                     (ins as? ThreeRegisterInstruction)?.let {
-                        if (constValues[it.registerB] == 0) sawZeroIndexAput = true
+                        if (constValues[it.registerC] == 0) sawZeroIndexAput = true
                     }
                 else -> {}
             }

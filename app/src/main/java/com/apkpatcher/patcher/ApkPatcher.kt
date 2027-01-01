@@ -3906,7 +3906,8 @@ object ApkPatcher {
         // used as the APUT index into the length-1 array, which throws
         // ArrayIndexOutOfBoundsException at runtime.)
         mutable.addInstruction(BuilderInstruction11n(Opcode.CONST_4, indexReg, 0))
-        mutable.addInstruction(BuilderInstruction23x(Opcode.APUT_OBJECT, arrayReg, indexReg, valueReg))
+        // 23x operand order for aput-object is (value, array, index).
+        mutable.addInstruction(BuilderInstruction23x(Opcode.APUT_OBJECT, valueReg, arrayReg, indexReg))
         mutable.addInstruction(
             BuilderInstruction35c(
                 Opcode.INVOKE_STATIC,
@@ -5452,12 +5453,14 @@ object ApkPatcher {
                     if (narrow != null && reg != null) constValues[reg] = narrow.narrowLiteral
                 }
                 Opcode.NEW_ARRAY -> {
-                    val three = instruction as? ThreeRegisterInstruction
-                    if (three != null && constValues[three.registerB] == 1) sawSizedArray = true
+                    // 22c format: registerA = array, registerB = size.
+                    val two = instruction as? TwoRegisterInstruction
+                    if (two != null && constValues[two.registerB] == 1) sawSizedArray = true
                 }
                 Opcode.APUT_OBJECT -> {
+                    // 23x format: registerA = value, registerB = array, registerC = index.
                     val three = instruction as? ThreeRegisterInstruction
-                    if (three != null && constValues[three.registerB] == 0) sawZeroIndexAput = true
+                    if (three != null && constValues[three.registerC] == 0) sawZeroIndexAput = true
                 }
                 Opcode.INVOKE_STATIC -> {
                     val ref = (instruction as? ReferenceInstruction)?.reference as? MethodReference
