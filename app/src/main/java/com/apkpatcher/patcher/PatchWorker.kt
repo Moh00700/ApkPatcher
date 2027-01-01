@@ -15,7 +15,7 @@ import kotlinx.serialization.Serializable
 data class WorkerPatchResult(
     val archivePath: String,
     val installPaths: List<String>,
-    val report: PatchReport
+    val report: ApkPatcher.PatchReport
 )
 
 /**

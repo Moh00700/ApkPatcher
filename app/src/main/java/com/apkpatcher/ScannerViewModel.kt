@@ -55,14 +55,12 @@ import com.apkpatcher.patcher.ApkPatcher
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.getWorkInfoByIdFlow
 import androidx.work.workDataOf
 import com.apkpatcher.patcher.PatchWorker
 import com.apkpatcher.ui.HistoryOutcomeFilter
 import androidx.paging.PagingSource
 import com.apkpatcher.patcher.WorkerPatchResult
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.takeWhile
 import com.apkpatcher.patcher.DeviceApkSigner
 import com.apkpatcher.patcher.ManifestRenamer
 import com.apkpatcher.ui.AmbientTouchMode
@@ -2609,24 +2607,28 @@ class ScannerViewModel @Inject constructor(
             val thisJob = coroutineContext[Job]
             try {
                 val workManager = WorkManager.getInstance(appContext)
-                workManager.getWorkInfoByIdFlow(workId)
-                    .takeWhile { !it.state.isFinished }
-                    .collect { info ->
-                        if (patchJob === thisJob && patchWorkId == workId &&
-                            info.state == WorkInfo.State.RUNNING
-                        ) {
-                            info.progress.getString(PatchWorker.KEY_PROGRESS)?.let { msg ->
-                                patchStatus.value = msg
-                                ScanForegroundService.setStatus(msg)
-                            }
+                var finished: WorkInfo? = null
+                while (patchJob === thisJob && patchWorkId == workId) {
+                    val info = withContext(Dispatchers.IO) {
+                        workManager.getWorkInfoById(workId).get()
+                    }
+                    if (info.state == WorkInfo.State.RUNNING) {
+                        info.progress.getString(PatchWorker.KEY_PROGRESS)?.let { msg ->
+                            patchStatus.value = msg
+                            ScanForegroundService.setStatus(msg)
                         }
                     }
-                val finished = workManager.getWorkInfoByIdFlow(workId)
-                    .first { it.state.isFinished }
-                if (patchJob === thisJob && patchWorkId == workId) {
-                    when (finished.state) {
+                    if (info.state.isFinished) {
+                        finished = info
+                        break
+                    }
+                    delay(350)
+                }
+                val finishedInfo = finished
+                if (finishedInfo != null && patchJob === thisJob && patchWorkId == workId) {
+                    when (finishedInfo.state) {
                         WorkInfo.State.SUCCEEDED -> {
-                            val resultPath = finished.outputData.getString(
+                            val resultPath = finishedInfo.outputData.getString(
                                 PatchWorker.KEY_RESULT_PATH
                             )
                             val resultFile = resultPath?.let { File(it) }
@@ -2669,7 +2671,7 @@ class ScannerViewModel @Inject constructor(
                             setError(
                                 AppErrors.fromThrowable(
                                     IllegalStateException(
-                                        finished.outputData.getString(PatchWorker.KEY_ERROR)
+                                        finishedInfo.outputData.getString(PatchWorker.KEY_ERROR)
                                             ?: "Patch failed"
                                     ),
                                     AppErrors.Kind.PATCH

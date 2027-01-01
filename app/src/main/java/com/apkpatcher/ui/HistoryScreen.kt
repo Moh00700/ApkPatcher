@@ -1,4 +1,6 @@
 package com.apkpatcher.ui
+
+import androidx.compose.ui.platform.LocalContext
 import com.apkpatcher.ui.theme.JetBrainsMonoFontFamily
 
 import androidx.compose.foundation.BorderStroke
@@ -48,7 +50,6 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingSource
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -111,15 +112,16 @@ fun HistoryContent(
     var pendingDelete by remember { mutableStateOf<ScanRecord?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val historyScope = rememberCoroutineScope()
+    val historyContext = LocalContext.current
     fun swipeDelete(rec: ScanRecord) {
         pendingDelete?.let { previous ->
             if (previous.id != rec.id) onDelete(previous.id)
         }
         pendingDelete = rec
-        val deletedMsg = stringResource(
+        val deletedMsg = historyContext.getString(
             R.string.history_deleted_snackbar, rec.appLabel ?: rec.fileName
         )
-        val undoLabel = stringResource(R.string.action_undo)
+        val undoLabel = historyContext.getString(R.string.action_undo)
         historyScope.launch {
             val result = snackbarHostState.showSnackbar(
                 message = deletedMsg,
@@ -279,7 +281,10 @@ fun HistoryContent(
                                 )
                             }
                         }
-                        items(pagingItems, key = { it.id }) { index ->
+                        items(
+                            count = pagingItems.itemCount,
+                            key = { index -> pagingItems.peek(index)?.id ?: index }
+                        ) { index ->
                             val rec = pagingItems.peek(index)
                             if (rec != null && rec.id != pendingDelete?.id) {
                             HistoryRow(

@@ -53,20 +53,6 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/**
- * Small hand-drawn stroke icons (no icon-font dependency). Coordinates are
- * fractions of the canvas size so they scale cleanly.
- */
-
-private fun DrawScope.stroke(widthFraction: Float = 0.09f): Stroke =
-    Stroke(
-        width = size.minDimension * widthFraction,
-        cap = StrokeCap.Round,
-        join = StrokeJoin.Round
-    )
-
-private fun DrawScope.fx(fraction: Float) = size.width * fraction
-private fun DrawScope.fy(fraction: Float) = size.height * fraction
 
 
 private data class AmbientParticle(

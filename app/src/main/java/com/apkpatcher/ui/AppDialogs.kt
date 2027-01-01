@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -114,9 +115,7 @@ internal fun DiffSection(title: String, color: Color, lines: List<String>) {
     Spacer(Modifier.height(8.dp))
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SplitPickerDialog(
     splits: List<com.apkpatcher.util.SplitChoice>,

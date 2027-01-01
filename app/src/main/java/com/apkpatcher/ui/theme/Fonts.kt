@@ -44,7 +44,7 @@ private val ManropeFontFamily = FontFamily(
     Font(R.font.manrope_variable, FontWeight.ExtraBold)
 )
 
-private val AppTypography: Typography = Typography().let { base ->
+internal val AppTypography: Typography = Typography().let { base ->
     Typography(
         displayLarge = base.displayLarge.copy(fontFamily = SpaceGroteskFontFamily),
         displayMedium = base.displayMedium.copy(fontFamily = SpaceGroteskFontFamily),

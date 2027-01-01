@@ -71,7 +71,7 @@ internal val LocalIsDarkTheme = staticCompositionLocalOf<Boolean?> { null }
 @Composable
 internal fun isDarkTheme(): Boolean =
     LocalIsDarkTheme.current
-        ?: MaterialTheme.colorScheme.background.luminance() <= 0.45f
+        ?: (MaterialTheme.colorScheme.background.luminance() <= 0.45f)
 
 /** True when the currently applied scheme is one of the light variants. */
 @Composable

@@ -20,7 +20,7 @@ internal fun historyRecordMatches(record: ScanRecord, query: String): Boolean {
 }
 
 /** Outcome filters for the history list. */
-internal enum class HistoryOutcomeFilter { ALL, PATCHABLE, ROOT_GATES }
+enum class HistoryOutcomeFilter { ALL, PATCHABLE, ROOT_GATES }
 
 /** True when [record]'s scan outcome matches [filter]. */
 internal fun historyRecordMatchesOutcome(
