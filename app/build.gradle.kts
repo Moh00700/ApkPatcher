@@ -65,11 +65,14 @@ tasks.configureEach {
 }
 
 configurations.configureEach {
-    // apksig pulls full Guava, whose listenablefuture
-    // "9999.0-empty-to-avoid-conflict-with-guava" placeholder would win
-    // newest-version resolution and shadow the real ListenableFuture
-    // classes WorkManager needs at compile and runtime. Force the real jar.
-    resolutionStrategy.force("com.google.guava:listenablefuture:1.0")
+    // apksig pulls full Guava; Guava's own jar already contains
+    // ListenableFuture, but its transitive listenablefuture module is the
+    // empty "9999.0-empty-to-avoid-conflict-with-guava" placeholder, which
+    // wins newest-version resolution and shadows the real class (compile
+    // "cannot access ListenableFuture"; forcing 1.0 instead duplicates the
+    // class at packaging). Exclude the module entirely and let Guava's
+    // jar provide the class at compile and runtime.
+    exclude(group = "com.google.guava", module = "listenablefuture")
 }
 
 android {
@@ -157,7 +160,6 @@ dependencies {
     implementation(libs.androidx.room.paging)
     implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.work.runtime.ktx)
-    implementation(libs.androidx.listenablefuture)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
