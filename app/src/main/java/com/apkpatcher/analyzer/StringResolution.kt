@@ -73,7 +73,7 @@ internal fun intConstBefore(
         val ins = instructions[j]
         if (ins is OneRegisterInstruction && ins.registerA == reg) {
             return when (ins.opcode) {
-                Opcode.CONST_4, Opcode.CONST_8, Opcode.CONST_16 ->
+                Opcode.CONST_4, Opcode.CONST_16, Opcode.CONST ->
                     (ins as? NarrowLiteralInstruction)?.narrowLiteral
                 else -> null
             }

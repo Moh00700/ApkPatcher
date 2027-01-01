@@ -5448,7 +5448,8 @@ object ApkPatcher {
             when (instruction.opcode) {
                 Opcode.CONST_4, Opcode.CONST_16 -> {
                     val narrow = instruction as? NarrowLiteralInstruction
-                    if (narrow != null) constValues[narrow.registerA] = narrow.narrowLiteral
+                    val reg = (instruction as? OneRegisterInstruction)?.registerA
+                    if (narrow != null && reg != null) constValues[reg] = narrow.narrowLiteral
                 }
                 Opcode.NEW_ARRAY -> {
                     val three = instruction as? ThreeRegisterInstruction

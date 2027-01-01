@@ -1947,7 +1947,11 @@ class DexHardeningTest {
         for (ins in instructions) {
             when (ins.opcode) {
                 Opcode.CONST_4, Opcode.CONST_16 ->
-                    (ins as? NarrowLiteralInstruction)?.let { constValues[it.registerA] = it.narrowLiteral }
+                    (ins as? NarrowLiteralInstruction)?.let { lit ->
+                        val reg =
+                            (ins as? org.jf.dexlib2.iface.instruction.OneRegisterInstruction)?.registerA
+                        if (reg != null) constValues[reg] = lit.narrowLiteral
+                    }
                 Opcode.NEW_ARRAY ->
                     (ins as? ThreeRegisterInstruction)?.let {
                         if (constValues[it.registerB] == 1) sawSizedArray = true
