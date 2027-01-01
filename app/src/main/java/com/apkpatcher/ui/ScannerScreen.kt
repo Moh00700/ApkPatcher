@@ -1021,9 +1021,15 @@ private fun CompactHeader(title: String) {
 fun SectionLabel(text: String) {
     Text(
         text.uppercase(Locale.getDefault()),
-        modifier = Modifier.semantics { heading() },
+        modifier = Modifier
+            .semantics { heading() }
+            .padding(vertical = 3.dp),
         color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, letterSpacing = 0.12.em)
+        style = MaterialTheme.typography.labelLarge.copy(
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            letterSpacing = 0.14.em
+        )
     )
 }
 

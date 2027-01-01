@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -234,6 +235,104 @@ private fun BatchQueueCard(
     }
 }
 
+/**
+ * Compact dashboard identity and primary action. Kept separate from ImportCard
+ * so the existing import flows and accessibility labels remain unchanged.
+ */
+@Composable
+private fun DashboardWelcomeCard(
+    hasCurrent: Boolean,
+    isScanning: Boolean,
+    isImporting: Boolean,
+    onPickApk: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val busy = isScanning || isImporting
+    val status = when {
+        isScanning -> "ANALYSIS IN PROGRESS"
+        isImporting -> "IMPORTING PACKAGE"
+        hasCurrent -> "WORKSPACE READY"
+        else -> "ANDROID PACKAGE WORKSPACE"
+    }
+    androidx.compose.material3.Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = scheme.surface
+        ),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.8f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            scheme.primary.copy(alpha = 0.17f),
+                            scheme.tertiary.copy(alpha = 0.09f),
+                            scheme.surface
+                        )
+                    )
+                )
+                .padding(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(scheme.primary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("APK", color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        status,
+                        color = scheme.primary,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.35.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (busy) {
+                        Spacer(Modifier.width(10.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.8.dp,
+                            color = scheme.primary
+                        )
+                    }
+                }
+                Text(
+                    "Your APK.\nYour control.",
+                    color = scheme.onSurface,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        lineHeight = 34.sp
+                    )
+                )
+                Text(
+                    "Inspect packages, understand their structure, and apply carefully reviewed changes.",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+                androidx.compose.material3.Button(
+                    onClick = onPickApk,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 18.dp, vertical = 11.dp
+                    )
+                ) {
+                    Text(if (busy) "Please wait…" else "Select APK", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun StartContent(
     targetName: String?,
@@ -313,6 +412,15 @@ internal fun StartContent(
             }
             Spacer(Modifier.height(16.dp))
             }
+        }
+        item {
+            DashboardWelcomeCard(
+                hasCurrent = hasCurrent,
+                isScanning = isScanning,
+                isImporting = isImporting,
+                onPickApk = onPickApk
+            )
+            Spacer(Modifier.height(14.dp))
         }
         item {
         ImportCard(
