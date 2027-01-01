@@ -4015,6 +4015,15 @@ object ApkAnalyzer {
             candidate.installerSpoof -> AnalysisResult.Type.INSTALL_SOURCE
             candidate.signatureHash -> AnalysisResult.Type.TAMPER_CHECK
             candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
+            // A direct paywall-SDK call is the most specific billing
+            // evidence and wins over the generic root fallback: a boolean
+            // app method that invokes Stripe/RevenueCat/Adapty etc. is a
+            // BILLING_GATE even when it is also the dominant root
+            // candidate (isRoot) — otherwise the root fallback would hide
+            // the paywall diagnosis.
+            candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
+            candidate.revenueCatTouch -> AnalysisResult.Type.BILLING_GATE
+            candidate.adaptyTouch -> AnalysisResult.Type.BILLING_GATE
             isRoot -> AnalysisResult.Type.ROOT_GATE
             candidate.delegateGate || candidate.annotationGate || candidate.lazyGate -> AnalysisResult.Type.PREMIUM_CHECK
             candidate.promotedGetter -> AnalysisResult.Type.PROMOTED_CONTENT
@@ -4033,7 +4042,6 @@ object ApkAnalyzer {
             candidate.jsonDefaultFlip -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.dtoDefaultFlip -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.featureFlagSdk -> AnalysisResult.Type.BILLING_GATE
-            candidate.billingTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.licenseTouch -> AnalysisResult.Type.LICENSE_GATE
             candidate.dataStoreTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
             candidate.prefTouch && candidate.stringHit -> AnalysisResult.Type.PREF_GATE
@@ -4050,8 +4058,6 @@ object ApkAnalyzer {
             body.hasConstFalse && body.hasReturn -> AnalysisResult.Type.FLAG_TOGGLE
             body.hasObfuscation && !body.hasConstTrue -> AnalysisResult.Type.OBSCURED_LOGIC
             body.hasBranch -> AnalysisResult.Type.BRANCH_GATE
-            candidate.revenueCatTouch -> AnalysisResult.Type.BILLING_GATE
-            candidate.adaptyTouch -> AnalysisResult.Type.BILLING_GATE
             candidate.reactiveFlip -> AnalysisResult.Type.FLAG_TOGGLE
             candidate.reactiveAccessor -> AnalysisResult.Type.PREMIUM_CHECK
             else -> AnalysisResult.Type.PREMIUM_CHECK
