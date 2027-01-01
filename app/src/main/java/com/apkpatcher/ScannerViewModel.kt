@@ -159,7 +159,7 @@ data class InstalledAppItem(
 @HiltViewModel
 class ScannerViewModel @Inject constructor(
     private val historyDao: ScanHistoryDao,
-    @ApplicationContext private val appContext: Context
+    @param:ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     val results = mutableStateListOf<AnalysisResult>()

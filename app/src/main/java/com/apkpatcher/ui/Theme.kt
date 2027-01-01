@@ -120,7 +120,7 @@ internal fun limeColor(): Color = if (isLightSemanticScheme()) LimeLight else Li
 internal fun contrastingContentColor(container: Color): Color =
     if (container.luminance() > 0.35f) Color(0xFF1E1B2E) else Color.White
 
-enum class ThemeMode(@StringRes val labelRes: Int) {
+enum class ThemeMode(@param:StringRes val labelRes: Int) {
     CLASSIC(R.string.theme_classic),
     GLASS(R.string.theme_glass),
     FROST(R.string.theme_frost),
@@ -154,7 +154,7 @@ fun ThemeMode.displayName(): String = when (this) {
     ThemeMode.DRACULA -> "Dracula"
 }
 
-enum class ThemeStyle(@StringRes val labelRes: Int) {
+enum class ThemeStyle(@param:StringRes val labelRes: Int) {
     DARK(R.string.theme_style_dark),
     LIGHT(R.string.theme_style_light),
     SYSTEM(R.string.theme_style_system)

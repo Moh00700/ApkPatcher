@@ -9,7 +9,7 @@ import com.apkpatcher.R
  * One effect is active at a time; [SEASONAL] resolves to a concrete effect
  * by date via [seasonalEffectFor].
  */
-enum class BackgroundEffect(val label: String, @StringRes val labelRes: Int) {
+enum class BackgroundEffect(val label: String, @param:StringRes val labelRes: Int) {
     CONFETTI("Confetti", R.string.effect_confetti),
     SNOW("Snowfall", R.string.effect_snow),
     RAIN("Rain", R.string.effect_rain),
@@ -32,7 +32,7 @@ enum class BackgroundEffect(val label: String, @StringRes val labelRes: Int) {
 }
 
 /** How the ambient canvas reacts to touches on the root surface. */
-enum class AmbientTouchMode(val label: String, @StringRes val labelRes: Int) {
+enum class AmbientTouchMode(val label: String, @param:StringRes val labelRes: Int) {
     /** Draw glowing tethers from nearby nodes to the finger. */
     GRAB("Grab", R.string.touch_mode_grab),
     /** Smoothly push particles radially away while touched. */
