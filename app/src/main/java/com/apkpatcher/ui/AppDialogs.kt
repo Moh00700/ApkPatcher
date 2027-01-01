@@ -12,6 +12,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -421,6 +423,7 @@ private fun DiffSection(title: String, color: Color, lines: List<String>) {
     Spacer(Modifier.height(8.dp))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryRow(
     rec: ScanRecord,
@@ -503,9 +506,12 @@ private fun HistoryRow(
                 )
             }
         }
-            Row(
+            // FlowRow: actions wrap onto a second end-aligned line on
+            // narrow phones (320-360dp) instead of clipping off-card.
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 TextButton(onClick = onDiffCurrent) {
                     Text(
@@ -1641,7 +1647,7 @@ private fun AboutRow(
             Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.5.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.width(8.dp))
-        Text("›", color = scheme.onSurfaceVariant, fontSize = 22.sp)
+        DisclosureIcon(color = scheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
     }
 }
 

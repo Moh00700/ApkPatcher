@@ -14,6 +14,7 @@ class SelectionLogicTest {
         risky: Boolean = false,
         autoSelect: Boolean = false,
         serverEnforced: Boolean = false,
+        patchable: Boolean = false,
         type: AnalysisResult.Type = AnalysisResult.Type.FLAG_TOGGLE
     ): AnalysisResult =
         AnalysisResult(
@@ -26,7 +27,8 @@ class SelectionLogicTest {
             methodSignature = "Ltest/State;->$name()Z",
             risky = risky,
             autoSelect = autoSelect,
-            serverEnforced = serverEnforced
+            serverEnforced = serverEnforced,
+            patchable = patchable
         )
 
     @Test
@@ -69,6 +71,31 @@ class SelectionLogicTest {
     @Test
     fun emptyGroupToggleIsHarmlessOnTarget() {
         assertEquals(true, groupToggleTarget(emptyList()) { false })
+    }
+
+    @Test
+    fun quickPatchPrefersRunnableSelectionIncludingExplicitRisky() {
+        val normal = finding("isPremium", patchable = true)
+        val risky = finding("isSubscribed", patchable = true, risky = true)
+        val manual = finding("getDiscount")
+        val chosen = quickPatchFindings(listOf(normal, risky, manual), profile = null) {
+            it == normal || it == risky || it == manual
+        }
+        // Selection wins as-is; manual-only findings are never runnable.
+        assertEquals(listOf(normal, risky), chosen)
+    }
+
+    @Test
+    fun quickPatchFallsBackToRecommendedSkippingRiskyAndManual() {
+        val normal = finding("isPremium", patchable = true)
+        val risky = finding("isSubscribed", patchable = true, risky = true)
+        val manual = finding("getDiscount")
+        val chosen = quickPatchFindings(listOf(normal, risky, manual), profile = null) { false }
+        assertEquals(listOf(normal), chosen)
+        assertEquals(
+            emptyList<AnalysisResult>(),
+            quickPatchFindings(listOf(risky, manual), profile = null) { false }
+        )
     }
 
     @Test

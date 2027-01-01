@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -57,28 +59,55 @@ internal fun BottomNav(
     onHeightChanged: ((Int) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    // il2patch floating pill bar: 28dp corners over the card2 surface
-    // (translucent for Glass/Frost, so the gradient page shows through).
+    // Floating frosted-glass pill bar: 28dp corners, layered as
+    // (1) a vertical gradient scrim that fades the scrolling page into
+    // the bar, (2) a translucent pill surface so particles/gradient
+    // show through softly, and (3) a top highlight sheen + hairline
+    // border. The system navigation-bar inset is applied here (the
+    // Scaffold excludes the bottom inset, see ScannerScreen), and the
+    // whole bar reports its measured height (scrim + pill + insets)
+    // so callers reserve exactly that much, never a fixed guess.
     val barShape = RoundedCornerShape(28.dp)
     val density = LocalDensity.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            // No navigationBarsPadding here: the Scaffold content padding
-            // already insets the whole screen by the system-bar height, so
-            // adding it again floated the pill a full bar-height too high
-            // with an empty strip underneath.
-            .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp)
             .onGloballyPositioned { coords ->
                 onHeightChanged?.invoke(with(density) { coords.size.height.toDp().value.toInt() })
             }
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
     ) {
+        // Layer 1: gradient scrim behind/above the pill. Taller than
+        // the pill, so its transparent head fades content scrolling
+        // underneath instead of a hard edge.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(80.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            scheme.surfaceVariant.copy(alpha = 0.35f),
+                            scheme.surfaceVariant.copy(alpha = 0.62f)
+                        )
+                    )
+                )
+        )
+        // Layers 2+3: translucent pill with an inner top highlight.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .clip(barShape)
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(barShape)
-                .background(scheme.surfaceVariant)
-                .border(1.dp, scheme.outline, barShape)
+                .background(scheme.surfaceVariant.copy(alpha = 0.78f))
+                .border(1.dp, scheme.outline.copy(alpha = 0.65f), barShape)
                 .padding(horizontal = 6.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -118,6 +147,22 @@ internal fun BottomNav(
                 label = stringResource(R.string.nav_settings),
                 onClick = onSettings
             ) { color -> Icon(painterResource(R.drawable.ic_nav_settings), contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) }
+        }
+        // Layer 3 sheen: does not take part in layout measurement of
+        // the pill beyond matching its bounds, and never intercepts
+        // touches (no clickable), so tab taps pass to the items below.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.10f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
         }
     }
 }

@@ -24,6 +24,23 @@ internal fun isAutoPatchable(r: AnalysisResult, profile: AppProfile?): Boolean =
     )
 
 /**
+ * Targets for the one-tap "Quick Patch (Recommended)" action: the
+ * currently selected auto-patchable findings when there are any
+ * (risky ones included only if the user explicitly selected them),
+ * otherwise the recommended fallback: every auto-patchable,
+ * non-risky finding. Manual-only findings never appear.
+ */
+internal fun quickPatchFindings(
+    results: List<AnalysisResult>,
+    profile: AppProfile?,
+    isSelected: (AnalysisResult) -> Boolean
+): List<AnalysisResult> {
+    val chosen = results.filter { isSelected(it) && isAutoPatchable(it, profile) }
+    if (chosen.isNotEmpty()) return chosen
+    return results.filter { isAutoPatchable(it, profile) && !it.risky }
+}
+
+/**
  * Extracts the `` `code` `` segments from a manual-patch step sentence, for
  * copying the actual command instead of the whole prose step. Returns an
  * empty list when the step contains no backtick-quoted segment.

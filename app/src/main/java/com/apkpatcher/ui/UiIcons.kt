@@ -3,6 +3,7 @@ package com.apkpatcher.ui
 import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
+import com.apkpatcher.R
 import com.apkpatcher.ui.particles.CircuitField
 import com.apkpatcher.ui.particles.ConstellationField
 import com.apkpatcher.ui.particles.SparkBurst
@@ -276,51 +279,62 @@ fun PaletteIcon(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 fun RefreshIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(22.dp)) {
-        drawArc(
-            color = color,
-            startAngle = -60f,
-            sweepAngle = 280f,
-            useCenter = false,
-            topLeft = Offset(fx(0.22f), fy(0.20f)),
-            size = Size(fx(0.56f), fy(0.56f)),
-            style = stroke(0.10f)
-        )
-        val head = Path().apply {
-            moveTo(fx(0.20f), fy(0.13f))
-            lineTo(fx(0.36f), fy(0.16f))
-            lineTo(fx(0.30f), fy(0.32f))
-            close()
-        }
-        drawPath(head, color)
-    }
+    Icon(
+        painter = painterResource(R.drawable.ic_refresh),
+        contentDescription = null,
+        tint = color,
+        modifier = modifier.size(22.dp)
+    )
 }
 
 @Composable
 fun CloseIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(22.dp)) {
-        val w = size.minDimension * 0.10f
-        drawLine(color, Offset(fx(0.28f), fy(0.28f)), Offset(fx(0.72f), fy(0.72f)), strokeWidth = w, cap = StrokeCap.Round)
-        drawLine(color, Offset(fx(0.72f), fy(0.28f)), Offset(fx(0.28f), fy(0.72f)), strokeWidth = w, cap = StrokeCap.Round)
-    }
+    Icon(
+        painter = painterResource(R.drawable.ic_close),
+        contentDescription = null,
+        tint = color,
+        modifier = modifier.size(22.dp)
+    )
 }
 
 @Composable
 fun ChevronIcon(color: Color, modifier: Modifier = Modifier, expanded: Boolean = false) {
-    Canvas(modifier.size(22.dp)) {
-        val path = Path().apply {
-            if (expanded) {
-                moveTo(fx(0.28f), fy(0.38f))
-                lineTo(fx(0.50f), fy(0.62f))
-                lineTo(fx(0.72f), fy(0.38f))
-            } else {
-                moveTo(fx(0.38f), fy(0.28f))
-                lineTo(fx(0.62f), fy(0.50f))
-                lineTo(fx(0.38f), fy(0.72f))
-            }
-        }
-        drawPath(path, color, style = stroke(0.10f))
-    }
+    Icon(
+        painter = painterResource(
+            if (expanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right
+        ),
+        contentDescription = null,
+        tint = color,
+        modifier = modifier.size(22.dp)
+    )
+}
+
+/**
+ * Expand/collapse affordance for card headers: up chevron while expanded,
+ * down chevron while collapsed. Vector drawable (ic_chevron_up/down),
+ * replacing the old raw text triangle glyphs.
+ */
+@Composable
+fun ExpandCollapseIcon(expanded: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Icon(
+        painter = painterResource(
+            if (expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down
+        ),
+        contentDescription = null,
+        tint = color,
+        modifier = modifier.size(18.dp)
+    )
+}
+
+/** Right-pointing disclosure chevron for settings/about rows. */
+@Composable
+fun DisclosureIcon(color: Color, modifier: Modifier = Modifier) {
+    Icon(
+        painter = painterResource(R.drawable.ic_chevron_right),
+        contentDescription = null,
+        tint = color,
+        modifier = modifier.size(20.dp)
+    )
 }
 
 @Composable

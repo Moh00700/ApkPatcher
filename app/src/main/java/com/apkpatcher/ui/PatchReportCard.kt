@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -99,13 +102,15 @@ fun PatchReportCard(
                     fontSize = 11.sp
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (expanded) "▲" else "▼", color = goldColor(), fontSize = 11.sp)
+                ExpandCollapseIcon(expanded = expanded, color = goldColor(), modifier = Modifier.size(16.dp))
             }
 
             if (expanded) {
                 Spacer(Modifier.height(6.dp))
+                // Horizontally scrollable on narrow phones: four text
+                // actions never clip at 320-360dp, they scroll instead.
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

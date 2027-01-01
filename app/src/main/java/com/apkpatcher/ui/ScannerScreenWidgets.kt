@@ -64,7 +64,7 @@ import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.EngineWorkflow
 
 /**
- * Trailing clear (✕) control for search fields. Returns null when the field
+ * Trailing clear (close icon) control for search fields. Returns null when the field
  * is empty, so OutlinedTextField shows no trailing icon until text is typed.
  */
 @Composable

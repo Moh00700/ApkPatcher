@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -242,6 +244,7 @@ internal fun ResultsContent(
     onCancelScan: () -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
     onOpenPatch: () -> Unit,
+    onQuickPatch: () -> Unit = {},
     onCustomRvaPatch: ((AnalysisResult, String, String) -> Unit)? = null,
     onReset: () -> Unit,
     onDismissError: () -> Unit
@@ -299,10 +302,17 @@ internal fun ResultsContent(
         }
     }
     val showFindings = hasScanned || isScanning || isHistoryView
+    // One-tap Quick Patch chip: shown once a scan completes and there is
+    // something runnable (current selection) or recommendable.
+    val quickPatchCount = remember(results, profile, selectedFindings, selectedRunnable) {
+        if (selectedRunnable) selectedCount else results.count { isAutoPatchable(it, profile) && !it.risky }
+    }
+    val showQuickPatch = hasScanned && !isHistoryView && !isScanning && quickPatchCount > 0
 
     // Index of the search/filter/findings header item in the LazyColumn:
     // 0 = scan action card, then the conditional notice items above it.
     val findingsHeaderIndex = 1 +
+        (if (showQuickPatch) 1 else 0) +
         (if (isImporting || hasApp) 1 else 0) +
         (if (errorMessage != null) 1 else 0) +
         (if (isHistoryView) 1 else 0) +
@@ -345,6 +355,11 @@ internal fun ResultsContent(
             onScan = onScan,
             onCancelScan = onCancelScan
         )
+        }
+        if (showQuickPatch) {
+            item {
+                QuickPatchChip(count = quickPatchCount, onClick = onQuickPatch)
+            }
         }
         if (isImporting) {
             item {
@@ -775,6 +790,49 @@ internal fun InstallSourceCard(
     }
 }
 
+/**
+ * Full-width one-tap "Quick Patch (Recommended)" chip shown after a
+ * scan completes. Tapping runs the ScannerScreen quick-patch action
+ * (selected runnable findings, or the recommended fallback) through
+ * the normal summary confirmation.
+ */
+@Composable
+private fun QuickPatchChip(count: Int, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(50.dp))
+            .background(scheme.primary.copy(alpha = 0.14f))
+            .border(1.dp, scheme.primary.copy(alpha = 0.45f), RoundedCornerShape(50.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SparklesIcon(color = scheme.primary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            stringResource(R.string.scan_quick_patch_chip),
+            color = scheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (count > 0) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(R.string.scan_quick_patch_count, count),
+                color = scheme.primary,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResultCard(
     r: AnalysisResult,
@@ -797,43 +855,50 @@ private fun ResultCard(
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TypeBadge(r.type, color)
-                if (r.thirdParty) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(orangeColor().copy(alpha = 0.18f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            stringResource(R.string.scan_third_party_manual),
-                            color = orangeColor(),
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 10.5.sp,
-                            letterSpacing = 0.4.sp
-                        )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                // FlowRow: on narrow phones (320-360dp) the extra badges
+                // wrap under the type badge instead of squeezing/clipping
+                // the confidence pill at the end of the row.
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TypeBadge(r.type, color)
+                    if (r.thirdParty) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(orangeColor().copy(alpha = 0.18f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                stringResource(R.string.scan_third_party_manual),
+                                color = orangeColor(),
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.4.sp
+                            )
+                        }
+                    }
+                    if (r.serverEnforced) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(blueColor().copy(alpha = 0.18f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                stringResource(R.string.scan_server_check),
+                                color = blueColor(),
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.4.sp
+                            )
+                        }
                     }
                 }
-                if (r.serverEnforced) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(blueColor().copy(alpha = 0.18f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            stringResource(R.string.scan_server_check),
-                            color = blueColor(),
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 10.5.sp,
-                            letterSpacing = 0.4.sp
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50.dp))
@@ -940,7 +1005,7 @@ private fun ResultCard(
                     fontSize = 12.5.sp
                 )
                 Spacer(Modifier.weight(1f))
-                Text(if (expanded) "▲" else "▼", color = color, fontSize = 11.sp)
+                ExpandCollapseIcon(expanded = expanded, color = color, modifier = Modifier.size(16.dp))
             }
 
             if (expanded) {

@@ -46,6 +46,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -211,6 +214,7 @@ internal fun StartContent(
 ) {
     var showInstalledPicker by rememberSaveable { mutableStateOf(false) }
     var showSplitPicker by rememberSaveable { mutableStateOf(false) }
+    var showCapabilityMatrix by rememberSaveable { mutableStateOf(false) }
     val hasCurrent = targetName != null || appInfo != null || results.isNotEmpty() ||
         isImporting || isScanning || isHistoryView
     LazyColumn(
@@ -358,9 +362,12 @@ internal fun StartContent(
         Spacer(Modifier.height(22.dp))
         SectionLabel("What it does")
         Spacer(Modifier.height(10.dp))
-        CapabilitiesCard()
+        CapabilitiesCard(onOpenMatrix = { showCapabilityMatrix = true })
         Spacer(Modifier.height(24.dp))
         }
+    }
+    if (showCapabilityMatrix) {
+        CapabilityMatrixDialog(onDismiss = { showCapabilityMatrix = false })
     }
     if (showSplitPicker) {
         SplitPickerDialog(
@@ -843,7 +850,7 @@ private fun LoadedAppInfoCard(
 }
 
 @Composable
-private fun CapabilitiesCard() {
+private fun CapabilitiesCard(onOpenMatrix: () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -856,7 +863,12 @@ private fun CapabilitiesCard() {
                 SearchIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
-            CapabilityRow("Many app types", "Android, React Native, Unity, Flutter, .NET and more. Full matrix in Settings.", tealColor()) {
+            CapabilityRow(
+                "Many app types",
+                "Android, React Native, Unity, Flutter, .NET and more. Tap to open the full capability matrix.",
+                tealColor(),
+                onClick = onOpenMatrix
+            ) {
                 GearIcon(color = it, modifier = Modifier.size(22.dp))
             }
             CapabilityDivider()
@@ -876,12 +888,18 @@ private fun CapabilityRow(
     title: String,
     subtitle: String,
     accent: Color,
+    onClick: (() -> Unit)? = null,
     icon: @Composable (Color) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    var rowModifier = Modifier.fillMaxWidth()
+    if (onClick != null) {
+        rowModifier = rowModifier
+            .semantics { role = Role.Button }
+            .clickable { onClick() }
+    }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = rowModifier
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -912,6 +930,10 @@ private fun CapabilityRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (onClick != null) {
+            Spacer(Modifier.width(8.dp))
+            DisclosureIcon(color = accent, modifier = Modifier.size(20.dp))
         }
     }
 }

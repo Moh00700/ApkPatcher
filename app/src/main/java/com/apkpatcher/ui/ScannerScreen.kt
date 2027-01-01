@@ -24,6 +24,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -293,6 +295,20 @@ fun ScannerScreen(
         }
     }
 
+    // One-tap "Quick Patch (Recommended)" from the scan results: patch
+    // the current selection when it is runnable, otherwise fall back to
+    // the recommended auto-patchable findings (selecting them first so
+    // the Patch tab reflects what is about to run). Still goes through
+    // requestPatch's summary confirmation.
+    val quickPatch: () -> Unit = {
+        val targets = quickPatchFindings(results, profile) { isChosen(it) }
+        targets.filterNot { isChosen(it) }.forEach { selected[it.methodSignature] = true }
+        if (targets.isNotEmpty()) {
+            appHaptics(AppHaptic.CONFIRM)
+            requestPatch(targets)
+        }
+    }
+
     // Custom RVA patch: wraps the finding in a synthetic elf-rva asset
     // finding and runs it through the normal request-patch flow (tamper
     // confirmation, repack and signing included).
@@ -422,11 +438,12 @@ fun ScannerScreen(
         LocalWindowInfo.current.containerSize.width.toDp()
     }
     val isExpanded = windowWidth >= 600.dp
-    // Measured phone-nav height + breathing room replaces the old fixed
-    // 100dp reserve. Scaffold's content padding already includes the system
-    // nav-bar inset, so adding it here would reserve it twice.
-    var navHeightDp by remember { mutableIntStateOf(100) }
-    val bottomReserveDp = if (!isExpanded) navHeightDp + 10 else 0
+    // Measured phone-nav height (reported by BottomNav via
+    // onHeightChanged, scrim + pill + navigation-bar inset included)
+    // plus breathing room. No fixed guess: 0 until the first measure,
+    // then exactly what the bar occupies.
+    var navHeightDp by remember { mutableIntStateOf(0) }
+    val bottomReserveDp = if (!isExpanded && navHeightDp > 0) navHeightDp + 6 else 0
     val styleDark = when (themeStyle) {
         ThemeStyle.DARK -> true
         ThemeStyle.LIGHT -> false
@@ -439,12 +456,18 @@ fun ScannerScreen(
     Scaffold(
         // Transparent: the content Box paints the palette background
         // (solid, or the il2patch diagonal gradient for two-colour themes).
+        // Zero window insets: the frosted BottomNav applies the real
+        // navigationBarsPadding() itself and reports its measured height
+        // for the content reserve, so the bottom inset is counted exactly
+        // once; the content Row re-adds only the status-bar inset below.
+        contentWindowInsets = WindowInsets(left = 0.dp, top = 0.dp, right = 0.dp, bottom = 0.dp),
         containerColor = Color.Transparent
     ) { padding ->
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .statusBarsPadding()
         ) {
             if (isExpanded) {
                 SideNavRail(
@@ -489,10 +512,10 @@ fun ScannerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Transparent)
-                    // Reserve space for the overlaid navbar (phones only) so
-                    // scrollable content is not hidden behind the pill. The
-                    // Scaffold padding already insets for the system bars,
-                    // so a fixed reserve above the pill height is enough.
+                    // Reserve exactly the measured BottomNav height
+                    // (scrim + pill + navigation-bar inset, reported via
+                    // onHeightChanged) so scrolling content stops above
+                    // the frosted pill instead of hiding behind it.
                     .padding(bottom = bottomReserveDp.dp)
             ) {
                 if (currentTab == BottomTab.START && !showSettings) {
@@ -759,6 +782,7 @@ fun ScannerScreen(
                             selected[r.methodSignature] = !isChosen(r)
                         },
                         onOpenPatch = { currentTab = BottomTab.PATCH },
+                        onQuickPatch = quickPatch,
                         onCustomRvaPatch = applyCustomRva,
                         onReset = resetToStart,
                         onDismissError = onDismissError
