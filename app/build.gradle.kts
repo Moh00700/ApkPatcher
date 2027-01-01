@@ -66,12 +66,12 @@ tasks.configureEach {
 
 android {
     namespace = "com.apkpatcher"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.apkpatcher"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = System.getenv("VERSION_CODE")?.let { raw ->
             raw.toIntOrNull()
                 ?: throw GradleException("VERSION_CODE must be an integer, was '$raw'")
@@ -108,12 +108,13 @@ android {
         warningsAsErrors = true
         checkReleaseBuilds = true
         textReport = true
-        // Toolchain/dependency versions are pinned deliberately (AGP 8.9
-        // supports compileSdk 35; Hilt 2.52 pairs with KSP 2.1.20). These
-        // update-nag checks are advisory and shouldn't fail the build.
+        // Toolchain pins track the AGP 8.13 / Kotlin 2.2 line deliberately
+        // (last 8.x AGP; 9.x migration is a separate project). The two
+        // "newer version exists" nags stay disabled because they would be
+        // permanently red on this pinned line, but OldTargetApi is back ON
+        // so targetSdk drift is caught automatically.
         disable += "AndroidGradlePluginVersion"
         disable += "GradleDependency"
-        disable += "OldTargetApi"
     }
     buildFeatures { compose = true }
     testOptions {

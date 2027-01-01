@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.apkpatcher.macrobenchmark"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         // Minimum supported version for Baseline Profiles.
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
