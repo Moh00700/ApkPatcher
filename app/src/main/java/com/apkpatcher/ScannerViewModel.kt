@@ -389,6 +389,7 @@ class ScannerViewModel @Inject constructor(
         batteryAwareParticles.value = s.batteryAwareParticles
         smoothMotion.value = s.smoothMotion
         onboardingSeen.value = s.onboardingSeen
+        debuggableBackup.value = s.debuggableBackup
         ambientTouchModeState.value = try {
             AmbientTouchMode.valueOf(s.ambientTouchMode ?: AmbientTouchMode.GRAB.name)
         } catch (_: Throwable) {
@@ -598,6 +599,7 @@ class ScannerViewModel @Inject constructor(
 
     fun enqueueBatch(uris: List<Uri>, autoRun: Boolean = false) {
         if (uris.isEmpty()) return
+        uris.forEach { takePersistable(it) }
         viewModelScope.launch(Dispatchers.IO) {
             for (uri in uris) {
                 val id = UUID.randomUUID().toString()
@@ -1118,12 +1120,14 @@ class ScannerViewModel @Inject constructor(
         when (intent.action) {
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return
+                takePersistable(uri)
                 processUri(uri, unreadableMessage = "Could not open the shared file")
             }
             Intent.ACTION_SEND -> {
                 val uri = IntentCompat.getParcelableExtra(
                     intent, Intent.EXTRA_STREAM, Uri::class.java
                 ) ?: return
+                takePersistable(uri)
                 sharePatchPending = true
                 AppLog.info("share", "one-tap patch received")
                 processUri(
@@ -1190,6 +1194,22 @@ class ScannerViewModel @Inject constructor(
 
     fun onDebuggableBackupChange(enabled: Boolean) {
         debuggableBackup.value = enabled
+        persistSetting { settingsRepository.set(SettingsKeys.DEBUGGABLE_BACKUP, enabled) }
+    }
+
+    /**
+     * Takes a persistable read grant where the picker allows it, so saved
+     * history/session URIs stay readable after process death. Best-effort:
+     * VIEW/SEND grants from other apps are often non-persistable, in which
+     * case the copied cache file remains the fallback.
+     */
+    private fun takePersistable(uri: Uri) {
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
     }
 
     private var mergeJob: Job? = null
@@ -1201,6 +1221,7 @@ class ScannerViewModel @Inject constructor(
      */
     fun onMergeBundlePicked(uri: Uri?) {
         if (uri == null) return
+        takePersistable(uri)
         mergeJob?.cancel()
         mergeJob = viewModelScope.launch(Dispatchers.IO) {
             val thisJob = coroutineContext[Job]
@@ -1490,6 +1511,7 @@ class ScannerViewModel @Inject constructor(
      * [importKeystoreWithPassword] unlocks it in memory.
      */
     fun onKeystoreFilePicked(uri: Uri?) {
+        if (uri != null) takePersistable(uri)
         if (uri == null) return
         viewModelScope.launch(Dispatchers.IO) {
             try {

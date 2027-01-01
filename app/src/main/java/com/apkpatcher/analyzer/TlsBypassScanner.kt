@@ -54,7 +54,8 @@ object TlsBypassScanner {
         CERTIFICATE_PINNER_CHECK,
         X509_TRUST_MANAGER,
         TRUST_MANAGER_LIST,
-        WEBVIEW_SSL_ERROR
+        WEBVIEW_SSL_ERROR,
+        CRONET_PINNING
     }
 
     data class Match(
@@ -109,7 +110,8 @@ object TlsBypassScanner {
         val out = ArrayList<Match>()
         for (cls in classes) {
             val type = cls.type
-            val certPinner = simpleName(type) == "CertificatePinner"
+            val certPinner = simpleName(type) == "CertificatePinner" ||
+                isSubtype(type, "Lokhttp3/CertificatePinner;")
             val trustManager = simpleName(type) == "TrustManagerImpl" ||
                 isSubtype(type, X509_TRUST_MANAGER)
             val webViewSubclass = type != WEBVIEW_CLIENT && isSubtype(type, WEBVIEW_CLIENT)
@@ -141,6 +143,32 @@ object TlsBypassScanner {
                     else -> null
                 }
                 if (match != null) out.add(match)
+            }
+        }
+        // Cronet pinning: Chromium's CronetEngine.Builder.addPublicKeyPins
+        // is configured from app code; there is no safe dex body to rewrite
+        // (the builder chain is load-bearing), so report an advisory finding
+        // anchored at each calling method.
+        val cronetSeen = HashSet<String>()
+        for (cls in classes) {
+            for (method in cls.methods) {
+                val impl = try {
+                    method.implementation
+                } catch (_: Throwable) {
+                    null
+                } ?: continue
+                val callsPins = impl.instructions.any { ins ->
+                    val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                    ref != null && ref.name == "addPublicKeyPins" &&
+                        ref.definingClass.contains("CronetEngine")
+                }
+                if (!callsPins) continue
+                val params = method.parameterTypes.map { it.toString() }
+                val match = Match(
+                    Kind.CRONET_PINNING, cls.type, method.name, params,
+                    method.returnType.toString(), true
+                )
+                if (cronetSeen.add(match.signature)) out.add(match)
             }
         }
         return out
@@ -260,7 +288,9 @@ object TlsBypassScanner {
     }
 
     private fun findingFor(match: Match, sourceApkName: String): AnalysisResult {
-        val patchable = match.hasImplementation
+        // Cronet pinning is advisory only: the Builder chain that calls
+        // addPublicKeyPins is load-bearing app code, not a check body.
+        val patchable = match.kind != Kind.CRONET_PINNING && match.hasImplementation
         val (title, desc, hint) = when (match.kind) {
             Kind.CERTIFICATE_PINNER_CHECK -> Triple(
                 "OkHttp certificate pinning check",
@@ -283,6 +313,14 @@ object TlsBypassScanner {
                     "Arrays.asList(chain), trusting the peer chain unconditionally.",
                 "Replace checkServerTrusted(...) with return Arrays.asList(chain)."
             )
+            Kind.CRONET_PINNING -> Triple(
+                "Cronet certificate pinning (addPublicKeyPins)",
+                "${match.dottedClass}.${match.methodName} configures Cronet public-key pins, which " +
+                    "reject MITM proxies with user-installed CAs. There is no safe body to rewrite: " +
+                    "remove the addPublicKeyPins(...) call (or pass an empty pin set) in the app's " +
+                    "CronetEngine.Builder setup manually.",
+                "Remove the addPublicKeyPins(...) call from the CronetEngine.Builder setup."
+            )
             Kind.WEBVIEW_SSL_ERROR -> Triple(
                 "WebView SSL error handler",
                 "${match.dottedClass}.onReceivedSslError handles SSL errors in WebView (the default " +
@@ -297,6 +335,12 @@ object TlsBypassScanner {
             steps.add(
                 "AUTO-PATCH: $hint The method is replaced wholesale, so pinning/trust logic inside it " +
                     "never runs."
+            )
+        } else if (match.kind == Kind.CRONET_PINNING) {
+            steps.add(
+                "Manual patch: delete the addPublicKeyPins(...) call (and any CertVerifyStatus " +
+                    "handling that depends on it) from the CronetEngine.Builder setup, then rebuild " +
+                    "and re-sign. Cronet's own pin verifier is native code and is not rewritten."
             )
         } else {
             steps.add(

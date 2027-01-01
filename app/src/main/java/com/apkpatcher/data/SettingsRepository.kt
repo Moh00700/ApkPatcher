@@ -39,6 +39,7 @@ object SettingsKeys {
     val SMOOTH_MOTION = booleanPreferencesKey("smooth_motion")
     val AMBIENT_TOUCH_MODE = stringPreferencesKey("ambient_touch_mode")
     val ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen_v1")
+    val DEBUGGABLE_BACKUP = booleanPreferencesKey("debuggable_backup")
     val HAPTICS = booleanPreferencesKey("haptics_enabled")
     val INCLUDE_THIRD_PARTY = booleanPreferencesKey("include_third_party")
     val INSTALLER_TARGET = stringPreferencesKey("installer_target_package")
@@ -65,6 +66,7 @@ data class TypedSettings(
     val smoothMotion: Boolean = false,
     val ambientTouchMode: String? = null,
     val onboardingSeen: Boolean = false,
+    val debuggableBackup: Boolean = false,
     val hapticsEnabled: Boolean = true,
     val includeThirdParty: Boolean = false,
     val themeMode: String? = null,
@@ -103,6 +105,7 @@ class SettingsRepository(context: Context) {
             smoothMotion = prefs[SettingsKeys.SMOOTH_MOTION] ?: false,
             ambientTouchMode = prefs[SettingsKeys.AMBIENT_TOUCH_MODE],
             onboardingSeen = prefs[SettingsKeys.ONBOARDING_SEEN] ?: false,
+            debuggableBackup = prefs[SettingsKeys.DEBUGGABLE_BACKUP] ?: false,
             hapticsEnabled = prefs[SettingsKeys.HAPTICS] ?: true,
             includeThirdParty = prefs[SettingsKeys.INCLUDE_THIRD_PARTY] ?: false,
             themeMode = prefs[SettingsKeys.THEME_MODE],

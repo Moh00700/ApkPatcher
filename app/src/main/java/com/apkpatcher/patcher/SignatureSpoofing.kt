@@ -8,9 +8,12 @@ import org.jf.dexlib2.builder.instruction.BuilderInstruction10t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction10x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11n
 import org.jf.dexlib2.builder.instruction.BuilderInstruction11x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction12x
+import org.jf.dexlib2.builder.instruction.BuilderInstruction23x
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21s
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21t
+import org.jf.dexlib2.builder.instruction.BuilderInstruction22s
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22c
 import org.jf.dexlib2.builder.instruction.BuilderInstruction22t
 import org.jf.dexlib2.builder.instruction.BuilderInstruction35c
@@ -100,6 +103,12 @@ object SignatureSpoofing {
             listOf("Ljava/lang/String;", "Ljava/lang/String;"),
             "I",
             "checkSignatures"
+        ),
+        Spec(
+            "checkUidSignatures",
+            listOf("I", "[Ljava/lang/String;"),
+            "I",
+            "checkUidSignatures"
         )
     )
 
@@ -502,6 +511,53 @@ object SignatureSpoofing {
             impl.replaceInstruction(12, BuilderInstruction11x(Opcode.RETURN, 0))
         }
 
+        // checkUidSignatures(pm, uid, sigs): if any package of uid is our
+        // target package, answer SIGNATURE_MATCH (0) directly (our real
+        // signature differs after re-signing); otherwise delegate.
+        // registerCount 8: pm @ v5, uid @ v6, sigs @ v7; scratch v0..v4
+        // (pkgs, len, i, elem, cmp). Labels: match @13, delegate @15.
+        val checkUidSignatures = helperMethod(
+            "checkUidSignatures",
+            listOf(PM_CLASS, "I", "[Ljava/lang/String;"),
+            "I",
+            0x9,
+            8
+        ) { impl ->
+            repeat(18) { impl.addInstruction(BuilderInstruction10x(Opcode.NOP)) }
+            val match: Label = impl.newLabelForIndex(13)
+            val delegate: Label = impl.newLabelForIndex(15)
+            val packagesForUidRef = methodRef(
+                PM_CLASS, "getPackagesForUid", listOf("I"), "[Ljava/lang/String;"
+            )
+            impl.replaceInstruction(0,
+                BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 5, 6, 0, 0, 0, packagesForUidRef)
+            )
+            impl.replaceInstruction(1, BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, 0))
+            impl.replaceInstruction(2, BuilderInstruction21t(Opcode.IF_EQZ, 0, delegate))
+            impl.replaceInstruction(3, BuilderInstruction12x(Opcode.ARRAY_LENGTH, 1, 0))
+            impl.replaceInstruction(4, BuilderInstruction11n(Opcode.CONST_4, 2, 0))
+            impl.replaceInstruction(5, BuilderInstruction22t(Opcode.IF_GE, 2, 1, delegate))
+            impl.replaceInstruction(6, BuilderInstruction23x(Opcode.AGET_OBJECT, 3, 0, 2))
+            impl.replaceInstruction(7, BuilderInstruction21c(Opcode.SGET_OBJECT, 4, targetField))
+            impl.replaceInstruction(8,
+                BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 4, 3, 0, 0, 0, equalsRef)
+            )
+            impl.replaceInstruction(9, BuilderInstruction11x(Opcode.MOVE_RESULT, 4))
+            impl.replaceInstruction(10, BuilderInstruction21t(Opcode.IF_NEZ, 4, match))
+            impl.replaceInstruction(11, BuilderInstruction22s(Opcode.ADD_INT_LIT8, 2, 2, 1))
+            impl.replaceInstruction(12, BuilderInstruction10t(Opcode.GOTO, impl.newLabelForIndex(5)))
+            impl.replaceInstruction(13, BuilderInstruction11n(Opcode.CONST_4, 4, 0))
+            impl.replaceInstruction(14, BuilderInstruction11x(Opcode.RETURN, 4))
+            impl.replaceInstruction(15,
+                BuilderInstruction35c(
+                    Opcode.INVOKE_VIRTUAL, 3, 5, 6, 7, 0, 0,
+                    pmRef(spec("checkUidSignatures", "checkUidSignatures"))
+                )
+            )
+            impl.replaceInstruction(16, BuilderInstruction11x(Opcode.MOVE_RESULT, 0))
+            impl.replaceInstruction(17, BuilderInstruction11x(Opcode.RETURN, 0))
+        }
+
         return ImmutableClassDef(
             HELPER_CLASS,
             0x11, // public final
@@ -548,7 +604,8 @@ object SignatureSpoofing {
                     registerCount = 7, pmReg = 3, nameReg = 4,
                     argRegs = listOf(5, 6), conditionOnResultPackage = true, returnIndex = 9
                 ),
-                checkSignatures
+                checkSignatures,
+                checkUidSignatures
             )
         )
     }

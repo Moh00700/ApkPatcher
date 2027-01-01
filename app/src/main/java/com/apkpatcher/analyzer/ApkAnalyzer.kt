@@ -47,6 +47,16 @@ data class AnalysisResult(
      */
     val callerPatchable: Boolean = false,
     val callerSignatures: List<String> = emptyList(),
+    /** App method reads Purchase.getPurchaseState(); flipped to PURCHASED at this call site. */
+    val purchaseStateGate: Boolean = false,
+    /** App method reads BillingResult.getResponseCode(); flipped to OK (0) at this call site. */
+    val responseCodeGate: Boolean = false,
+    /** App method reads an entitlement isActive(); flipped to true at this call site. */
+    val entitlementGate: Boolean = false,
+    /** Signature of the SDK getter to flip at the call site (entitlement/purchase/response gates). */
+    val callerGateSignature: String? = null,
+    /** Root/emulator check getter; forced false when patched. */
+    val rootCheck: Boolean = false,
     /**
      * True when the value most likely comes from the network with no local
      * boolean source, so forcing the getter locally may not unlock
@@ -263,13 +273,32 @@ object ApkAnalyzer {
         "Lio/launchdarkly/",
         "Lcom/statsig/",
         "Lio/getunleash/",
-        "Lcom/getunleash/"
+        "Lcom/getunleash/",
+        "Lcom/growthbook/",
+        "Lcom/configcat/",
+        "Lcom/devcycle/"
     )
 
     /** Boolean flag getter names across the SDKs above (prefix-restricted, so generic names are safe here). */
     internal val FEATURE_FLAG_METHODS = setOf(
         "getBoolean", "getValue", "checkGate", "isEnabled", "isFeatureEnabled",
-        "boolVariation", "hasFeatureFlag", "getFlag"
+        "boolVariation", "hasFeatureFlag", "getFlag",
+        // LaunchDarkly variation(), Split getTreatment(), Unleash getVariant():
+        // return types vary (Object/String/Variant), so these only count on
+        // boolean-returning app wrappers (couldFeatureFlagSdk gate upstream).
+        "variation", "getTreatment", "getVariant"
+    )
+
+    /** String literals that betray root/emulator detection code. */
+    internal val ROOT_INDICATOR_STRINGS = listOf(
+        "/system/bin/su", "/system/xbin/su", "superuser.apk", "test-keys",
+        "goldfish", "ranchu", "magisk", "busybox", "rootbeer"
+    )
+
+    internal val ROOT_METHOD_NAME = Regex("(?i)(rooted|isroot|checkroot|magisk|superuser|emulator)")
+
+    private val EMULATOR_BUILD_FIELDS = setOf(
+        "FINGERPRINT", "MODEL", "MANUFACTURER", "HARDWARE", "PRODUCT", "BOARD", "DEVICE"
     )
 
     /**
@@ -399,11 +428,97 @@ object ApkAnalyzer {
         val singleWriterGetter: Boolean = false,
         val fieldGetterShape: Boolean = false,
         val getterFieldRef: String? = null,
-        val dynamicDexLoad: Boolean = false
+        val dynamicDexLoad: Boolean = false,
+        val purchaseStateGate: Boolean = false,
+        val responseCodeGate: Boolean = false,
+        val entitlementGate: Boolean = false,
+        val callerGateSignature: String? = null,
+        val rootCheck: Boolean = false
     )
 
     // Internal (not private) so detector regressions can be unit-tested
     // directly, like detectAppRoots/isAppOwn elsewhere in this file.
+    /** Recognised string-decryptor shape; keyKind: 0=body const, 1=int param, 2=string param. */
+    private data class DecryptorShape(val keyKind: Int, val constKey: Int)
+
+    /**
+     * Bounded recogniser for the common obfuscator string decryptor:
+     * `String name(String cipher, K key)` that xor-deobfuscates each char
+     * (via StringBuilder or char[]) and returns toString()/new String.
+     * Only the key source is classified; callers fold with concrete const
+     * arguments and validate the printable result before trusting it.
+     */
+    private fun analyzeDecryptorShape(method: Method): DecryptorShape? {
+        if (method.returnType.toString() != "Ljava/lang/String;") return null
+        val params = method.parameterTypes.map { it.toString() }
+        if (params.firstOrNull() != "Ljava/lang/String;") return null
+        val impl = method.implementation ?: return null
+        val instructions = try {
+            impl.instructions.toList()
+        } catch (_: Throwable) {
+            return null
+        }
+        fun paramRegister(index: Int): Int? {
+            if (index !in params.indices) return null
+            var fromEnd = 0
+            for (i in params.lastIndex downTo index) {
+                fromEnd += if (params[i] == "J" || params[i] == "D") 2 else 1
+            }
+            return impl.registerCount - fromEnd
+        }
+        var hasCharAt = false
+        var hasBuilder = false
+        var hasNewString = false
+        var hasRem = false
+        var shape: DecryptorShape? = null
+        for (ins in instructions) {
+            val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+            if (ref != null) {
+                when {
+                    ref.definingClass == "Ljava/lang/String;" && ref.name == "charAt" ->
+                        hasCharAt = true
+                    ref.definingClass == "Ljava/lang/StringBuilder;" &&
+                        (ref.name == "append" || ref.name == "<init>" || ref.name == "toString") ->
+                        hasBuilder = true
+                    ref.definingClass == "Ljava/lang/String;" && ref.name == "<init>" ->
+                        hasNewString = true
+                }
+            }
+            when (ins.opcode) {
+                Opcode.REM_INT, Opcode.REM_INT_2ADDR, Opcode.REM_INT_LIT8,
+                Opcode.REM_INT_LIT16 -> hasRem = true
+                Opcode.XOR_INT_LIT8, Opcode.XOR_INT_LIT16 -> {
+                    val lit = (ins as? NarrowLiteralInstruction)?.narrowLiteral
+                    if (lit != null) shape = DecryptorShape(0, lit)
+                }
+                Opcode.XOR_INT, Opcode.XOR_INT_2ADDR -> {
+                    val keyReg = paramRegister(1)
+                    val operands = ArrayList<Int>()
+                    if (ins is ThreeRegisterInstruction) {
+                        operands.add(ins.registerB)
+                        operands.add(ins.registerC)
+                    } else if (ins is TwoRegisterInstruction) {
+                        operands.add(ins.registerA)
+                        operands.add(ins.registerB)
+                    }
+                    if (keyReg != null && keyReg in operands) {
+                        if (params.getOrNull(1) == "I") {
+                            shape = DecryptorShape(1, 0)
+                        } else if (params.getOrNull(1) == "Ljava/lang/String;") {
+                            shape = DecryptorShape(2, 0)
+                        }
+                    }
+                }
+                else -> {}
+            }
+        }
+        val recognized = shape ?: return null
+        if (!hasCharAt) return null
+        if (!hasBuilder && !hasNewString) return null
+        if (recognized.keyKind == 2 && !hasRem) return null
+        return recognized
+    }
+
     internal data class Body(
         var hasConstTrue: Boolean = false,
         var hasConstFalse: Boolean = false,
@@ -715,6 +830,7 @@ object ApkAnalyzer {
                 // reactive/Flow detectors below should be allowed to use it.
                 val effectiveContext = classContext || packageContext
 
+                val decryptorShapes = HashMap<String, DecryptorShape?>()
                 for ((methodIndex, method) in methods.withIndex()) {
                     val methodName = method.name
                     if (methodName.startsWith("access$")) continue
@@ -722,6 +838,7 @@ object ApkAnalyzer {
                     val returnTypeName = method.returnType.toString()
                     val isBoolRet = isBooleanReturn(returnTypeName)
                     val strong = strongNameMatch(methodName, returnTypeName)
+                    val rootNameHit = isBoolRet && ROOT_METHOD_NAME.containsMatchIn(methodName)
                     val paramTypes = method.parameterTypes
                     val paramCount = paramTypes.size
                     val firstParam = if (paramCount > 0) paramTypes[0].toString() else ""
@@ -753,6 +870,12 @@ object ApkAnalyzer {
                     }
 
                     var dynamicDexLoad = false
+                    var purchaseStateGate = false
+                    var responseCodeGate = false
+                    var entitlementGate = false
+                    var callerGateSignature: String? = null
+                    var rootStringHit = false
+                    var emulatorFieldHit = false
                     var billingTouch = false
                     var revenueCatTouch = false
                     var adaptyTouch = false
@@ -842,6 +965,11 @@ object ApkAnalyzer {
                                         }
                                     }
                                 }
+                                if (s.length < 200 &&
+                                    ROOT_INDICATOR_STRINGS.any { s.contains(it, ignoreCase = true) }
+                                ) {
+                                    rootStringHit = true
+                                }
                                 lastConstString = s
                             }
                             is MethodReference -> {
@@ -889,6 +1017,94 @@ object ApkAnalyzer {
                                                     dc.substringAfterLast('/').removeSuffix(";") +
                                                     "." + refName + ")"
                                             )
+                                        }
+                                    }
+                                    if (dc == "Lcom/android/billingclient/api/Purchase;" &&
+                                        refName == "getPurchaseState"
+                                    ) {
+                                        purchaseStateGate = true
+                                        if (callerGateSignature == null) {
+                                            callerGateSignature =
+                                                "$dc->$refName(${ref.parameterTypes.joinToString("")})${ref.returnType}"
+                                        }
+                                    }
+                                    if (dc == "Lcom/android/billingclient/api/BillingResult;" &&
+                                        refName == "getResponseCode"
+                                    ) {
+                                        responseCodeGate = true
+                                        if (callerGateSignature == null) {
+                                            callerGateSignature =
+                                                "$dc->$refName(${ref.parameterTypes.joinToString("")})${ref.returnType}"
+                                        }
+                                    }
+                                    if (refName == "isActive" &&
+                                        (dc.contains("EntitlementInfo") ||
+                                            dc.contains("AccessLevel") ||
+                                            dc.startsWith("Lcom/revenuecat/") ||
+                                            dc.contains("/adapty/", ignoreCase = true))
+                                    ) {
+                                        entitlementGate = true
+                                        if (callerGateSignature == null) {
+                                            callerGateSignature =
+                                                "$dc->$refName(${ref.parameterTypes.joinToString("")})${ref.returnType}"
+                                        }
+                                    }
+                                    // Same-class string decryptor folding: when a
+                                    // recognised decryptor is called with const
+                                    // arguments, fold the xor and keep the result
+                                    // only if it is printable and premium-looking.
+                                    val decryptorShape = decryptorShapes.getOrPut(
+                                        "$dc->$refName(${ref.parameterTypes.joinToString("")})${ref.returnType}"
+                                    ) {
+                                        val sibling = methods.firstOrNull { candidate ->
+                                            candidate.name == refName &&
+                                                candidate.returnType.toString() == ref.returnType.toString() &&
+                                                candidate.parameterTypes.map { it.toString() } ==
+                                                    ref.parameterTypes.map { it.toString() } &&
+                                                candidate !== method
+                                        }
+                                        if (sibling != null) analyzeDecryptorShape(sibling) else null
+                                    }
+                                    if (decryptorShape != null) {
+                                        val regs = invokeArgRegisters(instr).orEmpty()
+                                        val cipher = regs.getOrNull(0)?.let {
+                                            StringResolution.resolvedStringBefore(
+                                                instructions, instructions.indexOf(instr), it, 0
+                                            )
+                                        }
+                                        if (cipher != null && cipher.length in 2..256) {
+                                            val folded = when (decryptorShape.keyKind) {
+                                                0 -> cipher.map {
+                                                    (it.code xor decryptorShape.constKey).toChar()
+                                                }.joinToString("")
+                                                1 -> regs.getOrNull(1)?.let { keyReg ->
+                                                    StringResolution.intConstBefore(
+                                                        instructions, instructions.indexOf(instr), keyReg
+                                                    )
+                                                }?.let { k ->
+                                                    cipher.map { (it.code xor k).toChar() }.joinToString("")
+                                                }
+                                                else -> regs.getOrNull(1)?.let { keyReg ->
+                                                    StringResolution.resolvedStringBefore(
+                                                        instructions, instructions.indexOf(instr), keyReg, 0
+                                                    )
+                                                }?.takeIf { it.isNotEmpty() }?.let { k ->
+                                                    cipher.mapIndexed { idx, ch ->
+                                                        (ch.code xor k[idx % k.length].code).toChar()
+                                                    }.joinToString("")
+                                                }
+                                            }
+                                            if (folded != null && folded != cipher &&
+                                                folded.all { it.code in 32..126 || it == '\t' } &&
+                                                isPremiumString(folded)
+                                            ) {
+                                                stringHit = true
+                                                if (evidence.size < 6) {
+                                                    evidence.add(
+                                                        "deobfuscated string \"${folded.take(48)}\" (decryptor $refName)"
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1135,6 +1351,11 @@ object ApkAnalyzer {
                                 ) {
                                     signatureFieldRef = true
                                     if (evidence.size < 6) evidence.add("PackageInfo.$fname")
+                                }
+                                if (fdc == "Landroid/os/Build;" &&
+                                    fname in EMULATOR_BUILD_FIELDS
+                                ) {
+                                    emulatorFieldHit = true
                                 }
                                 if (fdc == "Landroid/content/pm/PackageManager;" &&
                                     (fname == "GET_SIGNATURES" || fname == "GET_SIGNING_CERTIFICATES")
@@ -1864,6 +2085,9 @@ object ApkAnalyzer {
                     // Kotlin data-class componentN() destructuring getters are
                     // generated field reads, never gates: forcing one corrupts
                     // destructured model tuples built from the same fields.
+                    val rootCheck = isBoolRet && impl != null &&
+                        (rootStringHit || emulatorFieldHit || rootNameHit)
+
                     val structural = isGetter &&
                         !methodName.startsWith("component") && (
                         stringHit || classContext || billingTouch || prefTouch ||
@@ -1908,7 +2132,8 @@ object ApkAnalyzer {
                         !enumStateGate && !entitlementFlag && !featureGate &&
                         !setterForce && !prefWrite &&
                         !expiryGate && !adShowGate && !jsonDefaultFlip && !featureFlagSdk && !prefReadDefaultFlip && !prefWrapperGate && !flowGate && !tierSwitchGate && !longExpiryGate && !reactiveAccessor && !reactiveFlip && !revenueCatTouch && !adaptyTouch &&
-                        !buildConfigGate && !lazyGate && !fieldGetterCandidate
+                        !buildConfigGate && !lazyGate && !fieldGetterCandidate &&
+                        !purchaseStateGate && !responseCodeGate && !entitlementGate && !rootCheck
                     ) continue
 
                     // Keep weak structural-only candidate sets bounded on huge APKs.
@@ -1926,7 +2151,8 @@ object ApkAnalyzer {
                         flowGate || tierSwitchGate ||
                         longExpiryGate || reactiveAccessor || reactiveFlip ||
                         revenueCatTouch || adaptyTouch ||
-                        buildConfigGate || lazyGate || fieldGetterCandidate
+                        buildConfigGate || lazyGate || fieldGetterCandidate ||
+                        purchaseStateGate || responseCodeGate || entitlementGate || rootCheck
                     if (!directEvidence && candidates.size >= MAX_CANDIDATES) continue
 
                     // Generated protobuf messages (Proto DataStore payloads):
@@ -2017,6 +2243,11 @@ object ApkAnalyzer {
                         lazyGate = lazyGate,
                         fieldGetterShape = fieldGetterShape,
                         dynamicDexLoad = dynamicDexLoad,
+                        purchaseStateGate = purchaseStateGate,
+                        responseCodeGate = responseCodeGate,
+                        entitlementGate = entitlementGate,
+                        callerGateSignature = callerGateSignature,
+                        rootCheck = rootCheck,
                         getterFieldRef = getterFieldRef,
                         setterFieldName = setterInfo?.name
                             ?: prefWriteInfo?.fieldName
@@ -4074,7 +4305,9 @@ object ApkAnalyzer {
             candidate.trackerInit -> AnalysisResult.Type.TRACKER_CALL
             candidate.installerSpoof -> AnalysisResult.Type.INSTALL_SOURCE
             candidate.signatureHash -> AnalysisResult.Type.TAMPER_CHECK
-            candidate.tamperCheck -> AnalysisResult.Type.TAMPER_CHECK
+            candidate.tamperCheck || candidate.rootCheck -> AnalysisResult.Type.TAMPER_CHECK
+            candidate.purchaseStateGate || candidate.responseCodeGate ||
+                candidate.entitlementGate -> AnalysisResult.Type.BILLING_GATE
             // A direct paywall-SDK call is the most specific billing
             // evidence and wins over the generic root fallback: a boolean
             // app method that invokes Stripe/RevenueCat/Adapty etc. is a
@@ -4397,6 +4630,8 @@ object ApkAnalyzer {
                 candidate.featureFlagSdk ||
                 candidate.prefReadDefaultFlip ||
                 candidate.purchaseMapGate ||
+                candidate.purchaseStateGate || candidate.responseCodeGate ||
+                candidate.entitlementGate || candidate.rootCheck ||
                 (candidate.annotationGate &&
                     (isBooleanReturn(candidate.returnType) || candidate.flowReturn ||
                         candidate.returnType == "Landroidx/lifecycle/LiveData;" ||
@@ -4502,6 +4737,11 @@ object ApkAnalyzer {
             steps = steps,
             patchable = patchable,
             callerPatchable = callerPatchable,
+            purchaseStateGate = candidate.purchaseStateGate,
+            responseCodeGate = candidate.responseCodeGate,
+            entitlementGate = candidate.entitlementGate,
+            callerGateSignature = candidate.callerGateSignature,
+            rootCheck = candidate.rootCheck,
             callerSignatures = callerSignatures,
             serverEnforced = serverEnforced,
             branchFlip = branchFlip,

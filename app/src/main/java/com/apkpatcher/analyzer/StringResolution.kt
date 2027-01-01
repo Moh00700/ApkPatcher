@@ -3,6 +3,7 @@ package com.apkpatcher.analyzer
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.iface.Method
 import org.jf.dexlib2.iface.instruction.Instruction
+import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -59,6 +60,28 @@ internal object StringResolution {
     /** True when the method carries an `@JavascriptInterface` annotation. */
     internal fun hasJavascriptInterfaceAnnotation(method: Method): Boolean =
         method.annotations.any { it.type.contains("JavascriptInterface") }
+
+/** Last const-int literal loaded into [reg] within a small backwards window. */
+internal fun intConstBefore(
+    instructions: List<Instruction>,
+    invokeIndex: Int,
+    reg: Int
+): Int? {
+    var j = invokeIndex - 1
+    val floor = maxOf(0, invokeIndex - 28)
+    while (j >= floor) {
+        val ins = instructions[j]
+        if (ins is OneRegisterInstruction && ins.registerA == reg) {
+            return when (ins.opcode) {
+                Opcode.CONST_4, Opcode.CONST_8, Opcode.CONST_16 ->
+                    (ins as? NarrowLiteralInstruction)?.narrowLiteral
+                else -> null
+            }
+        }
+        j--
+    }
+    return null
+}
 
 internal fun stringKeyBefore(
     instructions: List<Instruction>,

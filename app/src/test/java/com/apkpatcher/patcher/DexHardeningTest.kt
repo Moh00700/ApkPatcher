@@ -1582,6 +1582,78 @@ class DexHardeningTest {
     }
 
     @Test
+    fun callerSidePurchaseStateForcesPurchased() {
+        val gateSig = "Lcom/android/billingclient/api/Purchase;->getPurchaseState()I"
+        val impl = MutableMethodImplementation(2)
+        impl.addInstruction(
+            BuilderInstruction35c(
+                Opcode.INVOKE_VIRTUAL,
+                1,
+                0, 0, 0, 0, 0,
+                ImmutableMethodReference(
+                    "Lcom/android/billingclient/api/Purchase;",
+                    "getPurchaseState",
+                    emptyList(),
+                    "I"
+                )
+            )
+        )
+        impl.addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 0))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val caller = ImmutableMethod(
+            "Ltest/App;",
+            "isPurchased",
+            emptyList(),
+            "I",
+            0,
+            emptySet(),
+            emptySet(),
+            impl
+        )
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            caller,
+            AnalysisResult.Type.BILLING_GATE,
+            null,
+            null,
+            purchaseStateGate = true
+        )
+        assertEquals(ApkPatcher.Strategy.CALLER_SIDE_PURCHASED, strategy)
+
+        val target = ApkPatcher.Target(
+            method = caller,
+            signature = "Ltest/App;->isPurchased()I",
+            strategy = strategy,
+            detail = "test",
+            gateSignature = gateSig
+        )
+        val built = ApkPatcher.buildCallerSideConst(caller, target, 1)
+        assertNotNull(built)
+        val instructions = built!!.instructions.toList()
+        assertEquals(Opcode.CONST_4, instructions[1].opcode)
+        assertEquals(
+            1,
+            (instructions[1] as NarrowLiteralInstruction).narrowLiteral
+        )
+        assertTrue(ApkPatcher.verifiedCallerSideConst(built, gateSig, impl, 1))
+    }
+
+    @Test
+    fun rootCheckChoosesForceFalse() {
+        val impl = MutableMethodImplementation(1)
+        impl.addInstruction(BuilderInstruction11n(Opcode.CONST_4, 0, 1))
+        impl.addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+        val method = booleanMethod(impl)
+        val (strategy, _) = ApkPatcher.chooseStrategy(
+            method,
+            AnalysisResult.Type.TAMPER_CHECK,
+            null,
+            null,
+            rootCheck = true
+        )
+        assertEquals(ApkPatcher.Strategy.FORCE_FALSE, strategy)
+    }
+
+    @Test
     fun callerSidePatchForcesCapturedResultTrue() {
         val gateSig = "Ltest/Sdk;->isPremium()Z"
         val impl = MutableMethodImplementation(2)

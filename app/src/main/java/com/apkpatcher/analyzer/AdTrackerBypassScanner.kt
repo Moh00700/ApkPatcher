@@ -106,7 +106,70 @@ object AdTrackerBypassScanner {
             "Lcom/appsflyer/",
             setOf("AppsFlyerLib"),
             setOf("init", "start", "logEvent")
+        ),
+        Group(
+            "Vungle (Liftoff)",
+            "Lcom/vungle/ads/",
+            setOf("VungleAds", "InterstitialAd", "RewardedAd"),
+            setOf("init", "loadAd", "playAd")
+        ),
+        Group(
+            "Chartboost",
+            "Lcom/chartboost/sdk/",
+            setOf("Chartboost", "InterstitialAd", "RewardedAd"),
+            setOf("startWithAppId", "showInterstitial", "showRewarded")
+        ),
+        Group(
+            "InMobi",
+            "Lcom/inmobi/ads/",
+            setOf("InMobiSdk", "InterstitialAd", "Rewarded"),
+            setOf("init", "load", "show")
+        ),
+        Group(
+            "Tapjoy",
+            "Lcom/tapjoy/",
+            setOf("TapjoySDK", "TapjoyConnect", "TJPlacement"),
+            setOf("sdkInitialize", "connect", "showContent", "requestContent")
+        ),
+        Group(
+            "AdColony",
+            "Lcom/jirbo/adcolony/",
+            setOf("AdColony", "AdColonyInterstitial", "AdColonyAd"),
+            setOf("configure", "show")
+        ),
+        Group(
+            "MoPub",
+            "Lcom/mopub/mobileads/",
+            setOf("MoPubInterstitial", "MoPubRewardedInterstitial", "MoPubView"),
+            setOf("load", "showInterstitial", "show")
+        ),
+        Group(
+            "Mintegral",
+            "Lcom/mbridge/msdk/",
+            setOf("MBRewardVideoHandler", "MBInterstitialHandler"),
+            setOf("load", "show")
+        ),
+        Group(
+            "Pangle",
+            "Lcom/bytedance/sdk/openadsdk/",
+            setOf("TTAdNative", "TTAdManager"),
+            setOf("loadBannerAd", "loadRewardedVideo", "loadInterstitialAd", "loadNativeAd", "loadSplashAd")
+        ),
+        Group(
+            "Moloco",
+            "Lcom/moloco/sdk/",
+            setOf("Moloco"),
+            setOf("initialize")
+        ),
+        Group(
+            "BidMachine",
+            "Lio/bidmachine/",
+            setOf("BidMachine", "InterstitialAd"),
+            setOf("initialize", "load", "show")
         )
+        // Google UMP (com.google.android.ump) is deliberately absent:
+        // neutralizing requestConsentInfoUpdate/showPrivacyOptionsForm would
+        // strand the consent callback the app is waiting on.
     )
 
     data class Match(

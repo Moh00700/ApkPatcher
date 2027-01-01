@@ -116,6 +116,49 @@ class SignatureSpoofingTest {
         )
     )
 
+    private val checkUidRef = ImmutableMethodReference(
+        "Landroid/content/pm/PackageManager;", "checkUidSignatures",
+        listOf("I", "[Ljava/lang/String;"), "I"
+    )
+
+    private fun uidCheckerClass() = ImmutableClassDef(
+        "Ltest/app/UidChecker;", 0x1, "Ljava/lang/Object;", emptyList(), null,
+        emptySet(), emptyList(),
+        listOf(
+            // int checkUid() { pm.checkUidSignatures(1000, null) }
+            ImmutableMethod(
+                "Ltest/app/UidChecker;", "checkUid",
+                listOf(param("I"), param("[Ljava/lang/String;")),
+                "I", 0x1, emptySet(), emptySet(),
+                MutableMethodImplementation(4).apply {
+                    addInstruction(BuilderInstruction11n(Opcode.CONST_4, 1, 0)) // pm (fake)
+                    addInstruction(BuilderInstruction11n(Opcode.CONST_4, 2, 0)) // uid
+                    addInstruction(
+                        BuilderInstruction35c(
+                            Opcode.INVOKE_VIRTUAL, 3, 1, 2, 3, 0, 0, checkUidRef
+                        )
+                    )
+                    addInstruction(BuilderInstruction11x(Opcode.MOVE_RESULT, 0))
+                    addInstruction(BuilderInstruction11x(Opcode.RETURN, 0))
+                }
+            )
+        )
+    )
+
+    @Test
+    fun rewriteRoutesCheckUidSignaturesThroughHelper() {
+        val dex = backedDex(listOf(uidCheckerClass()))
+        assertEquals(1, SignatureSpoofing.countSites(dex))
+
+        val result = SignatureSpoofing.rewriteDex(
+            dex, "com.example.app", "QUJD", injectHelper = true
+        )
+        assertNotNull(result)
+        assertEquals(1, result!!.sites)
+        assertEquals(0, result.remainingSites)
+        assertTrue(result.helperInjected)
+    }
+
     private fun backedDex(classes: List<ImmutableClassDef>): DexBackedDexFile =
         DexBackedDexFile(Opcodes.getDefault(), dexBytes(classes))
 

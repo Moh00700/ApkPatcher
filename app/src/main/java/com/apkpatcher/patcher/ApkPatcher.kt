@@ -113,6 +113,12 @@ object ApkPatcher {
     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
     private const val INSTALLER_PACKAGE = "com.android.vending"
 
+    /** BillingClient int getters flipped at app-owned call sites. */
+    private const val PURCHASE_STATE_SIG =
+        "Lcom/android/billingclient/api/Purchase;->getPurchaseState()I"
+    private const val RESPONSE_CODE_SIG =
+        "Lcom/android/billingclient/api/BillingResult;->getResponseCode()I"
+
     /**
      * Alignment for STORED native libraries: 16 KB keeps `.so` files
      * loadable (extractNativeLibs=false) on both 4 KB and 16 KB page-size
@@ -142,7 +148,8 @@ object ApkPatcher {
         SETTER_FORCE_TRUE, PREF_WRITE_TRUE,
         FORCE_FALSE, JSON_DEFAULT_TRUE, FEATURE_FLAG_KEY_TRUE,
         PREF_READ_DEFAULT_TRUE, FORCE_CONTAINS_TRUE, LONG_EXPIRY_FUTURE, REACTIVE_FLIP_TRUE,
-        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE, CALLER_SIDE_TRUE, BRANCH_FLIP,
+        SUSPEND_TRUE, FLOW_TRUE, STATEFLOW_TRUE, LIVEDATA_TRUE, SHARED_FLOW_TRUE, CALLER_SIDE_TRUE,
+        CALLER_SIDE_PURCHASED, CALLER_SIDE_RESPONSE_OK, BRANCH_FLIP,
         SSL_PROCEED, TRUST_LIST_RETURN,
         ASSET_REWRITE, DOTNET_TRUE, SKIP
     }
@@ -1359,6 +1366,24 @@ object ApkPatcher {
             onProgress("Verifying signature…")
             verifyApk(outputApk, verification)
             verifyManifestParses(context, outputApk, verification)
+            if (!newPackage.isNullOrBlank()) {
+                val oldPkg = try {
+                    ManifestRenamer.manifestIdentity(readManifestBytes(inputApk))?.packageName
+                } catch (_: Throwable) {
+                    null
+                }
+                if (!oldPkg.isNullOrBlank() && oldPkg != newPackage) {
+                    val refs = binaryXmlPackageRefs(inputApk, oldPkg)
+                    if (refs.isNotEmpty()) {
+                        verification.add(
+                            "WARNING: binary XML still references the old package in " +
+                                refs.joinToString(", ") +
+                                " — FileProvider/backup rules may break after the rename " +
+                                "(plaintext XML was rewritten, compiled AXML was not)."
+                        )
+                    }
+                }
+            }
             if (patchedAssets.isNotEmpty()) {
                 verifyAssets(outputApk, patchedAssets, verification)
             }
@@ -2230,7 +2255,11 @@ object ApkPatcher {
                         finding.setterFieldName
                     } else {
                         null
-                    }
+                    },
+                    purchaseStateGate = finding?.purchaseStateGate == true,
+                    responseCodeGate = finding?.responseCodeGate == true,
+                    entitlementGate = finding?.entitlementGate == true,
+                    rootCheck = finding?.rootCheck == true
                 )
                 val fieldName = when (strategy) {
                     Strategy.FIELD_TRUE -> {
@@ -2270,7 +2299,8 @@ object ApkPatcher {
                         },
                         isPrefsSetter = finding?.setterIsPrefs == true,
                         enumDeclaringClass = finding?.enumDeclaringClass,
-                        enumFieldName = finding?.enumFieldName
+                        enumFieldName = finding?.enumFieldName,
+                        gateSignature = finding?.callerGateSignature
                     )
                 )
             }
@@ -2696,7 +2726,11 @@ object ApkPatcher {
         branchTakeTarget: Boolean = false,
         enumDeclaringClass: String? = null,
         enumFieldName: String? = null,
-        buildConfigField: String? = null
+        buildConfigField: String? = null,
+        purchaseStateGate: Boolean = false,
+        responseCodeGate: Boolean = false,
+        entitlementGate: Boolean = false,
+        rootCheck: Boolean = false
     ): Pair<Strategy, String> {
         val impl = method.implementation
             ?: return Strategy.SKIP to "no implementation (abstract or native)"
@@ -2740,6 +2774,25 @@ object ApkPatcher {
             return Strategy.SKIP to "unreadable instruction stream"
         }
         if (instructions.isEmpty()) return Strategy.SKIP to "empty body"
+
+        // Object-level billing flips at app-owned call sites: the caller
+        // method itself stays intact; only the captured SDK result changes.
+        if (purchaseStateGate) {
+            return Strategy.CALLER_SIDE_PURCHASED to
+                "force Purchase.getPurchaseState() to PURCHASED (1) at this call site"
+        }
+        if (responseCodeGate) {
+            return Strategy.CALLER_SIDE_RESPONSE_OK to
+                "force BillingResult.getResponseCode() to OK (0) at this call site"
+        }
+        if (entitlementGate) {
+            return Strategy.CALLER_SIDE_TRUE to
+                "force entitlement isActive() to true at this call site"
+        }
+        if (rootCheck && method.returnType == "Z") {
+            return Strategy.FORCE_FALSE to
+                "force this root/emulator check to return false (not rooted / not an emulator)"
+        }
 
         if (type == AnalysisResult.Type.TLS_PINNING) {
             return when {
@@ -3683,6 +3736,67 @@ object ApkPatcher {
         return if (changed) mutable else null
     }
 
+    /**
+     * Int caller-side flip: at every invoke of the billing getter inside
+     * this (app-owned) caller, replace the following move-result with
+     * const [value] (1 = PURCHASED for getPurchaseState, 0 = OK for
+     * getResponseCode), leaving the rest of the caller untouched.
+     */
+    internal fun buildCallerSideConst(
+        method: Method,
+        target: Target,
+        value: Int
+    ): MethodImplementation? {
+        val impl = method.implementation ?: return null
+        val gateSig = target.gateSignature
+            ?: if (value == 1) PURCHASE_STATE_SIG else RESPONSE_CODE_SIG
+        val mutable = MutableMethodImplementation(impl)
+        val instructions = mutable.instructions.toList()
+        var changed = false
+        for (i in instructions.indices) {
+            val ins = instructions[i]
+            if (ins !is ReferenceInstruction) continue
+            val ref = ins.reference as? MethodReference ?: continue
+            if (signatureOfRef(ref) != gateSig) continue
+            val next = instructions.getOrNull(i + 1) ?: continue
+            if (next.opcode != Opcode.MOVE_RESULT) continue
+            val dest = (next as? OneRegisterInstruction)?.registerA ?: continue
+            val forced = if (dest in 0..15) {
+                BuilderInstruction11n(Opcode.CONST_4, dest, value)
+            } else {
+                BuilderInstruction21s(Opcode.CONST_16, dest, value)
+            }
+            mutable.replaceInstruction(i + 1, forced)
+            changed = true
+        }
+        return if (changed) mutable else null
+    }
+
+    private fun isForcedConstLoad(ins: Instruction?, value: Int): Boolean =
+        (ins?.opcode == Opcode.CONST_4 || ins?.opcode == Opcode.CONST_16) &&
+            (ins as? NarrowLiteralInstruction)?.narrowLiteral == value
+
+    /**
+     * Verification against the unpatched body: only the result-capturing
+     * invoke sites recorded before patching are checked for the forced const.
+     */
+    internal fun verifiedCallerSideConst(
+        impl: MethodImplementation,
+        gateSig: String,
+        original: MethodImplementation?,
+        value: Int
+    ): Boolean {
+        if (original == null) return false
+        val sites = try {
+            callerResultSiteIndices(original.instructions.toList(), gateSig)
+        } catch (_: Throwable) {
+            return false
+        }
+        if (sites.isEmpty()) return false
+        val patched = impl.instructions.toList()
+        return sites.all { index -> isForcedConstLoad(patched.getOrNull(index), value) }
+    }
+
     private fun callerResultSiteIndices(
         instructions: List<Instruction>,
         gateSig: String
@@ -4061,6 +4175,8 @@ object ApkPatcher {
             Strategy.LIVEDATA_TRUE -> buildLiveDataTrue(method)
             Strategy.SHARED_FLOW_TRUE -> buildSharedFlowTrue(method)
             Strategy.CALLER_SIDE_TRUE -> buildCallerSideTrue(method, target)
+            Strategy.CALLER_SIDE_PURCHASED -> buildCallerSideConst(method, target, 1)
+            Strategy.CALLER_SIDE_RESPONSE_OK -> buildCallerSideConst(method, target, 0)
             Strategy.BRANCH_FLIP -> buildBranchFlip(method, target)
             Strategy.SSL_PROCEED -> TlsBypassScanner.sslProceedBody(method, impl)
             Strategy.TRUST_LIST_RETURN -> TlsBypassScanner.trustListBody(method, impl)
@@ -5226,6 +5342,14 @@ object ApkPatcher {
             Strategy.CALLER_SIDE_TRUE -> verifiedCallerSideTrue(
                 impl, target.gateSignature ?: target.signature, target.method.implementation
             )
+            Strategy.CALLER_SIDE_PURCHASED -> verifiedCallerSideConst(
+                impl, target.gateSignature ?: PURCHASE_STATE_SIG,
+                target.method.implementation, 1
+            )
+            Strategy.CALLER_SIDE_RESPONSE_OK -> verifiedCallerSideConst(
+                impl, target.gateSignature ?: RESPONSE_CODE_SIG,
+                target.method.implementation, 0
+            )
             Strategy.BRANCH_FLIP -> verifiedBranchFlip(impl, target)
             Strategy.SHARED_FLOW_TRUE -> verifiedSharedFlowTrue(impl)
             Strategy.FLOW_TRUE -> verifiedFlowTrue(impl)
@@ -5570,6 +5694,58 @@ object ApkPatcher {
      * instead of failing — otherwise every bundle patch would fail on its
      * first split, however valid the output is.
      */
+    /**
+     * Compiled (binary) res/xml entries whose string pool still contains
+     * [packageName]. Package renames rewrite plaintext XML but cannot
+     * rewrite compiled AXML pools in place, so callers surface these as a
+     * warning instead of silently shipping a broken FileProvider path.
+     */
+    private fun binaryXmlPackageRefs(apk: File, packageName: String): List<String> {
+        if (packageName.isBlank()) return emptyList()
+        val needle16 = packageName.toByteArray(Charsets.UTF_16LE)
+        val needle8 = packageName.toByteArray(Charsets.UTF_8)
+        fun contains(haystack: ByteArray, needle: ByteArray): Boolean {
+            if (needle.isEmpty() || needle.size > haystack.size) return false
+            var i = 0
+            while (i + needle.size <= haystack.size) {
+                if (haystack[i] == needle[0]) {
+                    var j = 1
+                    while (j < needle.size && haystack[i + j] == needle[j]) j++
+                    if (j == needle.size) return true
+                }
+                i++
+            }
+            return false
+        }
+        return try {
+            ZipFile(apk).use { zip ->
+                zip.entries().asSequence()
+                    .filter {
+                        it.name.startsWith("res/xml/") && it.name.endsWith(".xml") &&
+                            it.size in 1..2_000_000
+                    }
+                    .mapNotNull { entry ->
+                        val bytes = try {
+                            zip.getInputStream(entry).use { it.readBytes() }
+                        } catch (_: Throwable) {
+                            null
+                        } ?: return@mapNotNull null
+                        val isAxml = bytes.size >= 4 &&
+                            bytes[0] == 0x03.toByte() && bytes[1].toInt() == 0 &&
+                            bytes[2] == 0x08.toByte() && bytes[3].toInt() == 0
+                        if (isAxml && (contains(bytes, needle16) || contains(bytes, needle8))) {
+                            entry.name
+                        } else {
+                            null
+                        }
+                    }
+                    .toList()
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     private fun verifyManifestParses(context: Context, apk: File, verification: MutableList<String>) {
         // Check if the APK file exists and is readable
         if (!apk.exists() || !apk.canRead() || apk.length() == 0L) {
