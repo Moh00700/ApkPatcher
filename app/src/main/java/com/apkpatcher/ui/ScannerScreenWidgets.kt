@@ -1,4 +1,5 @@
 package com.apkpatcher.ui
+import com.apkpatcher.ui.theme.JetBrainsMonoFontFamily
 
 import com.apkpatcher.R
 
@@ -10,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -820,7 +824,7 @@ internal fun AppCard(
     val scheme = MaterialTheme.colorScheme
     OutlinedCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(AppRadii.Card),
         border = BorderStroke(1.dp, scheme.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
     ) {
@@ -837,11 +841,19 @@ internal fun AppPrimaryButton(
     enabled: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
+    val pressSource = remember { MutableInteractionSource() }
+    val pressed by pressSource.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (pressed) AppRadii.Medium else AppRadii.Dialog,
+        animationSpec = rememberAppSpring(),
+        label = "primaryButtonCorner"
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = pressSource,
         modifier = modifier.fillMaxWidth().heightIn(min = 50.dp),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(corner),
         colors = ButtonDefaults.buttonColors(
             containerColor = scheme.primary,
             contentColor = scheme.onPrimary

@@ -1,4 +1,7 @@
 package com.apkpatcher.ui
+import com.apkpatcher.ui.theme.paletteFor
+import com.apkpatcher.ui.theme.paletteSchemeFor
+import com.apkpatcher.ui.theme.Palette
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance

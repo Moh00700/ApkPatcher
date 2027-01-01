@@ -58,6 +58,8 @@
     <string name="theme_mint">Mint</string>
     <string name="theme_nord">Nord</string>
     <string name="theme_aurora">Aurora</string>
+    <string name="theme_ink">Ink</string>
+    <string name="theme_dracula">Dracula</string>
     <string name="theme_style_dark">Dark</string>
     <string name="theme_style_light">Light</string>
     <string name="theme_style_system">System</string>

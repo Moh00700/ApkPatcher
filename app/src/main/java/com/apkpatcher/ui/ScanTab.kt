@@ -1,4 +1,6 @@
 package com.apkpatcher.ui
+import com.apkpatcher.ui.theme.JetBrainsMonoFontFamily
+import com.apkpatcher.ui.theme.TnumTextStyle
 
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
@@ -54,7 +56,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import android.content.ClipData
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry

@@ -1,0 +1,86 @@
+package com.apkpatcher.ui
+
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import kotlin.math.max
+
+/**
+ * Dynamic-color (wallpaper) schemes bypass the 12 hand-authored palettes
+ * pinned by [ThemePaletteTest], including custom tokens such as the
+ * guaranteed-opaque dialog surface. These tests give the dynamic path
+ * the same safety net: representative seed colors must produce schemes
+ * whose text/content pairs stay readable in both modes.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@RequiresApi(Build.VERSION_CODES.S)
+class DynamicColorTest {
+
+    private fun contrast(a: Color, b: Color): Float {
+        val la = a.luminance()
+        val lb = b.luminance()
+        return (max(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+    }
+
+    private val seeds = listOf(
+        0xFF6750A4, // M3 baseline purple
+        0xFF00695C, // teal
+        0xFFB3261E, // red
+        0xFF3F51B5, // indigo
+        0xFF795548  // brown
+    ).map { Color(it) }
+
+    @Test
+    fun dynamicSchemesKeepContentPairsReadable() {
+        val context = RuntimeEnvironment.getApplication()
+        for (seed in seeds) {
+            val dark = dynamicDarkColorScheme(context, seed)
+            val light = dynamicLightColorScheme(context, seed)
+            for ((label, scheme) in listOf("dark" to dark, "light" to light)) {
+                assertTrue("$label onSurface/surface", contrast(scheme.onSurface, scheme.surface) >= 4.5f)
+                assertTrue(
+                    "$label onSurfaceVariant/surfaceVariant",
+                    contrast(scheme.onSurfaceVariant, scheme.surfaceVariant) >= 4.5f
+                )
+                assertTrue("$label onBackground/background", contrast(scheme.onBackground, scheme.background) >= 4.5f)
+                assertTrue("$label onPrimary/primary", contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+                assertTrue("$label onError/error", contrast(scheme.onError, scheme.error) >= 4.5f)
+                assertTrue(
+                    "$label onErrorContainer/errorContainer",
+                    contrast(scheme.onErrorContainer, scheme.errorContainer) >= 4.5f
+                )
+                // Action text on snackbar surfaces: M3 only guarantees a
+                // large-text grade here, matching ThemePaletteTest's
+                // inverse pair check tolerance used for brand schemes.
+                assertTrue(
+                    "$label inversePrimary/inverseSurface",
+                    contrast(scheme.inversePrimary, scheme.inverseSurface) >= 4.5f
+                )
+                // Dialogs (surfaceContainerHigh) must stay opaque under
+                // dynamic color so Glass/Frost-style translucency bugs
+                // cannot leak into dynamic mode.
+                assertEquals("$label dialog surface alpha", 1f, scheme.surfaceContainerHigh.alpha, 0f)
+                assertEquals("$label surface alpha", 1f, scheme.surface.alpha, 0f)
+            }
+        }
+    }
+
+    @Test
+    fun dynamicSchemesVaryWithSeed() {
+        val context = RuntimeEnvironment.getApplication()
+        val a = dynamicDarkColorScheme(context, seeds[0])
+        val b = dynamicDarkColorScheme(context, seeds[1])
+        assertTrue(a.primary != b.primary)
+    }
+}

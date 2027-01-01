@@ -1,4 +1,6 @@
 package com.apkpatcher.ui
+import com.apkpatcher.ui.theme.SpaceGroteskFontFamily
+import com.apkpatcher.ui.theme.paletteBackgroundBrush
 
 import androidx.compose.ui.res.stringResource
 

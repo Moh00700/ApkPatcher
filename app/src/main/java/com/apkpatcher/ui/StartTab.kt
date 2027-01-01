@@ -1,4 +1,6 @@
 package com.apkpatcher.ui
+import com.apkpatcher.ui.theme.JetBrainsMonoFontFamily
+import com.apkpatcher.ui.theme.TnumTextStyle
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image

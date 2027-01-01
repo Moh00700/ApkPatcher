@@ -4,7 +4,6 @@ import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -28,7 +27,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1211,7 +1209,7 @@ fun AmbientBackground(
     }
     // Pure white snow/bubbles/feathers disappear on light schemes: tint
     // them gently toward the scheme's accent there, keep white on dark.
-    val lightBackground = MaterialTheme.colorScheme.background.luminance() > 0.45f
+    val lightBackground = !isDarkTheme()
     val softWhite = if (lightBackground) colorMix(Color.White, accent, 0.34f) else Color.White
     // Seasonal picks depend on the date; re-read it (at most) once a day so
     // a long-running process does not keep yesterday's effect forever.

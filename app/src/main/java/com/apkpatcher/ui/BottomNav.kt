@@ -67,7 +67,7 @@ internal fun BottomNav(
     // Scaffold excludes the bottom inset, see ScannerScreen), and the
     // whole bar reports its measured height (scrim + pill + insets)
     // so callers reserve exactly that much, never a fixed guess.
-    val barShape = RoundedCornerShape(28.dp)
+    val barShape = RoundedCornerShape(AppRadii.Dialog)
     val density = LocalDensity.current
     Box(
         modifier = Modifier

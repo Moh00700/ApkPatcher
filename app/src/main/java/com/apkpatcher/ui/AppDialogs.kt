@@ -1,4 +1,8 @@
 package com.apkpatcher.ui
+import com.apkpatcher.ui.theme.JetBrainsMonoFontFamily
+import com.apkpatcher.ui.theme.SpaceGroteskFontFamily
+import com.apkpatcher.ui.theme.paletteFor
+import com.apkpatcher.ui.theme.paletteBackgroundBrush
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image

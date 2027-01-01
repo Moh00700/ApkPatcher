@@ -2,6 +2,7 @@ package com.apkpatcher
 
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.graphics.drawable.ColorDrawable
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
@@ -83,6 +84,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // First-frame window color: repaint the last applied scheme
+        // background (persisted by ApkPatcherTheme) before setContent so
+        // non-Classic themes don't flash the colors.xml fallback.
+        try {
+            val persistedBg = getSharedPreferences("theme_window", Context.MODE_PRIVATE)
+                .getInt("window_bg_color", Int.MIN_VALUE)
+            if (persistedBg != Int.MIN_VALUE) {
+                window.setBackgroundDrawable(ColorDrawable(persistedBg))
+            }
+        } catch (_: Throwable) {
+        }
         enableEdgeToEdge()
         // No solid scrim behind the system navigation buttons: the area
         // under the floating navbar stays transparent (page/particles show

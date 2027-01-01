@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- First-frame window background fallback (very first launch, before
+         any theme has been applied and persisted). After the first frame,
+         ApkPatcherTheme paints scheme.background into the window and
+         MainActivity pre-paints the persisted last-used color before
+         setContent, so these Classic values only ever show on first run
+         or if the persisted color is cleared. -->
     <color name="window_bg_light">#FFFFFFFF</color>
     <color name="window_bg_dark">#FF2B2B2B</color>
 </resources>
