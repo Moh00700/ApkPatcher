@@ -50,8 +50,19 @@ class PatchWorker(
                 applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir,
                 "patched"
             ).apply { mkdirs() }
+            // Progress via a per-work file the UI polls: avoids the
+            // ListenableFuture-typed progress APIs entirely (their class
+            // is shadowed on this app's classpath by Guava's empty
+            // listenablefuture placeholder via apksig).
+            val progressFile = File(
+                applicationContext.filesDir, "work-progress/$id.txt"
+            )
             val progress: (String) -> Unit = { msg ->
-                setProgressAsync(workDataOf(KEY_PROGRESS to msg))
+                try {
+                    progressFile.parentFile?.mkdirs()
+                    progressFile.writeText(msg)
+                } catch (_: Throwable) {
+                }
             }
             val (archivePath, installPaths, report) = if (splits.isNotEmpty()) {
                 val bundleReport = ApkPatcher.patchBundle(
@@ -110,9 +121,14 @@ class PatchWorker(
             Result.success(workDataOf(KEY_RESULT_PATH to resultFile.absolutePath))
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
-            Result.failure(
-                workDataOf(KEY_ERROR to (t.message ?: t.toString()))
-            )
+            try {
+                File(applicationContext.filesDir, "work-results/$id.error").apply {
+                    parentFile?.mkdirs()
+                    writeText(t.message ?: t.toString())
+                }
+            } catch (_: Throwable) {
+            }
+            Result.failure(workDataOf(KEY_ERROR to (t.message ?: t.toString())))
         }
     }
 

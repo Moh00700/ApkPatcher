@@ -53,7 +53,6 @@ import com.apkpatcher.data.local.ScanHistoryDao
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.apkpatcher.patcher.PatchWorker
@@ -2605,86 +2604,77 @@ class ScannerViewModel @Inject constructor(
 
         patchJob = viewModelScope.launch {
             val thisJob = coroutineContext[Job]
+            val progressFile = File(appContext.filesDir, "work-progress/$workId.txt")
+            val resultFile = File(appContext.filesDir, "work-results/$workId.json")
+            val errorFile = File(appContext.filesDir, "work-results/$workId.error")
             try {
-                val workManager = WorkManager.getInstance(appContext)
-                var finished: WorkInfo? = null
+                // Poll the worker's files (progress/result/error): avoids
+                // ListenableFuture-typed WorkInfo APIs entirely, whose
+                // class is shadowed on this classpath (see PatchWorker).
+                var finishedResult: WorkerPatchResult? = null
+                var finishedError: String? = null
                 while (patchJob === thisJob && patchWorkId == workId) {
-                    val info = withContext(Dispatchers.IO) {
-                        workManager.getWorkInfoById(workId).get()
+                    val snapshot = withContext(Dispatchers.IO) {
+                        Triple(
+                            runCatching {
+                                if (progressFile.exists()) progressFile.readText() else null
+                            }.getOrNull(),
+                            runCatching {
+                                if (resultFile.exists()) resultFile.readText() else null
+                            }.getOrNull(),
+                            runCatching {
+                                if (errorFile.exists()) errorFile.readText() else null
+                            }.getOrNull()
+                        )
                     }
-                    if (info != null) {
-                        if (info.state == WorkInfo.State.RUNNING) {
-                            info.progress.getString(PatchWorker.KEY_PROGRESS)?.let { msg ->
-                                patchStatus.value = msg
-                                ScanForegroundService.setStatus(msg)
-                            }
-                        }
-                        if (info.state.isFinished) {
-                            finished = info
-                            break
-                        }
+                    val (progressMsg, resultJson, errorText) = snapshot
+                    if (resultJson != null) {
+                        finishedResult =
+                            AppJson.decodeOrNull<WorkerPatchResult>(resultJson)
+                        break
+                    }
+                    if (errorText != null) {
+                        finishedError = errorText
+                        break
+                    }
+                    if (!progressMsg.isNullOrEmpty()) {
+                        patchStatus.value = progressMsg
+                        ScanForegroundService.setStatus(progressMsg)
                     }
                     delay(350)
                 }
-                val finishedInfo = finished
-                if (finishedInfo != null && patchJob === thisJob && patchWorkId == workId) {
-                    when (finishedInfo.state) {
-                        WorkInfo.State.SUCCEEDED -> {
-                            val resultPath = finishedInfo.outputData.getString(
-                                PatchWorker.KEY_RESULT_PATH
+                if (patchJob === thisJob && patchWorkId == workId) {
+                    val result = finishedResult
+                    if (result != null) {
+                        pendingInstall = result.installPaths.map { File(it) }
+                        patchedApk.value = File(result.archivePath)
+                        patchReport.value = enrichReport(result.report)
+                        patchStatus.value = null
+                        patchCelebrationSignal.intValue++
+                        AppLog.info(
+                            "patch", "completed",
+                            mapOf(
+                                "applied" to result.report.applied.size.toString(),
+                                "skipped" to result.report.skipped.size.toString()
                             )
-                            val resultFile = resultPath?.let { File(it) }
-                            val result = resultFile?.let {
-                                AppJson.decodeOrNull<WorkerPatchResult>(it.readText())
-                            }
-                            resultFile?.delete()
-                            if (result != null) {
-                                pendingInstall = result.installPaths.map { File(it) }
-                                patchedApk.value = File(result.archivePath)
-                                patchReport.value = enrichReport(result.report)
-                                patchStatus.value = null
-                                patchCelebrationSignal.intValue++
-                                AppLog.info(
-                                    "patch", "completed",
-                                    mapOf(
-                                        "applied" to result.report.applied.size.toString(),
-                                        "skipped" to result.report.skipped.size.toString()
-                                    )
-                                )
-                                recordPackageMemory(
-                                    result.report.applied, result.report.skipped,
-                                    knownSigs, explicitlySkipped,
-                                    findings.associateBy { it.methodSignature }
-                                )
-                                persistSession()
-                            } else {
-                                setError(
-                                    AppErrors.fromThrowable(
-                                        IllegalStateException(
-                                            "Patch worker finished without a result"
-                                        ),
-                                        AppErrors.Kind.PATCH
-                                    )
-                                )
-                                patchStatus.value = null
-                            }
-                        }
-                        WorkInfo.State.FAILED -> {
-                            setError(
-                                AppErrors.fromThrowable(
-                                    IllegalStateException(
-                                        finishedInfo.outputData.getString(PatchWorker.KEY_ERROR)
-                                            ?: "Patch failed"
-                                    ),
-                                    AppErrors.Kind.PATCH
-                                )
+                        )
+                        recordPackageMemory(
+                            result.report.applied, result.report.skipped,
+                            knownSigs, explicitlySkipped,
+                            findings.associateBy { it.methodSignature }
+                        )
+                        persistSession()
+                    } else if (finishedError != null) {
+                        setError(
+                            AppErrors.fromThrowable(
+                                IllegalStateException(finishedError),
+                                AppErrors.Kind.PATCH
                             )
-                            patchStatus.value = null
-                        }
-                        else -> {
-                            // Cancelled (reset/new scan): nothing to surface.
-                            patchStatus.value = null
-                        }
+                        )
+                        patchStatus.value = null
+                    } else {
+                        // Cancelled (reset/new scan): nothing to surface.
+                        patchStatus.value = null
                     }
                 }
             } catch (t: CancellationException) {
@@ -2698,6 +2688,9 @@ class ScannerViewModel @Inject constructor(
                 }
             } finally {
                 findingsFile.delete()
+                progressFile.delete()
+                resultFile.delete()
+                errorFile.delete()
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (patchJob === thisJob && patchWorkId == workId) {
                         isPatching.value = false
