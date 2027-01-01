@@ -210,6 +210,125 @@ private fun ScanActionCard(
     }
 }
 
+private enum class WorkspaceSection(val title: String) {
+    ALL("Overview"),
+    SECURITY("Security"),
+    DEX("DEX"),
+    RESOURCES("Resources"),
+    NATIVE("Native"),
+    WEB_ENGINE("Web & Engine")
+}
+
+private fun AnalysisResult.workspaceSection(): WorkspaceSection = when (type) {
+    AnalysisResult.Type.ROOT_GATE,
+    AnalysisResult.Type.TAMPER_CHECK,
+    AnalysisResult.Type.INSTALL_SOURCE,
+    AnalysisResult.Type.TLS_PINNING,
+    AnalysisResult.Type.NETWORK_VERIFY,
+    AnalysisResult.Type.LICENSE_GATE -> WorkspaceSection.SECURITY
+
+    AnalysisResult.Type.RESOURCE_GATE,
+    AnalysisResult.Type.UNITY_METADATA,
+    AnalysisResult.Type.FLUTTER_SNAPSHOT,
+    AnalysisResult.Type.XAMARIN_ASSEMBLY,
+    AnalysisResult.Type.GODOT_SCRIPT,
+    AnalysisResult.Type.UNREAL_PAK -> WorkspaceSection.RESOURCES
+
+    AnalysisResult.Type.NATIVE_GATE,
+    AnalysisResult.Type.PAIRIP_NATIVE -> WorkspaceSection.NATIVE
+
+    AnalysisResult.Type.WEB_GATE,
+    AnalysisResult.Type.HERMES_GATE,
+    AnalysisResult.Type.LUA_GATE,
+    AnalysisResult.Type.ENCRYPTED_CONFIG -> WorkspaceSection.WEB_ENGINE
+
+    AnalysisResult.Type.BILLING_GATE,
+    AnalysisResult.Type.PREF_GATE,
+    AnalysisResult.Type.OBSCURED_LOGIC,
+    AnalysisResult.Type.BRANCH_GATE,
+    AnalysisResult.Type.FLAG_TOGGLE,
+    AnalysisResult.Type.PREMIUM_CHECK,
+    AnalysisResult.Type.COROUTINE_GATE,
+    AnalysisResult.Type.TRACKER_CALL,
+    AnalysisResult.Type.PROMOTED_CONTENT,
+    AnalysisResult.Type.PAIRIP_GUARD -> WorkspaceSection.DEX
+}
+
+@Composable
+private fun WorkspaceOverviewCard(
+    total: Int,
+    patchable: Int,
+    highConfidence: Int,
+    thirdParty: Int
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.28f)),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "ANALYSIS WORKSPACE",
+                        color = scheme.primary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "Scan intelligence",
+                        color = scheme.onSurface,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    "$total findings",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WorkspaceMetric("PATCHABLE", patchable.toString(), scheme.primary, Modifier.weight(1f))
+                WorkspaceMetric("HIGH CONF.", highConfidence.toString(), scheme.tertiary, Modifier.weight(1f))
+                WorkspaceMetric("THIRD-PARTY", thirdParty.toString(), scheme.secondary, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceMetric(
+    label: String,
+    value: String,
+    accent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+            .padding(horizontal = 10.dp, vertical = 11.dp)
+    ) {
+        Text(value, color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.45.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 @Composable
 internal fun ResultsContent(
     targetName: String?,
@@ -251,6 +370,7 @@ internal fun ResultsContent(
 ) {
     var query by remember(scanKey) { mutableStateOf("") }
     var typeFilter by remember(scanKey) { mutableStateOf<AnalysisResult.Type?>(null) }
+    var workspaceSection by remember(scanKey) { mutableStateOf(WorkspaceSection.ALL) }
     val scrollState = rememberLazyListState()
 
     fun isSelected(r: AnalysisResult): Boolean =
@@ -282,9 +402,10 @@ internal fun ResultsContent(
             results.count { matchesQuickFilter(f, it) }
         }
     }
-    val filtered = remember(quickMatched, typeFilter, query, sortMode) {
+    val filtered = remember(quickMatched, workspaceSection, typeFilter, query, sortMode) {
         quickMatched.filter { r ->
-            (typeFilter == null || r.type == typeFilter) &&
+            (workspaceSection == WorkspaceSection.ALL || r.workspaceSection() == workspaceSection) &&
+                (typeFilter == null || r.type == typeFilter) &&
                 (query.isBlank() ||
                     r.location.contains(query, ignoreCase = true) ||
                     r.method.contains(query, ignoreCase = true) ||
@@ -413,6 +534,14 @@ internal fun ResultsContent(
         }
         if (hasScanned && results.isNotEmpty()) {
             item { RiskSummaryCard(riskSummary(results, tamperRisks)) }
+            item {
+                WorkspaceOverviewCard(
+                    total = results.size,
+                    patchable = results.count { isAutoPatchable(it, profile) },
+                    highConfidence = results.count { it.confidence >= HIGH_CONFIDENCE },
+                    thirdParty = results.count { it.thirdParty }
+                )
+            }
         }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             item { ProfileBanner(profile) }
@@ -453,6 +582,33 @@ internal fun ResultsContent(
                     ) {
                         Text(stringResource(R.string.scan_new_tab), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "WORKSPACE SECTIONS",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WorkspaceSection.entries.forEachIndexed { index, section ->
+                    if (index > 0) Spacer(Modifier.width(6.dp))
+                    val sectionCount = if (section == WorkspaceSection.ALL) {
+                        quickMatched.size
+                    } else {
+                        quickMatched.count { it.workspaceSection() == section }
+                    }
+                    FilterChipBox(
+                        label = "${section.title} · $sectionCount",
+                        color = MaterialTheme.colorScheme.primary,
+                        active = workspaceSection == section
+                    ) { workspaceSection = section }
                 }
             }
 
