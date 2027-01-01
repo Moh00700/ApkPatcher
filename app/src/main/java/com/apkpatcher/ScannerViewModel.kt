@@ -2612,15 +2612,17 @@ class ScannerViewModel @Inject constructor(
                     val info = withContext(Dispatchers.IO) {
                         workManager.getWorkInfoById(workId).get()
                     }
-                    if (info.state == WorkInfo.State.RUNNING) {
-                        info.progress.getString(PatchWorker.KEY_PROGRESS)?.let { msg ->
-                            patchStatus.value = msg
-                            ScanForegroundService.setStatus(msg)
+                    if (info != null) {
+                        if (info.state == WorkInfo.State.RUNNING) {
+                            info.progress.getString(PatchWorker.KEY_PROGRESS)?.let { msg ->
+                                patchStatus.value = msg
+                                ScanForegroundService.setStatus(msg)
+                            }
                         }
-                    }
-                    if (info.state.isFinished) {
-                        finished = info
-                        break
+                        if (info.state.isFinished) {
+                            finished = info
+                            break
+                        }
                     }
                     delay(350)
                 }
