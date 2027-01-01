@@ -264,6 +264,15 @@ fun ScannerScreen(
     // clears it whenever scanKey advances for a new scan/session.
     val selected: MutableMap<String, Boolean> = selectedFindings
     val appHaptics = rememberAppHaptics(hapticsEnabled)
+    // Distinct haptics for the two moments the vocabulary promises:
+    // a reject buzz on any failure surfacing, a confirm pulse when the
+    // patch-complete celebration fires.
+    LaunchedEffect(errorMessage) {
+        if (errorMessage != null) appHaptics(AppHaptic.ERROR)
+    }
+    LaunchedEffect(patchCelebrationSignal) {
+        if (patchCelebrationSignal > 0) appHaptics(AppHaptic.CONFIRM)
+    }
     val ambientInteraction = rememberAmbientInteractionState()
     val batteryPolicy = remember(
         batteryAwareParticles, batteryLevelPercent, batteryCharging, powerSaveMode
@@ -543,6 +552,8 @@ fun ScannerScreen(
                     )
                 }
                 val tabMotionEnabled = rememberMotionEnabled()
+                val tabFadeSpec = rememberAppSpringSnappy<Float>()
+                val tabSlideSpec = rememberAppSpringSnappy<Int>()
                 // Per-tab saveable-state scopes: without this, switching
                 // tabs disposes the outgoing tab's composition and loses
                 // its scroll position, search query, filters and expanded
@@ -554,8 +565,10 @@ fun ScannerScreen(
                     transitionSpec = {
                         val forward = targetState.ordinal >= initialState.ordinal
                         if (tabMotionEnabled) {
-                            (fadeIn() + slideInHorizontally { offset -> if (forward) offset / 8 else -offset / 8 }) togetherWith
-                                (fadeOut() + slideOutHorizontally { offset -> if (forward) -offset / 8 else offset / 8 })
+                            (fadeIn(animationSpec = tabFadeSpec) +
+                                slideInHorizontally(animationSpec = tabSlideSpec) { offset -> if (forward) offset / 8 else -offset / 8 }) togetherWith
+                                (fadeOut(animationSpec = tabFadeSpec) +
+                                    slideOutHorizontally(animationSpec = tabSlideSpec) { offset -> if (forward) -offset / 8 else offset / 8 })
                         } else {
                             fadeIn() togetherWith fadeOut()
                         }

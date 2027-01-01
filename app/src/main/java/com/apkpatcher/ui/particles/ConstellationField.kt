@@ -29,6 +29,9 @@ class ConstellationField(
     val x = FloatArray(count)
     val y = FloatArray(count)
 
+    /** Per-node depth layer in 0..1 (0 = far, 1 = near), for size/alpha/parallax. */
+    val depth = FloatArray(count)
+
     private val vx = FloatArray(count)
     private val vy = FloatArray(count)
     private val homeX = FloatArray(count)
@@ -71,6 +74,7 @@ class ConstellationField(
                 vy[i] = (rnd.nextFloat() - 0.5f) * 30f
                 phase[i] = rnd.nextFloat() * 6.28318f
                 wanderRate[i] = 0.2f + rnd.nextFloat() * 0.5f
+                depth[i] = rnd.nextFloat()
             }
             initialized = true
         } else {
@@ -135,12 +139,12 @@ class ConstellationField(
                         }
                     }
                 }
-                // Spring home + damping keep the field bounded.
-                vx[i] += (homeX[i] - x[i]) * 0.5f * dt
-                vy[i] += (homeY[i] - y[i]) * 0.5f * dt
-                val damp = (1f - 0.45f * dt).coerceAtLeast(0f)
-                vx[i] *= damp
-                vy[i] *= damp
+                // Critically-damped spring home (omega = 1.1 rad/s):
+                // accel = -k(x-home) - c*v with c = 2*sqrt(k), so nodes
+                // settle smoothly instead of the old multiplicative-damp
+                // creep/overshoot.
+                vx[i] += ((homeX[i] - x[i]) * 1.21f - vx[i] * 2.2f) * dt
+                vy[i] += ((homeY[i] - y[i]) * 1.21f - vy[i] * 2.2f) * dt
                 if (slowNearTouch) {
                     // tsParticles "slow": extra damping inside the radius.
                     val sdx = x[i] - repulseX

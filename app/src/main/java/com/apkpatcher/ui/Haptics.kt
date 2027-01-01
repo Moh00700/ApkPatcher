@@ -1,5 +1,7 @@
 package com.apkpatcher.ui
 
+import android.os.Build
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -17,7 +19,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
  *  - [SELECT] tab/segment/theme/card selection and finding toggles;
  *  - [CONFIRM] starting a scan, confirming a patch, successful export;
  *  - [DESTRUCTIVE] delete/clear/forget actions;
- *  - [ERROR] a failed patch or export.
+ *  - [ERROR] a failed patch/export/scan (platform reject buzz, distinct
+ *    from the destructive long-press);
+ *  - [CONFIRM] is also pulsed on the patch-complete celebration.
  */
 enum class AppHaptic { SELECT, CONFIRM, DESTRUCTIVE, ERROR }
 
@@ -35,8 +39,15 @@ fun rememberAppHaptics(enabled: Boolean = true): (AppHaptic) -> Unit {
                     when (kind) {
                         AppHaptic.SELECT -> HapticFeedbackType.TextHandleMove
                         AppHaptic.CONFIRM -> HapticFeedbackType.GestureThresholdActivate
-                        AppHaptic.DESTRUCTIVE, AppHaptic.ERROR ->
-                            HapticFeedbackType.LongPress
+                        AppHaptic.DESTRUCTIVE -> HapticFeedbackType.LongPress
+                        // Distinct from DESTRUCTIVE by feel: the platform
+                        // "reject" buzz (API 30+), gesture-end below it.
+                        AppHaptic.ERROR ->
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                HapticFeedbackType.Reject
+                            } else {
+                                HapticFeedbackType.GestureEnd
+                            }
                     }
                 )
             }

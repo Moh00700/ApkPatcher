@@ -290,6 +290,34 @@ internal fun rememberMotionEnabled(): Boolean {
     }
 }
 
+/** Named expressive spring presets (M3-style tiers over [rememberPresetSpring]). */
+@Composable
+internal fun <T> rememberAppSpringSnappy(): FiniteAnimationSpec<T> =
+    rememberPresetSpring(dampingRatio = 0.75f, stiffness = 800f)
+
+@Composable
+internal fun <T> rememberAppSpringBouncy(): FiniteAnimationSpec<T> =
+    rememberPresetSpring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+
+@Composable
+internal fun <T> rememberAppSpringGentle(): FiniteAnimationSpec<T> =
+    rememberPresetSpring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
+
+@Composable
+private fun <T> rememberPresetSpring(
+    dampingRatio: Float,
+    stiffness: Float
+): FiniteAnimationSpec<T> {
+    val motionEnabled = rememberMotionEnabled()
+    return remember(motionEnabled, dampingRatio, stiffness) {
+        if (motionEnabled) {
+            spring(dampingRatio = dampingRatio, stiffness = stiffness)
+        } else {
+            spring(dampingRatio = 1f, stiffness = Spring.StiffnessHigh * 4f)
+        }
+    }
+}
+
 /** Shared expressive spring (damping 0.8): slightly under-damped settle
  *  for presses, pills and content-size changes. When motion is removed,
  *  collapses to an effectively instant spring. */

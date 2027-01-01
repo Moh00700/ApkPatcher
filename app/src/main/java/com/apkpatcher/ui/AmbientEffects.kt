@@ -27,6 +27,7 @@ enum class BackgroundEffect(val label: String, @StringRes val labelRes: Int) {
     CONSTELLATION("Constellation network", R.string.effect_constellation),
     CIRCUIT("Circuit pulse", R.string.effect_circuit),
     AURORA("Aurora mesh", R.string.effect_aurora),
+    RIPPLE("Ripples", R.string.effect_ripple),
     SEASONAL("Seasonal auto", R.string.effect_seasonal)
 }
 
@@ -75,7 +76,7 @@ fun resolvedBackgroundEffect(
 fun BackgroundEffect.usesGlow(): Boolean = when (this) {
     BackgroundEffect.FIREFLIES, BackgroundEffect.EMBERS, BackgroundEffect.TWINKLE,
     BackgroundEffect.SHOOTING_STARS, BackgroundEffect.FIREWORKS,
-    BackgroundEffect.CONSTELLATION, BackgroundEffect.AURORA -> true
+    BackgroundEffect.CONSTELLATION, BackgroundEffect.AURORA, BackgroundEffect.RIPPLE -> true
     else -> false
 }
 

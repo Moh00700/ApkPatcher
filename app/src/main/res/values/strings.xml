@@ -40,6 +40,7 @@
     <string name="effect_circuit">Circuit pulse</string>
     <string name="effect_aurora">Aurora mesh</string>
     <string name="effect_seasonal">Seasonal auto</string>
+    <string name="effect_ripple">Ripples</string>
     <string name="touch_mode_grab">Grab</string>
     <string name="touch_mode_repulse">Repulse</string>
     <string name="touch_mode_push">Push</string>

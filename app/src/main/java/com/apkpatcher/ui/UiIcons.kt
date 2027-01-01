@@ -1,6 +1,9 @@
 package com.apkpatcher.ui
 
 import android.graphics.Canvas as AndroidCanvas
+import android.app.ActivityManager
+import androidx.compose.ui.platform.LocalContext
+import com.apkpatcher.util.MemoryWatchdogLogic
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -316,7 +319,7 @@ fun ChevronIcon(color: Color, modifier: Modifier = Modifier, expanded: Boolean =
  */
 @Composable
 fun ExpandCollapseIcon(expanded: Boolean, color: Color, modifier: Modifier = Modifier) {
-    val spring = rememberAppSpring<Float>()
+    val spring = rememberAppSpringBouncy<Float>()
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring,
@@ -1014,7 +1017,8 @@ private fun buildAmbientParticles(
         // Drawn by their own engine routines in AmbientBackground.
         BackgroundEffect.CONSTELLATION,
         BackgroundEffect.CIRCUIT,
-        BackgroundEffect.AURORA -> emptyList()
+        BackgroundEffect.AURORA,
+        BackgroundEffect.RIPPLE -> emptyList()
     }
 }
 
@@ -1233,25 +1237,38 @@ fun AmbientBackground(
         calendar.get(Calendar.MONTH),
         calendar.get(Calendar.DAY_OF_MONTH)
     )
-    val particles = remember(resolved, palette, softWhite, batteryPolicy.densityScale) {
+    // Memory-aware throttling (same watchdog policy as scan cancellation):
+    // under heap/system pressure the field density halves and the frame
+    // cadence floors at 30 fps until pressure clears.
+    var memoryThrottled by remember { mutableStateOf(false) }
+    val ambientContext = LocalContext.current
+    val effectiveDensityScale =
+        batteryPolicy.densityScale * if (memoryThrottled) 0.5f else 1f
+    // Battery tiers: <=20% drops the AGSL aurora to its CPU fallback;
+    // <=10% (battery-aware, unplugged) swaps particles for a breathing
+    // gradient until charge recovers. Power-save already returns above.
+    val breathingTier = batteryAware && !batteryCharging && batteryLevelPercent <= 10
+    val auroraCpuOnly = batteryAware && !batteryCharging && batteryLevelPercent <= 20
+
+    val particles = remember(resolved, palette, softWhite, effectiveDensityScale) {
         val all = buildAmbientParticles(resolved, palette, softWhite)
-        val count = (all.size * batteryPolicy.densityScale)
+        val count = (all.size * effectiveDensityScale)
             .toInt().coerceIn(0, all.size)
         all.take(count)
     }
     val localDensity = LocalDensity.current
     val constellationMaxDistPx = with(localDensity) { 92.dp.toPx() }
-    val constellationField = remember(resolved, constellationMaxDistPx, batteryPolicy.densityScale) {
+    val constellationField = remember(resolved, constellationMaxDistPx, effectiveDensityScale) {
         if (resolved == BackgroundEffect.CONSTELLATION) {
-            val count = (86f * batteryPolicy.densityScale).toInt().coerceIn(12, 120)
+            val count = (86f * effectiveDensityScale).toInt().coerceIn(12, 120)
             ConstellationField(count = count, maxDist = constellationMaxDistPx)
         } else {
             null
         }
     }
-    val circuitField = remember(resolved, batteryPolicy.densityScale) {
+    val circuitField = remember(resolved, effectiveDensityScale) {
         if (resolved == BackgroundEffect.CIRCUIT) {
-            val tokens = (28f * batteryPolicy.densityScale).toInt().coerceIn(4, 48)
+            val tokens = (28f * effectiveDensityScale).toInt().coerceIn(4, 48)
             CircuitField(tokenCount = tokens)
         } else {
             null
@@ -1276,7 +1293,10 @@ fun AmbientBackground(
     LaunchedEffect(celebrationSignal) {
         if (celebrationSignal != lastCelebrationSignal) {
             lastCelebrationSignal = celebrationSignal
-            if (celebrationSignal > 0) sparks.spawnCelebration()
+            if (celebrationSignal > 0) {
+                sparks.spawnCelebration()
+                runtime.ripples.spawn(0.5f, 0.42f)
+            }
         }
     }
     val unitStar = remember {
@@ -1368,11 +1388,17 @@ fun AmbientBackground(
         smoothMotion = smoothMotion,
         batteryAware = batteryAware
     )
-    LaunchedEffect(loopActive, frameIntervalNanos) {
+    val effectiveFrameIntervalNanos = if (memoryThrottled) {
+        maxOf(frameIntervalNanos, AMBIENT_FRAME_30_NANOS)
+    } else {
+        frameIntervalNanos
+    }
+    LaunchedEffect(loopActive, effectiveFrameIntervalNanos) {
         if (!loopActive) return@LaunchedEffect
-        val stepNanos = frameIntervalNanos
+        val stepNanos = effectiveFrameIntervalNanos
         var pending = 0L
         var prevFrame = 0L
+        var stepsSinceMemoryCheck = 0
         // withFrameNanos fires once per call, so loop for the whole active
         // period; cancelling this effect (paused/backgrounded) stops it.
         while (true) {
@@ -1385,6 +1411,26 @@ fun AmbientBackground(
                 if (steps > 0L) {
                     pending -= steps * stepNanos
                     elapsedNanos.longValue += steps * stepNanos
+                    stepsSinceMemoryCheck++
+                    if (stepsSinceMemoryCheck >= 90) {
+                        stepsSinceMemoryCheck = 0
+                        val runtimeMem = Runtime.getRuntime()
+                        val usedHeap = runtimeMem.totalMemory() - runtimeMem.freeMemory()
+                        val availableMem = try {
+                            val am = ambientContext.getSystemService(ActivityManager::class.java)
+                            if (am == null) {
+                                Long.MAX_VALUE
+                            } else {
+                                ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem
+                            }
+                        } catch (_: Throwable) {
+                            Long.MAX_VALUE
+                        }
+                        val pressure = MemoryWatchdogLogic.shouldStop(
+                            usedHeap, runtimeMem.maxMemory(), availableMem
+                        )
+                        if (pressure != memoryThrottled) memoryThrottled = pressure
+                    }
                 }
             }
         }
@@ -1428,8 +1474,26 @@ fun AmbientBackground(
                 (interaction.burstX / w).coerceIn(0f, 1f),
                 (interaction.burstY / h).coerceIn(0f, 1f)
             )
+            runtime.ripples.spawn(
+                (interaction.burstX / w).coerceIn(0f, 1f),
+                (interaction.burstY / h).coerceIn(0f, 1f)
+            )
         }
         sparks.step(frameDt)
+        runtime.ripples.step(frameDt)
+
+        // Critically-low-battery tier: breathing gradient only (plus any
+        // user-triggered sparks/ripples), no per-particle field work.
+        if (breathingTier) {
+            drawBreathingGlow(timeSeconds, palette, glowSprite, safeGlowScale)
+            if (sparks.active > 0) {
+                drawSparkBurst(sparks, palette, glowSprite, safeSizeScale, safeGlowScale)
+            }
+            if (runtime.ripples.active > 0) {
+                drawRipples(runtime.ripples, palette, glowSprite, safeGlowScale)
+            }
+            return@Canvas
+        }
 
         /** Draws a baked [-radius, radius] sprite at its intended local size. */
         fun drawSprite(sprite: ImageBitmap, radius: Float, alpha: Float) {
@@ -1485,7 +1549,8 @@ fun AmbientBackground(
                 }
             }
             BackgroundEffect.AURORA -> {
-                val drew = auroraRenderer?.draw(this, timeSeconds, safeGlowScale, palette) == true
+                val drew = !auroraCpuOnly &&
+                    auroraRenderer?.draw(this, timeSeconds, safeGlowScale, palette) == true
                 if (!drew) {
                     drawAuroraFallback(timeSeconds, safeGlowScale, palette, glowSprite)
                 }
@@ -1983,11 +2048,15 @@ fun AmbientBackground(
                 }
                 BackgroundEffect.CONSTELLATION,
                 BackgroundEffect.CIRCUIT,
-                BackgroundEffect.AURORA -> Unit
+                BackgroundEffect.AURORA,
+                BackgroundEffect.RIPPLE -> Unit
             }
         }
         if (sparks.active > 0) {
             drawSparkBurst(sparks, palette, glowSprite, safeSizeScale, safeGlowScale)
+        }
+        if (runtime.ripples.active > 0) {
+            drawRipples(runtime.ripples, palette, glowSprite, safeGlowScale)
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.apkpatcher.ui
 
 import com.apkpatcher.ui.particles.CircuitField
+import com.apkpatcher.ui.particles.RipplePool
 import com.apkpatcher.ui.particles.ConstellationField
 import com.apkpatcher.ui.particles.SparkBurst
 import com.apkpatcher.ui.particles.SpatialGridHash
@@ -26,6 +27,44 @@ class ParticleEngineTest {
         // A fresh query gets its own dedupe stamp.
         val again = ArrayList<Int>()
         assertEquals(2, grid.neighbors(20f, 20f, again))
+    }
+
+    @Test
+    fun spatialGridCompactsOversizedKeySetOnClear() {
+        val grid = SpatialGridHash(cellSize = 100f)
+        for (i in 0 until 9000) grid.insert(i, i * 200f, 0f)
+        grid.clear() // >8192 keys: wholesale compaction path
+        grid.insert(1, 10f, 10f)
+        val out = ArrayList<Int>()
+        assertEquals(1, grid.neighbors(20f, 20f, out))
+        assertEquals(listOf(1), out)
+    }
+
+    @Test
+    fun ripplePoolSpawnsStepsExpiresAndReplacesOldest() {
+        val pool = RipplePool(capacity = 3)
+        pool.spawn(0.5f, 0.5f)
+        pool.step(0.1f)
+        pool.spawn(0.2f, 0.8f)
+        pool.spawn(0.9f, 0.1f)
+        assertEquals(3, pool.active)
+        assertTrue(pool.age01(0) in 0f..1f)
+        // Full pool: spawning replaces the oldest ripple.
+        val firstSeq = pool.colorIndex(0)
+        pool.spawn(0.4f, 0.4f)
+        assertEquals(3, pool.active)
+        assertTrue(pool.colorIndex(0) != firstSeq || pool.colorIndex(1) != firstSeq)
+        repeat(20) { pool.step(0.1f) }
+        assertEquals(0, pool.active)
+    }
+
+    @Test
+    fun constellationDepthStaysInUnitRange() {
+        val field = ConstellationField(count = 24, seed = 4L, maxDist = 120f)
+        field.resize(800f, 1200f)
+        for (i in 0 until field.activeCount) {
+            assertTrue(field.depth[i] in 0f..1f)
+        }
     }
 
     @Test

@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.apkpatcher.ui.particles.CircuitField
+import com.apkpatcher.ui.particles.RipplePool
 import com.apkpatcher.ui.particles.ConstellationField
 import com.apkpatcher.ui.particles.SparkBurst
 import kotlin.math.cos
@@ -216,6 +217,7 @@ internal class AmbientRuntime {
     var handledBurstSeq = 0
     val links = FloatArray(3 * 1024)
     val nearest = IntArray(8)
+    val ripples = RipplePool()
 }
 
 private fun argbInt(color: Color): Int = android.graphics.Color.argb(
@@ -298,6 +300,79 @@ internal fun DrawScope.drawSparkBurst(
     }
 }
 
+/** Draws live tap ripples: concentric fading rings + a soft center glow. */
+internal fun DrawScope.drawRipples(
+    ripples: RipplePool,
+    palette: List<Color>,
+    glowSprite: ImageBitmap,
+    glowScale: Float
+) {
+    if (palette.isEmpty() || ripples.active == 0) return
+    val w = size.width
+    val h = size.height
+    val d = density
+    val minSide = size.minDimension
+    for (i in 0 until ripples.active) {
+        val p01 = ripples.age01(i)
+        val center = Offset(ripples.x(i) * w, ripples.y(i) * h)
+        val color = palette[
+            ((ripples.colorIndex(i) % palette.size) + palette.size) % palette.size
+        ]
+        val baseR = (0.05f + 0.42f * p01) * minSide
+        for (k in 0..2) {
+            val r = baseR * (1f - 0.22f * k)
+            if (r <= 0f) continue
+            val alpha = ((1f - p01) * (0.50f - 0.14f * k) * (0.55f + 0.45f * glowScale))
+                .coerceIn(0f, 1f)
+            drawCircle(
+                color = color.copy(alpha = alpha),
+                radius = r,
+                center = center,
+                style = Stroke(width = (2.6f - 1.4f * p01) * d)
+            )
+        }
+        drawGlowSprite(
+            glowSprite,
+            center,
+            (0.10f + 0.20f * p01) * minSide,
+            color.copy(
+                alpha = ((1f - p01) * 0.22f * (0.5f + 0.5f * glowScale)).coerceIn(0f, 1f)
+            )
+        )
+    }
+}
+
+/**
+ * Cheapest ambient tier: two slowly breathing additive glows. Used at
+ * critically low battery (instead of particles or the AGSL shader) so
+ * the background still feels alive for ~zero GPU/CPU cost per frame.
+ */
+internal fun DrawScope.drawBreathingGlow(
+    timeSeconds: Float,
+    palette: List<Color>,
+    glowSprite: ImageBitmap,
+    glowScale: Float
+) {
+    if (palette.isEmpty()) return
+    val minSide = size.minDimension
+    val w = size.width
+    val h = size.height
+    val breath = 0.5f + 0.5f * sin(timeSeconds * 1.57f)
+    val glow = (0.55f + 0.45f * glowScale).coerceIn(0f, 1.3f)
+    drawGlowSprite(
+        glowSprite,
+        Offset(w * 0.5f, h * 0.38f),
+        minSide * (0.95f + 0.15f * breath),
+        palette[0].copy(alpha = (0.10f + 0.10f * breath) * glow)
+    )
+    drawGlowSprite(
+        glowSprite,
+        Offset(w * 0.5f, h * 0.62f),
+        minSide * (0.80f + 0.12f * (1f - breath)),
+        palette[palette.size - 1].copy(alpha = (0.07f + 0.07f * (1f - breath)) * glow)
+    )
+}
+
 /**
  * Steps and draws the constellation network: grid-hashed line_linked
  * edges, glowing nodes, plus grab tethers or repulse/push feedback.
@@ -338,6 +413,15 @@ internal fun DrawScope.drawConstellation(
 
     val d = density
     val paletteSize = palette.size
+    // Depth parallax while touching: near layers shift more than far ones.
+    fun parallaxOffset(idx: Int): Offset {
+        if (touchState == null) return Offset.Zero
+        val depthI = field.depth[idx]
+        return Offset(
+            (tx - w * 0.5f) * 0.04f * depthI,
+            (ty - h * 0.5f) * 0.04f * depthI
+        )
+    }
     val linkBaseOpacity = (0.50f * (0.65f + 0.35f * glowScale)).coerceIn(0f, 0.8f)
     val linkCount = field.links(runtime.links)
     for (k in 0 until linkCount) {
@@ -346,10 +430,12 @@ internal fun DrawScope.drawConstellation(
         val fade = runtime.links[k * 3 + 2]
         if (i !in 0 until field.activeCount || j !in 0 until field.activeCount) continue
         val alpha = (fade * linkBaseOpacity).coerceIn(0f, 1f)
+        val startOff = parallaxOffset(i)
+        val endOff = parallaxOffset(j)
         drawLine(
             color = palette[i % paletteSize].copy(alpha = alpha),
-            start = Offset(field.x[i], field.y[i]),
-            end = Offset(field.x[j], field.y[j]),
+            start = Offset(field.x[i] + startOff.x, field.y[i] + startOff.y),
+            end = Offset(field.x[j] + endOff.x, field.y[j] + endOff.y),
             strokeWidth = 1.1f * d,
             cap = StrokeCap.Round
         )
@@ -359,18 +445,20 @@ internal fun DrawScope.drawConstellation(
     val bubbleRadius = field.maxDist * 1.4f
     for (i in 0 until field.activeCount) {
         val color = palette[i % paletteSize]
-        val center = Offset(field.x[i], field.y[i])
+        val depthI = field.depth[i]
+        val drawOff = parallaxOffset(i)
+        val center = Offset(field.x[i] + drawOff.x, field.y[i] + drawOff.y)
         val nodeScale = 0.8f + 0.4f * (((i * 37) % 5) / 4f)
-        var core = 1.9f * nodeScale * sizeScale * d
-        var nodeGlow = glowAlpha
+        var core = 1.9f * nodeScale * sizeScale * d * (0.65f + 0.7f * depthI)
+        var nodeGlow = (glowAlpha * (0.55f + 0.8f * depthI)).coerceIn(0f, 1f)
         if (touchState != null && touchMode == AmbientTouchMode.BUBBLE) {
-            val bdx = center.x - tx
-            val bdy = center.y - ty
+            val bdx = field.x[i] - tx
+            val bdy = field.y[i] - ty
             val bdist = sqrt(bdx * bdx + bdy * bdy)
             if (bdist < bubbleRadius) {
                 val grow = 1f - bdist / bubbleRadius
                 core *= 1f + 1.6f * grow
-                nodeGlow = (glowAlpha * (1f + 0.8f * grow)).coerceIn(0f, 1f)
+                nodeGlow = (nodeGlow * (1f + 0.8f * grow)).coerceIn(0f, 1f)
             }
         }
         if (nodeGlow > 0f) {
@@ -397,7 +485,8 @@ internal fun DrawScope.drawConstellation(
             for (k in 0 until nearestCount) {
                 val idx = runtime.nearest[k]
                 if (idx !in 0 until field.activeCount) continue
-                val node = Offset(field.x[idx], field.y[idx])
+                val nodeOff = parallaxOffset(idx)
+                val node = Offset(field.x[idx] + nodeOff.x, field.y[idx] + nodeOff.y)
                 val ddx = node.x - touch.x
                 val ddy = node.y - touch.y
                 val dist = sqrt(ddx * ddx + ddy * ddy)

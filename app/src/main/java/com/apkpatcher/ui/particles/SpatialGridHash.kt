@@ -20,9 +20,18 @@ class SpatialGridHash(private val cellSize: Float) {
     /** Grown in place as larger ids arrive; indexed by element id. */
     private var seen = IntArray(0)
 
-    /** Drops all inserted ids but keeps the bucket allocations warm. */
+    /**
+     * Drops all inserted ids but keeps bucket allocations warm. If the
+     * key set has grown very large (long sessions wandering many cells),
+     * compacts wholesale so unused keys do not accumulate forever; the
+     * common case stays allocation-free.
+     */
     fun clear() {
-        for (b in buckets.values) b.clear()
+        if (buckets.size > 8192) {
+            buckets.clear()
+        } else {
+            for (b in buckets.values) b.clear()
+        }
     }
 
     /** Records [id] at position (x, y). */
