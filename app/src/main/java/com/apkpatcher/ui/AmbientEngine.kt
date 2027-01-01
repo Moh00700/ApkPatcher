@@ -1,6 +1,6 @@
 package com.apkpatcher.ui
 
-import android.annotation.TargetApi
+import androidx.annotation.RequiresApi
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
 import android.graphics.Typeface
@@ -538,7 +538,7 @@ private interface AuroraRendererApi {
     fun draw(scope: DrawScope, timeSeconds: Float, glowScale: Float, palette: List<Color>): Boolean
 }
 
-@TargetApi(33)
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun createAuroraRendererApi33(): AuroraRendererApi? =
     runCatching { AuroraShaderApi33() }.getOrNull()
 
@@ -592,7 +592,7 @@ half4 main(float2 fragCoord) {
 }
 """
 
-@TargetApi(33)
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class AuroraShaderApi33 : AuroraRendererApi {
     private val shader: RuntimeShader? =
         runCatching { RuntimeShader(AURORA_AGSL) }.getOrNull()

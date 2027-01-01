@@ -313,7 +313,7 @@ fun ChevronIcon(color: Color, modifier: Modifier = Modifier, expanded: Boolean =
 
 /**
  * Expand/collapse affordance for card headers: up chevron while expanded,
- * down chevron while collapsed. Vector drawable (ic_chevron_up/down),
+ * down chevron while collapsed. Vector drawable (ic_chevron_down, rotated),
  * replacing the old raw text triangle glyphs.
  */
 @Composable
