@@ -1,0 +1,915 @@
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+index 72d7f21..9a4b244 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/ApkAnalyzer.kt
+@@ -491,6 +491,16 @@ object ApkAnalyzer {
+                         currentCoroutineContext().ensureActive()
+                         val dexFile = try {
+                             val entry = zip.getEntry(entryName) ?: continue
++                            // Zip-bomb guard: never decompress an entry whose
++                            // declared size is past the cap.
++                            if (entry.size > MAX_DEX_ENTRY_BYTES) {
++                                Log.w(
++                                    "ApkAnalyzer",
++                                    "Dex entry $entryName in ${apkFile.name} declares ${entry.size} bytes " +
++                                        "(cap $MAX_DEX_ENTRY_BYTES); skipped"
++                                )
++                                continue
++                            }
+                             // Byte-array constructor, not fromInputStream: the
+                             // latter sizes its buffer from InputStream.available(),
+                             // which is unreliable on zip entry streams.
+@@ -1938,15 +1948,16 @@ object ApkAnalyzer {
+                     )
+                 }
+             }
+-        }
+ 
+-        // ---- Supplementary pass: billing purchase-map gates ----
+-        // Billing UI classes decide owned-vs-subscribe with
+-        // Map.containsKey(productId) against the Play purchases map. These
+-        // large void UI callbacks can slip through the main pass's gate
+-        // heuristics, so scan billing-package classes directly with fresh
+-        // instruction lists.
+-        forEachDex { sourceApk, dexFile ->
++            // ---- Billing purchase-map gates (merged into Pass 1) ----
++            // Billing UI classes decide owned-vs-subscribe with
++            // Map.containsKey(productId) against the Play purchases map. These
++            // large void UI callbacks can slip through the main pass's gate
++            // heuristics, so scan billing-package classes directly with fresh
++            // instruction lists. This runs inside Pass 1's dex iteration
++            // (reusing the already-loaded dex) instead of decompressing
++            // every .dex again in a separate pass; candidates the main
++            // pass already found are skipped by the containsKey check.
+             for (cls in dexFile.classes) {
+                 currentCoroutineContext().ensureActive()
+                 val supType = cls.type
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/DexStreaming.kt b/app/src/main/java/com/apkpatcher/analyzer/DexStreaming.kt
+new file mode 100644
+index 0000000..277d29c
+--- /dev/null
++++ b/app/src/main/java/com/apkpatcher/analyzer/DexStreaming.kt
+@@ -0,0 +1,98 @@
++package com.apkpatcher.analyzer
++
++import android.util.Log
++import org.jf.dexlib2.Opcodes
++import org.jf.dexlib2.dexbacked.DexBackedDexFile
++import org.jf.dexlib2.iface.DexFile
++import java.io.ByteArrayOutputStream
++import java.io.File
++import java.util.zip.ZipFile
++
++/**
++ * Upper bound for one decompressed .dex entry. Real dex files are far
++ * smaller (the format's 64K method-reference limit keeps production dex
++ * content bounded); anything past this is a zip bomb or corrupt archive
++ * and is skipped without decompressing it.
++ */
++internal const val MAX_DEX_ENTRY_BYTES = 256L * 1024 * 1024
++
++/** Upper bound on dex entries inspected per APK (multi-dex uses a handful). */
++internal const val MAX_DEX_ENTRIES = 128
++
++/**
++ * Streams an APK's dex entries one at a time: decompresses and parses a
++ * single .dex, invokes [block], then releases it before moving to the
++ * next — instead of DexFileFactory.loadDexContainer, which materializes
++ * every dex in the container at once. Entries are visited in dex-number
++ * order (classes.dex, classes2.dex, …). Entries declaring more than
++ * [MAX_DEX_ENTRY_BYTES] decompressed bytes (zip bombs) and entries that
++ * fail to parse are skipped with a log line; an exception thrown by
++ * [block] for one entry is logged and iteration continues with the next.
++ *
++ * [block] returns true to stop iterating early (e.g. a search that found
++ * its match).
++ */
++internal fun forEachDexEntry(
++    apk: File,
++    tag: String,
++    opcodes: Opcodes = Opcodes.getDefault(),
++    block: (DexFile) -> Boolean
++) {
++    val zip = try {
++        ZipFile(apk)
++    } catch (e: Exception) {
++        Log.w(tag, "Could not open ${apk.name}; dex scan skipped", e)
++        return
++    }
++    zip.use {
++        val dexEntries = zip.entries().asSequence()
++            .filter { !it.isDirectory && it.name.endsWith(".dex", ignoreCase = true) }
++            .sortedBy { entry ->
++                DEX_NUMBER.matchEntire(entry.name.substringAfterLast('/'))
++                    ?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
++            }
++            .take(MAX_DEX_ENTRIES)
++            .toList()
++        for (entry in dexEntries) {
++            if (entry.size > MAX_DEX_ENTRY_BYTES) {
++                Log.w(
++                    tag,
++                    "Dex entry ${entry.name} in ${apk.name} declares ${entry.size} bytes " +
++                        "(cap $MAX_DEX_ENTRY_BYTES); skipped"
++                )
++                continue
++            }
++            val dexFile = try {
++                val bytes = zip.getInputStream(entry).use { input ->
++                    readBytesBounded(input, MAX_DEX_ENTRY_BYTES)
++                } ?: continue
++                DexBackedDexFile(opcodes, bytes)
++            } catch (e: Exception) {
++                Log.w(tag, "Could not load dex ${entry.name} in ${apk.name}; skipped", e)
++                continue
++            }
++            val stop = try {
++                block(dexFile)
++            } catch (e: Exception) {
++                Log.w(tag, "Checking dex ${entry.name} in ${apk.name} failed; skipped", e)
++                false
++            }
++            if (stop) return
++        }
++    }
++}
++
++/** Reads up to [maxBytes] proven-declared bytes; null when the stream exceeds it. */
++private fun readBytesBounded(input: java.io.InputStream, maxBytes: Long): ByteArray? {
++    val out = ByteArrayOutputStream()
++    val buffer = ByteArray(128 * 1024)
++    var total = 0L
++    while (true) {
++        val count = input.read(buffer)
++        if (count < 0) break
++        total += count
++        if (total > maxBytes) return null
++        out.write(buffer, 0, count)
++    }
++    return out.toByteArray()
++}
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/PairIpDisabler.kt b/app/src/main/java/com/apkpatcher/analyzer/PairIpDisabler.kt
+index b558feb..b46eff7 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/PairIpDisabler.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/PairIpDisabler.kt
+@@ -1,9 +1,7 @@
+ package com.apkpatcher.analyzer
+ 
+-import android.util.Log
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+-import org.jf.dexlib2.DexFileFactory
+ import org.jf.dexlib2.Opcodes
+ import java.io.File
+ 
+@@ -191,31 +189,14 @@ object PairIpDisabler {
+     }
+ 
+     suspend fun scan(apkFile: File, onResult: (AnalysisResult) -> Unit) = withContext(Dispatchers.IO) {
+-        val container = try {
+-            DexFileFactory.loadDexContainer(apkFile, Opcodes.forApi(28))
+-        } catch (e: Exception) {
+-            Log.w("PairIpDisabler", "Could not load dex container ${apkFile.name}; scan skipped", e)
+-            return@withContext
+-        }
+-
+-        val entries = try {
+-            container.dexEntryNames
+-        } catch (_: Exception) {
+-            listOf("classes.dex")
+-        }
+-
+         var detected = false
+         var keyImportGate = false
+         val seen = HashSet<String>()
+         val pending = ArrayList<PendingCheck>()
+ 
+-        for (entryName in entries) {
+-            val dex = try {
+-                container.getEntry(entryName)?.dexFile
+-            } catch (_: Exception) {
+-                null
+-            } ?: continue
+-
++        // Streaming per-dex iteration (zip-bomb capped) instead of loading
++        // the whole dex container into memory at once.
++        forEachDexEntry(apkFile, tag = "PairIpDisabler", opcodes = Opcodes.forApi(28)) { dex ->
+             for (cls in dex.classes) {
+                 if (!cls.type.startsWith(PAIRIP_PREFIX)) continue
+                 detected = true
+@@ -239,6 +220,7 @@ object PairIpDisabler {
+                     )
+                 }
+             }
++            false
+         }
+ 
+         // VM-encryption key-import variants need PairIP's startup program and
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/PairIpManifestRedirect.kt b/app/src/main/java/com/apkpatcher/analyzer/PairIpManifestRedirect.kt
+index fc12a9c..e5bba1e 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/PairIpManifestRedirect.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/PairIpManifestRedirect.kt
+@@ -1,9 +1,6 @@
+ package com.apkpatcher.analyzer
+ 
+ import com.apkpatcher.patcher.ManifestRenamer
+-import org.jf.dexlib2.DexFileFactory
+-import org.jf.dexlib2.Opcodes
+-import org.jf.dexlib2.iface.ClassDef
+ import java.io.File
+ import java.util.zip.ZipFile
+ 
+@@ -40,31 +37,12 @@ object PairIpManifestRedirect {
+      * ([PairIpDisabler]); their manifest must stay untouched.
+      */
+     fun hasLegacyLicenseDex(apk: File): Boolean {
+-        val container = try {
+-            DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
+-        } catch (_: Exception) {
+-            return false
++        var found = false
++        forEachDexEntry(apk, tag = "PairIpManifestRedirect") { dex ->
++            found = dex.classes.any { it.type.startsWith(LICENSE_DEX_PREFIX) }
++            found
+         }
+-        val entryNames = try {
+-            container.dexEntryNames
+-        } catch (_: Exception) {
+-            return false
+-        }
+-        for (entryName in entryNames) {
+-            val dex = try {
+-                container.getEntry(entryName)?.dexFile
+-            } catch (_: Exception) {
+-                null
+-            } ?: continue
+-            try {
+-                for (cls in dex.classes) {
+-                    if (cls.type.startsWith(LICENSE_DEX_PREFIX)) return true
+-                }
+-            } catch (_: Exception) {
+-                // A malformed dex must not block checking the other dex files.
+-            }
+-        }
+-        return false
++        return found
+     }
+ 
+     /**
+@@ -93,62 +71,48 @@ object PairIpManifestRedirect {
+     }
+ 
+     fun resolve(apk: File): String? {
+-        val container = try {
+-            DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
+-        } catch (_: Exception) {
+-            return null
+-        }
+-        val entryNames = try {
+-            container.dexEntryNames
+-        } catch (_: Exception) {
+-            return null
+-        }
+-        val classes = HashMap<String, ClassDef>()
+-        for (entryName in entryNames) {
+-            val entry = try {
+-                container.getEntry(entryName)
+-            } catch (_: Exception) {
+-                null
+-            } ?: continue
+-            val dex = try {
+-                entry.dexFile
+-            } catch (_: Exception) {
+-                null
+-            } ?: continue
+-            try {
+-                for (cls in dex.classes) classes[cls.type] = cls
+-            } catch (_: Exception) {
+-                // A malformed dex must not block resolving the other dex files.
++        // Streaming collection of just the type -> superclass edges: the
++        // chain walk below never needs the ClassDefs themselves, so no
++        // dex backing bytes stay alive after their entry is processed.
++        val superByType = HashMap<String, String?>()
++        var shellSuper: String? = null
++        var shellFound = false
++        forEachDexEntry(apk, tag = "PairIpManifestRedirect") { dex ->
++            for (cls in dex.classes) {
++                superByType[cls.type] = cls.superclass
++                if (cls.type == PAIRIP_SHELL) {
++                    shellFound = true
++                    shellSuper = cls.superclass
++                }
+             }
++            false
+         }
+ 
+-        val shell = classes[PAIRIP_SHELL] ?: return null
+-        val superType = shell.superclass ?: return null
++        if (!shellFound) return null
++        val superType = shellSuper ?: return null
+         if (NON_APP_SUPERS.any { superType.startsWith(it) }) return null
+-        val target = classes[superType] ?: return null
+-        if (!isApplicationSubclass(target, classes)) return null
++        if (!superByType.containsKey(superType)) return null
++        if (!isApplicationSubclass(superType, superByType)) return null
+         return superType.removePrefix("L").removeSuffix(";").replace('/', '.')
+     }
+ 
+     private fun isApplicationSubclass(
+-        start: ClassDef,
+-        classes: Map<String, ClassDef>
++        startType: String,
++        superByType: Map<String, String?>
+     ): Boolean {
+-        var current: ClassDef? = start
++        var currentType = startType
+         var depth = 0
+         while (depth < 32) {
+-            val cur: ClassDef = current ?: return false
+-            val superType: String? = cur.superclass
+-            if (superType == null) return false
+-            if (superType == "Landroid/app/Application;") return true
+-            val next = classes[superType]
+-            if (next == null) {
++            if (!superByType.containsKey(currentType)) {
+                 // Framework / AndroidX base classes such as MultiDexApplication
+                 // are not always bundled in the APK.
+-                return superType.endsWith("Application;") &&
+-                    !superType.startsWith("Lcom/pairip/")
++                return currentType.endsWith("Application;") &&
++                    !currentType.startsWith("Lcom/pairip/")
+             }
+-            current = next
++            val superType: String? = superByType[currentType]
++            if (superType == null) return false
++            if (superType == "Landroid/app/Application;") return true
++            currentType = superType
+             depth++
+         }
+         return false
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt b/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt
+index 139db60..359b29a 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/TamperDetector.kt
+@@ -3,8 +3,6 @@ package com.apkpatcher.analyzer
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+-import org.jf.dexlib2.DexFileFactory
+-import org.jf.dexlib2.Opcodes
+ import org.jf.dexlib2.iface.ClassDef
+ import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+ import org.jf.dexlib2.iface.reference.FieldReference
+@@ -182,26 +180,15 @@ object TamperDetector {
+     private fun scan(apk: File): List<TamperRisk> {
+         val risks = LinkedHashMap<String, TamperRisk>()
+ 
+-        val container = try {
+-            DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
+-        } catch (_: Throwable) {
+-            return nativeRisks(apk)
+-        }
+-
+-        val entries = try {
+-            container.dexEntryNames
+-        } catch (_: Throwable) {
+-            listOf("classes.dex")
+-        }
+-
++        // Streaming per-dex iteration (zip-bomb capped) instead of holding
++        // the whole dex container in memory. Two passes — census for app
++        // roots, then the scan itself — each releasing its dex before the
++        // next; a dex-less split simply yields no classes and still gets
++        // its native risks below.
+         val classTypes = ArrayList<String>()
+-        for (entry in entries) {
+-            val dex = try {
+-                container.getEntry(entry)?.dexFile
+-            } catch (_: Throwable) {
+-                null
+-            } ?: continue
++        forEachDexEntry(apk, tag = "TamperDetector") { dex ->
+             for (cls in dex.classes) classTypes.add(cls.type)
++            false
+         }
+ 
+         val roots = try {
+@@ -210,13 +197,9 @@ object TamperDetector {
+             emptyList()
+         }
+ 
+-        for (entry in entries) {
+-            val dex = try {
+-                container.getEntry(entry)?.dexFile
+-            } catch (_: Throwable) {
+-                null
+-            } ?: continue
++        forEachDexEntry(apk, tag = "TamperDetector") { dex ->
+             for (cls in dex.classes) scanClass(cls, roots, risks)
++            false
+         }
+ 
+         for (risk in nativeRisks(apk)) {
+diff --git a/app/src/main/java/com/apkpatcher/ui/AppDialogs.kt b/app/src/main/java/com/apkpatcher/ui/AppDialogs.kt
+index 3f66ea8..502d1d4 100644
+--- a/app/src/main/java/com/apkpatcher/ui/AppDialogs.kt
++++ b/app/src/main/java/com/apkpatcher/ui/AppDialogs.kt
+@@ -117,12 +117,24 @@ fun HistoryContent(
+     var compareBaselineId by remember { mutableStateOf<Long?>(null) }
+     var diffPair by remember { mutableStateOf<Pair<ScanRecord, ScanRecord>?>(null) }
+     var outcomeFilter by remember { mutableStateOf(HistoryOutcomeFilter.ALL) }
+-    val visibleRecords = records.filter {
+-        historyRecordMatches(it, query) && historyRecordMatchesOutcome(it, outcomeFilter)
++    // Memoized: recomputed on every recomposition (e.g. scan timer ticks
++    // reaching this tab) without these keys.
++    val visibleRecords = remember(records, query, outcomeFilter) {
++        records.filter {
++            historyRecordMatches(it, query) && historyRecordMatchesOutcome(it, outcomeFilter)
++        }
+     }
+ 
+     fun parsedFindings(rec: ScanRecord): List<AnalysisResult> =
+         AppJson.decodeOrNull<List<AnalysisResult>>(rec.findingsJson) ?: emptyList()
++
++    // Diff (incl. JSON parsing of both records' findings) only when the
++    // selected pair changes, not on every recomposition while shown.
++    val historyDiff = remember(diffPair) {
++        diffPair?.let { (before, after) ->
++            diffFindings(parsedFindings(before), parsedFindings(after))
++        }
++    }
+     Column(
+         modifier = Modifier
+             .fillMaxSize()
+@@ -285,7 +297,7 @@ fun HistoryContent(
+     }
+ 
+     diffPair?.let { (before, after) ->
+-        val diff = diffFindings(parsedFindings(before), parsedFindings(after))
++        val diff = requireNotNull(historyDiff) { "diff not computed for the selected pair" }
+         AlertDialog(
+             onDismissRequest = { diffPair = null },
+             shape = RoundedCornerShape(24.dp),
+diff --git a/app/src/main/java/com/apkpatcher/ui/PatchTab.kt b/app/src/main/java/com/apkpatcher/ui/PatchTab.kt
+index ba142bc..b21588c 100644
+--- a/app/src/main/java/com/apkpatcher/ui/PatchTab.kt
++++ b/app/src/main/java/com/apkpatcher/ui/PatchTab.kt
+@@ -151,30 +151,43 @@ internal fun PatchContent(
+     var presetName by remember { mutableStateOf("") }
+     var presetRecommendedOnly by remember { mutableStateOf(true) }
+     var expandedDiffSig by rememberSaveable { mutableStateOf<String?>(null) }
+-    val patchableAll = results.filter { isAutoPatchable(it, profile) }
+-    val patchable = if (patchQuery.isBlank()) {
+-        patchableAll
+-    } else {
+-        val q = patchQuery.trim()
+-        patchableAll.filter { r ->
+-            r.location.contains(q, ignoreCase = true) ||
+-                r.method.contains(q, ignoreCase = true) ||
+-                typeLabel(r.type).contains(q, ignoreCase = true) ||
+-                r.description.contains(q, ignoreCase = true) ||
+-                r.evidence.any { it.contains(q, ignoreCase = true) }
++    // Memoized on their real inputs (see ScanTab): filtering/grouping ran
++    // on every recomposition, including scan-timer ticks. `selected` is a
++    // SnapshotStateMap, so keying on it re-runs when its contents change.
++    fun isSelected(r: AnalysisResult): Boolean =
++        isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
++    val patchableAll = remember(results, profile) {
++        results.filter { isAutoPatchable(it, profile) }
++    }
++    val patchable = remember(patchableAll, patchQuery) {
++        if (patchQuery.isBlank()) {
++            patchableAll
++        } else {
++            val q = patchQuery.trim()
++            patchableAll.filter { r ->
++                r.location.contains(q, ignoreCase = true) ||
++                    r.method.contains(q, ignoreCase = true) ||
++                    typeLabel(r.type).contains(q, ignoreCase = true) ||
++                    r.description.contains(q, ignoreCase = true) ||
++                    r.evidence.any { it.contains(q, ignoreCase = true) }
++            }
+         }
+     }
+-    val installerFindings = patchableAll.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
++    val installerFindings = remember(patchableAll) {
++        patchableAll.filter { it.type == AnalysisResult.Type.INSTALL_SOURCE }
++    }
+     val manual = results.size - patchableAll.size
+-    fun isSelected(r: AnalysisResult): Boolean =
+-        isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
+-    val chosen = patchableAll.filter { isSelected(it) }
++    val chosen = remember(patchableAll, profile, selected, autoSelectAll, spoofInstallSource) {
++        patchableAll.filter { isSelected(it) }
++    }
+     // Group the patchable findings by category so the user can select a whole
+     // defense layer (PairIP, license, tamper checks, …) with one tap instead of
+     // ticking every individual card.
+-    val patchGroups = currentPatchGroups()
+-        .map { group -> group to patchable.filter { it.type in group.types } }
+-        .filter { it.second.isNotEmpty() }
++    val patchGroups = remember(patchable) {
++        currentPatchGroups()
++            .map { group -> group to patchable.filter { it.type in group.types } }
++            .filter { it.second.isNotEmpty() }
++    }
+     val chosenRunnable = chosen.isNotEmpty() && chosen.all { isAutoPatchable(it, profile) }
+     val currentLabel = appInfo?.label?.takeIf { it.isNotBlank() } ?: targetName
+     val trimmedRename = renameLabel.trim()
+diff --git a/app/src/main/java/com/apkpatcher/ui/ScanTab.kt b/app/src/main/java/com/apkpatcher/ui/ScanTab.kt
+index d4f5775..613b3e0 100644
+--- a/app/src/main/java/com/apkpatcher/ui/ScanTab.kt
++++ b/app/src/main/java/com/apkpatcher/ui/ScanTab.kt
+@@ -254,10 +254,16 @@ internal fun ResultsContent(
+         isFindingSelected(r, profile, selected, autoSelectAll, spoofInstallSource)
+ 
+     val canPatch = !isHistoryView
+-    val selectedFindings = if (canPatch) results.filter { isSelected(it) } else emptyList()
++    // Memoized on their real inputs: recomputing these on every
++    // scanElapsedMs timer tick (which recomposes this tab while scanning)
++    // wasted the filter work dozens of times per second. `selected` is a
++    // SnapshotStateMap, so keying on it re-runs when its contents change.
++    val selectedFindings = remember(results, profile, selected, autoSelectAll, spoofInstallSource, canPatch) {
++        if (canPatch) results.filter { isSelected(it) } else emptyList()
++    }
+     val selectedCount = selectedFindings.size
+     val selectedRunnable = selectedFindings.isNotEmpty() && selectedFindings.all { isAutoPatchable(it, profile) }
+-    val types = results.map { it.type }.distinct()
++    val types = remember(results) { results.map { it.type }.distinct() }
+     fun matchesQuickFilter(f: QuickFilter, r: AnalysisResult): Boolean = when (f) {
+         QuickFilter.ALL -> true
+         QuickFilter.PATCHABLE -> isAutoPatchable(r, profile)
+@@ -265,25 +271,31 @@ internal fun ResultsContent(
+         QuickFilter.HIGH -> r.confidence >= HIGH_CONFIDENCE
+         QuickFilter.ROOT -> r.type == AnalysisResult.Type.ROOT_GATE
+     }
+-    val quickMatched = results.filter { matchesQuickFilter(quickFilter, it) }
+-    val quickCounts = QuickFilter.entries.associateWith { f ->
+-        results.count { matchesQuickFilter(f, it) }
++    val quickMatched = remember(results, profile, quickFilter) {
++        results.filter { matchesQuickFilter(quickFilter, it) }
+     }
+-    val filtered = quickMatched.filter { r ->
+-        (typeFilter == null || r.type == typeFilter) &&
+-            (query.isBlank() ||
+-                r.location.contains(query, ignoreCase = true) ||
+-                r.method.contains(query, ignoreCase = true) ||
+-                typeLabel(r.type).contains(query, ignoreCase = true) ||
+-                r.description.contains(query, ignoreCase = true) ||
+-                r.evidence.any { it.contains(query, ignoreCase = true) })
+-    }.let { list ->
+-        when (sortMode) {
+-            SortMode.CONFIDENCE -> list.sortedByDescending { it.confidence }
+-            SortMode.NAME -> list.sortedBy { it.location.lowercase() }
+-            SortMode.TYPE -> list.sortedWith(
+-                compareBy<AnalysisResult> { typeLabel(it.type) }.thenByDescending { it.confidence }
+-            )
++    val quickCounts = remember(results, profile) {
++        QuickFilter.entries.associateWith { f ->
++            results.count { matchesQuickFilter(f, it) }
++        }
++    }
++    val filtered = remember(quickMatched, typeFilter, query, sortMode) {
++        quickMatched.filter { r ->
++            (typeFilter == null || r.type == typeFilter) &&
++                (query.isBlank() ||
++                    r.location.contains(query, ignoreCase = true) ||
++                    r.method.contains(query, ignoreCase = true) ||
++                    typeLabel(r.type).contains(query, ignoreCase = true) ||
++                    r.description.contains(query, ignoreCase = true) ||
++                    r.evidence.any { it.contains(query, ignoreCase = true) })
++        }.let { list ->
++            when (sortMode) {
++                SortMode.CONFIDENCE -> list.sortedByDescending { it.confidence }
++                SortMode.NAME -> list.sortedBy { it.location.lowercase() }
++                SortMode.TYPE -> list.sortedWith(
++                    compareBy<AnalysisResult> { typeLabel(it.type) }.thenByDescending { it.confidence }
++                )
++            }
+         }
+     }
+     val showFindings = hasScanned || isScanning || isHistoryView
+diff --git a/app/src/main/java/com/apkpatcher/ui/UiIcons.kt b/app/src/main/java/com/apkpatcher/ui/UiIcons.kt
+index 7180338..18593a0 100644
+--- a/app/src/main/java/com/apkpatcher/ui/UiIcons.kt
++++ b/app/src/main/java/com/apkpatcher/ui/UiIcons.kt
+@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.geometry.Size
+ import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.ColorFilter
+ import androidx.compose.ui.graphics.ImageBitmap
+ import androidx.compose.ui.graphics.asImageBitmap
+ import androidx.compose.ui.graphics.Color
+@@ -367,6 +368,9 @@ private data class AmbientParticle(
+     val y: Float,
+     val size: Float,
+     val color: Color,
++    /** Index of [color]'s RGB in its source palette list, recorded at build
++     *  time so drawing never rescans the palette per particle per frame. */
++    val colorIndex: Int = 0,
+     val baseAngle: Float,
+     val spin: Float,
+     val shape: Int,
+@@ -704,6 +708,53 @@ private fun argbOf(c: Color): Int = android.graphics.Color.argb(
+     (c.blue * 255f).roundToInt().coerceIn(0, 255)
+ )
+ 
++/**
++ * Single white radial-glow sprite (gaussian-style falloff, alpha 1 at the
++ * centre fading to 0 at the rim), baked once and tinted per particle via
++ * ColorFilter.tint — replaces allocating a radial-gradient Brush (plus a
++ * color-stops array) for every glow particle on every frame.
++ */
++private fun bakeGlowSprite(): ImageBitmap = bakeSprite(SPRITE_PX, 1f) { c ->
++    val paint = android.graphics.Paint().apply {
++        isAntiAlias = true
++        shader = android.graphics.RadialGradient(
++            0f, 0f, 1f,
++            intArrayOf(
++                argbOf(Color.White.copy(alpha = 1f)),
++                argbOf(Color.White.copy(alpha = 0.64f)),
++                argbOf(Color.White.copy(alpha = 0.28f)),
++                argbOf(Color.White.copy(alpha = 0f))
++            ),
++            floatArrayOf(0f, 0.20f, 0.68f, 1f),
++            android.graphics.Shader.TileMode.CLAMP
++        )
++    }
++    c.drawCircle(0f, 0f, 1f, paint)
++}
++
++/**
++ * Bokeh disc sprite: white radial profile matching the former per-frame
++ * BOKEH brush (dim centre, peak near the rim, fading edge), tinted per
++ * particle at draw time.
++ */
++private fun bakeBokehSprite(): ImageBitmap = bakeSprite(SPRITE_PX, 1f) { c ->
++    val paint = android.graphics.Paint().apply {
++        isAntiAlias = true
++        shader = android.graphics.RadialGradient(
++            0f, 0f, 1f,
++            intArrayOf(
++                argbOf(Color.White.copy(alpha = 0.35f)),
++                argbOf(Color.White.copy(alpha = 0.85f)),
++                argbOf(Color.White.copy(alpha = 1f)),
++                argbOf(Color.White.copy(alpha = 0f))
++            ),
++            floatArrayOf(0f, 0.62f, 0.88f, 1f),
++            android.graphics.Shader.TileMode.CLAMP
++        )
++    }
++    c.drawCircle(0f, 0f, 1f, paint)
++}
++
+ private val featherBarbOffsets = floatArrayOf(-0.55f, -0.25f, 0.05f, 0.35f, 0.62f)
+ 
+ private fun fract01(value: Float): Float {
+@@ -721,6 +772,7 @@ private fun buildAmbientParticles(
+     fun make(
+         size: Float,
+         color: Color,
++        colorIndex: Int = 0,
+         speed: Float = 0f,
+         sway: Float = 0.01f,
+         x: Float = rnd.nextFloat(),
+@@ -734,6 +786,7 @@ private fun buildAmbientParticles(
+         y = y,
+         size = size,
+         color = color,
++        colorIndex = colorIndex,
+         baseAngle = baseAngle,
+         spin = if (rnd.nextBoolean()) 1f else -1f,
+         shape = shape,
+@@ -745,6 +798,12 @@ private fun buildAmbientParticles(
+ 
+     fun pick(colors: List<Color>): Color = colors[rnd.nextInt(colors.size)]
+ 
++    /** Like [pick] but also returns the chosen index for [AmbientParticle.colorIndex]. */
++    fun pickIndexed(colors: List<Color>): Pair<Int, Color> {
++        val index = rnd.nextInt(colors.size)
++        return index to colors[index]
++    }
++
+     val sakuraColors = listOf(
+         Color(0xFFFFBCD9), Color(0xFFFF9EC7), Color(0xFFFFD1E8)
+     )
+@@ -761,9 +820,12 @@ private fun buildAmbientParticles(
+ 
+     return when (effect) {
+         BackgroundEffect.CONFETTI, BackgroundEffect.SEASONAL -> List(72) {
++            val size = 0.016f + rnd.nextFloat() * 0.024f
++            val (colorIndex, baseColor) = pickIndexed(palette)
+             make(
+-                size = 0.016f + rnd.nextFloat() * 0.024f,
+-                color = pick(palette).copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
++                size = size,
++                color = baseColor.copy(alpha = 0.16f + rnd.nextFloat() * 0.16f),
++                colorIndex = colorIndex,
+                 // Cycles per 16 s: fall all the way down, not just bob in place.
+                 speed = 0.45f + rnd.nextFloat() * 0.55f,
+                 sway = 0.008f + rnd.nextFloat() * 0.014f,
+@@ -790,18 +852,22 @@ private fun buildAmbientParticles(
+         }
+         BackgroundEffect.SAKURA -> List(40) {
+             val depth = rnd.nextFloat()
++            val (colorIndex, baseColor) = pickIndexed(sakuraColors)
+             make(
+                 size = 0.009f + depth * 0.013f,
+-                color = pick(sakuraColors).copy(alpha = 0.45f + depth * 0.45f),
++                color = baseColor.copy(alpha = 0.45f + depth * 0.45f),
++                colorIndex = colorIndex,
+                 speed = 0.26f + depth * 0.44f,
+                 sway = 0.018f + rnd.nextFloat() * 0.035f
+             )
+         }
+         BackgroundEffect.LEAVES -> List(36) {
+             val depth = rnd.nextFloat()
++            val (colorIndex, baseColor) = pickIndexed(leafColors)
+             make(
+                 size = 0.010f + depth * 0.015f,
+-                color = pick(leafColors).copy(alpha = 0.50f + depth * 0.40f),
++                color = baseColor.copy(alpha = 0.50f + depth * 0.40f),
++                colorIndex = colorIndex,
+                 speed = 0.30f + depth * 0.50f,
+                 sway = 0.014f + rnd.nextFloat() * 0.028f
+             )
+@@ -833,9 +899,11 @@ private fun buildAmbientParticles(
+                     (rnd.nextFloat() + rnd.nextFloat() + rnd.nextFloat() - 1.5f) * 0.22f)
+                     .coerceIn(0f, 1f)
+                 val depth = rnd.nextFloat()
++                val (colorIndex, baseColor) = pickIndexed(emberColors)
+                 make(
+                     size = 0.003f + depth * 0.008f,
+-                    color = pick(emberColors).copy(alpha = 0.45f + depth * 0.55f),
++                    color = baseColor.copy(alpha = 0.45f + depth * 0.55f),
++                    colorIndex = colorIndex,
+                     speed = 0.60f + depth * 1.40f,
+                     sway = 0.010f + rnd.nextFloat() * 0.022f,
+                     x = clusteredX,
+@@ -854,17 +922,22 @@ private fun buildAmbientParticles(
+         }
+         BackgroundEffect.HEARTS -> List(30) {
+             val depth = rnd.nextFloat()
++            val (colorIndex, baseColor) = pickIndexed(heartColors)
+             make(
+                 size = 0.010f + depth * 0.011f,
+-                color = pick(heartColors).copy(alpha = 0.45f + depth * 0.40f),
++                color = baseColor.copy(alpha = 0.45f + depth * 0.40f),
++                colorIndex = colorIndex,
+                 speed = 0.22f + depth * 0.33f,
+                 sway = 0.010f + rnd.nextFloat() * 0.018f
+             )
+         }
+         BackgroundEffect.BOKEH -> List(14) {
++            val size = 0.070f + rnd.nextFloat() * 0.090f
++            val (colorIndex, baseColor) = pickIndexed(palette)
+             make(
+-                size = 0.070f + rnd.nextFloat() * 0.090f,
+-                color = pick(palette).copy(alpha = 0.05f + rnd.nextFloat() * 0.08f),
++                size = size,
++                color = baseColor.copy(alpha = 0.05f + rnd.nextFloat() * 0.08f),
++                colorIndex = colorIndex,
+                 speed = 0f,
+                 sway = 0.020f + rnd.nextFloat() * 0.035f
+             )
+@@ -884,13 +957,15 @@ private fun buildAmbientParticles(
+             val sparksPerBurst = 14
+             val centersX = List(bursts) { 0.15f + rnd.nextFloat() * 0.70f }
+             val centersY = List(bursts) { 0.15f + rnd.nextFloat() * 0.45f }
+-            val burstColors = List(bursts) { pick(palette) }
++            val burstColorIndices = List(bursts) { rnd.nextInt(palette.size) }
++            val burstColors = burstColorIndices.map { palette[it] }
+             List(bursts * sparksPerBurst) { index ->
+                 val burst = index / sparksPerBurst
+                 val spark = index % sparksPerBurst
+                 make(
+                     size = 0.005f + rnd.nextFloat() * 0.004f,
+                     color = burstColors[burst],
++                    colorIndex = burstColorIndices[burst],
+                     speed = 0f,
+                     sway = 0f,
+                     x = centersX[burst],
+@@ -1230,20 +1305,11 @@ fun AmbientBackground(
+     // Sprite tables keyed by palette color index: rebuilt only when the
+     // palette/theme changes, never per frame.
+     val sprites = remember(palette, softWhite) { buildParticleSprites(palette, softWhite) }
+-    val sakuraColors = remember {
+-        listOf(Color(0xFFFFBCD9), Color(0xFFFF9EC7), Color(0xFFFFD1E8))
+-    }
+-    val leafColors = remember {
+-        listOf(Color(0xFFFF8C42), Color(0xFFE4572E), Color(0xFFF2B134), Color(0xFFC0392B))
+-    }
+-    val heartColors = remember {
+-        listOf(Color(0xFFFF6B9D), Color(0xFFFF4757), Color(0xFFFF8FA3))
+-    }
+-    val featherColors = remember(softWhite) { listOf(softWhite) }
+-    fun colorIndexOf(c: Color, colors: List<Color>): Int {
+-        val i = colors.indexOfFirst { it.red == c.red && it.green == c.green && it.blue == c.blue }
+-        return if (i >= 0) i else 0
+-    }
++    // White glow/bokeh sprites baked once; tinted per particle at draw time.
++    // (Palette indices ride on AmbientParticle.colorIndex — no per-frame
++    // palette rescans.)
++    val glowSprite = remember { bakeGlowSprite() }
++    val bokehSprite = remember { bakeBokehSprite() }
+ 
+     Canvas(modifier.clearAndSetSemantics {}) {
+         val w = size.width
+@@ -1268,25 +1334,18 @@ fun AmbientBackground(
+         // Slow global wind gust shared by the falling effects.
+         val wind = sin(cycle * 0.5).toFloat()
+ 
+-        // Soft gaussian-style disc: one radial-gradient brush draw instead
+-        // of 4 stacked circles. The brush is created per call (color/alpha
+-        // vary per particle), but a single gradient fill replaces 4 fills.
++        // Soft gaussian-style disc from the pre-baked white glow sprite,
++        // tinted per particle. The sprite's alpha profile already encodes
++        // the falloff (peak * stops), and SrcIn tint multiplies it by the
++        // tint colour's alpha — so the result matches the old per-call
++        // radial-gradient brush with zero brush/array allocations.
+         fun softCircle(center: Offset, radius: Float, color: Color) {
+-            val peak = color.alpha
+-            if (peak <= 0f || radius <= 0f) return
+-            drawCircle(
+-                Brush.radialGradient(
+-                    colorStops = arrayOf(
+-                        0f to color.copy(alpha = peak),
+-                        0.20f to color.copy(alpha = peak * 0.64f),
+-                        0.68f to color.copy(alpha = peak * 0.28f),
+-                        1f to color.copy(alpha = 0f)
+-                    ),
+-                    center = center,
+-                    radius = radius
+-                ),
+-                radius = radius,
+-                center = center
++            if (color.alpha <= 0f || radius <= 0f) return
++            drawImage(
++                image = glowSprite,
++                topLeft = Offset(center.x - radius, center.y - radius),
++                dstSize = Size(radius * 2f, radius * 2f),
++                colorFilter = ColorFilter.tint(color)
+             )
+         }
+ 
+@@ -1301,7 +1360,7 @@ fun AmbientBackground(
+                     // Foil glint: brightness swings as the piece turns.
+                     val glint = sin(t * 2.2 + p.phase * 20.0).toFloat()
+                     val sprite = sprites.confetti[
+-                        Triple(p.shape, colorIndexOf(p.color, palette), glintPhaseOf(glint))
++                        Triple(p.shape, p.colorIndex, glintPhaseOf(glint))
+                     ]
+                     if (sprite != null) {
+                         withTransform({
+@@ -1393,9 +1452,9 @@ fun AmbientBackground(
+                         colorMix(p.color, Color(0xFF7C2D12), 0.40f)
+                     }
+                     val sprite = if (isSakura) {
+-                        sprites.sakura[colorIndexOf(p.color, sakuraColors)]
++                        sprites.sakura[p.colorIndex]
+                     } else {
+-                        sprites.leaf[colorIndexOf(p.color, leafColors)]
++                        sprites.leaf[p.colorIndex]
+                     }
+                     withTransform({
+                         translate(cx, yy * h)
+@@ -1420,7 +1479,7 @@ fun AmbientBackground(
+                     val yy = fract01(p.y + phase * p.speed)
+                     val cx = (p.x + sin(t * 1.5).toFloat() * p.sway) * w
+                     val angle = sin(t * 1.5).toFloat() * 18f
+-                    val sprite = sprites.heart[colorIndexOf(p.color, heartColors)]
++                    val sprite = sprites.heart[p.colorIndex]
+                     withTransform({
+                         translate(cx, yy * h)
+                         rotate(angle, pivot = Offset.Zero)
+@@ -1652,19 +1711,17 @@ fun AmbientBackground(
+                     val cy = (p.y + cos(t * 0.4).toFloat() * p.sway) * h
+                     val center = Offset(cx, cy)
+                     val pulse = 0.8f + 0.2f * sin(t + p.phase * 6.28318).toFloat()
+-                    val brush = Brush.radialGradient(
+-                        colorStops = arrayOf(
+-                            0f to p.color.copy(alpha = p.color.alpha * 0.35f * pulse),
+-                            0.62f to p.color.copy(alpha = p.color.alpha * 0.85f * pulse),
+-                            0.88f to colorMix(p.color, Color.White, 0.30f).copy(
+-                                alpha = (p.color.alpha * 1.1f * pulse).coerceAtMost(1f)
+-                            ),
+-                            1f to p.color.copy(alpha = 0f)
+-                        ),
+-                        center = center,
+-                        radius = s
++                    // Baked bokeh profile sprite, tinted toward white like
++                    // the old per-frame brush's rim stop.
++                    drawImage(
++                        image = bokehSprite,
++                        topLeft = Offset(cx - s, cy - s),
++                        dstSize = Size(s * 2f, s * 2f),
++                        colorFilter = ColorFilter.tint(
++                            colorMix(p.color, Color.White, 0.15f)
++                                .copy(alpha = p.color.alpha * pulse)
++                        )
+                     )
+-                    drawCircle(brush, radius = s, center = center)
+                     softCircle(
+                         center, s * 0.35f,
+                         colorMix(p.color, Color.White, 0.4f).copy(

@@ -1,0 +1,158 @@
+diff --git a/app/src/main/java/com/apkpatcher/patcher/ApkPatcher.kt b/app/src/main/java/com/apkpatcher/patcher/ApkPatcher.kt
+index 7afc137..88e8073 100644
+--- a/app/src/main/java/com/apkpatcher/patcher/ApkPatcher.kt
++++ b/app/src/main/java/com/apkpatcher/patcher/ApkPatcher.kt
+@@ -108,6 +108,14 @@ object ApkPatcher {
+     private const val BOXED_BOOLEAN = "Ljava/lang/Boolean;"
+     private const val INSTALLER_PACKAGE = "com.android.vending"
+ 
++    /**
++     * Alignment for STORED native libraries: 16 KB keeps `.so` files
++     * loadable (extractNativeLibs=false) on both 4 KB and 16 KB page-size
++     * devices. Shared by the repacker and [alignmentCheck] so the writer
++     * and the verifier cannot drift apart.
++     */
++    private const val SO_ALIGNMENT_BYTES = 16384
++
+     /** Far-future ISO date returned by co-patched expiry getters (see inspectDex). */
+     private const val SAFE_EXPIRY = "2099-12-31"
+ 
+@@ -4935,8 +4943,9 @@ object ApkPatcher {
+ 
+     /**
+      * Post-patch zip alignment check: uncompressed (STORED) entries must start
+-     * on a 4-byte boundary; uncompressed native libraries on a 4 KB boundary
+-     * so the loader can map them directly. Returns one summary line.
++     * on a 4-byte boundary; uncompressed native libraries on a 16 KB boundary
++     * ([SO_ALIGNMENT_BYTES], matching the repacker) so the loader can map them
++     * directly on both 4 KB and 16 KB page-size devices. Returns one summary line.
+      */
+     internal fun alignmentCheck(apk: File): String {
+         val data = try {
+@@ -4985,7 +4994,7 @@ object ApkPatcher {
+                 stored++
+                 val dataOff = localOff + 30 + u16(localOff + 26) + u16(localOff + 28)
+                 if (name.endsWith(".so")) checkedNative++
+-                val align = if (name.endsWith(".so")) 4096 else 4
++                val align = if (name.endsWith(".so")) SO_ALIGNMENT_BYTES else 4
+                 if (dataOff % align != 0 && bad.size < 4) {
+                     bad.add("$name (offset $dataOff is not $align-byte aligned)")
+                 }
+@@ -5160,7 +5169,7 @@ object ApkPatcher {
+                     // Keep patched native libraries page-aligned (16 KB) so
+                     // extractNativeLibs=false apps can mmap them on 4 KB and
+                     // 16 KB page-size devices, matching the forceStored branch.
+-                    val alignment = if (name.endsWith(".so")) 16384 else 4
++                    val alignment = if (name.endsWith(".so")) SO_ALIGNMENT_BYTES else 4
+                     entries.add(
+                         OutEntry(
+                             name, ZipEntry.STORED, alignment,
+@@ -5189,7 +5198,7 @@ object ApkPatcher {
+                 if (forceStored) {
+                     // 16 KB alignment keeps native libraries loadable on both
+                     // 4 KB and 16 KB page-size Android devices.
+-                    val alignment = if (name.endsWith(".so")) 16384 else 4
++                    val alignment = if (name.endsWith(".so")) SO_ALIGNMENT_BYTES else 4
+                     val (storedTime, storedDate) = dosTimeDateFromMillis(entry.time)
+                     entries.add(
+                         OutEntry(
+diff --git a/app/src/test/java/com/apkpatcher/patcher/ZipAlignmentTest.kt b/app/src/test/java/com/apkpatcher/patcher/ZipAlignmentTest.kt
+new file mode 100644
+index 0000000..70924fa
+--- /dev/null
++++ b/app/src/test/java/com/apkpatcher/patcher/ZipAlignmentTest.kt
+@@ -0,0 +1,94 @@
++package com.apkpatcher.patcher
++
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import java.io.File
++
++/**
++ * Regression tests for [ApkPatcher.alignmentCheck]: the verifier must
++ * demand the same 16 KB native-library alignment the repacker writes.
++ * A `.so` aligned only to 4 KB used to pass verification silently.
++ */
++class ZipAlignmentTest {
++
++    private fun putU16(buf: ByteArray, off: Int, value: Int) {
++        buf[off] = (value and 0xFF).toByte()
++        buf[off + 1] = ((value ushr 8) and 0xFF).toByte()
++    }
++
++    private fun putU32(buf: ByteArray, off: Int, value: Int) {
++        putU16(buf, off, value)
++        putU16(buf, off + 2, value ushr 16)
++    }
++
++    /**
++     * Hand-builds a one-entry ZIP whose single STORED entry
++     * (`lib/arm64-v8a/libx.so`, local header at offset 0) has its data at
++     * exactly [soDataOffset], padding with a local extra field. Only the
++     * fields [ApkPatcher.alignmentCheck] reads are populated.
++     */
++    private fun storedSoApk(soDataOffset: Int): File {
++        val name = "lib/arm64-v8a/libx.so".toByteArray(Charsets.UTF_8)
++        val extraLen = soDataOffset - 30 - name.size
++        require(extraLen >= 0) { "soDataOffset too small for a local header" }
++        val dataLen = 4
++        val centralOff = soDataOffset + dataLen
++        val centralSize = 46 + name.size
++        val eocdOff = centralOff + centralSize
++        val bytes = ByteArray(eocdOff + 22)
++
++        // Local file header.
++        putU32(bytes, 0, 0x04034b50)
++        putU16(bytes, 26, name.size)
++        putU16(bytes, 28, extraLen)
++        name.copyInto(bytes, 30)
++
++        // Central directory entry (method STORED at +10, local offset 0 at +42).
++        putU32(bytes, centralOff, 0x02014b50)
++        putU16(bytes, centralOff + 10, 0)
++        putU32(bytes, centralOff + 20, dataLen)
++        putU32(bytes, centralOff + 24, dataLen)
++        putU16(bytes, centralOff + 28, name.size)
++        putU32(bytes, centralOff + 42, 0)
++        name.copyInto(bytes, centralOff + 46)
++
++        // End of central directory (1 entry at +8/+10, directory at +16).
++        putU32(bytes, eocdOff, 0x06054b50)
++        putU16(bytes, eocdOff + 8, 1)
++        putU16(bytes, eocdOff + 10, 1)
++        putU32(bytes, eocdOff + 12, centralSize)
++        putU32(bytes, eocdOff + 16, centralOff)
++
++        val file = File.createTempFile("align-" + soDataOffset, ".apk")
++        file.writeBytes(bytes)
++        return file
++    }
++
++    @Test
++    fun nativeLibAlignedTo16KbPasses() {
++        val apk = storedSoApk(16384)
++        try {
++            val check = ApkPatcher.alignmentCheck(apk)
++            assertTrue("expected alignment ok for 16 KB-aligned .so, got: $check",
++                check.startsWith("alignment ok"))
++        } finally {
++            apk.delete()
++        }
++    }
++
++    @Test
++    fun nativeLibAlignedOnlyTo4KbFails() {
++        val apk = storedSoApk(4096)
++        try {
++            val check = ApkPatcher.alignmentCheck(apk)
++            assertTrue("expected alignment warning for 4 KB-only .so, got: $check",
++                check.startsWith("alignment warning"))
++            assertTrue("warning should name the entry, got: $check",
++                check.contains("lib/arm64-v8a/libx.so"))
++            assertTrue("warning should demand 16384, got: $check",
++                check.contains("16384"))
++        } finally {
++            apk.delete()
++        }
++    }
++}

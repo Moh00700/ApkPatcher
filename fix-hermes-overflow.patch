@@ -1,0 +1,95 @@
+diff --git a/app/src/main/java/com/apkpatcher/analyzer/HermesBytecode.kt b/app/src/main/java/com/apkpatcher/analyzer/HermesBytecode.kt
+index cad72c6..9a3b48b 100644
+--- a/app/src/main/java/com/apkpatcher/analyzer/HermesBytecode.kt
++++ b/app/src/main/java/com/apkpatcher/analyzer/HermesBytecode.kt
+@@ -339,8 +339,8 @@ object HermesBytecode {
+ 
+     /**
+      * Decodes small function headers into bytecode ranges. Headers whose range
+-     * falls outside the file, overlaps the header/table region, or (HBC <= 96)
+-     * is marked overflowed are skipped rather than guessed.
++     * falls outside the file, overlaps the header/table region, or is marked
++     * overflowed are skipped rather than guessed.
+      */
+     private fun parseFunctions(
+         bytes: ByteArray,
+@@ -363,8 +363,15 @@ object HermesBytecode {
+             if (bytecodeOffset < HEADER_SIZE) continue
+             if (bytecodeOffset.toLong() < storageOffset) continue
+             if (bytecodeOffset.toLong() + bytecodeSize.toLong() > total) continue
+-            if (header.functionHeaderSize >= 16 && p + 15 < bytes.size) {
+-                val flags = u8(bytes, p + 15)
++            // The flags byte is the last byte of the small header in every
++            // layout: p+15 for 16-byte headers (HBC <= 96) and p+11 for
++            // 12-byte headers (HBC 97+). Bit 5 is `overflowed`; an overflowed
++            // small header stores a large-header offset in place of the
++            // bytecode offset/size fields, so its first two words must never
++            // be read as a bytecode range.
++            val flagPos = p + header.functionHeaderSize - 1
++            if (flagPos in bytes.indices) {
++                val flags = u8(bytes, flagPos)
+                 if ((flags shr 5 and 1) == 1) continue
+             }
+             functions.add(FunctionInfo(index, bytecodeOffset, bytecodeSize, nameStringId))
+diff --git a/app/src/test/java/com/apkpatcher/analyzer/HermesBytecodeTest.kt b/app/src/test/java/com/apkpatcher/analyzer/HermesBytecodeTest.kt
+index a1d395e..3d6fac4 100644
+--- a/app/src/test/java/com/apkpatcher/analyzer/HermesBytecodeTest.kt
++++ b/app/src/test/java/com/apkpatcher/analyzer/HermesBytecodeTest.kt
+@@ -211,6 +211,57 @@ class HermesBytecodeTest {
+         assertTrue(functions[1].bytecodeOffset < functions[2].bytecodeOffset)
+     }
+ 
++    @Test
++    fun overflowed12ByteHeaderIsSkipped() {
++        // HBC v99 small headers are 12 bytes; the flags byte (bit 5 =
++        // overflowed) is the last byte at header+11. An overflowed header
++        // stores a large-header offset in place of bytecode offset/size,
++        // so it must be skipped even when those words look like a valid
++        // bytecode range.
++        val funcs = listOf(
++            byteArrayOf(150.toByte(), 0, 118, 0),
++            byteArrayOf(16, 0, 1, 118, 0),
++            byteArrayOf(118, 0)
++        )
++        val bytes = buildHbc(
++            99, 12,
++            listOf(false to utf8("hello")),
++            listOf(false to 1),
++            1,
++            funcs
++        )
++        val mutated = bytes.copyOf()
++        val flagPos = 128 + 12 + 11
++        mutated[flagPos] = (mutated[flagPos].toInt() or 0x20).toByte()
++        val bundle = HermesBytecode.parse(mutated)
++        assertNotNull(bundle)
++        assertEquals(listOf(0, 2), bundle!!.functions.map { it.index })
++    }
++
++    @Test
++    fun overflowed16ByteHeaderIsSkipped() {
++        // HBC <= 96 small headers are 16 bytes; the flags byte is at
++        // header+15, again with overflowed at bit 5.
++        val funcs = listOf(
++            byteArrayOf(150.toByte(), 0, 118, 0),
++            byteArrayOf(16, 0, 1, 118, 0),
++            byteArrayOf(118, 0)
++        )
++        val bytes = buildHbc(
++            94, 16,
++            listOf(false to utf8("hello")),
++            listOf(false to 1),
++            1,
++            funcs
++        )
++        val mutated = bytes.copyOf()
++        val flagPos = 128 + 16 + 15
++        mutated[flagPos] = (mutated[flagPos].toInt() or 0x20).toByte()
++        val bundle = HermesBytecode.parse(mutated)
++        assertNotNull(bundle)
++        assertEquals(listOf(0, 2), bundle!!.functions.map { it.index })
++    }
++
+     @Test
+     fun ranksXrefCandidatesByHitCount() {
+         val bytes = v94Fixture()

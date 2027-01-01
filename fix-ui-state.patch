@@ -1,0 +1,12 @@
+diff --git a/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt b/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt
+index c4fb6c0..2fc6286 100644
+--- a/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt
++++ b/app/src/main/java/com/apkpatcher/ui/ScannerScreen.kt
+@@ -720,6 +720,7 @@ fun ScannerScreen(
+                     )
+                 }
+                 } // SaveableStateProvider
++                } // AnimatedContent
+             }
+             if (!isExpanded) {
+                 Box(
