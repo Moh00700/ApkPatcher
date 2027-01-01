@@ -300,7 +300,7 @@ object SignatureSpoofing {
             HELPER_CLASS, name,
             params.map {
                 ImmutableMethodParameter(
-                    it, com.google.common.collect.ImmutableSet.of(), null
+                    it, emptySet(), null
                 )
             },
             ret, access, emptySet(), emptySet(), impl

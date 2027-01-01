@@ -15,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.IntOffset
+import androidx.compose.ui.geometry.IntSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -1343,8 +1345,11 @@ fun AmbientBackground(
             if (color.alpha <= 0f || radius <= 0f) return
             drawImage(
                 image = glowSprite,
-                topLeft = Offset(center.x - radius, center.y - radius),
-                dstSize = Size(radius * 2f, radius * 2f),
+                dstOffset = IntOffset(
+                    (center.x - radius).toInt(),
+                    (center.y - radius).toInt()
+                ),
+                dstSize = IntSize((radius * 2f).toInt(), (radius * 2f).toInt()),
                 colorFilter = ColorFilter.tint(color)
             )
         }
@@ -1715,8 +1720,8 @@ fun AmbientBackground(
                     // the old per-frame brush's rim stop.
                     drawImage(
                         image = bokehSprite,
-                        topLeft = Offset(cx - s, cy - s),
-                        dstSize = Size(s * 2f, s * 2f),
+                        dstOffset = IntOffset((cx - s).toInt(), (cy - s).toInt()),
+                        dstSize = IntSize((s * 2f).toInt(), (s * 2f).toInt()),
                         colorFilter = ColorFilter.tint(
                             colorMix(p.color, Color.White, 0.15f)
                                 .copy(alpha = p.color.alpha * pulse)

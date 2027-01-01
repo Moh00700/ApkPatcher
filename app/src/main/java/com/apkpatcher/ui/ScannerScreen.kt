@@ -159,7 +159,7 @@ fun ScannerScreen(
     onRenameLabelChange: (String) -> Unit = {},
     onPackageIdChange: (String) -> Unit = {},
     onAutoPatch: (List<AnalysisResult>, String?, String?, String) -> Unit,
-    onDryRun: (List<AnalysisResult>, String?, String?, String) -> Unit = {},
+    onDryRun: (List<AnalysisResult>, String?, String?, String) -> Unit = { _, _, _, _ -> },
     pairIpStripWarning: String? = null,
     onConfirmPairIpStrip: () -> Unit = {},
     onDismissPairIpStrip: () -> Unit = {},

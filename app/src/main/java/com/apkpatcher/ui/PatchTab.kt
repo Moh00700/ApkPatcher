@@ -70,7 +70,6 @@ private fun presetColor(preset: PatchPreset): Color = when (preset) {
     PatchPreset.EVERYTHING -> accentColor()
 }
 
-@Composable
 private fun currentPatchGroups(): List<PatchGroup> = listOf(
     PatchGroup(
         "PairIP",
