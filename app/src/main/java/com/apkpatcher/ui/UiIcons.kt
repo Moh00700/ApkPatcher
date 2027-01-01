@@ -1342,12 +1342,13 @@ fun AmbientBackground(
         fun softCircle(center: Offset, radius: Float, color: Color) {
             if (color.alpha <= 0f || radius <= 0f) return
             // Scale around the top-left pivot so the sprite lands at
-            // [center - radius] and stretches to a 2*radius box — the
-            // 5-arg drawImage equivalent without IntOffset/IntSize.
+            // [center - radius] and stretches to a 2*radius box.
+            // spriteLocalScale = 2*radius / SPRITE_PX (the baked sprite
+            // is always SPRITE_PX square).
             withTransform({
                 scale(
-                    scaleX = (radius * 2f) / glowSprite.size.width,
-                    scaleY = (radius * 2f) / glowSprite.size.height,
+                    scaleX = spriteLocalScale(radius),
+                    scaleY = spriteLocalScale(radius),
                     pivot = Offset(center.x - radius, center.y - radius)
                 )
             }) {
@@ -1725,8 +1726,8 @@ fun AmbientBackground(
                     // the old per-frame brush's rim stop.
                     withTransform({
                         scale(
-                            scaleX = (s * 2f) / bokehSprite.size.width,
-                            scaleY = (s * 2f) / bokehSprite.size.height,
+                            scaleX = spriteLocalScale(s),
+                            scaleY = spriteLocalScale(s),
                             pivot = Offset(cx - s, cy - s)
                         )
                     }) {
