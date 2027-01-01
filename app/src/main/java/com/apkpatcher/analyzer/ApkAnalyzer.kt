@@ -2798,20 +2798,15 @@ object ApkAnalyzer {
                 when (ref) {
                     is StringReference -> if (isPremiumString(ref.string)) return true to cache
                     is MethodReference -> {
-                        val dc = ref.definingClass
-                        if (dc.startsWith("Lcom/android/billingclient/") ||
-                            dc.startsWith("Lcom/revenuecat/purchases") ||
-                            dc.startsWith("Lcom/adapty/") ||
-                            dc.startsWith("Lcom/stripe/") ||
-                            dc.startsWith("Lcom/braintreepayments/") ||
-                            dc.startsWith("Lcom/paddle/") ||
-                            dc.startsWith("Lcom/glassfy/") ||
-                            dc.startsWith("Lcom/apphud/") ||
-                            dc.startsWith("Lru/rustore/") ||
-                            dc.startsWith("Lcom/onestore/")
-                        ) {
-                            return true to cache
-                        }
+                        // Paywall/billing SDK references (Stripe, RevenueCat,
+                        // BillingClient, …) are deliberately NOT premium-root
+                        // evidence here: the billing detectors
+                        // (billingTouch / revenueCatTouch / adaptyTouch and
+                        // the paywall sdkName mapping) classify those call
+                        // sites as BILLING_GATE. Counting them as root
+                        // evidence in this prepass would mark the class as a
+                        // premium root and the type chain would report
+                        // ROOT_GATE, hiding the more specific billing gate.
                     }
                     else -> {}
                 }
