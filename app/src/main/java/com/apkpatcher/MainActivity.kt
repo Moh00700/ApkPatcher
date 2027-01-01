@@ -2,7 +2,7 @@ package com.apkpatcher
 
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.graphics.drawable.ColorDrawable
+import androidx.core.graphics.drawable.toDrawable
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
             val persistedBg = getSharedPreferences("theme_window", Context.MODE_PRIVATE)
                 .getInt("window_bg_color", Int.MIN_VALUE)
             if (persistedBg != Int.MIN_VALUE) {
-                window.setBackgroundDrawable(ColorDrawable(persistedBg))
+                window.setBackgroundDrawable(persistedBg.toDrawable())
             }
         } catch (_: Throwable) {
         }

@@ -1,7 +1,6 @@
 package com.apkpatcher.ui
 
-import android.os.Build
-import androidx.annotation.RequiresApi
+import android.annotation.SuppressLint
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -24,7 +23,7 @@ import kotlin.math.max
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-@RequiresApi(Build.VERSION_CODES.S)
+@SuppressLint("NewApi") // @Config(sdk = [35]) guarantees API 31+ at runtime
 class DynamicColorTest {
 
     private fun contrast(a: Color, b: Color): Float {

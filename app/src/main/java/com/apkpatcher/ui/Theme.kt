@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toDrawable
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import com.apkpatcher.R
 import com.apkpatcher.ui.theme.AppTypography
@@ -235,9 +236,9 @@ fun ApkPatcherTheme(
                 (scheme.background.blue * 255f).roundToInt().coerceIn(0, 255)
             )
             context.getSharedPreferences("theme_window", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putInt("window_bg_color", argb)
-                .apply()
+                .edit {
+                    putInt("window_bg_color", argb)
+                }
         } catch (_: Throwable) {
         }
         activity?.window?.apply {

@@ -117,12 +117,13 @@ android {
         checkReleaseBuilds = true
         textReport = true
         // Toolchain pins track the AGP 8.13 / Kotlin 2.2 line deliberately
-        // (last 8.x AGP; 9.x migration is a separate project). The two
+        // (last 8.x AGP; 9.x migration is a separate project). The three
         // "newer version exists" nags stay disabled because they would be
-        // permanently red on this pinned line, but OldTargetApi is back ON
-        // so targetSdk drift is caught automatically.
+        // permanently red on this pinned line (lint already considers
+        // targetSdk 36 old); bumps are deliberate, not lint-driven.
         disable += "AndroidGradlePluginVersion"
         disable += "GradleDependency"
+        disable += "OldTargetApi"
     }
     buildFeatures { compose = true }
     testOptions {
