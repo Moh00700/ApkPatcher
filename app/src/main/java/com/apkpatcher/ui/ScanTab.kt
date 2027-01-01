@@ -542,6 +542,7 @@ internal fun ResultsContent(
                     thirdParty = results.count { it.thirdParty }
                 )
             }
+            item { DexExplorerCard(results) }
         }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             item { ProfileBanner(profile) }
