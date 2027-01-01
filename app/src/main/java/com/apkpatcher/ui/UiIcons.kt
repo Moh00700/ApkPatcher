@@ -15,8 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.IntOffset
-import androidx.compose.ui.geometry.IntSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -1343,15 +1341,22 @@ fun AmbientBackground(
         // radial-gradient brush with zero brush/array allocations.
         fun softCircle(center: Offset, radius: Float, color: Color) {
             if (color.alpha <= 0f || radius <= 0f) return
-            drawImage(
-                image = glowSprite,
-                dstOffset = IntOffset(
-                    (center.x - radius).toInt(),
-                    (center.y - radius).toInt()
-                ),
-                dstSize = IntSize((radius * 2f).toInt(), (radius * 2f).toInt()),
-                colorFilter = ColorFilter.tint(color)
-            )
+            // Scale around the top-left pivot so the sprite lands at
+            // [center - radius] and stretches to a 2*radius box — the
+            // 5-arg drawImage equivalent without IntOffset/IntSize.
+            withTransform({
+                scale(
+                    scaleX = (radius * 2f) / glowSprite.size.width,
+                    scaleY = (radius * 2f) / glowSprite.size.height,
+                    pivot = Offset(center.x - radius, center.y - radius)
+                )
+            }) {
+                drawImage(
+                    image = glowSprite,
+                    topLeft = Offset(center.x - radius, center.y - radius),
+                    colorFilter = ColorFilter.tint(color)
+                )
+            }
         }
 
         for (p in particles) {
@@ -1718,15 +1723,22 @@ fun AmbientBackground(
                     val pulse = 0.8f + 0.2f * sin(t + p.phase * 6.28318).toFloat()
                     // Baked bokeh profile sprite, tinted toward white like
                     // the old per-frame brush's rim stop.
-                    drawImage(
-                        image = bokehSprite,
-                        dstOffset = IntOffset((cx - s).toInt(), (cy - s).toInt()),
-                        dstSize = IntSize((s * 2f).toInt(), (s * 2f).toInt()),
-                        colorFilter = ColorFilter.tint(
-                            colorMix(p.color, Color.White, 0.15f)
-                                .copy(alpha = p.color.alpha * pulse)
+                    withTransform({
+                        scale(
+                            scaleX = (s * 2f) / bokehSprite.size.width,
+                            scaleY = (s * 2f) / bokehSprite.size.height,
+                            pivot = Offset(cx - s, cy - s)
                         )
-                    )
+                    }) {
+                        drawImage(
+                            image = bokehSprite,
+                            topLeft = Offset(cx - s, cy - s),
+                            colorFilter = ColorFilter.tint(
+                                colorMix(p.color, Color.White, 0.15f)
+                                    .copy(alpha = p.color.alpha * pulse)
+                            )
+                        )
+                    }
                     softCircle(
                         center, s * 0.35f,
                         colorMix(p.color, Color.White, 0.4f).copy(

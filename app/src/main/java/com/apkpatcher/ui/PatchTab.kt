@@ -70,6 +70,7 @@ private fun presetColor(preset: PatchPreset): Color = when (preset) {
     PatchPreset.EVERYTHING -> accentColor()
 }
 
+@Composable
 private fun currentPatchGroups(): List<PatchGroup> = listOf(
     PatchGroup(
         "PairIP",
@@ -399,8 +400,12 @@ internal fun PatchContent(
     // Group the patchable findings by category so the user can select a whole
     // defense layer (PairIP, license, tamper checks, …) with one tap instead of
     // ticking every individual card.
+    // currentPatchGroups() is @Composable (its colour helpers read theme
+    // state), so it must run in the composable context — evaluate it up
+    // front and let the remember lambda do plain data work only.
+    val currentGroups = currentPatchGroups()
     val patchGroups = remember(patchable) {
-        currentPatchGroups()
+        currentGroups
             .map { group -> group to patchable.filter { it.type in group.types } }
             .filter { it.second.isNotEmpty() }
     }
