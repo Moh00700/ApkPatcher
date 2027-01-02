@@ -244,91 +244,174 @@ private fun DashboardWelcomeCard(
     hasCurrent: Boolean,
     isScanning: Boolean,
     isImporting: Boolean,
-    onPickApk: () -> Unit
+    onPickApk: () -> Unit,
+    onPickInstalled: () -> Unit,
+    onPickMergeBundle: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val busy = isScanning || isImporting
+
     val status = when {
-        isScanning -> "ANALYSIS IN PROGRESS"
-        isImporting -> "IMPORTING PACKAGE"
-        hasCurrent -> "WORKSPACE READY"
-        else -> "ANDROID PACKAGE WORKSPACE"
+        isScanning -> "ANALYZING"
+        isImporting -> "IMPORTING"
+        hasCurrent -> "APP LOADED"
+        else -> "READY TO START"
     }
+
     androidx.compose.material3.Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(26.dp),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
+        colors = CardDefaults.cardColors(
             containerColor = scheme.surface
         ),
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.8f))
+        border = BorderStroke(
+            1.dp,
+            scheme.outlineVariant.copy(alpha = 0.8f)
+        )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            scheme.primary.copy(alpha = 0.17f),
-                            scheme.tertiary.copy(alpha = 0.09f),
+                            scheme.primary.copy(alpha = 0.20f),
+                            scheme.tertiary.copy(alpha = 0.10f),
                             scheme.surface
                         )
                     )
                 )
-                .padding(20.dp)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        "APK PATCHER",
+                        color = scheme.primary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.8.sp
+                    )
+
+                    Spacer(Modifier.height(5.dp))
+
+                    Text(
+                        "Your APK.\nYour control.",
+                        color = scheme.onSurface,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 32.sp
+                        )
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.End
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(scheme.primary.copy(alpha = 0.16f)),
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(
+                                scheme.primary.copy(alpha = 0.13f)
+                            )
+                            .padding(
+                                horizontal = 11.dp,
+                                vertical = 7.dp
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("APK", color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            status,
+                            color = scheme.primary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        )
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        status,
-                        color = scheme.primary,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.35.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+
                     if (busy) {
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         CircularProgressIndicator(
-                            modifier = Modifier.size(13.dp),
-                            strokeWidth = 1.8.dp,
+                            modifier = Modifier.size(19.dp),
+                            strokeWidth = 2.dp,
                             color = scheme.primary
                         )
                     }
                 }
+            }
+
+            Text(
+                "Inspect packages, understand their structure, " +
+                    "and apply carefully reviewed changes.",
+                color = scheme.onSurfaceVariant,
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+
+            Button(
+                onClick = onPickApk,
+                enabled = !busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
                 Text(
-                    "Your APK.\nYour control.",
-                    color = scheme.onSurface,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        lineHeight = 34.sp
-                    )
+                    if (busy) "Please wait…" else "Choose APK file",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
                 )
-                Text(
-                    "Inspect packages, understand their structure, and apply carefully reviewed changes.",
-                    color = scheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-                androidx.compose.material3.Button(
-                    onClick = onPickApk,
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onPickInstalled,
                     enabled = !busy,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 18.dp, vertical = 11.dp
-                    )
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 49.dp),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text(if (busy) "Please wait…" else "Select APK", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Installed app",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onPickMergeBundle,
+                    enabled = !busy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 49.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text(
+                        "Split bundle",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
             }
+
+            Text(
+                "APK  ·  APKS  ·  XAPK  ·  Installed apps",
+                color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
+                fontSize = 10.5.sp,
+                letterSpacing = 0.3.sp
+            )
         }
     }
 }
@@ -418,23 +501,20 @@ internal fun StartContent(
                 hasCurrent = hasCurrent,
                 isScanning = isScanning,
                 isImporting = isImporting,
-                onPickApk = onPickApk
+                onPickApk = onPickApk,
+                onPickInstalled = {
+                    showInstalledPicker = true
+                    onLoadInstalledApps()
+                },
+                onPickMergeBundle = onPickMergeBundle
             )
-            Spacer(Modifier.height(14.dp))
-        }
-        item {
-        ImportCard(
-            onPickApk = onPickApk,
-            onPickMergeBundle = onPickMergeBundle,
-            onPickInstalled = {
-                showInstalledPicker = true
-                onLoadInstalledApps()
+
+            if (errorMessage != null) {
+                Spacer(Modifier.height(10.dp))
+                ErrorCard(errorMessage, onDismissError)
             }
-        )
-        if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
-            ErrorCard(errorMessage, onDismissError)
-        }
+
+            Spacer(Modifier.height(16.dp))
         }
         item {
         Spacer(Modifier.height(16.dp))
