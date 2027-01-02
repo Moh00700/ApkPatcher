@@ -1,10 +1,5 @@
 package com.apkpatcher.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.draw.clip
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +35,19 @@ import com.apkpatcher.analyzer.ApkInspector
 import com.apkpatcher.analyzer.SecurityFinding
 import com.apkpatcher.analyzer.SecurityIntelligence
 import com.apkpatcher.analyzer.SecuritySeverity
-import co@Composable
+import com.apkpatcher.analyzer.ApkResourceEntry
+import com.apkpatcher.analyzer.ManifestComponent
+import com.apkpatcher.analyzer.ManifestPermission
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
+
+@Composable
 fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
     val context = LocalContext.current
 
@@ -432,7 +439,7 @@ fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
                                 query.isBlank() ||
                                     it.name.contains(query, true) ||
                                     it.explanation.contains(query, true) ||
-                                    it.risk.contains(query, true)
+                                    it.risk.toString().contains(query, true)
                             }
 
                             Text(
@@ -581,64 +588,20 @@ fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
 
 @Composable
 private fun SecurityFindingRow(finding: SecurityFinding) {
-    val scheme = MaterialTheme.colorScheme
-
     val severityColor = when (finding.severity) {
-        SecuritySeverity.HIGH -> scheme.error
-        SecuritySeverity.MEDIUM -> scheme.tertiary
-        SecuritySeverity.LOW -> scheme.secondary
+        SecuritySeverity.HIGH -> MaterialTheme.colorScheme.error
+        SecuritySeverity.MEDIUM -> MaterialTheme.colorScheme.tertiary
+        SecuritySeverity.LOW -> MaterialTheme.colorScheme.secondary
     }
 
-    OutlinedCard(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(15.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp, severityColor.copy(alpha = 0.35f)
-        ),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = scheme.surface
-        )
+            .padding(vertical = 5.dp)
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(12.dp)
-        ) {
-            Text(
-                "${finding.severity}  ·  ${finding.title}",
-                color = severityColor,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
-            )
-
-            Spacer(Modifier.height(5.dp))
-
-            Text(
-                finding.evidence,
-                color = scheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
-            )
-
-            Spacer(Modifier.height(7.dp))
-
-            Text(
-                "RECOMMENDATION",
-                color = scheme.primary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 9.sp,
-                letterSpacing = 0.8.sp
-            )
-
-            Text(
-                finding.recommendation,
-                color = scheme.onSurface,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
-            )
-        }
-    }
-}r,
+        Text(
+            "${finding.severity} · ${finding.title}",
+            color = severityColor,
             style = MaterialTheme.typography.labelLarge
         )
         Text(finding.evidence, fontSize = 11.sp)
