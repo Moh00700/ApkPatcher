@@ -533,7 +533,7 @@ fun ScannerScreen(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .widthIn(max = 640.dp)
+                    .widthIn(max = if (isExpanded) 900.dp else 640.dp)
                     .fillMaxHeight()
                     .background(Color.Transparent)
                     // Reserve exactly the measured BottomNav height

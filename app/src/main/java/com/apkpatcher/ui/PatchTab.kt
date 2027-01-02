@@ -484,6 +484,25 @@ internal fun PatchContent(
         Spacer(Modifier.height(8.dp))
         SectionLabel(stringResource(R.string.section_patch))
         Spacer(Modifier.height(8.dp))
+
+        PatchWorkflowCard(
+            appLoaded = appInfo != null && !isHistoryView,
+            historyView = isHistoryView,
+            selectedCount = chosen.size,
+            hasChanges = chosen.isNotEmpty() ||
+                renameActive ||
+                packageActive ||
+                spoofInstallSource ||
+                spoofSignature ||
+                debuggableBackup ||
+                securityHardening,
+            dryRunCompleted = dryRunResult != null,
+            isPatching = isPatching,
+            isComplete = patchedApkPath != null && !isPatching
+        )
+
+        Spacer(Modifier.height(8.dp))
+
         if (patchedApkPath != null) {
             PatchedCard(patchedApkPath, onInstall, onShareApk, onExportApk)
             Spacer(Modifier.height(10.dp))
@@ -1309,4 +1328,160 @@ internal fun PatchContent(
         }
     }
     } // outer Box
+}
+
+
+@Composable
+private fun PatchWorkflowCard(
+    appLoaded: Boolean,
+    historyView: Boolean,
+    selectedCount: Int,
+    hasChanges: Boolean,
+    dryRunCompleted: Boolean,
+    isPatching: Boolean,
+    isComplete: Boolean
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    val steps = listOf(
+        "Load APK",
+        "Configure",
+        "Review",
+        "Patch"
+    )
+
+    val completed = listOf(
+        appLoaded,
+        hasChanges,
+        dryRunCompleted || isComplete,
+        isComplete
+    )
+
+    val activeStep = when {
+        isPatching -> 3
+        isComplete -> 4
+        dryRunCompleted -> 3
+        hasChanges -> 2
+        appLoaded -> 1
+        else -> 0
+    }
+
+    val status = when {
+        historyView ->
+            "History records are view-only. Reload the APK to make changes."
+
+        isPatching ->
+            "Applying your selected changes. Keep the app open until the operation finishes."
+
+        isComplete ->
+            "Your patched APK is ready. Use the result controls to install, share or export it."
+
+        !appLoaded ->
+            "Start by importing an APK or selecting an installed application."
+
+        dryRunCompleted ->
+            "The dry run has finished. Review its results before applying the patch."
+
+        hasChanges && selectedCount > 0 ->
+            "$selectedCount finding(s) selected. You can run an optional dry run before patching."
+
+        hasChanges ->
+            "Your configuration is ready. Review the changes before patching."
+
+        else ->
+            "Choose the findings or configuration changes you want to apply."
+    }
+
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = scheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Text(
+                "PATCH WORKFLOW",
+                color = scheme.primary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 1.2.sp
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                steps.forEachIndexed { index, label ->
+                    val isDone = completed[index]
+                    val isActive = index == activeStep && !isDone
+
+                    val circleColor = when {
+                        isDone -> tealColor()
+                        isActive -> scheme.primary
+                        else -> scheme.surfaceVariant
+                    }
+
+                    val textColor = when {
+                        isDone || isActive -> Color.White
+                        else -> scheme.onSurfaceVariant
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(50.dp))
+                                .background(circleColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (isDone) "✓" else "${index + 1}",
+                                color = textColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Text(
+                            label,
+                            color = if (isDone || isActive) {
+                                scheme.onSurface
+                            } else {
+                                scheme.onSurfaceVariant
+                            },
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isActive || isDone) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Normal
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                status,
+                color = scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                lineHeight = 17.sp
+            )
+        }
+    }
 }
