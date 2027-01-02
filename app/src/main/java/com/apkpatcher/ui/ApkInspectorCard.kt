@@ -32,6 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apkpatcher.analyzer.ApkInspectionReport
 import com.apkpatcher.analyzer.ApkInspector
+import com.apkpatcher.analyzer.SecurityFinding
+import com.apkpatcher.analyzer.SecurityIntelligence
+import com.apkpatcher.analyzer.SecuritySeverity
 import com.apkpatcher.analyzer.ApkResourceEntry
 import com.apkpatcher.analyzer.ManifestComponent
 import com.apkpatcher.analyzer.ManifestPermission
@@ -45,6 +48,16 @@ fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
     val inspection by produceState<Result<ApkInspectionReport>?>(null, apkFile, scanKey) {
         value = if (apkFile == null) null else withContext(Dispatchers.IO) {
             runCatching { ApkInspector.inspect(context.applicationContext, apkFile) }
+        }
+    }
+    val securityScan by produceState<Result<List<SecurityFinding>>?>(null, apkFile, scanKey, inspection) {
+        val report = inspection?.getOrNull()
+        value = if (apkFile == null || report == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching { SecurityIntelligence.inspect(apkFile, report) }
+            }
         }
     }
     var query by remember(apkFile, scanKey) { mutableStateOf("") }
@@ -96,6 +109,37 @@ fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
                     Spacer(Modifier.height(6.dp))
                     data.warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Security Intelligence",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                val securityResult = securityScan
+                if (securityResult == null) {
+                    Text("Security checks are being prepared.", fontSize = 12.sp)
+                } else if (securityResult.isFailure) {
+                    Text(
+                        "Security checks could not be completed.",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    val findings = securityResult.getOrNull().orEmpty()
+                    if (findings.isEmpty()) {
+                        Text(
+                            "No indicators detected within the scanner's checks and limits.",
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        Text(
+                            "${findings.size} potential security finding(s)",
+                            fontSize = 12.sp
+                        )
+                        findings.forEach { finding ->
+                            SecurityFindingRow(finding)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = query, onValueChange = { query = it },
@@ -131,7 +175,13 @@ fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_SUBJECT, "APK inspection report")
-                            putExtra(Intent.EXTRA_TEXT, data.toText())
+                            putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    data.toText() + "\n\nSECURITY INTELLIGENCE\n" +
+                                        (securityScan?.getOrNull()?.joinToString("\n\n") {
+                                            "${it.severity}: ${it.title}\n${it.evidence}\nRecommendation: ${it.recommendation}"
+                                        } ?: "Security scan unavailable.")
+                                )
                         }
                         runCatching { context.startActivity(Intent.createChooser(intent, "Share inspection report")) }
                             .onFailure { Toast.makeText(context, "Unable to share report: ${it.message}", Toast.LENGTH_LONG).show() }
@@ -140,6 +190,32 @@ fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
                 ) { Text("Share inspection report") }
             }
         }
+    }
+}
+
+@Composable
+private fun SecurityFindingRow(finding: SecurityFinding) {
+    val severityColor = when (finding.severity) {
+        SecuritySeverity.HIGH -> MaterialTheme.colorScheme.error
+        SecuritySeverity.MEDIUM -> MaterialTheme.colorScheme.tertiary
+        SecuritySeverity.LOW -> MaterialTheme.colorScheme.secondary
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+    ) {
+        Text(
+            "${finding.severity} · ${finding.title}",
+            color = severityColor,
+            style = MaterialTheme.typography.labelLarge
+        )
+        Text(finding.evidence, fontSize = 11.sp)
+        Text(
+            "Recommendation: ${finding.recommendation}",
+            fontSize = 11.sp
+        )
     }
 }
 
