@@ -41,16 +41,27 @@ import com.apkpatcher.analyzer.ManifestPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
 
 @Composable
 fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
     val context = LocalContext.current
+
     val inspection by produceState<Result<ApkInspectionReport>?>(null, apkFile, scanKey) {
         value = if (apkFile == null) null else withContext(Dispatchers.IO) {
-            runCatching { ApkInspector.inspect(context.applicationContext, apkFile) }
+            runCatching {
+                ApkInspector.inspect(context.applicationContext, apkFile)
+            }
         }
     }
-    val securityScan by produceState<Result<List<SecurityFinding>>?>(null, apkFile, scanKey, inspection) {
+
+    val securityScan by produceState<Result<List<SecurityFinding>>?>(
+        null, apkFile, scanKey, inspection
+    ) {
         val report = inspection?.getOrNull()
         value = if (apkFile == null || report == null) {
             null
@@ -60,134 +71,516 @@ fun ApkInspectorCard(apkFile: File?, scanKey: Long) {
             }
         }
     }
+
     var query by remember(apkFile, scanKey) { mutableStateOf("") }
+    var selectedSection by remember(apkFile, scanKey) {
+        mutableStateOf("Overview")
+    }
+
     if (apkFile == null) return
+
+    val scheme = MaterialTheme.colorScheme
+    val sections = listOf(
+        "Overview", "Security", "Permissions", "Components", "Files"
+    )
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(24.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp, scheme.outlineVariant
+        ),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = scheme.surface
+        )
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Text("MANIFEST & RESOURCE INSPECTOR", color = MaterialTheme.colorScheme.primary,
-                fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
-            Spacer(Modifier.height(8.dp))
-            Text("Compiled manifest, permissions, components and APK archive inventory.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            if (inspection == null) {
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator()
-                    Text("Inspecting APK safely…", fontSize = 13.sp)
-                }
-            } else if (inspection?.isSuccess != true) {
-                Text("Inspection failed: ${inspection?.exceptionOrNull()?.message ?: "Unknown error"}",
-                    color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-            } else {
-                val data = inspection?.getOrNull() ?: return@Column
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InspectorMetric("Permissions", data.permissions.size.toString(), Modifier.weight(1f))
-                    InspectorMetric("Components", data.components.size.toString(), Modifier.weight(1f))
-                    InspectorMetric("Files", data.resources.size.toString(), Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(data.packageName ?: "Manifest unavailable",
-                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text("Version ${data.versionName ?: "—"}  ·  min SDK ${data.minSdk ?: "—"}  ·  target SDK ${data.targetSdk ?: "—"}",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-                Spacer(Modifier.height(10.dp))
-                Text("SECURITY CONFIGURATION", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                InspectorLine("Debuggable", data.debuggable.toString(), data.debuggable)
-                InspectorLine("Backup allowed", data.allowBackup.toString(), data.allowBackup)
-                InspectorLine("Cleartext traffic", data.usesCleartextTraffic?.toString() ?: "Unknown",
-                    data.usesCleartextTraffic == true)
-                val exported = data.components.count { it.exported }
-                InspectorLine("Exported components", exported.toString(), exported > 0)
-                if (data.warnings.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    data.warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Security Intelligence",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                val securityResult = securityScan
-                if (securityResult == null) {
-                    Text("Security checks are being prepared.", fontSize = 12.sp)
-                } else if (securityResult.isFailure) {
-                    Text(
-                        "Security checks could not be completed.",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
-                    )
-                } else {
-                    val findings = securityResult.getOrNull().orEmpty()
-                    if (findings.isEmpty()) {
-                        Text(
-                            "No indicators detected within the scanner's checks and limits.",
-                            fontSize = 12.sp
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp)
+        ) {
+            Text(
+                "APK INSPECTION WORKSPACE",
+                color = scheme.primary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.3.sp
+            )
+
+            Spacer(Modifier.height(5.dp))
+
+            Text(
+                "Package intelligence",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                "Explore the manifest, security posture and archive contents.",
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            when {
+                inspection == null -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.height(22.dp),
+                            strokeWidth = 2.dp
                         )
-                    } else {
-                        Text(
-                            "${findings.size} potential security finding(s)",
-                            fontSize = 12.sp
-                        )
-                        findings.forEach { finding ->
-                            SecurityFindingRow(finding)
-                        }
+                        Text("Inspecting APK safely…", fontSize = 13.sp)
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("Search permissions, components, resources") },
-                    shape = RoundedCornerShape(14.dp)
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("PERMISSIONS", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                val permissions = data.permissions.filter {
-                    query.isBlank() || it.name.contains(query, true) || it.explanation.contains(query, true)
+
+                inspection?.isSuccess != true -> {
+                    Text(
+                        "Inspection failed: ${
+                            inspection?.exceptionOrNull()?.message
+                                ?: "Unknown error"
+                        }",
+                        color = scheme.error,
+                        fontSize = 12.sp
+                    )
                 }
-                if (permissions.isEmpty()) Text("No matching permissions.", fontSize = 12.sp)
-                permissions.take(100).forEach { InspectorPermission(it) }
-                if (permissions.size > 100) Text("${permissions.size - 100} more permissions hidden; narrow the search.", fontSize = 11.sp)
-                Spacer(Modifier.height(10.dp))
-                Text("COMPONENTS", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                val components = data.components.filter {
-                    query.isBlank() || it.name.contains(query, true) || it.kind.contains(query, true)
-                }
-                components.take(100).forEach { InspectorComponent(it) }
-                if (components.size > 100) Text("${components.size - 100} more components hidden; narrow the search.", fontSize = 11.sp)
-                Spacer(Modifier.height(10.dp))
-                Text("RESOURCE & ASSET INVENTORY", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                val resources = data.resources.filter {
-                    query.isBlank() || it.path.contains(query, true) || it.category.contains(query, true)
-                }
-                resources.take(100).forEach { InspectorResource(it) }
-                if (resources.size > 100) Text("${resources.size - 100} more entries hidden; narrow the search.", fontSize = 11.sp)
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "APK inspection report")
-                            putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    data.toText() + "\n\nSECURITY INTELLIGENCE\n" +
-                                        (securityScan?.getOrNull()?.joinToString("\n\n") {
-                                            "${it.severity}: ${it.title}\n${it.evidence}\nRecommendation: ${it.recommendation}"
-                                        } ?: "Security scan unavailable.")
-                                )
+
+                else -> {
+                    val data = inspection?.getOrNull() ?: return@Column
+                    val findings = securityScan?.getOrNull().orEmpty()
+                    val highCount = findings.count {
+                        it.severity == SecuritySeverity.HIGH
+                    }
+                    val mediumCount = findings.count {
+                        it.severity == SecuritySeverity.MEDIUM
+                    }
+                    val exportedCount = data.components.count { it.exported }
+
+                    // Package identity
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(scheme.surfaceVariant.copy(alpha = 0.48f))
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            data.packageName ?: "Manifest unavailable",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+
+                        Spacer(Modifier.height(4.dp))
+
+                        Text(
+                            "Version ${data.versionName ?: "—"}  ·  " +
+                                "min SDK ${data.minSdk ?: "—"}  ·  " +
+                                "target SDK ${data.targetSdk ?: "—"}",
+                            color = scheme.onSurfaceVariant,
+                            fontSize = 10.5.sp
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            InspectorMetric(
+                                "Permissions",
+                                data.permissions.size.toString(),
+                                Modifier.weight(1f)
+                            )
+                            InspectorMetric(
+                                "Components",
+                                data.components.size.toString(),
+                                Modifier.weight(1f)
+                            )
+                            InspectorMetric(
+                                "Files",
+                                data.resources.size.toString(),
+                                Modifier.weight(1f)
+                            )
                         }
-                        runCatching { context.startActivity(Intent.createChooser(intent, "Share inspection report")) }
-                            .onFailure { Toast.makeText(context, "Unable to share report: ${it.message}", Toast.LENGTH_LONG).show() }
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                ) { Text("Share inspection report") }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Workspace navigation
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        sections.forEach { section ->
+                            val selected = selectedSection == section
+
+                            Text(
+                                text = section,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50.dp))
+                                    .background(
+                                        if (selected) scheme.primary
+                                        else scheme.surfaceVariant.copy(alpha = 0.55f)
+                                    )
+                                    .clickable {
+                                        selectedSection = section
+                                        query = ""
+                                    }
+                                    .padding(
+                                        horizontal = 14.dp,
+                                        vertical = 10.dp
+                                    ),
+                                color = if (selected) scheme.onPrimary
+                                    else scheme.onSurfaceVariant,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold
+                                    else FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    if (
+                        selectedSection == "Permissions" ||
+                        selectedSection == "Components" ||
+                        selectedSection == "Files"
+                    ) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = {
+                                Text("Search $selectedSection")
+                            },
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+
+                    when (selectedSection) {
+                        "Overview" -> {
+                            Text(
+                                "SECURITY CONFIGURATION",
+                                color = scheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            InspectorLine(
+                                "Debuggable",
+                                data.debuggable.toString(),
+                                data.debuggable
+                            )
+                            InspectorLine(
+                                "Backup allowed",
+                                data.allowBackup.toString(),
+                                data.allowBackup
+                            )
+                            InspectorLine(
+                                "Cleartext traffic",
+                                data.usesCleartextTraffic?.toString() ?: "Unknown",
+                                data.usesCleartextTraffic == true
+                            )
+                            InspectorLine(
+                                "Exported components",
+                                exportedCount.toString(),
+                                exportedCount > 0
+                            )
+
+                            Spacer(Modifier.height(14.dp))
+
+                            Text(
+                                "SECURITY SUMMARY",
+                                color = scheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            when {
+                                securityScan == null -> {
+                                    Text(
+                                        "Security analysis is running…",
+                                        color = scheme.onSurfaceVariant,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                securityScan?.isFailure == true -> {
+                                    Text(
+                                        "Security analysis could not be completed.",
+                                        color = scheme.error,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                else -> {
+                                    Row(
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        InspectorMetric(
+                                            "High",
+                                            highCount.toString(),
+                                            Modifier.weight(1f)
+                                        )
+                                        InspectorMetric(
+                                            "Medium",
+                                            mediumCount.toString(),
+                                            Modifier.weight(1f)
+                                        )
+                                        InspectorMetric(
+                                            "Total",
+                                            findings.size.toString(),
+                                            Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    Spacer(Modifier.height(6.dp))
+
+                                    Text(
+                                        "These are heuristic indicators, not a malware verdict.",
+                                        color = scheme.onSurfaceVariant,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
+                            }
+
+                            if (data.warnings.isNotEmpty()) {
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    "INSPECTION WARNINGS",
+                                    color = scheme.error,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                                data.warnings.forEach {
+                                    Text(
+                                        "• $it",
+                                        color = scheme.error,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        "Security" -> {
+                            Text(
+                                "SECURITY INTELLIGENCE",
+                                color = scheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            when {
+                                securityScan == null -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.height(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            "Analyzing security indicators…",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+
+                                securityScan?.isFailure == true -> {
+                                    Text(
+                                        "Security checks could not be completed.",
+                                        color = scheme.error,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                findings.isEmpty() -> {
+                                    Text(
+                                        "No indicators detected within the scanner's checks and limits.",
+                                        color = scheme.onSurfaceVariant,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                else -> {
+                                    Text(
+                                        "${findings.size} potential finding(s)",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    findings.forEach {
+                                        SecurityFindingRow(it)
+                                    }
+                                }
+                            }
+                        }
+
+                        "Permissions" -> {
+                            val filtered = data.permissions.filter {
+                                query.isBlank() ||
+                                    it.name.contains(query, true) ||
+                                    it.explanation.contains(query, true) ||
+                                    it.risk.toString().contains(query, true)
+                            }
+
+                            Text(
+                                "${filtered.size} permission(s)",
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+
+                            Spacer(Modifier.height(6.dp))
+
+                            if (filtered.isEmpty()) {
+                                Text("No matching permissions.", fontSize = 12.sp)
+                            } else {
+                                filtered.take(150).forEach {
+                                    InspectorPermission(it)
+                                }
+                            }
+
+                            if (filtered.size > 150) {
+                                Text(
+                                    "${filtered.size - 150} more hidden. Refine your search.",
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+
+                        "Components" -> {
+                            val filtered = data.components.filter {
+                                query.isBlank() ||
+                                    it.name.contains(query, true) ||
+                                    it.kind.contains(query, true) ||
+                                    (it.permission?.contains(query, true) == true)
+                            }
+
+                            Text(
+                                "${filtered.size} component(s) · $exportedCount exported",
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+
+                            Spacer(Modifier.height(6.dp))
+
+                            if (filtered.isEmpty()) {
+                                Text("No matching components.", fontSize = 12.sp)
+                            } else {
+                                filtered.take(150).forEach {
+                                    InspectorComponent(it)
+                                }
+                            }
+
+                            if (filtered.size > 150) {
+                                Text(
+                                    "${filtered.size - 150} more hidden. Refine your search.",
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+
+                        "Files" -> {
+                            val filtered = data.resources.filter {
+                                query.isBlank() ||
+                                    it.path.contains(query, true) ||
+                                    it.category.contains(query, true)
+                            }
+
+                            Text(
+                                "${filtered.size} archive entr(y/ies)",
+                                color = scheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+
+                            Spacer(Modifier.height(6.dp))
+
+                            if (filtered.isEmpty()) {
+                                Text("No matching files.", fontSize = 12.sp)
+                            } else {
+                                filtered.take(150).forEach {
+                                    InspectorResource(it)
+                                }
+                            }
+
+                            if (filtered.size > 150) {
+                                Text(
+                                    "${filtered.size - 150} more hidden. Refine your search.",
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_SUBJECT,
+                                    "APK inspection report"
+                                )
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    data.toText() +
+                                        "\n\nSECURITY INTELLIGENCE\n" +
+                                        (
+                                            securityScan?.getOrNull()
+                                                ?.joinToString("\n\n") {
+                                                    "${it.severity}: ${it.title}\n" +
+                                                        "${it.evidence}\n" +
+                                                        "Recommendation: ${it.recommendation}"
+                                                } ?: "Security scan unavailable."
+                                        )
+                                )
+                            }
+
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        intent,
+                                        "Share inspection report"
+                                    )
+                                )
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "Unable to share report: ${it.message}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Share inspection report")
+                    }
+                }
             }
         }
     }
