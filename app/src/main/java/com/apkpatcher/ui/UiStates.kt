@@ -57,6 +57,7 @@ data class PatchUiState(
     val spoofInstallSource: Boolean = false,
     val spoofSignature: Boolean = false,
     val debuggableBackup: Boolean = false,
+    val securityHardening: Boolean = false,
     val pairIpStripWarning: String? = null,
     val batchItems: List<BatchItem> = emptyList(),
     val batchRunning: Boolean = false,
