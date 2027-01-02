@@ -1,5 +1,6 @@
 package com.apkpatcher.analyzer
 
+import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -124,9 +125,17 @@ object ApkInspector {
             resources = resources,
             debuggable = appInfo?.let { it.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 } ?: false,
             allowBackup = appInfo?.let { it.flags and ApplicationInfo.FLAG_ALLOW_BACKUP != 0 } ?: false,
-            usesCleartextTraffic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) appInfo?.usesCleartextTraffic else null,
+            usesCleartextTraffic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) readUsesCleartextTraffic(appInfo) else null,
             warnings = warnings.distinct()
         )
+    }
+
+
+    private fun readUsesCleartextTraffic(info: ApplicationInfo?): Boolean? {
+        if (info == null) return null
+        return runCatching {
+            info.javaClass.getField("usesCleartextTraffic").getBoolean(info)
+        }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
