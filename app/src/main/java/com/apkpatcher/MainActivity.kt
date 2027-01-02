@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
                         spoofInstallSource = viewModel.spoofInstallSource.value,
                         spoofSignature = viewModel.spoofSignature.value,
                         debuggableBackup = viewModel.debuggableBackup.value,
+                        securityHardening = viewModel.securityHardening.value,
                         pairIpStripWarning = viewModel.pairIpStripWarning.value,
                         batchItems = viewModel.batchItems,
                         batchRunning = viewModel.batchRunning.value,

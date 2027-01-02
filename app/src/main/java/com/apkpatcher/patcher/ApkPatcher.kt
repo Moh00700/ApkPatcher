@@ -622,6 +622,7 @@ object ApkPatcher {
         installerTarget: String = INSTALLER_PACKAGE,
         spoofSignature: Boolean = false,
         debuggableBackup: Boolean = false,
+        securityHardening: Boolean = false,
         onProgress: (String) -> Unit
     ): PatchReport {
         zip64LimitWarning(inputApk)?.let { throw IllegalStateException(it) }
