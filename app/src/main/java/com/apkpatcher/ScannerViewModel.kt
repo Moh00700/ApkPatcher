@@ -2833,6 +2833,10 @@ class ScannerViewModel @Inject constructor(
      * falling back to the package-based stem for installed-app imports
      * (whose temp bundle is named `installed-<ts>.apks`).
      */
+    /** Base APK exposed read-only for the manifest/resource inspector UI. */
+    val inspectionApkFile: File?
+        get() = activeBundle?.base?.takeIf { it.isFile }
+
     private fun outputStem(): String {
         val sourceName = activeBundle?.source?.name
         val fromSource = sourceName

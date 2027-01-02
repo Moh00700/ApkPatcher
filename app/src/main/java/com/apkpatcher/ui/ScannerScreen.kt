@@ -116,6 +116,7 @@ fun ScannerScreen(
     val profile = scan.profile
     val plan = scan.plan
     val appInfo = scan.appInfo
+    val inspectionApkFile = scan.inspectionApkFile
     val tamperRisks = scan.tamperRisks
     val scanKey = scan.scanKey
     val scanElapsedMs = scan.scanElapsedMs
@@ -646,6 +647,7 @@ fun ScannerScreen(
                         hasScanned = hasScanned,
                         errorMessage = errorMessage,
                         appInfo = appInfo,
+                        apkFile = inspectionApkFile,
                         results = results,
                         profile = profile,
                         isHistoryView = isHistoryView,

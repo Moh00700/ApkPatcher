@@ -161,6 +161,7 @@ class MainActivity : ComponentActivity() {
                         profile = viewModel.profileState.value,
                         plan = viewModel.plans.value,
                         appInfo = viewModel.appInfoState.value,
+                        inspectionApkFile = viewModel.inspectionApkFile,
                         tamperRisks = viewModel.tamperRisks.value,
                         scanKey = viewModel.scanKey.longValue,
                         scanElapsedMs = viewModel.scanElapsedMs.longValue,
