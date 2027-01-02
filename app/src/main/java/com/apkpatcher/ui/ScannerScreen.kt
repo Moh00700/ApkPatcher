@@ -457,7 +457,7 @@ fun ScannerScreen(
     val windowWidth = with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.width.toDp()
     }
-    val isExpanded = windowWidth >= 600.dp
+    val isExpanded = windowWidth >= 840.dp
     // Measured phone-nav height (reported by BottomNav via
     // onHeightChanged, scrim + pill + navigation-bar inset included)
     // plus breathing room. No fixed guess: 0 until the first measure,
@@ -533,7 +533,7 @@ fun ScannerScreen(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .widthIn(max = 640.dp)
+                    .widthIn(max = if (isExpanded) 900.dp else 640.dp)
                     .fillMaxHeight()
                     .background(Color.Transparent)
                     // Reserve exactly the measured BottomNav height
