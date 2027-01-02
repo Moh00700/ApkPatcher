@@ -229,6 +229,7 @@ class ScannerViewModel @Inject constructor(
     val spoofInstallSource = mutableStateOf(false)
     val spoofSignature = mutableStateOf(false)
     val debuggableBackup = mutableStateOf(false)
+    val securityHardening = mutableStateOf(false)
     val installerTarget = mutableStateOf("com.android.vending")
     val cacheSizeBytes = mutableLongStateOf(0L)
     val keystoreFileName = mutableStateOf<String?>(null)
@@ -1231,6 +1232,10 @@ class ScannerViewModel @Inject constructor(
     fun onDebuggableBackupChange(enabled: Boolean) {
         debuggableBackup.value = enabled
         persistSetting { settingsRepository.set(SettingsKeys.DEBUGGABLE_BACKUP, enabled) }
+    }
+
+    fun onSecurityHardeningChange(enabled: Boolean) {
+        securityHardening.value = enabled
     }
 
     /**
@@ -2594,6 +2599,7 @@ class ScannerViewModel @Inject constructor(
                     PatchWorker.KEY_INSTALLER to installerTargetValue,
                     PatchWorker.KEY_SPOOF to spoofSignature.value,
                     PatchWorker.KEY_DEBUGGABLE to debuggableBackup.value,
+                    PatchWorker.KEY_SECURITY_HARDENING to securityHardening.value,
                     PatchWorker.KEY_STEM to outputStem()
                 )
             )
