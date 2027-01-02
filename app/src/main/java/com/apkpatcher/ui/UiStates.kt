@@ -136,6 +136,7 @@ data class ScannerActions(
     val onSpoofInstallSourceChange: (Boolean) -> Unit = {},
     val onSpoofSignatureChange: (Boolean) -> Unit = {},
     val onDebuggableBackupChange: (Boolean) -> Unit = {},
+    val onSecurityHardeningChange: (Boolean) -> Unit = {},
     val onPickMergeBundle: () -> Unit = {},
     val onInstallerTargetChange: (String) -> Unit = {},
     val onSaveHistoryChange: (Boolean) -> Unit = {},

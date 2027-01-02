@@ -434,12 +434,14 @@ object ManifestRenamer {
     fun setApplicationBooleanFlags(
         manifest: ByteArray,
         debuggable: Boolean? = null,
-        allowBackup: Boolean? = null
+        allowBackup: Boolean? = null,
+        usesCleartextTraffic: Boolean? = null
     ): ByteArray {
         return try {
         val flags = ArrayList<Pair<String, Boolean>>()
         if (debuggable != null) flags.add("debuggable" to debuggable)
         if (allowBackup != null) flags.add("allowBackup" to allowBackup)
+        if (usesCleartextTraffic != null) flags.add("usesCleartextTraffic" to usesCleartextTraffic)
         if (flags.isEmpty()) return manifest
         if (manifest.size < 8 || u16(manifest, 0) != 0x0003) return manifest
         val xmlHeaderSize = u16(manifest, 2)

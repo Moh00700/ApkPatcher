@@ -267,6 +267,7 @@ class MainActivity : ComponentActivity() {
                         onSpoofInstallSourceChange = viewModel::onSpoofInstallSourceChange,
                         onSpoofSignatureChange = viewModel::onSpoofSignatureChange,
                         onDebuggableBackupChange = viewModel::onDebuggableBackupChange,
+                        onSecurityHardeningChange = viewModel::onSecurityHardeningChange,
                         onPickMergeBundle = { pickMergeBundle.launch(arrayOf("*/*")) },
                         onInstallerTargetChange = viewModel::onInstallerTargetChange,
                         onSaveHistoryChange = viewModel::onSaveHistoryChange,

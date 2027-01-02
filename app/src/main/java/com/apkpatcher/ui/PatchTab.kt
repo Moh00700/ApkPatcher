@@ -233,6 +233,41 @@ private fun ManifestFlagsCard(
 }
 
 @Composable
+private fun SecurityHardeningCard(
+    checked: Boolean,
+    canEdit: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, if (checked) tealColor().copy(alpha = 0.55f) else scheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Security hardening", color = scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "When selected, the rebuilt APK sets debuggable=false, allowBackup=false, and usesCleartextTraffic=false. This may affect debugging, backup, or apps that require HTTP. Review compatibility before installing.",
+                color = scheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = canEdit) { onChange(!checked) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(checked = checked, onCheckedChange = null, enabled = canEdit)
+                Spacer(Modifier.width(8.dp))
+                Text("Apply selected manifest hardening", color = if (checked) tealColor() else scheme.onSurfaceVariant,
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun DryRunResultCard(
     result: ApkPatcher.DryRunResult?,
     isDryRunning: Boolean
@@ -322,6 +357,7 @@ internal fun PatchContent(
     spoofInstallSource: Boolean,
     spoofSignature: Boolean,
     debuggableBackup: Boolean,
+    securityHardening: Boolean,
     profile: AppProfile?,
     appInfo: AppInfo?,
     targetName: String?,
@@ -343,6 +379,7 @@ internal fun PatchContent(
     onSpoofInstallSourceChange: (Boolean) -> Unit,
     onSpoofSignatureChange: (Boolean) -> Unit,
     onDebuggableBackupChange: (Boolean) -> Unit,
+    onSecurityHardeningChange: (Boolean) -> Unit,
     installerTarget: String,
     onInstallerTargetChange: (String) -> Unit,
     onToggleSelect: (AnalysisResult) -> Unit,
@@ -747,6 +784,14 @@ internal fun PatchContent(
             checked = debuggableBackup,
             canEdit = canEdit,
             onChange = onDebuggableBackupChange
+        )
+        }
+        item {
+        Spacer(Modifier.height(18.dp))
+        SecurityHardeningCard(
+            checked = securityHardening,
+            canEdit = canEdit,
+            onChange = onSecurityHardeningChange
         )
         }
         item {

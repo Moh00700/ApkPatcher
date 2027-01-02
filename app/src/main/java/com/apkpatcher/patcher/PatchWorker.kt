@@ -76,6 +76,7 @@ class PatchWorker(
                     installerTarget = inputData.getString(KEY_INSTALLER) ?: "com.android.vending",
                     spoofSignature = inputData.getBoolean(KEY_SPOOF, false),
                     debuggableBackup = inputData.getBoolean(KEY_DEBUGGABLE, false),
+                    securityHardening = inputData.getBoolean(KEY_SECURITY_HARDENING, false),
                     outputStem = inputData.getString(KEY_STEM)?.takeIf { it.isNotEmpty() },
                     onProgress = progress
                 )
@@ -103,6 +104,7 @@ class PatchWorker(
                     installerTarget = inputData.getString(KEY_INSTALLER) ?: "com.android.vending",
                     spoofSignature = inputData.getBoolean(KEY_SPOOF, false),
                     debuggableBackup = inputData.getBoolean(KEY_DEBUGGABLE, false),
+                    securityHardening = inputData.getBoolean(KEY_SECURITY_HARDENING, false),
                     onProgress = progress
                 )
                 Triple(out.absolutePath, listOf(out.absolutePath), single)
@@ -141,6 +143,7 @@ class PatchWorker(
         const val KEY_INSTALLER = "installer_target"
         const val KEY_SPOOF = "spoof_signature"
         const val KEY_DEBUGGABLE = "debuggable_backup"
+        const val KEY_SECURITY_HARDENING = "security_hardening"
         const val KEY_STEM = "output_stem"
         const val KEY_PROGRESS = "progress_msg"
         const val KEY_RESULT_PATH = "result_path"

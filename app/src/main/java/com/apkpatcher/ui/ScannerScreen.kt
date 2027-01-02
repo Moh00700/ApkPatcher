@@ -142,6 +142,7 @@ fun ScannerScreen(
     val spoofInstallSource = patch.spoofInstallSource
     val spoofSignature = patch.spoofSignature
     val debuggableBackup = patch.debuggableBackup
+    val securityHardening = patch.securityHardening
     val pairIpStripWarning = patch.pairIpStripWarning
     val batchItems = patch.batchItems
     val batchRunning = patch.batchRunning
@@ -209,6 +210,7 @@ fun ScannerScreen(
     val onSpoofInstallSourceChange = actions.onSpoofInstallSourceChange
     val onSpoofSignatureChange = actions.onSpoofSignatureChange
     val onDebuggableBackupChange = actions.onDebuggableBackupChange
+    val onSecurityHardeningChange = actions.onSecurityHardeningChange
     val onPickMergeBundle = actions.onPickMergeBundle
     val onInstallerTargetChange = actions.onInstallerTargetChange
     val onSaveHistoryChange = actions.onSaveHistoryChange
@@ -691,6 +693,7 @@ fun ScannerScreen(
                             spoofInstallSource = spoofInstallSource,
                             spoofSignature = spoofSignature,
                             debuggableBackup = debuggableBackup,
+                            securityHardening = securityHardening,
                             profile = profile,
                             appInfo = appInfo,
                             targetName = targetName,
@@ -712,6 +715,7 @@ fun ScannerScreen(
                             onSpoofInstallSourceChange = onSpoofInstallSourceChange,
                             onSpoofSignatureChange = onSpoofSignatureChange,
                             onDebuggableBackupChange = onDebuggableBackupChange,
+                            onSecurityHardeningChange = onSecurityHardeningChange,
                             installerTarget = installerTarget,
                             onInstallerTargetChange = onInstallerTargetChange,
                             onToggleSelect = { r ->

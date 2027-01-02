@@ -334,6 +334,7 @@ object ApkPatcher {
         installerTarget: String = INSTALLER_PACKAGE,
         spoofSignature: Boolean = false,
         debuggableBackup: Boolean = false,
+        securityHardening: Boolean = false,
         onProgress: (String) -> Unit
     ): DryRunResult = withContext(Dispatchers.IO) {
         val applied = ArrayList<String>()
@@ -629,13 +630,13 @@ object ApkPatcher {
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
         pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
-        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature && !debuggableBackup) {
+        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature && !debuggableBackup && !securityHardening) {
             throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
         return patchSingle(
             context, inputApk, outputApk, wanted, newLabel, pkg, onProgress,
             installerTarget = installerTarget, spoofSignature = spoofSignature,
-            debuggableBackup = debuggableBackup
+            debuggableBackup = debuggableBackup, securityHardening = securityHardening
         )
     }
 
@@ -654,6 +655,7 @@ object ApkPatcher {
         installerTarget: String = INSTALLER_PACKAGE,
         spoofSignature: Boolean = false,
         debuggableBackup: Boolean = false,
+        securityHardening: Boolean = false,
         outputStem: String? = null,
         onProgress: (String) -> Unit
     ): BundleReport = withContext(Dispatchers.IO) {
@@ -665,7 +667,7 @@ object ApkPatcher {
         val newLabel = renameTo?.trim()?.takeIf { it.isNotEmpty() }
         val pkg = newPackage?.trim()?.takeIf { it.isNotEmpty() }
         pkg?.let { ManifestRenamer.packageNameError(it)?.let { error -> throw IllegalStateException(error) } }
-        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature && !debuggableBackup) {
+        if (wanted.isEmpty() && newLabel == null && pkg == null && !spoofSignature && !debuggableBackup && !securityHardening) {
             throw IllegalStateException("Select a patchable finding, enter a new app name or change the package ID.")
         }
 
@@ -763,7 +765,7 @@ object ApkPatcher {
         try {
             val baseHasPairIpManifest = anyPairIp && pairIpManifestNeedsPatch(baseApk)
             val patchBase = baseWanted.isNotEmpty() || newLabel != null || pkg != null ||
-                baseHasPairIpManifest || spoofSignature || debuggableBackup
+                baseHasPairIpManifest || spoofSignature || debuggableBackup || securityHardening
             val baseOut = File(outputDir, "base-$stamp.apk")
             val report: PatchReport
             if (patchBase) {
@@ -779,7 +781,7 @@ object ApkPatcher {
                     installerTarget = installerTarget,
                     pairIpRequested = anyPairIp,
                     spoofSignature = spoofSignature,
-                    debuggableBackup = debuggableBackup
+                    debuggableBackup = debuggableBackup, securityHardening = securityHardening
                 )
                 applied.addAll(report.applied)
                 skipped.addAll(report.skipped)
@@ -805,7 +807,7 @@ object ApkPatcher {
             splits.forEachIndexed { index, split ->
                 val out = File(outputDir, "split-${index + 1}-$stamp.apk")
                 val splitFindings = splitWanted[split]
-                val needsSplitPatch = spoofSignature || debuggableBackup || (!splitFindings.isNullOrEmpty() &&
+                val needsSplitPatch = spoofSignature || debuggableBackup || securityHardening || (!splitFindings.isNullOrEmpty() &&
                     splitFindings.values.any { f ->
                         f.patchEngine != PairIpNativePatcher.PATCH_ENGINE ||
                             nativeAssetRequiresLocalPatch(split, f.assetPath.orEmpty())
@@ -842,7 +844,7 @@ object ApkPatcher {
                         installerTarget = installerTarget,
                         pairIpRequested = anyPairIp,
                         spoofSignature = spoofSignature,
-                        debuggableBackup = debuggableBackup
+                        debuggableBackup = debuggableBackup, securityHardening = securityHardening
                     )
                     val tag = "split ${split.name}"
                     applied.addAll(splitReport.applied.map { "$tag: $it" })
@@ -1090,7 +1092,8 @@ object ApkPatcher {
         pairIpRequested: Boolean = wanted.values.any { isPairIpFinding(it) },
         installerTarget: String = INSTALLER_PACKAGE,
         spoofSignature: Boolean = false,
-        debuggableBackup: Boolean = false
+        debuggableBackup: Boolean = false,
+        securityHardening: Boolean = false
     ): PatchReport = withContext(Dispatchers.IO) {
         val tempDir = File(
             context.cacheDir,
@@ -1278,11 +1281,12 @@ object ApkPatcher {
             } else {
                 null
             }
-            if (newLabel != null || newPackage != null || redirectTarget != null || pairIpRequested || debuggableBackup) {
+            if (newLabel != null || newPackage != null || redirectTarget != null || pairIpRequested || debuggableBackup || securityHardening) {
                 if (newLabel != null) onProgress("Renaming app to \"$newLabel\"…")
                 if (newPackage != null) onProgress("Changing package ID to $newPackage…")
                 if (redirectTarget != null) onProgress("Redirecting PairIP startup to $redirectTarget…")
                 if (debuggableBackup) onProgress("Enabling debuggable + allowBackup…")
+                if (securityHardening) onProgress("Applying selected manifest security hardening…")
                 val manifest = rewriteManifest(
                     inputApk,
                     newLabel,
@@ -1334,9 +1338,28 @@ object ApkPatcher {
                             " (AndroidManifest.xml)"
                     )
                 }
+                if (securityHardening) {
+                    val hardened = ManifestRenamer.setApplicationBooleanFlags(
+                        manifest.bytes, debuggable = false, allowBackup = false,
+                        usesCleartextTraffic = false
+                    )
+                    if (!hardened.contentEquals(manifest.bytes)) {
+                        patchedAssets["AndroidManifest.xml"] = hardened
+                        applied.add("Security hardening: debuggable=false, allowBackup=false, usesCleartextTraffic=false")
+                    } else {
+                        patchedAssets["AndroidManifest.xml"] = manifest.bytes
+                        applied.add("Security hardening flags already set or manifest unchanged")
+                    }
+                }
                 if (debuggableBackup) {
+                    val flagBase = if (securityHardening) {
+                        ManifestRenamer.setApplicationBooleanFlags(
+                            manifest.bytes, debuggable = false, allowBackup = false,
+                            usesCleartextTraffic = false
+                        )
+                    } else manifest.bytes
                     val flagged = ManifestRenamer.setApplicationBooleanFlags(
-                        manifest.bytes, debuggable = true, allowBackup = true
+                        flagBase, debuggable = true, allowBackup = true
                     )
                     if (!flagged.contentEquals(manifest.bytes)) {
                         patchedAssets["AndroidManifest.xml"] = flagged
