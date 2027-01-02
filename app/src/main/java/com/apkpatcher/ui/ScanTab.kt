@@ -83,6 +83,7 @@ import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.patcher.ApkPatcher
 import com.apkpatcher.ui.QuickFilter
 import com.apkpatcher.ui.SortMode
+import java.io.File
 
 @Composable
 private fun ScanActionCard(
@@ -341,6 +342,7 @@ internal fun ResultsContent(
     profile: AppProfile?,
     plan: Map<String, ApkPatcher.PlannedPatch>,
     appInfo: AppInfo?,
+    apkFile: File? = null,
     tamperRisks: List<TamperRisk> = emptyList(),
     autoSelectAll: Boolean,
     spoofInstallSource: Boolean,
@@ -532,17 +534,20 @@ internal fun ResultsContent(
         if (tamperRisks.isNotEmpty()) {
             item { TamperCard(tamperRisks) }
         }
-        if (hasScanned && results.isNotEmpty()) {
-            item { RiskSummaryCard(riskSummary(results, tamperRisks)) }
-            item {
-                WorkspaceOverviewCard(
-                    total = results.size,
-                    patchable = results.count { isAutoPatchable(it, profile) },
-                    highConfidence = results.count { it.confidence >= HIGH_CONFIDENCE },
-                    thirdParty = results.count { it.thirdParty }
-                )
+        if (hasScanned) {
+            if (results.isNotEmpty()) {
+                item { RiskSummaryCard(riskSummary(results, tamperRisks)) }
+                item {
+                    WorkspaceOverviewCard(
+                        total = results.size,
+                        patchable = results.count { isAutoPatchable(it, profile) },
+                        highConfidence = results.count { it.confidence >= HIGH_CONFIDENCE },
+                        thirdParty = results.count { it.thirdParty }
+                    )
+                }
+                item { DexExplorerCard(results) }
             }
-            item { DexExplorerCard(results) }
+            if (apkFile != null) item { ApkInspectorCard(apkFile, scanKey) }
         }
         if (profile != null && profile.engine != AppProfile.Engine.ANDROID) {
             item { ProfileBanner(profile) }

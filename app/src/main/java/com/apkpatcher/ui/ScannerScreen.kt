@@ -116,6 +116,7 @@ fun ScannerScreen(
     val profile = scan.profile
     val plan = scan.plan
     val appInfo = scan.appInfo
+    val inspectionApkFile = scan.inspectionApkFile
     val tamperRisks = scan.tamperRisks
     val scanKey = scan.scanKey
     val scanElapsedMs = scan.scanElapsedMs
@@ -788,6 +789,7 @@ fun ScannerScreen(
                         profile = profile,
                         plan = plan,
                         appInfo = appInfo,
+                        apkFile = inspectionApkFile,
                         tamperRisks = tamperRisks,
                         autoSelectAll = autoSelectAll,
                         spoofInstallSource = spoofInstallSource,

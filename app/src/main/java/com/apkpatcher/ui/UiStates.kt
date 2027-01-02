@@ -7,6 +7,7 @@ import com.apkpatcher.analyzer.AppProfile
 import com.apkpatcher.analyzer.TamperRisk
 import com.apkpatcher.data.local.ScanRecord
 import com.apkpatcher.patcher.ApkPatcher
+import java.io.File
 
 /**
  * Grouped UI state for [ScannerScreen], replacing its former 140-parameter
@@ -26,6 +27,7 @@ data class ScanUiState(
     val profile: AppProfile? = null,
     val plan: Map<String, ApkPatcher.PlannedPatch> = emptyMap(),
     val appInfo: AppInfo? = null,
+    val inspectionApkFile: File? = null,
     val tamperRisks: List<TamperRisk> = emptyList(),
     val scanKey: Long = 0,
     val scanElapsedMs: Long = 0,
